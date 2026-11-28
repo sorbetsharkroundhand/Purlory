@@ -178,6 +178,8 @@ final class WritingDiagnosticsEditorTests: XCTestCase {
             "[첫째](https://example.test/a`1) 됬다 [둘째](https://example.test/b`2)",
             "[첫째](https://example.test/a$1) 일반 [됬다](https://example.test/b$2)",
             "[첫째](https://example.test/a`1) 일반 [됬다](https://example.test/b`2)",
+            "[show `x](target) [LITERAL` and `]` here](https://example.test/u) 됬다 `after` END",
+            "[show $x](target) [LITERAL$ and $]$ here](https://example.test/u) 됬다 $after$ END",
         ]
         for original in templates {
             for liveEdit in [false, true] {

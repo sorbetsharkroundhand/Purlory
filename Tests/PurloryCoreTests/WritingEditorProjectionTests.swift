@@ -1750,6 +1750,36 @@ final class WritingEditorProjectionTests: XCTestCase {
                 ["첫`째", "QANORMAL", "둘째", "셋째"],
                 ["https://example.test/a", "/private", "https://example.test/c"]
             ),
+            (
+                "two-code-spans-inside-label-with-literal-brackets",
+                "[show `x](target) [LITERAL` and `]` here](https://example.test/private) QANORMAL `REALCODE` END",
+                ["show", "and", "here", "QANORMAL", "END"],
+                ["target", "LITERAL", "/private", "REALCODE"]
+            ),
+            (
+                "two-math-spans-inside-label-with-literal-brackets",
+                "[show $x](target) [LITERAL$ and $]$ here](https://example.test/private) QANORMAL $REALMATH$ END",
+                ["show", "and", "here", "QANORMAL", "END"],
+                ["target", "LITERAL", "/private", "REALMATH"]
+            ),
+            (
+                "two-display-math-spans-inside-label-with-literal-brackets",
+                "[show $$x](target) [LITERAL$$ and $$]$$ here](https://example.test/private) QANORMAL $$REALMATH$$ END",
+                ["show", "and", "here", "QANORMAL", "END"],
+                ["target", "LITERAL", "/private", "REALMATH"]
+            ),
+            (
+                "bracketed-prose-note-with-code-link-closer",
+                "[참고: `foo](bar)` 를 보세요] QANORMAL `REALCODE` END",
+                ["참고:", "를 보세요]", "QANORMAL", "END"],
+                ["foo](bar)", "REALCODE"]
+            ),
+            (
+                "two-code-spans-inside-label-then-successive-code-urls",
+                "[show `x](target) [LITERAL` and `]` here](https://example.test/a`1) QANORMAL [둘째](https://example.test/b`2/private) `REALCODE` END",
+                ["show", "and", "here", "QANORMAL", "둘째", "END"],
+                ["LITERAL", "a`1", "/private", "REALCODE"]
+            ),
         ]
 
         let longPrefix = String(repeating: "가", count: 4_500) + " 🙂 "
@@ -1853,6 +1883,105 @@ final class WritingEditorProjectionTests: XCTestCase {
                     XCTAssertNil(attrs[.purloryCode], "\(testCase.name): \(quote) must not get code attr")
                     XCTAssertNil(attrs[.purloryMath], "\(testCase.name): \(quote) must not get math attr")
                     XCTAssertNil(attrs[.purloryItalic], "\(testCase.name): \(quote) must not get italic attr")
+                }
+            }
+        }
+    }
+
+    func testCharacterByCharacterLiveTypingMultiCodeLabelAndLabelStrayDelimiters() async {
+        let cases: [(name: String, text: String, expectedEligible: [String], expectedExcluded: [String])] = [
+            (
+                "two-code-spans-in-label",
+                "[show `x](target) [LITERAL` and `]` here](https://example.test/private) QANORMAL `REALCODE` END",
+                ["show", "and", "here", "QANORMAL", "END"],
+                ["target", "LITERAL", "/private", "REALCODE"]
+            ),
+            (
+                "two-math-spans-in-label",
+                "[show $x](target) [LITERAL$ and $]$ here](https://example.test/private) QANORMAL $REALMATH$ END",
+                ["show", "and", "here", "QANORMAL", "END"],
+                ["target", "LITERAL", "/private", "REALMATH"]
+            ),
+            (
+                "bracketed-note-with-code-link-closer",
+                "[참고: `foo](bar)` 를 보세요] QANORMAL `REALCODE` END",
+                ["참고:", "를 보세요]", "QANORMAL", "END"],
+                ["foo](bar)", "REALCODE"]
+            ),
+            (
+                "label-stray-tick-before-url-tick-typed",
+                "[첫`째](https://example.test/a) QANORMAL [둘째](https://example.test/b`2/private)",
+                ["첫`째", "QANORMAL", "둘째"],
+                ["https://example.test/a", "/private"]
+            ),
+            (
+                "label-stray-dollar-before-url-dollar-typed",
+                "[첫$째](https://example.test/a) QANORMAL [둘째](https://example.test/b$2/private)",
+                ["첫$째", "QANORMAL", "둘째"],
+                ["https://example.test/a", "/private"]
+            ),
+        ]
+
+        let baseDoc = "첫 문단입니다.\n중간 문단입니다.\n마지막 문단입니다."
+        let baseNS = baseDoc as NSString
+        let positions: [(name: String, insertAt: Int, prefix: String, suffix: String)] = [
+            ("start", 0, "", "\n"),
+            ("middle", baseNS.range(of: "중간 문단입니다.").location, "", "\n"),
+            ("end", baseNS.length, "\n", ""),
+        ]
+
+        for pos in positions {
+            for testCase in cases {
+                let harness = WritingEditorHarness(baseDoc)
+                defer { harness.close() }
+                var caret = pos.insertAt
+                harness.editor.setSelectedRange(NSRange(location: caret, length: 0))
+                let fullInsert = pos.prefix + testCase.text + pos.suffix
+                for ch in fullInsert {
+                    let s = String(ch)
+                    harness.edit(s, range: NSRange(location: caret, length: 0))
+                    caret = harness.editor.selectedRange().location
+                }
+                let awayLoc = pos.insertAt == 0 ? (harness.editor.string as NSString).length : 0
+                harness.editor.setSelectedRange(NSRange(location: awayLoc, length: 0))
+                await waitForDeferredProjection(harness)
+
+                let expectedSource = baseNS.replacingCharacters(in: NSRange(location: pos.insertAt, length: 0), with: fullInsert)
+                XCTAssertEqual(harness.body, expectedSource, "\(pos.name)/\(testCase.name): char-by-char body must match")
+                XCTAssertEqual(harness.projectedSource, expectedSource, "\(pos.name)/\(testCase.name): projected source must match")
+
+                let fresh = WritingEditorHarness(expectedSource)
+                defer { fresh.close() }
+                XCTAssertEqual(
+                    eligibleProseText(of: harness.editor.writingProjectionCapture.sourceProjection),
+                    eligibleProseText(of: fresh.editor.writingProjectionCapture.sourceProjection),
+                    "\(pos.name)/\(testCase.name): live char-by-char prose must match fresh reload"
+                )
+                for quote in testCase.expectedEligible {
+                    let range = (expectedSource as NSString).range(of: quote)
+                    XCTAssertNotEqual(range.location, NSNotFound)
+                    for (side, h) in [("live", harness), ("fresh", fresh)] {
+                        let mapped = h.editor.nativeRange(
+                            forSource: .init(range),
+                            revision: h.editor.writingNativeRevision,
+                            expectedQuote: quote
+                        )
+                        XCTAssertNotNil(mapped, "\(pos.name)/\(testCase.name) marker=\(quote) side=\(side) must be eligible")
+                    }
+                }
+                for quote in testCase.expectedExcluded {
+                    let range = (expectedSource as NSString).range(of: quote)
+                    XCTAssertNotEqual(range.location, NSNotFound)
+                    for (side, h) in [("live", harness), ("fresh", fresh)] {
+                        XCTAssertNil(
+                            h.editor.nativeRange(
+                                forSource: .init(range),
+                                revision: h.editor.writingNativeRevision,
+                                expectedQuote: quote
+                            ),
+                            "\(pos.name)/\(testCase.name) excluded=\(quote) side=\(side) must remain excluded"
+                        )
+                    }
                 }
             }
         }

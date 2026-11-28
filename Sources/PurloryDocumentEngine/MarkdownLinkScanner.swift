@@ -400,40 +400,186 @@ package enum MarkdownLinkScanner {
         open > 0 && table.units[open - 1] == bang && !table.escaped[open - 1]
     }
 
-    /// Reject a putative code/math span `[open ... closeEnd)` when it starts inside an open link/image
-    /// label and would cross that label's valid closing `](dest)` into following prose or another URL.
+    private static func intersectsOpaqueRange(_ range: NSRange, in opaqueRanges: [NSRange]) -> Bool {
+        guard !opaqueRanges.isEmpty, range.length > 0 else { return false }
+        var low = 0
+        var high = opaqueRanges.count
+        while low < high {
+            let mid = low + (high - low) / 2
+            if opaqueRanges[mid].upperBound <= range.location {
+                low = mid + 1
+            } else {
+                high = mid
+            }
+        }
+        guard low < opaqueRanges.count else { return false }
+        return opaqueRanges[low].location < range.upperBound
+    }
+
+    /// Collect sorted, pairwise-disjoint opaque link/image destination ranges from a pure bracket scan
+    /// (ignoring code/math delimiters) so `escapesEnclosingValidLink` can distinguish a stray delimiter
+    /// closing inside a URL destination from a complete code/math span inside a link label or bracketed prose.
+    private static func collectRawOpaqueRanges(
+        in table: ScanTable,
+        protected: [NSRange]
+    ) -> [NSRange] {
+        let units = table.units
+        let escaped = table.escaped
+        let n = units.count
+        guard n > 0, (table.nextBacktick[0] >= 0 || table.nextUnescapedMathDollar[0] >= 0) else {
+            return []
+        }
+        var openBrackets: [Int] = []
+        var ranges: [NSRange] = []
+        var protIdx = 0
+        var i = 0
+        while i < n {
+            while protIdx < protected.count && protected[protIdx].upperBound <= i {
+                protIdx += 1
+            }
+            if protIdx < protected.count && protected[protIdx].location <= i {
+                i = protected[protIdx].upperBound
+                continue
+            }
+            let u = units[i]
+            if !escaped[i] {
+                if u == openBracket {
+                    openBrackets.append(i)
+                } else if u == closeBracket {
+                    if let open = openBrackets.popLast(),
+                       i + 1 < n, !escaped[i + 1], units[i + 1] == openParen {
+                        let image = isImageBracket(at: open, in: table)
+                        let sourceStart = image ? open - 1 : open
+                        switch resolveDestination(afterOpenParen: i + 1, image: image, in: table) {
+                        case .valid(let end):
+                            let opaque = image
+                                ? NSRange(location: sourceStart, length: end - sourceStart)
+                                : NSRange(location: i, length: end - i)
+                            while let last = ranges.last, last.location >= sourceStart {
+                                ranges.removeLast()
+                            }
+                            ranges.append(opaque)
+                            i = end
+                            continue
+                        case .unclosed:
+                            let opaque = image
+                                ? NSRange(location: sourceStart, length: n - sourceStart)
+                                : NSRange(location: i, length: n - i)
+                            while let last = ranges.last, last.location >= sourceStart {
+                                ranges.removeLast()
+                            }
+                            ranges.append(opaque)
+                            return ranges
+                        case .invalid:
+                            break
+                        }
+                    }
+                }
+            }
+            i += 1
+        }
+        return ranges
+    }
+
+    private static func collectRawOpaqueRangesAsync(
+        in table: ScanTable,
+        protected: [NSRange],
+        isolation: isolated (any Actor)? = #isolation,
+        checkpoint: () async -> Bool
+    ) async -> [NSRange]? {
+        let units = table.units
+        let escaped = table.escaped
+        let n = units.count
+        guard n > 0, (table.nextBacktick[0] >= 0 || table.nextUnescapedMathDollar[0] >= 0) else {
+            return []
+        }
+        var openBrackets: [Int] = []
+        var ranges: [NSRange] = []
+        var protIdx = 0
+        var i = 0
+        var steps = 0
+        while i < n {
+            if steps >= 2_048 {
+                guard await checkpoint() else { return nil }
+                steps = 0
+            }
+            while protIdx < protected.count && protected[protIdx].upperBound <= i {
+                protIdx += 1
+            }
+            if protIdx < protected.count && protected[protIdx].location <= i {
+                i = protected[protIdx].upperBound
+                steps += 1
+                continue
+            }
+            let u = units[i]
+            if !escaped[i] {
+                if u == openBracket {
+                    openBrackets.append(i)
+                } else if u == closeBracket {
+                    if let open = openBrackets.popLast(),
+                       i + 1 < n, !escaped[i + 1], units[i + 1] == openParen {
+                        let image = isImageBracket(at: open, in: table)
+                        let sourceStart = image ? open - 1 : open
+                        switch resolveDestination(afterOpenParen: i + 1, image: image, in: table) {
+                        case .valid(let end):
+                            let opaque = image
+                                ? NSRange(location: sourceStart, length: end - sourceStart)
+                                : NSRange(location: i, length: end - i)
+                            while let last = ranges.last, last.location >= sourceStart {
+                                ranges.removeLast()
+                            }
+                            ranges.append(opaque)
+                            i = end
+                            steps += 1
+                            continue
+                        case .unclosed:
+                            let opaque = image
+                                ? NSRange(location: sourceStart, length: n - sourceStart)
+                                : NSRange(location: i, length: n - i)
+                            while let last = ranges.last, last.location >= sourceStart {
+                                ranges.removeLast()
+                            }
+                            ranges.append(opaque)
+                            return ranges
+                        case .invalid:
+                            break
+                        }
+                    }
+                }
+            }
+            i += 1
+            steps += 1
+        }
+        return ranges
+    }
+
+    /// Reject a putative code/math span `[start ... closeRange)` when it starts inside an open link/image
+    /// label, crosses that label's valid closing `](dest)`, and terminates inside a link/image opaque
+    /// destination (either its own destination or a later link/image destination). Complete code/math spans
+    /// that close outside URL destinations—including multiple code/math spans with literal brackets inside
+    /// a link label or bracketed prose note—remain intact.
     private static func escapesEnclosingValidLink(
         from start: Int,
-        closingAt closeEnd: Int,
+        closingRange closeRange: NSRange,
         openBrackets: [Int],
+        rawOpaqueRanges: [NSRange],
         in table: ScanTable
     ) -> Bool {
         guard let open = openBrackets.last else { return false }
         let enclosing = table.nextEnclosingCloseBracket[start]
-        guard enclosing >= 0, enclosing < closeEnd else { return false }
+        guard enclosing >= 0, enclosing < closeRange.location else { return false }
         let paren = enclosing + 1
         guard paren < table.units.count, !table.escaped[paren], table.units[paren] == openParen else {
             return false
         }
         let image = isImageBracket(at: open, in: table)
-        guard case .valid = resolveDestination(afterOpenParen: paren, image: image, in: table) else {
+        guard case .valid(let linkEnd) = resolveDestination(afterOpenParen: paren, image: image, in: table) else {
             return false
         }
-        // Characters inside `[start...closeEnd]` are literal code/math text and do not affect
-        // Markdown bracket balance. If `open` still has a valid closing `](dest)` after `closeEnd`,
-        // this is a complete code/math span inside `open`'s label (e.g.
-        // `[show `x](target) [LITERAL` here](url)`), not a stray delimiter escaping into a later URL.
-        if closeEnd + 1 < table.units.count {
-            let laterEnclosing = table.nextEnclosingCloseBracket[closeEnd + 1]
-            if laterEnclosing > closeEnd {
-                let laterParen = laterEnclosing + 1
-                if laterParen < table.units.count, !table.escaped[laterParen], table.units[laterParen] == openParen,
-                   case .valid = resolveDestination(afterOpenParen: laterParen, image: image, in: table) {
-                    return false
-                }
-            }
+        if closeRange.location < linkEnd {
+            return true
         }
-        return true
+        return intersectsOpaqueRange(closeRange, in: rawOpaqueRanges)
     }
 
     private static func nextProtectedLimit(after pos: Int, in protected: [NSRange], cursor: Int) -> Int {
@@ -447,6 +593,7 @@ package enum MarkdownLinkScanner {
         at i: Int,
         in table: ScanTable,
         openBrackets: [Int],
+        rawOpaqueRanges: [NSRange],
         protectedLimit: Int
     ) -> Int? {
         let n = table.units.count
@@ -455,7 +602,13 @@ package enum MarkdownLinkScanner {
         guard close > i + 1, close < protectedLimit else { return nil }
         let nl = table.nextNewline[i + 1]
         if nl >= 0 && nl < close { return nil }
-        if escapesEnclosingValidLink(from: i, closingAt: close, openBrackets: openBrackets, in: table) {
+        if escapesEnclosingValidLink(
+            from: i,
+            closingRange: NSRange(location: close, length: 1),
+            openBrackets: openBrackets,
+            rawOpaqueRanges: rawOpaqueRanges,
+            in: table
+        ) {
             return nil
         }
         return close + 1
@@ -467,6 +620,7 @@ package enum MarkdownLinkScanner {
         at i: Int,
         in table: ScanTable,
         openBrackets: [Int],
+        rawOpaqueRanges: [NSRange],
         protectedLimit: Int
     ) -> (matchedEnd: Int?, fallbackStep: Int) {
         let units = table.units
@@ -491,7 +645,13 @@ package enum MarkdownLinkScanner {
             guard table.nextNonWhitespace[i + 2] < close else {
                 return (nil, 2)
             }
-            if escapesEnclosingValidLink(from: i, closingAt: close + 1, openBrackets: openBrackets, in: table) {
+            if escapesEnclosingValidLink(
+                from: i,
+                closingRange: NSRange(location: close, length: 2),
+                openBrackets: openBrackets,
+                rawOpaqueRanges: rawOpaqueRanges,
+                in: table
+            ) {
                 return (nil, 2)
             }
             return (close + 2, 2)
@@ -517,7 +677,13 @@ package enum MarkdownLinkScanner {
             let after = units[close + 1]
             if after >= zero && after <= nine { return (nil, 1) }
         }
-        if escapesEnclosingValidLink(from: i, closingAt: close, openBrackets: openBrackets, in: table) {
+        if escapesEnclosingValidLink(
+            from: i,
+            closingRange: NSRange(location: close, length: 1),
+            openBrackets: openBrackets,
+            rawOpaqueRanges: rawOpaqueRanges,
+            in: table
+        ) {
             return (nil, 1)
         }
         return (close + 1, 1)
@@ -526,7 +692,8 @@ package enum MarkdownLinkScanner {
     private static func runScan(
         in table: ScanTable,
         trackUnclosed: Bool,
-        protected: [NSRange]
+        protected: [NSRange],
+        rawOpaqueRanges: [NSRange]
     ) -> ScanResult {
         let units = table.units
         let escaped = table.escaped
@@ -550,7 +717,13 @@ package enum MarkdownLinkScanner {
             let protectedLimit = nextProtectedLimit(after: i, in: protected, cursor: protIdx)
 
             if u == backtick {
-                if let end = tryConsumeCode(at: i, in: table, openBrackets: openBrackets, protectedLimit: protectedLimit) {
+                if let end = tryConsumeCode(
+                    at: i,
+                    in: table,
+                    openBrackets: openBrackets,
+                    rawOpaqueRanges: rawOpaqueRanges,
+                    protectedLimit: protectedLimit
+                ) {
                     i = end
                     continue
                 }
@@ -559,7 +732,13 @@ package enum MarkdownLinkScanner {
             }
 
             if u == dollar && !(i > 0 && units[i - 1] == backslash) {
-                let outcome = tryConsumeMath(at: i, in: table, openBrackets: openBrackets, protectedLimit: protectedLimit)
+                let outcome = tryConsumeMath(
+                    at: i,
+                    in: table,
+                    openBrackets: openBrackets,
+                    rawOpaqueRanges: rawOpaqueRanges,
+                    protectedLimit: protectedLimit
+                )
                 if let end = outcome.matchedEnd {
                     i = end
                 } else {
@@ -611,6 +790,7 @@ package enum MarkdownLinkScanner {
         in table: ScanTable,
         trackUnclosed: Bool,
         protected: [NSRange],
+        rawOpaqueRanges: [NSRange],
         isolation: isolated (any Actor)? = #isolation,
         checkpoint: () async -> Bool
     ) async -> ScanResult? {
@@ -642,7 +822,13 @@ package enum MarkdownLinkScanner {
             let protectedLimit = nextProtectedLimit(after: i, in: protected, cursor: protIdx)
 
             if u == backtick {
-                if let end = tryConsumeCode(at: i, in: table, openBrackets: openBrackets, protectedLimit: protectedLimit) {
+                if let end = tryConsumeCode(
+                    at: i,
+                    in: table,
+                    openBrackets: openBrackets,
+                    rawOpaqueRanges: rawOpaqueRanges,
+                    protectedLimit: protectedLimit
+                ) {
                     i = end
                     steps += 1
                     continue
@@ -653,7 +839,13 @@ package enum MarkdownLinkScanner {
             }
 
             if u == dollar && !(i > 0 && units[i - 1] == backslash) {
-                let outcome = tryConsumeMath(at: i, in: table, openBrackets: openBrackets, protectedLimit: protectedLimit)
+                let outcome = tryConsumeMath(
+                    at: i,
+                    in: table,
+                    openBrackets: openBrackets,
+                    rawOpaqueRanges: rawOpaqueRanges,
+                    protectedLimit: protectedLimit
+                )
                 if let end = outcome.matchedEnd {
                     i = end
                 } else {
@@ -712,7 +904,9 @@ package enum MarkdownLinkScanner {
             return ScanResult(links: [], unclosedDestinationStart: nil)
         }
         let table = buildScanTable(from: text)
-        return runScan(in: table, trackUnclosed: trackUnclosed, protected: normalizeProtected(preProtectedRanges))
+        let protected = normalizeProtected(preProtectedRanges)
+        let rawOpaqueRanges = collectRawOpaqueRanges(in: table, protected: protected)
+        return runScan(in: table, trackUnclosed: trackUnclosed, protected: protected, rawOpaqueRanges: rawOpaqueRanges)
     }
 
     package static func scan(
@@ -728,10 +922,20 @@ package enum MarkdownLinkScanner {
         guard let table = await buildScanTableAsync(from: text, isolation: isolation, checkpoint: checkpoint) else {
             return nil
         }
+        let protected = normalizeProtected(preProtectedRanges)
+        guard let rawOpaqueRanges = await collectRawOpaqueRangesAsync(
+            in: table,
+            protected: protected,
+            isolation: isolation,
+            checkpoint: checkpoint
+        ) else {
+            return nil
+        }
         return await runScanAsync(
             in: table,
             trackUnclosed: trackUnclosed,
-            protected: normalizeProtected(preProtectedRanges),
+            protected: protected,
+            rawOpaqueRanges: rawOpaqueRanges,
             isolation: isolation,
             checkpoint: checkpoint
         )

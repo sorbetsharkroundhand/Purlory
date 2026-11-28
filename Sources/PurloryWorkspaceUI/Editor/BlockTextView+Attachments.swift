@@ -1283,6 +1283,31 @@ extension BlockTextView {
         )
     }
 
+    /// Returns `true` when `caretInPara` lies inside an unclosed link/image destination in the
+    /// prefix before the caret (e.g. while typing `[label](https://a/b$` before existing text on the line).
+    func caretIsInsideUnclosedLinkDestination(
+        in paragraph: NSRange,
+        content: String,
+        caretInPara: Int
+    ) -> Bool {
+        let nsText = content as NSString
+        guard caretInPara > 0, caretInPara <= nsText.length else { return false }
+        let prefixRange = NSRange(location: 0, length: caretInPara)
+        guard nsText.range(of: "](", options: .literal, range: prefixRange).location != NSNotFound else {
+            return false
+        }
+        let prefix = nsText.substring(to: caretInPara)
+        let prefixProtected = inlineProtectedAttributeRanges(in: paragraph).compactMap { range -> NSRange? in
+            let clipped = NSIntersectionRange(range, prefixRange)
+            return clipped.length > 0 ? clipped : nil
+        }
+        return MarkdownLinkScanner.scan(
+            in: prefix,
+            trackUnclosed: true,
+            preProtectedRanges: prefixProtected
+        ).unclosedDestinationStart != nil
+    }
+
     /// 수식 스캔 제외 범위(문단 상대) — 인라인 코드 스팬, **이미 존재하는
     /// 수식 원자**, 그리고 인라인 링크/이미지 목적지. 원자를 끼거나 URL 안의 `$`가
     /// 결합해 본문이 삼켜지는 것을 막는다.

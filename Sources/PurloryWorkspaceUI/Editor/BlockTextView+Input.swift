@@ -182,6 +182,9 @@ extension BlockTextView {
         // "$…$" 닫기 타이핑 — 인라인 수식 원자로 즉시 전환 (이슈 #20).
         // 코드 스팬·링크 목적지에 걸친 쌍은 변환하지 않는다.
         if lastChar == 0x24 {
+            if caretIsInsideUnclosedLinkDestination(in: para, content: text, caretInPara: caretInPara) {
+                return
+            }
             let skips = inlineCodeSkips(in: para, content: text)
             if MathScanner.closingInline(in: text, atCaret: caretInPara, skipping: skips) != nil {
                 convertInlineMath(in: para)
@@ -190,6 +193,9 @@ extension BlockTextView {
         }
 
         if lastChar != 0x29 && lastChar != 0x24 {
+            if caretIsInsideUnclosedLinkDestination(in: para, content: text, caretInPara: caretInPara) {
+                return
+            }
             let links = inlineLinks(in: para, content: text)
             for rule in InlineMarkdown.typingRules {
                 let isCode = rule.attrs[.purloryCode] as? Bool == true
