@@ -305,6 +305,70 @@ final class P0Cluster2SafetyTests: XCTestCase {
         XCTAssertEqual(indexer.passGeneration, generationAfterShutdown, "Terminal shutdown() must remove the deactivation observer")
     }
 
+    @MainActor
+    func testGhostDuringFullResetAllowsRetryAfterItBecomesIdle() async throws {
+        let key = ProjectDocumentKey(projectID: WritingProjectID(), documentID: WritingDocumentID())
+        let document = ProjectDocumentSnapshot(
+            identity: ProjectRuntimeIdentity(key: key, generation: 1),
+            title: "Draft",
+            body: "# Chapter\nThe lighthouse keeper locks the door for the night.",
+            kind: .manuscript,
+            mode: .fiction
+        )
+        let resetLoadStarted = expectation(description: "Full reset entered persistence load")
+        let persistence = YieldTestPersistence(passStarted: resetLoadStarted)
+        let settings = CompletionSettings(defaults: UserDefaults(suiteName: "Purlory.P0Cluster2.FullReset.\(UUID().uuidString)")!)
+        settings.autocompleteEnabled = true
+        let indexer = BackgroundIndexer(engine: CompletionEngine(), settings: settings, sidecarPersistence: persistence)
+        defer { indexer.shutdown() }
+        indexer._testGateStateProvider = { (.critical, false) }
+        indexer.attach(documentProvider: { document })
+
+        indexer.requestFullPass()
+        await fulfillment(of: [resetLoadStarted], timeout: 3)
+
+        indexer.setForegroundCompletionBusy(true)
+        await persistence.release()
+        indexer.setForegroundCompletionBusy(false)
+
+        let generationBeforeRetry = indexer.passGeneration
+        indexer.requestPass()
+        XCTAssertGreaterThan(
+            indexer.passGeneration,
+            generationBeforeRetry,
+            "Manual Read Now must accept a retry after foreground Ghost preempts a full reset"
+        )
+    }
+
+    @MainActor
+    func testDeactivationAlreadyEnqueuedBeforeShutdownCannotStartWorkAfterward() async throws {
+        let key = ProjectDocumentKey(projectID: WritingProjectID(), documentID: WritingDocumentID())
+        let document = ProjectDocumentSnapshot(
+            identity: ProjectRuntimeIdentity(key: key, generation: 1),
+            title: "Draft",
+            body: "# Chapter\nThe lighthouse keeper locks the door for the night.",
+            kind: .manuscript,
+            mode: .fiction
+        )
+        let persistence = YieldTestPersistence(passStarted: nil)
+        let settings = CompletionSettings(defaults: UserDefaults(suiteName: "Purlory.P0Cluster2.EnqueuedShutdown.\(UUID().uuidString)")!)
+        settings.autocompleteEnabled = true
+        let indexer = BackgroundIndexer(engine: CompletionEngine(), settings: settings, sidecarPersistence: persistence)
+        indexer._testGateStateProvider = { (.critical, false) }
+        indexer.attach(documentProvider: { document })
+
+        // Post deactivation immediately before terminal shutdown so its MainActor Task is already queued.
+        NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: nil)
+        indexer.shutdown()
+        let generationAfterShutdown = indexer.passGeneration
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(
+            indexer.passGeneration,
+            generationAfterShutdown,
+            "An already-enqueued deactivation notification must not start work after terminal shutdown"
+        )
+    }
+
     // MARK: - 5. CompletionEngine.instructPromptCost handles MLXLMCommon.TokenizerError.missingChatTemplate
 
     func testInstructPromptCostFallsBackOnMLXLMCommonMissingChatTemplate() {

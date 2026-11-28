@@ -176,6 +176,7 @@ public final class BackgroundIndexer {
         return originalNamePreparation.index
     }
     @ObservationIgnored private var resignActiveObserver: NSObjectProtocol?
+    @ObservationIgnored private var isShutDown = false
     @ObservationIgnored private var foregroundCompletionBusy = false
     @ObservationIgnored private var pendingIdleReschedule = false
     @ObservationIgnored private var activeHydrateEntryID: UUID?
@@ -189,7 +190,7 @@ public final class BackgroundIndexer {
         if busy {
             // Yield background indexing/profiling immediately so foreground Ghost never contends on GPU,
             // while preserving pending idle work and in-flight hydration to resume once Ghost finishes.
-            if !memoryPressurePaused {
+            if !isShutDown, !memoryPressurePaused {
                 if fastTimer != nil || deepTimer != nil || (passTask != nil && manualPassToken == nil) {
                     pendingIdleReschedule = true
                 }
@@ -211,13 +212,15 @@ public final class BackgroundIndexer {
             activeHydrateForce = false
             passTask?.cancel()
             passTask = nil
+            resetTask?.cancel()
+            resetTask = nil
             manualPassToken = nil
             if case .queued = manualPhase { manualPhase = .idle }
             else if case .reading = manualPhase { manualPhase = .idle }
             setIsIndexing(false)
             return
         }
-        guard !memoryPressurePaused else { return }
+        guard !isShutDown, !memoryPressurePaused else { return }
         let shouldReschedule = pendingIdleReschedule
         pendingIdleReschedule = false
         let hydrateEntryID = pendingHydrateEntryID
@@ -232,7 +235,7 @@ public final class BackgroundIndexer {
         }
     }
     private func prepareOriginalNameAnchors() {
-        guard !memoryPressurePaused, originalNameAnchorsEnabled, let document = currentDocument(), document.isFiction else {
+        guard !isShutDown, !memoryPressurePaused, originalNameAnchorsEnabled, let document = currentDocument(), document.isFiction else {
             originalNamePreparation.shutdown()
             return
         }
@@ -408,7 +411,10 @@ public final class BackgroundIndexer {
             forName: NSApplication.didResignActiveNotification,
             object: nil, queue: .main
         ) { _ in
-            Task { @MainActor [weak self] in self?.startPass(deep: true) }
+            Task { @MainActor [weak self] in
+                guard let self, !self.isShutDown else { return }
+                self.startPass(deep: true)
+            }
         }
     }
 
@@ -461,10 +467,13 @@ public final class BackgroundIndexer {
     /// 길어지지 않게 한다 (이슈 #65 Gate 0 teardown 세그폴트 수정). 종료 시점의
     /// 백그라운드 이해는 어차피 버려질 결과다 — 원문은 flush로 이미 안전하다.
     public func shutdown() {
+        isShutDown = true
         if let resignActiveObserver {
             NotificationCenter.default.removeObserver(resignActiveObserver)
             self.resignActiveObserver = nil
         }
+        transientClearTask?.cancel()
+        transientClearTask = nil
         cancelActiveWork()
     }
 
@@ -473,7 +482,7 @@ public final class BackgroundIndexer {
         fastTimer = nil
         deepTimer?.cancel()
         deepTimer = nil
-        guard !memoryPressurePaused, settings.autocompleteEnabled else { return }
+        guard !isShutDown, !memoryPressurePaused, settings.autocompleteEnabled else { return }
         if foregroundCompletionBusy {
             pendingIdleReschedule = true
             return
@@ -509,7 +518,7 @@ public final class BackgroundIndexer {
         setContinuityCandidates([])
         // Original-backed actions retire synchronously, including while analysis is paused.
         setWarnings([])
-        guard !memoryPressurePaused else { return }
+        guard !isShutDown, !memoryPressurePaused else { return }
         cancelProfiles()
         prepareOriginalNameAnchors()
         // 선점: 백그라운드 생성은 예측(그리고 그 앞의 타이핑)에 항상 진다 (CLAUDE.md §2-6).
@@ -613,7 +622,7 @@ public final class BackgroundIndexer {
     /// `force`: 사용자 수정(오버라이드) 변경 시 — 이미 스냅샷이 있어도 다시
     /// 조립해 수정이 즉시 보이게 한다 (LLM 없음, 결정적 재조립).
     private func hydrateIfNeeded(entryID: UUID, force: Bool = false) {
-        guard !memoryPressurePaused else { return }
+        guard !isShutDown, !memoryPressurePaused else { return }
         if foregroundCompletionBusy {
             pendingHydrateEntryID = entryID
             pendingHydrateForce = pendingHydrateForce || force
@@ -696,7 +705,7 @@ public final class BackgroundIndexer {
                 snapshot: snapshot, characters: characters, source: body)
             let candidates = ContinuityCandidate.prepare(snapshot: snapshot, warnings: warnings, scope: scope, source: body)
             await MainActor.run { [weak self] in
-                guard let self else { return }
+                guard let self, !self.isShutDown else { return }
                 // 늦은 이전 hydrate는 현재 문서에만, 자기 토큰이 유효할 때만 (#82).
                 guard self.hydrateGeneration == token else { return }
                 self.hydrateTask = nil
@@ -754,6 +763,7 @@ public final class BackgroundIndexer {
     /// **증분이다** — 해시 메모에 없는(바뀐·새) 씬만 읽는다. 전부 최신이면
     /// 즉시 끝난다. 이미 분석된 문서를 강제로 다시 읽으려면 `requestFullPass`.
     public func requestPass() {
+        guard !isShutDown else { return }
         guard !memoryPressurePaused else {
             manualPhase = .blocked(reason: Self.memoryPressureReason)
             return
@@ -836,10 +846,12 @@ public final class BackgroundIndexer {
     /// 안전하다** — 오버라이드는 entries.json에 살고, 여기서 지우는 것은
     /// 파생 캐시뿐이다 (CLAUDE.md §5-5: 실패해도 원문이 안전).
     public func requestFullPass() {
+        guard !isShutDown else { return }
         guard !memoryPressurePaused else {
             manualPhase = .blocked(reason: Self.memoryPressureReason)
             return
         }
+        guard !foregroundCompletionBusy else { return }
         guard let entry = currentDocument(), entry.isFiction else { return }
         let scope = entry.scope
         let runtimeIdentity = entry.runtimeIdentity
@@ -857,9 +869,19 @@ public final class BackgroundIndexer {
         let documentVersion = Self.contentFingerprint(entry.body)
         resetTask = Task { @MainActor [weak self] in
             guard let self else { return }
+            defer {
+                if self.passGeneration == resetToken {
+                    self.resetTask = nil
+                    if self.manualPassToken == resetToken, self.passTask == nil {
+                        self.manualPassToken = nil
+                        if case .queued = self.manualPhase { self.manualPhase = .idle }
+                    }
+                }
+            }
             let previous = await self.sidecarPersistence.load(scope: scope)
             guard !Task.isCancelled else { return }
-            guard self.passGeneration == resetToken,
+            guard !self.isShutDown, !self.memoryPressurePaused,
+                self.passGeneration == resetToken,
                 let current = self.currentDocument(), current.scope == scope,
                 current.id == entryID, current.runtimeIdentity == runtimeIdentity,
                 Self.contentFingerprint(current.body) == documentVersion
@@ -867,36 +889,44 @@ public final class BackgroundIndexer {
             do {
                 let fresh = try await self.sidecarPersistence.replaceWithFresh(
                     scope: scope, generation: previous.generation + 1)
-                if self.passGeneration == resetToken,
+                if !self.isShutDown, self.passGeneration == resetToken,
                     self.currentDocument()?.runtimeIdentity == runtimeIdentity,
                     runtimeIdentity != nil
                 {
                     self.preparedProjectSidecar = fresh
                 }
             } catch {
-                guard !Task.isCancelled, self.passGeneration == resetToken,
+                guard !Task.isCancelled, !self.isShutDown, !self.memoryPressurePaused,
+                    self.passGeneration == resetToken,
                     let current = self.currentDocument(), current.scope == scope,
                     current.runtimeIdentity == runtimeIdentity,
                     Self.contentFingerprint(current.body) == documentVersion
                 else { return }
                 self.resetTask = nil
+                self.manualPassToken = nil
                 self.setTransientPhase(.stalled(message: "파생 지식을 초기화하지 못했어요"))
                 return
             }
             guard !Task.isCancelled else { return }
-            guard self.passGeneration == resetToken,
+            guard !self.isShutDown, !self.memoryPressurePaused,
+                self.passGeneration == resetToken,
                 let current = self.currentDocument(), current.scope == scope,
                 current.id == entryID, current.runtimeIdentity == runtimeIdentity,
                 Self.contentFingerprint(current.body) == documentVersion
             else { return }
             self.resetTask = nil
             self.startPass(deep: true, userInitiated: true)
-            self.manualPassToken = self.passGeneration
+            if self.passTask != nil {
+                self.manualPassToken = self.passGeneration
+            } else {
+                self.manualPassToken = nil
+                if case .queued = self.manualPhase { self.manualPhase = .idle }
+            }
         }
     }
 
     private func startPass(deep: Bool, userInitiated: Bool = false) {
-        guard !memoryPressurePaused else { return }
+        guard !isShutDown, !memoryPressurePaused else { return }
         if foregroundCompletionBusy {
             if !userInitiated, settings.autocompleteEnabled {
                 pendingIdleReschedule = true
@@ -1115,7 +1145,7 @@ public final class BackgroundIndexer {
 
     /// 카드 프로파일링 공용 경로 — 등록(수동·자동·별칭) 직후 소개를 채운다.
     private func profileInBackground(card: CharacterCard, name: String, entry: JournalEntry) {
-        guard !memoryPressurePaused else { return }
+        guard !isShutDown, !memoryPressurePaused else { return }
         let body = entry.body
         let parameters = settings.parameters
         let entryID = entry.id
@@ -1127,7 +1157,7 @@ public final class BackgroundIndexer {
                 named: name, in: body,
                 engine: engine, parameters: parameters)
             guard !Task.isCancelled, let note, let store, let self,
-                !self.memoryPressurePaused, self.profileGeneration == generation,
+                !self.isShutDown, !self.memoryPressurePaused, self.profileGeneration == generation,
                 self.documentProvider == nil, self.legacyStore === store
             else { return }
             // 그 사이 사용자가 직접 소개를 썼거나 카드를 잠갔다면 그쪽이 이긴다
@@ -1200,7 +1230,7 @@ public final class BackgroundIndexer {
         session: ProjectSession,
         identity: ProjectRuntimeIdentity
     ) {
-        guard !memoryPressurePaused else { return }
+        guard !isShutDown, !memoryPressurePaused else { return }
         let parameters = settings.parameters
         let token = UUID(), generation = profileGeneration
         profileTasks[token] = Task { [engine, weak session, weak self] in
@@ -1210,7 +1240,7 @@ public final class BackgroundIndexer {
                 named: name, in: body,
                 engine: engine, parameters: parameters)
             guard !Task.isCancelled, let note, let session, let self,
-                  !self.memoryPressurePaused, self.profileGeneration == generation,
+                  !self.isShutDown, !self.memoryPressurePaused, self.profileGeneration == generation,
                   let currentSnapshot = session.selectedDocumentSnapshot,
                   currentSnapshot.identity == identity else { return }
             let docID = identity.key.documentID
