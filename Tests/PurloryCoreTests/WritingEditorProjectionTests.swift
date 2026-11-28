@@ -1726,6 +1726,30 @@ final class WritingEditorProjectionTests: XCTestCase {
                 ["show", "here", "QANORMAL", "END"],
                 ["target", "/private", "REALMATH"]
             ),
+            (
+                "code-span-with-link-closer-and-literal-open-bracket-inside-label",
+                "[show `x](target) [LITERAL` here](https://example.test/private) QANORMAL",
+                ["show", "here", "QANORMAL"],
+                ["target", "LITERAL", "/private"]
+            ),
+            (
+                "math-span-with-link-closer-and-literal-open-bracket-inside-label",
+                "[show $x](target) [LITERAL$ here](https://example.test/private) QANORMAL",
+                ["show", "here", "QANORMAL"],
+                ["target", "LITERAL", "/private"]
+            ),
+            (
+                "code-span-with-literal-open-bracket-then-successive-code-urls",
+                "[show `x](target) [LITERAL` here](https://example.test/a`1) QANORMAL [둘째](https://example.test/b`2/private)",
+                ["show", "here", "QANORMAL", "둘째"],
+                ["LITERAL", "a`1", "/private"]
+            ),
+            (
+                "label-stray-tick-before-url-tick-with-trailing-link",
+                "[첫`째](https://example.test/a) QANORMAL [둘째](https://example.test/b`2/private) [셋째](https://example.test/c)",
+                ["첫`째", "QANORMAL", "둘째", "셋째"],
+                ["https://example.test/a", "/private", "https://example.test/c"]
+            ),
         ]
 
         let longPrefix = String(repeating: "가", count: 4_500) + " 🙂 "
