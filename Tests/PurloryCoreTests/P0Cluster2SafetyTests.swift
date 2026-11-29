@@ -369,6 +369,91 @@ final class P0Cluster2SafetyTests: XCTestCase {
         )
     }
 
+    @MainActor
+    func testDeactivationDuringFullResetDoesNotPreemptResetOrBlockLaterManualReadNow() async throws {
+        let key = ProjectDocumentKey(projectID: WritingProjectID(), documentID: WritingDocumentID())
+        let document = ProjectDocumentSnapshot(
+            identity: ProjectRuntimeIdentity(key: key, generation: 1),
+            title: "Draft",
+            body: "# Chapter\nThe lighthouse keeper locks the door for the night.",
+            kind: .manuscript,
+            mode: .fiction
+        )
+        let resetLoadStarted = expectation(description: "Full reset entered persistence load")
+        let persistence = YieldTestPersistence(passStarted: resetLoadStarted)
+        let settings = CompletionSettings(defaults: UserDefaults(suiteName: "Purlory.P0Cluster2.DeactDuringReset.\(UUID().uuidString)")!)
+        settings.autocompleteEnabled = true
+        let indexer = BackgroundIndexer(engine: CompletionEngine(), settings: settings, sidecarPersistence: persistence)
+        defer { indexer.shutdown() }
+        indexer._testGateStateProvider = { (.critical, false) }
+        indexer.attach(documentProvider: { document })
+
+        indexer.requestFullPass()
+        await fulfillment(of: [resetLoadStarted], timeout: 3)
+        let resetGeneration = indexer.passGeneration
+
+        NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: nil)
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(
+            indexer.passGeneration,
+            resetGeneration,
+            "Automatic deactivation must not overlap or preempt an in-flight manual full reset"
+        )
+
+        await persistence.release()
+        for _ in 0..<200 {
+            if indexer.passGeneration > resetGeneration && !indexer.isIndexing { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let afterReset = indexer.passGeneration
+        XCTAssertGreaterThan(afterReset, resetGeneration, "Manual full reset must finish its deep pass after sidecar reset")
+        XCTAssertFalse(indexer.isIndexing)
+        XCTAssertNotEqual(indexer.manualPhase, .queued, "Manual phase must leave .queued once the reset pass settles")
+
+        indexer.requestPass()
+        XCTAssertGreaterThan(
+            indexer.passGeneration,
+            afterReset,
+            "Manual Read Now must accept a new request after deactivation occurred during full reset"
+        )
+    }
+
+    @MainActor
+    func testStaleResetTaskClearsHandleEvenWhenPassGenerationAdvancesExternally() async throws {
+        let key = ProjectDocumentKey(projectID: WritingProjectID(), documentID: WritingDocumentID())
+        let document = ProjectDocumentSnapshot(
+            identity: ProjectRuntimeIdentity(key: key, generation: 1),
+            title: "Draft",
+            body: "# Chapter\nThe lighthouse keeper locks the door for the night.",
+            kind: .manuscript,
+            mode: .fiction
+        )
+        let resetLoadStarted = expectation(description: "Full reset entered persistence load")
+        let persistence = YieldTestPersistence(passStarted: resetLoadStarted)
+        let settings = CompletionSettings(defaults: UserDefaults(suiteName: "Purlory.P0Cluster2.StaleReset.\(UUID().uuidString)")!)
+        settings.autocompleteEnabled = true
+        let indexer = BackgroundIndexer(engine: CompletionEngine(), settings: settings, sidecarPersistence: persistence)
+        defer { indexer.shutdown() }
+        indexer._testGateStateProvider = { (.critical, false) }
+        indexer.attach(documentProvider: { document })
+
+        indexer.requestFullPass()
+        await fulfillment(of: [resetLoadStarted], timeout: 3)
+        _ = indexer._testBeginPassForOwnership(scope: .project(projectID: key.projectID, documentID: key.documentID), body: document.body)
+        let afterExternalBump = indexer.passGeneration
+
+        await persistence.release()
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(indexer.manualPhase, .idle, "Stale reset must clear queued manual phase when superseded")
+
+        indexer.requestPass()
+        XCTAssertGreaterThan(
+            indexer.passGeneration,
+            afterExternalBump,
+            "Manual Read Now must not stay blocked after a superseded reset task unwinds"
+        )
+    }
+
     // MARK: - 5. CompletionEngine.instructPromptCost handles MLXLMCommon.TokenizerError.missingChatTemplate
 
     func testInstructPromptCostFallsBackOnMLXLMCommonMissingChatTemplate() {

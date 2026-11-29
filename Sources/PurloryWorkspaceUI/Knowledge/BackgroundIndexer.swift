@@ -212,8 +212,7 @@ public final class BackgroundIndexer {
             activeHydrateForce = false
             passTask?.cancel()
             passTask = nil
-            resetTask?.cancel()
-            resetTask = nil
+            cancelResetTask()
             manualPassToken = nil
             if case .queued = manualPhase { manualPhase = .idle }
             else if case .reading = manualPhase { manualPhase = .idle }
@@ -285,6 +284,13 @@ public final class BackgroundIndexer {
     @ObservationIgnored private var deepTimer: Task<Void, Never>?
     @ObservationIgnored private var passTask: Task<Void, Never>?
     @ObservationIgnored private var resetTask: Task<Void, Never>?
+    @ObservationIgnored private var resetGeneration = 0
+
+    private func cancelResetTask() {
+        resetGeneration += 1
+        resetTask?.cancel()
+        resetTask = nil
+    }
     /// 패스 소유권 토큰 — 선점(새 noteChange·requestPass·전체 다시 읽기)마다
     /// 올라간다. 늦게 끝난 이전 작업은 자기 토큰이 현재와 같을 때만 상태를
     /// 건드린다 (이슈 #82).
@@ -458,8 +464,7 @@ public final class BackgroundIndexer {
         pendingIdleReschedule = false
         passTask?.cancel()
         passTask = nil
-        resetTask?.cancel()
-        resetTask = nil
+        cancelResetTask()
         setIsIndexing(false)
     }
 
@@ -534,8 +539,7 @@ public final class BackgroundIndexer {
         passScope = nil
         passTask?.cancel()
         passTask = nil
-        resetTask?.cancel()
-        resetTask = nil
+        cancelResetTask()
         setIsIndexing(false)
 
         // 저장된 지식의 웜 로드 — 앱 시작·문서 전환 직후 사이드카를 읽어 즉시
@@ -571,8 +575,7 @@ public final class BackgroundIndexer {
         hydrateGeneration += 1
         passTask?.cancel()
         passTask = nil
-        resetTask?.cancel()
-        resetTask = nil
+        cancelResetTask()
         hydrateTask?.cancel()
         hydrateTask = nil
         activeHydrateEntryID = nil
@@ -787,8 +790,7 @@ public final class BackgroundIndexer {
         passGeneration += 1
         passTask?.cancel()
         passTask = nil
-        resetTask?.cancel()
-        resetTask = nil
+        cancelResetTask()
         setIsIndexing(false)
         setTransientPhase(.cancelled)
     }
@@ -860,19 +862,19 @@ public final class BackgroundIndexer {
         passGeneration += 1
         passTask?.cancel()
         passTask = nil
-        resetTask?.cancel()
-        resetTask = nil
+        cancelResetTask()
         setIsIndexing(false)
         let resetToken = passGeneration
+        let activeResetGeneration = resetGeneration
         manualPassToken = resetToken
         let entryID = entry.id
         let documentVersion = Self.contentFingerprint(entry.body)
         resetTask = Task { @MainActor [weak self] in
             guard let self else { return }
             defer {
-                if self.passGeneration == resetToken {
+                if self.resetGeneration == activeResetGeneration {
                     self.resetTask = nil
-                    if self.manualPassToken == resetToken, self.passTask == nil {
+                    if self.manualPassToken == resetToken {
                         self.manualPassToken = nil
                         if case .queued = self.manualPhase { self.manualPhase = .idle }
                     }
@@ -933,7 +935,7 @@ public final class BackgroundIndexer {
             }
             return
         }
-        guard passTask == nil else { return }  // 이미 도는 중 — 중복 금지
+        guard passTask == nil, resetTask == nil else { return }  // 이미 도는 중 — 중복 금지
         // 자동완성이 꺼져 있으면 지식도 만들지 않는다 — 백그라운드 이해가
         // 대용량 모델 다운로드를 유발해서는 안 된다 (폴더 명명과 같은 규칙).
         // 단 사용자 명시 요청(requestPass)은 예외 — 누른 것이 곧 동의다.
