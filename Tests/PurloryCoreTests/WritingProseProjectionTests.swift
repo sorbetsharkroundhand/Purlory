@@ -165,4 +165,210 @@ final class WritingProseProjectionTests: XCTestCase {
         XCTAssertTrue(regions.isEmpty)
         XCTAssertLessThan(seconds, 0.1, "Asymmetric display skip ranges must stay linear (took \(seconds)s)")
     }
+
+    func testLinkDestinationsIsolateInlineDelimitersWhilePreservingWrappedAndLabelFormatting() {
+        let successive = [
+            "[첫째](https://a/$1) 사이 [둘째](https://b/$2)",
+            "[첫째](https://a/`1) 사이 [둘째](https://b/`2)",
+            "[첫째](https://a/*1) 사이 [둘째](https://b/*2)",
+            "[첫째](https://a/**1**) 사이 [둘째](https://b/~~2~~)",
+            "[첫째](https://a/1 '<font color=\"#112233\">') 사이 [둘째](https://b/2 '</font>')",
+            "[첫째](https://a/1 \"title $1\") 사이 [둘째](https://b/2 \"title $2\")",
+            "[첫째](https://a/1 \"title `1\") 사이 [둘째](https://b/2 \"title `2\")",
+        ]
+        for line in successive {
+            let spans = MarkdownInlineScanner.scan(line)
+            XCTAssertEqual(spans.map(\.text).joined(), line, "Delimiters inside URLs must not strip markers in \(line)")
+            XCTAssertTrue(spans.allSatisfy { !$0.style.code && !$0.style.italic && !$0.style.bold && !$0.style.strikethrough && $0.style.color == nil }, line)
+
+            let index = WritingProjectionIndex()
+            index.reset(source: line)
+            let prose = index.windows(intersecting: .init(location: 0, length: line.utf16.count)).map(\.text).joined()
+            XCTAssertTrue(prose.contains("첫째"), line)
+            XCTAssertTrue(prose.contains("사이"), line)
+            XCTAssertTrue(prose.contains("둘째"), line)
+            XCTAssertFalse(prose.contains("https://"), line)
+        }
+
+        // Bold wrapping a complete link must keep round-trip styling and prose eligibility.
+        let wrapped = "**[보이는 말](https://a/$1)** 끝"
+        let wrappedSpans = MarkdownInlineScanner.scan(wrapped)
+        XCTAssertEqual(wrappedSpans.first?.style.bold, true)
+        XCTAssertEqual(wrappedSpans.first?.text, "[보이는 말](https://a/$1)")
+        let wrappedIndex = WritingProjectionIndex()
+        wrappedIndex.reset(source: wrapped)
+        let wrappedProse = wrappedIndex.windows(intersecting: .init(location: 0, length: wrapped.utf16.count)).map(\.text).joined()
+        XCTAssertTrue(wrappedProse.contains("보이는 말"))
+        XCTAssertTrue(wrappedProse.contains("끝"))
+        XCTAssertFalse(wrappedProse.contains("https://"))
+
+        // Parenthetical inline code/math containing link openers must stay protected.
+        for parenthetical in ["(예: `[a](url`) 다음 문장", "(예: $[a](url$) 다음 문장"] {
+            let index = WritingProjectionIndex()
+            index.reset(source: parenthetical)
+            let prose = index.windows(intersecting: .init(location: 0, length: parenthetical.utf16.count)).map(\.text).joined()
+            XCTAssertTrue(prose.contains("다음 문장"), parenthetical)
+            XCTAssertFalse(prose.contains("url"), parenthetical)
+        }
+    }
+
+    func testMultiSpanLabelAndBracketedNotesPreserveLinksSyncAsyncParityAndLinearity() async throws {
+        struct Case {
+            let line: String
+            let expectedLinks: [String]
+            let expectedCode: [String]
+            let expectedMath: [String]
+            let eligible: [String]
+            let excluded: [String]
+        }
+        let cases: [Case] = [
+            Case(
+                line: "[show `x](target) [LITERAL` and `]` here](url) NORMAL `after` END",
+                expectedLinks: ["[show `x](target) [LITERAL` and `]` here](url)"],
+                expectedCode: ["x](target) [LITERAL", "]", "after"],
+                expectedMath: [],
+                eligible: ["show", "and", "here", "NORMAL", "END"],
+                excluded: ["LITERAL", "url", "after"]
+            ),
+            Case(
+                line: "[show $x](target) [LITERAL$ and $]$ here](url) NORMAL $after$ END",
+                expectedLinks: ["[show $x](target) [LITERAL$ and $]$ here](url)"],
+                expectedCode: [],
+                expectedMath: ["x](target) [LITERAL", "]", "after"],
+                eligible: ["show", "and", "here", "NORMAL", "END"],
+                excluded: ["LITERAL", "url", "after"]
+            ),
+            Case(
+                line: "[show `[` and `x](target) [LITERAL` and `]` here](url) NORMAL `after` END",
+                expectedLinks: ["[show `[` and `x](target) [LITERAL` and `]` here](url)"],
+                expectedCode: ["[", "x](target) [LITERAL", "]", "after"],
+                expectedMath: [],
+                eligible: ["show", "and", "here", "NORMAL", "END"],
+                excluded: ["LITERAL", "url", "after"]
+            ),
+            Case(
+                line: "[show `]` and c`d](https://a/`1) NORMAL",
+                expectedLinks: ["[show `]` and c`d](https://a/`1)"],
+                expectedCode: ["]"],
+                expectedMath: [],
+                eligible: ["show", "and", "c`d", "NORMAL"],
+                excluded: ["https://a/`1"]
+            ),
+            Case(
+                line: "[show `]` and c`d](https://a) NORMAL [둘째](https://b/`2)",
+                expectedLinks: ["[show `]` and c`d](https://a)", "[둘째](https://b/`2)"],
+                expectedCode: ["]"],
+                expectedMath: [],
+                eligible: ["show", "and", "c`d", "NORMAL", "둘째"],
+                excluded: ["https://a", "https://b/`2"]
+            ),
+            Case(
+                line: "[참고: `foo](bar)` 를 보세요] NORMAL `after` END",
+                expectedLinks: [],
+                expectedCode: ["foo](bar)", "after"],
+                expectedMath: [],
+                eligible: ["참고:", "를 보세요]", "NORMAL", "END"],
+                excluded: ["foo](bar)", "after"]
+            ),
+            Case(
+                line: "[첫`째](https://a/`1) NORMAL `after` END",
+                expectedLinks: ["[첫`째](https://a/`1)"],
+                expectedCode: ["after"],
+                expectedMath: [],
+                eligible: ["첫`째", "NORMAL", "END"],
+                excluded: ["https://a/`1", "after"]
+            ),
+            Case(
+                line: "![사`진](img.png){custom=`p} NORMAL [둘째](https://b/`2)",
+                expectedLinks: ["![사`진](img.png){custom=`p}", "[둘째](https://b/`2)"],
+                expectedCode: [],
+                expectedMath: [],
+                eligible: ["NORMAL", "둘째"],
+                excluded: ["사`진", "custom=`p", "https://b/`2"]
+            ),
+            Case(
+                line: "[첫`째](https://a) NORMAL ![사진](img.png){custom=`p}",
+                expectedLinks: ["[첫`째](https://a)", "![사진](img.png){custom=`p}"],
+                expectedCode: [],
+                expectedMath: [],
+                eligible: ["첫`째", "NORMAL"],
+                excluded: ["https://a", "사진", "custom=`p"]
+            ),
+            Case(
+                line: "[show `x](target) [LITERAL` and `]` here](https://a/`1) NORMAL [둘째](https://b/`2) `after` END",
+                expectedLinks: ["[show `x](target) [LITERAL` and `]` here](https://a/`1)", "[둘째](https://b/`2)"],
+                expectedCode: ["x](target) [LITERAL", "]", "after"],
+                expectedMath: [],
+                eligible: ["show", "and", "here", "NORMAL", "둘째", "END"],
+                excluded: ["LITERAL", "https://a/`1", "https://b/`2", "after"]
+            ),
+        ]
+
+        for testCase in cases {
+            let ns = testCase.line as NSString
+            let syncLinks = MarkdownLinkScanner.links(in: testCase.line)
+            let asyncScan = await MarkdownLinkScanner.scan(in: testCase.line, trackUnclosed: false, checkpoint: { true })
+            let asyncLinks = try XCTUnwrap(asyncScan?.links)
+            XCTAssertEqual(syncLinks, asyncLinks, "Sync/async links must match for \(testCase.line)")
+            XCTAssertEqual(
+                syncLinks.map { ns.substring(with: $0.source) },
+                testCase.expectedLinks,
+                "Links mismatch for \(testCase.line)"
+            )
+
+            let inlineSpans = MarkdownInlineScanner.scan(testCase.line, links: syncLinks)
+            XCTAssertEqual(
+                inlineSpans.filter(\.style.code).map(\.text),
+                testCase.expectedCode,
+                "Code spans mismatch for \(testCase.line)"
+            )
+
+            let mathSkips = inlineSpans.filter(\.style.code).map(\.sourceRange) + syncLinks.map(\.opaqueRange)
+            let mathRegions = MathScanner.regions(in: testCase.line, skipping: mathSkips)
+            XCTAssertEqual(
+                mathRegions.map(\.latex),
+                testCase.expectedMath,
+                "Math regions mismatch for \(testCase.line)"
+            )
+
+            let syncRuns = WritingProseProjection.inlineRuns(testCase.line, offset: 0)
+            let rawAsyncRuns = await WritingProseProjection.deferredLineRuns(in: testCase.line, checkpoint: { true })
+            let asyncRuns = try XCTUnwrap(rawAsyncRuns)
+            XCTAssertEqual(
+                syncRuns.filter(\.eligible).map(\.source),
+                asyncRuns.filter(\.eligible).map(\.source),
+                "Sync/async eligible runs must match for \(testCase.line)"
+            )
+            let prose = syncRuns.filter(\.eligible).map { ns.substring(with: $0.source) }.joined()
+            for token in testCase.eligible {
+                XCTAssertTrue(prose.contains(token), "Expected '\(token)' eligible in \(testCase.line), got: \(prose)")
+            }
+            for token in testCase.excluded {
+                XCTAssertFalse(prose.contains(token), "Expected '\(token)' excluded in \(testCase.line), got: \(prose)")
+            }
+        }
+
+        // Linearity & cooperative yielding check on repeated multi-code-span labels with delimiter-bearing URLs.
+        let unit = "[show `x](target) [LITERAL` and `]` here](https://a/`1) NORMAL `after` "
+        let longLine = String(repeating: unit, count: 400)
+        var yields = 0
+        let start = ContinuousClock.now
+        let rawLongAsyncRuns = await WritingProseProjection.deferredLineRuns(in: longLine, checkpoint: {
+            yields += 1
+            await Task.yield()
+            return true
+        })
+        let asyncRuns = try XCTUnwrap(rawLongAsyncRuns)
+        let elapsed = start.duration(to: .now)
+        let seconds = Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
+        XCTAssertGreaterThan(yields, 0, "Long multi-code-span label line must cooperatively yield")
+        XCTAssertLessThan(seconds, 0.5, "Repeated multi-code-span labels must stay linear (took \(seconds)s)")
+        let syncRuns = WritingProseProjection.inlineRuns(longLine, offset: 0)
+        XCTAssertEqual(asyncRuns.filter(\.eligible).map(\.source), syncRuns.filter(\.eligible).map(\.source))
+        let longNS = longLine as NSString
+        let eligibleText = syncRuns.filter(\.eligible).map { longNS.substring(with: $0.source) }.joined()
+        XCTAssertEqual(eligibleText.components(separatedBy: "NORMAL").count - 1, 400)
+        XCTAssertFalse(eligibleText.contains("LITERAL"))
+        XCTAssertFalse(eligibleText.contains("https://"))
+    }
 }
