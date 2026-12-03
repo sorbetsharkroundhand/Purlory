@@ -56,6 +56,7 @@ public struct PurloryCommands: Commands {
     private let startup: ProjectStartupCoordinator
     @ObservedObject private var editorRequests: ProjectEditorRequests
     private let projectStore: ProjectStore
+    @ObservedObject private var palette: PaletteSettings
     /// 에디터 포커스 여부 — 없으면 서식·찾기 명령을 비활성화해 "눌러도 무반응"을
     /// 없앤다 (이슈 #26).
     @FocusedValue(\.hasPurloryEditor) private var hasPurloryEditor
@@ -69,10 +70,31 @@ public struct PurloryCommands: Commands {
         projectStore: ProjectStore,
         editorRequests: ProjectEditorRequests
     ) {
+        self.init(
+            session: session,
+            startup: startup,
+            projectStore: projectStore,
+            editorRequests: editorRequests,
+            palette: .shared
+        )
+    }
+
+    init(
+        session: ProjectSession,
+        startup: ProjectStartupCoordinator,
+        projectStore: ProjectStore,
+        editorRequests: ProjectEditorRequests,
+        palette: PaletteSettings
+    ) {
         self._session = Bindable(wrappedValue: session)
         self.startup = startup
         self.projectStore = projectStore
         self._editorRequests = ObservedObject(wrappedValue: editorRequests)
+        self._palette = ObservedObject(wrappedValue: palette)
+    }
+
+    static func resolvedTheme(palette: PaletteSettings, effectiveDark: Bool) -> PurloryTheme {
+        palette.theme(for: effectiveDark ? .dark : .light)
     }
 
     public var body: some Commands {
@@ -216,7 +238,7 @@ public struct PurloryCommands: Commands {
                 _ = WorkspaceQuickCommandPanel.present(
                     session: session,
                     requests: editorRequests,
-                    theme: effectiveDark ? .dark : .light,
+                    theme: Self.resolvedTheme(palette: palette, effectiveDark: effectiveDark),
                     toggleTheme: { appearance = effectiveDark ? "light" : "dark" }
                 )
             }

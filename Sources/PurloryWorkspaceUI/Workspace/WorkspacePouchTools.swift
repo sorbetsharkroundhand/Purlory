@@ -134,7 +134,12 @@ struct WorkspacePouchTools: View {
                     range: CompletionSettings.minLineHeightMultiple...CompletionSettings.maxLineHeightMultiple,
                     step: CompletionSettings.lineHeightMultipleStep,
                     id: "line-spacing",
-                    formatted: { String(format: "%.2f×", locale: Locale(identifier: "en_US_POSIX"), $0) })
+                    formatted: { String(format: "%.2f×", locale: Locale(identifier: "en_US_POSIX"), $0) },
+                    onStep: { settings.adjustLineHeightMultiple(by: $0) },
+                    reset: (
+                        disabled: settings.isDefaultLineHeightMultiple,
+                        action: { settings.resetLineHeightMultiple() }
+                    ))
             }
             divider
             VStack(alignment: .leading, spacing: 8) {
@@ -406,7 +411,9 @@ struct WorkspacePouchTools: View {
         range: ClosedRange<Double>,
         step: Double = 0.5,
         id: String,
-        formatted: ((Double) -> String)? = nil
+        formatted: ((Double) -> String)? = nil,
+        onStep: ((Double) -> Void)? = nil,
+        reset: (disabled: Bool, action: () -> Void)? = nil
     ) -> some View {
         let fullID = "purlory.workspace.pouch.\(id)"
         let display = formatted?(value.wrappedValue)
@@ -414,17 +421,36 @@ struct WorkspacePouchTools: View {
         return HStack(spacing: 8) {
             Text(title).foregroundStyle(theme.ink2C)
             Spacer(minLength: 4)
+            if let reset {
+                Button(action: reset.action) {
+                    Image(systemName: "arrow.counterclockwise")
+                        .font(.system(size: 10.5))
+                        .frame(width: 24, height: 28)
+                }
+                .disabled(reset.disabled)
+                .help("기본 줄 간격(1.62×)으로 복원")
+                .accessibilityLabel("기본 줄 간격으로 복원")
+                .accessibilityIdentifier("\(fullID).reset")
+            }
             Button {
-                let next = ((value.wrappedValue - step) * 100.0).rounded() / 100.0
-                value.wrappedValue = min(range.upperBound, max(range.lowerBound, next))
+                if let onStep {
+                    onStep(-step)
+                } else {
+                    let next = ((value.wrappedValue - step) * 100.0).rounded() / 100.0
+                    value.wrappedValue = min(range.upperBound, max(range.lowerBound, next))
+                }
             } label: {
                 Image(systemName: "minus").frame(width: 28, height: 28)
             }.disabled(value.wrappedValue <= range.lowerBound + 0.0001).accessibilityLabel(title + " 줄이기")
             Text(display)
                 .font(PurloryFonts.monoUI(11)).frame(width: 54)
             Button {
-                let next = ((value.wrappedValue + step) * 100.0).rounded() / 100.0
-                value.wrappedValue = min(range.upperBound, max(range.lowerBound, next))
+                if let onStep {
+                    onStep(step)
+                } else {
+                    let next = ((value.wrappedValue + step) * 100.0).rounded() / 100.0
+                    value.wrappedValue = min(range.upperBound, max(range.lowerBound, next))
+                }
             } label: {
                 Image(systemName: "plus").frame(width: 28, height: 28)
             }.disabled(value.wrappedValue >= range.upperBound - 0.0001).accessibilityLabel(title + " 늘리기")

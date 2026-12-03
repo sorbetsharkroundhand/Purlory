@@ -244,6 +244,7 @@ extension BlockTextView {
             applyBlock(.p, to: NSRange(location: 0, length: 0), registerUndo: false)
         }
         syncTypingAttributes()
+        lastAppliedIncreaseContrast = resolvedIncreaseContrast
         isTransforming = false
         mediaState.selectedImageLocation = nil
         hideImageToolbar()

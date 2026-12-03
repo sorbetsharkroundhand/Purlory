@@ -43,7 +43,4 @@ package extension NSAttributedString.Key {
     static let purloryFontSize = NSAttributedString.Key("purlory.fontSize")
     /// 문단 정렬 "center"/"right" — 저장은 `<p align="…">` 래퍼 (.p 문단만 직렬화).
     static let purloryAlign = NSAttributedString.Key("purlory.align")
-    /// 문단별 줄 간격 pt (Double) — 선택 줄에 한해 조절 (요구 4). 표시 전용이라
-    /// 마크다운으로는 저장되지 않고, 재로드 시 전역 설정값으로 돌아간다.
-    static let purloryLineSpacing = NSAttributedString.Key("purlory.lineSpacing")
 }

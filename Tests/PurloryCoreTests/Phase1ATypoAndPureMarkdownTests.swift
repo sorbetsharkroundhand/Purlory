@@ -1,9 +1,11 @@
 import AppKit
+import SwiftUI
 import XCTest
 @testable import PurloryCore
 @testable import PurloryDocumentEngine
 @testable import PurloryFoundation
 @testable import PurloryIntelligence
+@testable import PurloryStorage
 @testable import PurloryWorkspaceUI
 
 @MainActor
@@ -107,5 +109,202 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         XCTAssertEqual((attrs[.foregroundColor] as? NSColor)?.hexValue, 0xFF453A)
         XCTAssertEqual((attrs[.font] as? NSFont)?.pointSize ?? 0, 22, accuracy: 0.1)
         XCTAssertEqual(editor.serialize(), legacy)
+    }
+
+    func testChangingLineHeightPreservesInlineAndMultilineMathThroughEditSaveAndReload() async throws {
+        let h = try await FramedWorkspaceHarness(reduceMotion: true, mode: .fiction)
+        defer { h.close() }
+        h.window.makeKeyAndOrderFront(nil)
+
+        let initial = "앞 $x^2$ 뒤\n$$\na + b\ne + f\nc + d\n$$"
+        h.fixture.session.updateSelectedDocumentBody(initial)
+        let editor = try await h.editor()
+        await h.layout()
+
+        let storage = try XCTUnwrap(editor.textStorage)
+        var initialAttachmentCount = 0
+        storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length), options: []) { value, _, _ in
+            if value is MathAtomAttachment { initialAttachmentCount += 1 }
+        }
+        XCTAssertEqual(initialAttachmentCount, 1)
+
+        h.completion.settings.lineHeightMultiple = 1.75
+        let expectedSpacing = CGFloat(CompletionSettings.resolvedLineSpacing(
+            fontSize: h.completion.settings.editorFontSize,
+            multiple: 1.75
+        ))
+        for _ in 0..<50 {
+            await h.layout()
+            if abs(editor.lineSpacing - expectedSpacing) < 0.01 { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(editor.lineSpacing, expectedSpacing, accuracy: 0.01)
+
+        var attachmentAfterRestyle = 0
+        var mathFlagAfterRestyle = 0
+        var delimsAfterRestyle: [String] = []
+        let ns = editor.string as NSString
+        var loc = 0
+        while loc < ns.length {
+            let para = ns.paragraphRange(for: NSRange(location: loc, length: 0))
+            if let delim = storage.attribute(.purloryMathDelim, at: para.location, effectiveRange: nil) as? String {
+                delimsAfterRestyle.append(delim)
+            }
+            loc = para.upperBound
+        }
+        storage.enumerateAttributes(in: NSRange(location: 0, length: storage.length), options: []) { attrs, _, _ in
+            if attrs[.attachment] is MathAtomAttachment { attachmentAfterRestyle += 1 }
+            if attrs[.purloryMath] as? Bool == true { mathFlagAfterRestyle += 1 }
+        }
+        XCTAssertEqual(attachmentAfterRestyle, 1, "restyleAll must preserve MathAtomAttachment")
+        XCTAssertEqual(mathFlagAfterRestyle, 1, "restyleAll must preserve .purloryMath")
+        XCTAssertEqual(delimsAfterRestyle, ["open", "mid", "mid", "mid", "close"], "restyleAll must preserve .purloryMathDelim")
+
+        h.window.makeFirstResponder(editor)
+        let tailRange = ns.range(of: "뒤")
+        XCTAssertNotEqual(tailRange.location, NSNotFound)
+        editor.setSelectedRange(NSRange(location: NSMaxRange(tailRange), length: 0))
+        editor.insertText("!", replacementRange: editor.selectedRange())
+        await h.layout()
+
+        try await h.fixture.session.saveNow()
+        let reloaded = try await h.fixture.store.load(id: h.fixture.project.id)
+        let documentID = try XCTUnwrap(h.initialDocumentID)
+        let savedDoc = try XCTUnwrap(reloaded.documents.first { $0.id == documentID })
+        XCTAssertEqual(savedDoc.body, "앞 $x^2$ 뒤!\n$$\na + b\ne + f\nc + d\n$$")
+    }
+
+    func testTypingImmediatelyAfterInlineMathDoesNotCopyAttachment() throws {
+        let editor = BlockTextView(frame: NSRect(x: 0, y: 0, width: 600, height: 800))
+        editor.textStorage?.delegate = editor
+        editor.load(markdown: "앞 $x^2$")
+
+        let storage = try XCTUnwrap(editor.textStorage)
+        var atomUpperBound: Int?
+        storage.enumerateAttribute(.purloryMath, in: NSRange(location: 0, length: storage.length), options: []) { value, range, _ in
+            if value as? Bool == true { atomUpperBound = NSMaxRange(range) }
+        }
+        let caret = try XCTUnwrap(atomUpperBound)
+        editor.setSelectedRange(NSRange(location: caret, length: 0))
+        editor.syncTypingAttributes()
+
+        XCTAssertNil(editor.typingAttributes[.attachment])
+        XCTAssertNil(editor.typingAttributes[.purloryMath])
+    }
+
+    func testIncreaseContrastNotificationRefreshesOpenDocumentLinkColors() async throws {
+        let editorView = PurloryBlockEditor(
+            text: .constant("[링크](https://example.com)"),
+            theme: .claudeLight,
+            documentIdentity: .legacy(UUID())
+        )
+        let host = NSHostingView(rootView: editorView)
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 640, height: 480),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.contentView = nil; window.close() }
+
+        func findTextView(in view: NSView) -> BlockTextView? {
+            (view as? BlockTextView) ?? view.subviews.lazy.compactMap(findTextView).first
+        }
+        for _ in 0..<15 {
+            host.layoutSubtreeIfNeeded()
+            await Task.yield()
+        }
+        let textView = try XCTUnwrap(findTextView(in: host))
+        let storage = try XCTUnwrap(textView.textStorage)
+
+        var contrastEnabled = false
+        textView.systemIncreaseContrast = { contrastEnabled }
+        textView.restyleAll()
+
+        let normalSyntax = storage.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor
+        let normalLabel = storage.attribute(.foregroundColor, at: 1, effectiveRange: nil) as? NSColor
+        XCTAssertEqual(normalSyntax, PurloryTheme.claudeLight.linkSyntaxColor(increaseContrast: false))
+        XCTAssertEqual(normalLabel, PurloryTheme.claudeLight.linkLabelColor(increaseContrast: false))
+
+        contrastEnabled = true
+        NSWorkspace.shared.notificationCenter.post(
+            name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+            object: NSWorkspace.shared
+        )
+        try await Task.sleep(for: .milliseconds(50))
+
+        let highSyntax = storage.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor
+        let highLabel = storage.attribute(.foregroundColor, at: 1, effectiveRange: nil) as? NSColor
+        XCTAssertEqual(highSyntax, PurloryTheme.claudeLight.linkSyntaxColor(increaseContrast: true))
+        XCTAssertEqual(highLabel, PurloryTheme.claudeLight.linkLabelColor(increaseContrast: true))
+    }
+
+    func testLineHeightSteppingResetAndCorruptKeyIdempotency() {
+        let suite = "purlory-phase1a-reset-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let settings = CompletionSettings(defaults: defaults)
+        XCTAssertTrue(settings.isDefaultLineHeightMultiple)
+
+        for _ in 0..<20 {
+            settings.adjustLineHeightMultiple(by: CompletionSettings.lineHeightMultipleStep)
+        }
+        XCTAssertEqual(settings.lineHeightMultiple, 2.10, accuracy: 0.0001)
+        XCTAssertFalse(settings.isDefaultLineHeightMultiple)
+
+        for _ in 0..<10 {
+            settings.adjustLineHeightMultiple(by: -CompletionSettings.lineHeightMultipleStep)
+        }
+        XCTAssertEqual(settings.lineHeightMultiple, 1.60, accuracy: 0.0001)
+
+        settings.resetLineHeightMultiple()
+        XCTAssertEqual(settings.lineHeightMultiple, 1.62, accuracy: 0.0001)
+        XCTAssertTrue(settings.isDefaultLineHeightMultiple)
+
+        let corruptSuite = "purlory-phase1a-corrupt-\(UUID().uuidString)"
+        let corruptDefaults = UserDefaults(suiteName: corruptSuite)!
+        defer { corruptDefaults.removePersistentDomain(forName: corruptSuite) }
+        corruptDefaults.set("corrupt", forKey: "editor.lineHeightMultiple")
+        corruptDefaults.set(7.0, forKey: "editor.lineSpacing")
+        corruptDefaults.set(25.0, forKey: "editor.fontSize")
+
+        let repaired = CompletionSettings(defaults: corruptDefaults)
+        XCTAssertEqual(repaired.lineHeightMultiple, 1.62, accuracy: 0.0001)
+        XCTAssertEqual(corruptDefaults.double(forKey: "editor.lineHeightMultiple"), 1.62, accuracy: 0.0001)
+    }
+
+    func testSelectionPolishAndQuickCommandResolveActivePresetTheme() async throws {
+        let suite = "purlory-phase1a-theme-resolve-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let palette = PaletteSettings(defaults: defaults)
+        palette.preset = .claude
+        XCTAssertEqual(PurloryCommands.resolvedTheme(palette: palette, effectiveDark: false), .claudeLight)
+        XCTAssertEqual(PurloryCommands.resolvedTheme(palette: palette, effectiveDark: true), .claudeDark)
+
+        let h = try await FramedWorkspaceHarness(appearance: .dark, reduceMotion: true)
+        defer {
+            WorkspaceAssistancePanel.active?.close()
+            h.close()
+        }
+        h.window.makeKeyAndOrderFront(nil)
+        h.fixture.session.updateSelectedDocumentBody("다듬을 문장입니다.")
+        let editor = try await h.editor()
+        editor.palette = .claudeDark
+        editor.setSelectedRange(NSRange(location: 0, length: 4))
+
+        let model = WorkspaceAssistance(
+            session: h.fixture.session,
+            requests: h.requests,
+            margin: LivingMarginModel()
+        ) { _, _ in
+            AskAnswerGeneration { emit in try emit("다듬은 문장입니다.") }
+        }
+        _ = await model.runInline(.polish, editor: editor)
+        XCTAssertEqual(WorkspaceAssistancePanel.activeTheme, .claudeDark)
     }
 }

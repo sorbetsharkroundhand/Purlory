@@ -142,8 +142,7 @@ import PurloryIntelligence
         catch { requests.spatialWorkspace?.showToast("현재 원문에서 다시 실행해 주세요."); return false }
         editor.hideSelectionToolbar()
         if mode == .polish {
-            let theme: PurloryTheme = editor.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .dark : .light
-            WorkspaceAssistancePanel.presentCaptured(.polish, model: self, requests: requests, editor: editor, theme: theme)
+            WorkspaceAssistancePanel.presentCaptured(.polish, model: self, requests: requests, editor: editor, theme: editor.palette)
         }
         requests.spatialWorkspace?.showToast(mode == .polish ? "선택한 문장의 결을 다듬는 중..." : "원고를 읽고 마진 노트를 적는 중...")
         let ticket = serial &+ 1

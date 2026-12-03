@@ -2166,10 +2166,6 @@ extension BlockTextView {
             if let align = storage.attribute(.purloryAlign, at: paragraph.location, effectiveRange: nil) as? String {
                 ps.alignment = align == "right" ? .right : .center
             }
-            if let spacing = storage.attribute(.purloryLineSpacing, at: paragraph.location, effectiveRange: nil) as? Double {
-                ps.minimumLineHeight = 0; ps.maximumLineHeight = 0
-                ps.lineSpacing = CGFloat(spacing)
-            }
         }
         let current =
             storage.attribute(.paragraphStyle, at: paragraph.location, effectiveRange: nil)

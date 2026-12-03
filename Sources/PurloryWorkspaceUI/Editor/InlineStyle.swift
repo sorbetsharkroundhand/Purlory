@@ -14,7 +14,7 @@ enum InlineMarkdown {
     /// 인라인 서식 키 전체 — 블록 재스타일 시 보존 대상.
     static let inlineKeys: [NSAttributedString.Key] = [
         .purloryBold, .purloryItalic, .purloryCode, .purloryStrikethrough, .purloryHighlight,
-        .purloryColor, .purloryFontSize, .purloryAlign, .purloryLineSpacing,
+        .purloryColor, .purloryFontSize, .purloryAlign,
     ]
 
     typealias Segment = (text: String, attrs: [NSAttributedString.Key: Any])

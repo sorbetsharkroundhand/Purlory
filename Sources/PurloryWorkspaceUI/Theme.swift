@@ -293,6 +293,28 @@ public struct PurloryTheme: Equatable, @unchecked Sendable {  // NSColor 불변 
     }
     var workspaceMutedC: Color { Color(nsColor: workspaceMuted) }
 
+    /// Prose link label color guaranteed >= 4.5:1 (or >= 7.0:1 under Increase Contrast) over editorSurface.
+    func linkLabelColor(increaseContrast: Bool) -> NSColor {
+        let target: CGFloat = increaseContrast ? 7.0 : 4.5
+        let surface = editorSurface
+        if Self.composited(blue, over: surface).contrastRatio(against: surface) >= target {
+            return blue
+        }
+        let adjusted = blue.adjustedForContrast(against: surface, target: target, darken: !isDark)
+        if Self.composited(adjusted, over: surface).contrastRatio(against: surface) >= target {
+            return adjusted
+        }
+        if !increaseContrast, Self.composited(ink2, over: surface).contrastRatio(against: surface) >= target {
+            return ink2
+        }
+        return ink
+    }
+
+    /// Prose link syntax/URL delimiter color — quieter than body ink while staying >= 4.5:1 readable.
+    func linkSyntaxColor(increaseContrast: Bool) -> NSColor {
+        increaseContrast ? ink2 : ink3
+    }
+
     /// Translucent glass icon tokens keep symbols legible without stealing attention from prose.
     var glassIconIdle: NSColor {
         if NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast {
@@ -625,6 +647,10 @@ extension PurloryTheme {
             }
         }
         return foreground
+    }
+
+    package static func composited(_ foreground: NSColor, over background: NSColor) -> NSColor {
+        covered(background, by: foreground)
     }
 
     private static func covered(_ color: NSColor, by tint: NSColor) -> NSColor {

@@ -312,12 +312,18 @@ public struct SettingsView: View {
                     step: 1
                 )
                 caption("본문·제목이 이 크기에 비례해요 (⌘+ / ⌘− / ⌘0).")
-                Stepper(
-                    "줄 간격: \(String(format: "%.2f", locale: Locale(identifier: "en_US_POSIX"), settings.lineHeightMultiple))×",
-                    value: $settings.lineHeightMultiple,
-                    in: CompletionSettings.minLineHeightMultiple...CompletionSettings.maxLineHeightMultiple,
-                    step: CompletionSettings.lineHeightMultipleStep
-                )
+                HStack {
+                    Stepper(
+                        "줄 간격: \(String(format: "%.2f", locale: Locale(identifier: "en_US_POSIX"), settings.lineHeightMultiple))×",
+                        onIncrement: { settings.adjustLineHeightMultiple(by: CompletionSettings.lineHeightMultipleStep) },
+                        onDecrement: { settings.adjustLineHeightMultiple(by: -CompletionSettings.lineHeightMultipleStep) }
+                    )
+                    Button("기본값") {
+                        settings.resetLineHeightMultiple()
+                    }
+                    .disabled(settings.isDefaultLineHeightMultiple)
+                    .accessibilityIdentifier("purlory.settings.line-spacing.reset")
+                }
                 caption("글자 크기에 비례해 줄 간격을 유지해요 (기본 1.62×).")
             }
 

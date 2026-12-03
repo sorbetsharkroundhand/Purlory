@@ -87,4 +87,34 @@ final class ContrastTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(ratio(0xC77800, lightSurface), 3.0)
         XCTAssertGreaterThanOrEqual(ratio(0xFF9F0A, darkSurface), 3.0)
     }
+
+    func test링크레이블과구문색은모든프리셋에서합성대비를충족한다() {
+        for theme in [PurloryTheme.light, .dark, .claudeLight, .claudeDark] {
+            let normalLabel = PurloryTheme.composited(
+                theme.linkLabelColor(increaseContrast: false),
+                over: theme.editorSurface
+            )
+            let normalSyntax = PurloryTheme.composited(
+                theme.linkSyntaxColor(increaseContrast: false),
+                over: theme.editorSurface
+            )
+            let highLabel = PurloryTheme.composited(
+                theme.linkLabelColor(increaseContrast: true),
+                over: theme.editorSurface
+            )
+            let highSyntax = PurloryTheme.composited(
+                theme.linkSyntaxColor(increaseContrast: true),
+                over: theme.editorSurface
+            )
+
+            XCTAssertGreaterThanOrEqual(normalLabel.contrastRatio(against: theme.editorSurface), 4.5)
+            XCTAssertGreaterThanOrEqual(normalSyntax.contrastRatio(against: theme.editorSurface), 4.5)
+            XCTAssertGreaterThanOrEqual(highLabel.contrastRatio(against: theme.editorSurface), 7.0)
+            XCTAssertGreaterThanOrEqual(highSyntax.contrastRatio(against: theme.editorSurface), 4.5)
+            XCTAssertGreaterThanOrEqual(
+                highSyntax.contrastRatio(against: theme.editorSurface),
+                normalSyntax.contrastRatio(against: theme.editorSurface)
+            )
+        }
+    }
 }

@@ -61,11 +61,10 @@ final class DirtyMediaRenderTests: XCTestCase {
         view.load(markdown: "$$\na+b\nc+d\n$$\nTail")
         let first = (view.string as NSString).paragraphRange(for: NSRange(location: 0, length: 0))
         view.textStorage?.addAttributes([.purloryBlock: PurloryBlock.p.rawValue,
-            .purloryAlign: "right", .purloryLineSpacing: 17.0], range: first)
+            .purloryAlign: "right"], range: first)
         view.refreshRenderedBlocks()
         let style = view.textStorage?.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
         XCTAssertEqual(style?.alignment, .right)
-        XCTAssertEqual(style?.lineSpacing, 17)
         XCTAssertEqual(style?.minimumLineHeight, 0)
     }
 

@@ -77,6 +77,7 @@ public struct PurloryBlockEditor: NSViewRepresentable {
     private let isEditable: Bool
     private var isActiveEditor: Bool
     private let onEditorActivation: ((NSTextView) -> Void)?
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
     public init(
         text: Binding<String> = .constant(""),
@@ -177,10 +178,13 @@ public struct PurloryBlockEditor: NSViewRepresentable {
         textView.isAutomaticTextReplacementEnabled = false
         textView.isAutomaticSpellingCorrectionEnabled = false
 
+        textView.isRestylingPresentation = true
         textView.palette = theme
         textView.lineSpacing = lineSpacing
         textView.baseFontSize = baseFontSize
         textView.proseLayout = proseLayout
+        textView.increaseContrast = colorSchemeContrast == .increased
+        textView.isRestylingPresentation = false
         textView.editorWindowDidChange = onEditorWindowChange
         configureActivation(textView, coordinator: context.coordinator)
         configureAssets(textView)
@@ -222,11 +226,23 @@ public struct PurloryBlockEditor: NSViewRepresentable {
                 textView.scheduleVisibleRefresh()
             }
         }
+        context.coordinator.contrastObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+            object: nil, queue: .main
+        ) { [weak textView, weak coordinator = context.coordinator] _ in
+            MainActor.assumeIsolated {
+                guard let textView else { return }
+                if let coordinator {
+                    textView.increaseContrast = coordinator.parent.colorSchemeContrast == .increased
+                }
+                textView.refreshContrastPresentationIfNeeded()
+            }
+        }
         return scrollView
     }
 
     public static func dismantleNSView(_ nsView: NSScrollView, coordinator: Coordinator) {
-        coordinator.detachScrollObserver()
+        coordinator.detachObservers()
     }
 
     public func updateNSView(_ scrollView: NSScrollView, context: Context) {
@@ -264,6 +280,8 @@ public struct PurloryBlockEditor: NSViewRepresentable {
 
         // Coalesce presentation changes into a single restyle pass, skipped when a document
         // transition is about to reload the whole text storage below.
+        let wasRestyling = textView.isRestylingPresentation
+        textView.isRestylingPresentation = true
         var needsRestyle = false
         if textView.proseLayout != proseLayout {
             textView.proseLayout = proseLayout
@@ -282,6 +300,14 @@ public struct PurloryBlockEditor: NSViewRepresentable {
             textView.baseFontSize = baseFontSize
             needsRestyle = true
         }
+        let envIncreaseContrast = colorSchemeContrast == .increased
+        if textView.increaseContrast != envIncreaseContrast {
+            textView.increaseContrast = envIncreaseContrast
+        }
+        if textView.resolvedIncreaseContrast != textView.lastAppliedIncreaseContrast {
+            needsRestyle = true
+        }
+        textView.isRestylingPresentation = wasRestyling
         if needsRestyle && !documentChanged {
             textView.restyleAll()
         }
@@ -410,6 +436,7 @@ public struct PurloryBlockEditor: NSViewRepresentable {
         var parent: PurloryBlockEditor
         /// 스크롤 경계 관찰자 소유 (#18 2단계) — 뷰 수명과 함께 해제.
         var scrollObserver: NSObjectProtocol?
+        var contrastObserver: NSObjectProtocol?
         weak var lastNotifiedWindow: NSWindow?
 
         /// 마지막으로 바인딩과 동기화된 마크다운 — updateNSView의 reload 기준.
@@ -433,10 +460,15 @@ public struct PurloryBlockEditor: NSViewRepresentable {
             self.parent = parent
         }
 
-        func detachScrollObserver() {
-            guard let observer = scrollObserver else { return }
-            NotificationCenter.default.removeObserver(observer)
-            scrollObserver = nil
+        func detachObservers() {
+            if let observer = scrollObserver {
+                NotificationCenter.default.removeObserver(observer)
+                scrollObserver = nil
+            }
+            if let observer = contrastObserver {
+                NSWorkspace.shared.notificationCenter.removeObserver(observer)
+                contrastObserver = nil
+            }
         }
 
         func applyWorkspaceSource(_ body: String, to editor: BlockTextView) {

@@ -11,10 +11,14 @@ extension BlockTextView {
     /// Horizontal step per nested quote level, shared between paragraph indent and bar drawing.
     nonisolated static let quoteIndentStep: CGFloat = 14
 
+    /// Inline formatting and object attributes that must survive `storage.setAttributes` during restyle/block decoration.
+    private static let preservedInlineKeys: Set<NSAttributedString.Key> =
+        Set(InlineMarkdown.inlineKeys + [.attachment, .purloryMath])
+
     /// 커서 문단에 블록을 부여하고 스타일을 다시 입힌다 (undo 등록 포함).
     func applyBlock(
         _ block: PurloryBlock, checked: Bool = false, marker: String? = nil,
-        indent: Int = 0, codeLang: String? = nil,
+        indent: Int = 0, codeLang: String? = nil, mathDelim: String? = nil,
         to paragraph: NSRange, registerUndo: Bool = true
     ) {
         guard let storage = textStorage else { return }
@@ -29,6 +33,14 @@ extension BlockTextView {
         if clampedIndent > 0 { attrs[.purloryIndent] = clampedIndent }
         if block == .code, let codeLang, !codeLang.isEmpty {
             attrs[.purloryCodeLang] = codeLang
+        }
+        if block == .math {
+            let existingDelim: String? = (paragraph.length > 0 && paragraph.location < storage.length)
+                ? (storage.attribute(.purloryMathDelim, at: paragraph.location, effectiveRange: nil) as? String)
+                : nil
+            if let resolvedDelim = mathDelim ?? existingDelim, !resolvedDelim.isEmpty {
+                attrs[.purloryMathDelim] = resolvedDelim
+            }
         }
         if paragraph.length > 0 {
             if registerUndo {
@@ -45,7 +57,6 @@ extension BlockTextView {
             }
             decorateInline(in: paragraph)
             applyStoredAlignment(base: attrs, in: paragraph)
-            applyStoredLineSpacing(in: paragraph)
             storage.endEditing()
             if registerUndo { didChangeText() }
         }
@@ -87,6 +98,7 @@ extension BlockTextView {
             applyBlock(
                 emptyTail.block, checked: emptyTail.checked, marker: emptyTail.marker,
                 indent: emptyTail.indent, codeLang: emptyTail.codeLang,
+                mathDelim: typingAttributes[.purloryMathDelim] as? String,
                 to: caretParagraph, registerUndo: false)
             typingAttributes.merge(emptyTailInline) { _, inherited in inherited }
             typingAttributes.merge(inlineDecoration(for: typingAttributes)) { _, decorated in decorated }
@@ -94,13 +106,10 @@ extension BlockTextView {
                 if let align = emptyTailInline[.purloryAlign] as? String {
                     ps.alignment = align == "right" ? .right : .center
                 }
-                if let spacing = emptyTailInline[.purloryLineSpacing] as? Double {
-                    ps.minimumLineHeight = 0; ps.maximumLineHeight = 0
-                    ps.lineSpacing = CGFloat(spacing)
-                }
             }
         }
         textStorage?.endEditing()
+        lastAppliedIncreaseContrast = resolvedIncreaseContrast
         syncTypingAttributes()
         // 테마가 바뀌면 잉크 색으로 수식을 다시 렌더한다.
         rerenderInlineAtoms()
@@ -123,7 +132,11 @@ extension BlockTextView {
             // 블록 속성은 문단 안에서 균일해 어디를 읽어도 같다.
             let anchor = min(
                 max(para.location, min(caret, ns.length) - 1), storage.length - 1)
-            typingAttributes = storage.attributes(at: anchor, effectiveRange: nil)
+            var next = storage.attributes(at: anchor, effectiveRange: nil)
+            // Never inherit inline math atom attachments onto newly typed characters.
+            next.removeValue(forKey: .attachment)
+            next.removeValue(forKey: .purloryMath)
+            typingAttributes = next
         }
         updateTailSnapshot()
     }
@@ -137,7 +150,7 @@ extension BlockTextView {
         guard let storage = textStorage, range.length > 0 else { return [] }
         var runs: [(NSRange, [NSAttributedString.Key: Any])] = []
         storage.enumerateAttributes(in: range, options: []) { attrs, run, _ in
-            let kept = attrs.filter { InlineMarkdown.inlineKeys.contains($0.key) }
+            let kept = attrs.filter { Self.preservedInlineKeys.contains($0.key) }
             if !kept.isEmpty { runs.append((run, kept)) }
         }
         return runs
@@ -182,9 +195,9 @@ extension BlockTextView {
                 let labelRange = NSRange(location: para.location + link.label.location, length: link.label.length)
                 let openBracket = NSRange(location: fullRange.location, length: max(0, labelRange.location - fullRange.location))
                 let tailSyntax = NSRange(location: labelRange.upperBound, length: max(0, fullRange.upperBound - labelRange.upperBound))
-                let syntaxColor = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
-                    ? palette.workspaceMuted
-                    : palette.workspaceMuted.withAlphaComponent(0.75)
+                let highContrast = resolvedIncreaseContrast
+                let syntaxColor = palette.linkSyntaxColor(increaseContrast: highContrast)
+                let labelColor = palette.linkLabelColor(increaseContrast: highContrast)
                 if openBracket.length > 0 {
                     storage.addAttribute(.foregroundColor, value: syntaxColor, range: openBracket)
                 }
@@ -193,9 +206,9 @@ extension BlockTextView {
                 }
                 if labelRange.length > 0 {
                     storage.addAttributes([
-                        .foregroundColor: palette.blue,
+                        .foregroundColor: labelColor,
                         .underlineStyle: NSUnderlineStyle.single.rawValue,
-                        .underlineColor: palette.blue.withAlphaComponent(0.55),
+                        .underlineColor: labelColor.withAlphaComponent(highContrast ? 0.85 : 0.55),
                     ], range: labelRange)
                 }
             }
@@ -261,23 +274,6 @@ extension BlockTextView {
                 as? NSMutableParagraphStyle
         else { return }
         ps.alignment = align == "right" ? .right : .center
-        storage.addAttribute(.paragraphStyle, value: ps, range: paragraph)
-    }
-
-    /// 문단에 저장된 .purloryLineSpacing을 문단 스타일에 반영한다 (선택 줄 줄 간격, 요구 4).
-    /// 정렬 반영(applyStoredAlignment) 뒤에 호출해 현재 문단 스타일을 이어받는다.
-    func applyStoredLineSpacing(in paragraph: NSRange) {
-        guard let storage = textStorage, paragraph.location < storage.length,
-            let spacing = storage.attribute(
-                .purloryLineSpacing, at: paragraph.location, effectiveRange: nil) as? Double
-        else { return }
-        let current =
-            storage.attribute(.paragraphStyle, at: paragraph.location, effectiveRange: nil)
-            as? NSParagraphStyle ?? .default
-        guard let ps = current.mutableCopy() as? NSMutableParagraphStyle else { return }
-        // Explicit author formatting keeps its native line-spacing semantics.
-        ps.minimumLineHeight = 0; ps.maximumLineHeight = 0
-        ps.lineSpacing = CGFloat(spacing)
         storage.addAttribute(.paragraphStyle, value: ps, range: paragraph)
     }
 

@@ -115,6 +115,18 @@ public final class CompletionSettings: ObservableObject {    /// 입력이 멈�
     public var effectiveLineSpacing: Double {
         Self.resolvedLineSpacing(fontSize: editorFontSize, multiple: lineHeightMultiple)
     }
+    public static func stepLineHeightMultiple(_ current: Double, delta: Double) -> Double {
+        normalizeLineHeightMultiple(current + delta)
+    }
+    public func adjustLineHeightMultiple(by delta: Double) {
+        lineHeightMultiple = Self.stepLineHeightMultiple(lineHeightMultiple, delta: delta)
+    }
+    public func resetLineHeightMultiple() {
+        lineHeightMultiple = Self.defaultLineHeightMultiple
+    }
+    public var isDefaultLineHeightMultiple: Bool {
+        abs(lineHeightMultiple - Self.defaultLineHeightMultiple) < 0.0001
+    }
     private static func normalizeLineHeightMultiple(_ value: Double) -> Double {
         guard value.isFinite else { return defaultLineHeightMultiple }
         let clamped = min(maxLineHeightMultiple, max(minLineHeightMultiple, value))
@@ -183,8 +195,15 @@ public final class CompletionSettings: ObservableObject {    /// 입력이 멈�
         let rawFontSize = defaults.object(forKey: Keys.fontSize) as? Double ?? Self.defaultFontSize
         let loadedFontSize = min(Self.maxFontSize, max(Self.minFontSize, rawFontSize.isFinite ? rawFontSize : Self.defaultFontSize))
         self.editorFontSize = loadedFontSize
-        if let storedMultiple = defaults.object(forKey: Keys.lineHeightMultiple) as? Double {
-            self.lineHeightMultiple = Self.normalizeLineHeightMultiple(storedMultiple)
+        // Users who only customized editor.fontSize without editor.lineSpacing deliberately adopt
+        // the proportional defaultLineHeightMultiple (1.62x) so large/small fonts keep optical rhythm.
+        if let storedRaw = defaults.object(forKey: Keys.lineHeightMultiple) {
+            if let storedMultiple = storedRaw as? Double {
+                self.lineHeightMultiple = Self.normalizeLineHeightMultiple(storedMultiple)
+            } else {
+                self.lineHeightMultiple = Self.defaultLineHeightMultiple
+                defaults.set(Self.defaultLineHeightMultiple, forKey: Keys.lineHeightMultiple)
+            }
         } else if let legacyPt = defaults.object(forKey: Keys.lineSpacing) as? Double {
             let safePt = legacyPt.isFinite ? max(0, legacyPt) : Self.defaultLineSpacing
             let migrated = Self.normalizeLineHeightMultiple((loadedFontSize + safePt) / max(1, loadedFontSize))

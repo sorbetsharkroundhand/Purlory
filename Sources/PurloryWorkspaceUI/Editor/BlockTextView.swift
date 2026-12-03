@@ -62,7 +62,7 @@ final class BlockTextView: NSTextView {
         didSet {
             guard baseFontSize != oldValue else { return }
             bodyFont = PurloryFonts.serif(baseFontSize)
-            if window != nil { rerenderInlineAtoms() }
+            if window != nil && !isRestylingPresentation { rerenderInlineAtoms() }
         }
     }
 
@@ -72,6 +72,16 @@ final class BlockTextView: NSTextView {
 
     var lineSpacing: CGFloat = CGFloat(CompletionSettings.defaultLineSpacing)
     var proseLayout: EditorProseLayout = .spaced
+    var increaseContrast = false
+    var systemIncreaseContrast: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast }
+    var resolvedIncreaseContrast: Bool { increaseContrast || systemIncreaseContrast() }
+    var lastAppliedIncreaseContrast = false
+
+    func refreshContrastPresentationIfNeeded() {
+        let current = resolvedIncreaseContrast
+        guard current != lastAppliedIncreaseContrast else { return }
+        restyleAll()
+    }
 
     /// Current Ghost completion suggestion; nil/empty hides the overlay.
     var ghostText: String? {
