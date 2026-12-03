@@ -43,6 +43,7 @@ struct WorkspacePouchTools: View {
     var onMarkedTextSync: ((Bool) -> Void)? = nil
     @AppStorage(PurloryUserDefaultsKeys.appearance) private var appearance = ""
     @Environment(\.colorScheme) private var colorScheme
+    @ObservedObject private var palette = PaletteSettings.shared
     @State private var markedText = false
     @State private var quickNote = ""
     @State private var savingVersion = false
@@ -105,6 +106,7 @@ struct WorkspacePouchTools: View {
             divider
             VStack(spacing: 8) {
                 themeRow
+                presetRow
                 HStack(spacing: 6) {
                     focusButton("문단 집중", "viewfinder", value: $model.focusDimming, id: "purlory.workspace.pouch.focus")
                     focusButton("타자기 스크롤", "text.line.first.and.arrowtriangle.forward", value: $model.typewriter, id: "purlory.workspace.pouch.typewriter")
@@ -346,6 +348,43 @@ struct WorkspacePouchTools: View {
             .accessibilityLabel(title)
             .accessibilityValue(active ? "선택됨" : "")
             .background(WorkspaceAccessibilityProbe(identifier: id, label: title, value: active ? "선택됨" : ""))
+    }
+    private var presetRow: some View {
+        HStack(spacing: 4) {
+            presetOption(.purlory, dotHex: 0x4CC9BD, id: "purlory.workspace.pouch.preset.purlory")
+            presetOption(.claude, dotHex: 0xD97757, id: "purlory.workspace.pouch.preset.claude")
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("purlory.workspace.pouch.preset")
+        .accessibilityLabel("테마 프리셋")
+        .background(WorkspaceAccessibilityProbe(
+            identifier: "purlory.workspace.pouch.preset",
+            label: "테마 프리셋",
+            value: palette.enabled ? "custom" : palette.preset.rawValue,
+            role: .group))
+    }
+    private func presetOption(_ preset: PurloryThemePreset, dotHex: UInt32, id: String) -> some View {
+        let active = !palette.enabled && palette.preset == preset
+        return Button {
+            palette.preset = preset
+            palette.enabled = false
+        } label: {
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(Color(nsColor: NSColor(hex: dotHex)))
+                    .frame(width: 7, height: 7)
+                Text(preset.shortLabel)
+                    .purloryUIFont(10.5, .medium)
+            }
+            .frame(maxWidth: .infinity).frame(height: 26)
+            .foregroundStyle(active ? theme.novelC : theme.ink2C)
+            .background(active ? theme.activeBgC : theme.hoverC, in: Capsule())
+        }
+        .buttonStyle(PouchRowButtonStyle())
+        .accessibilityIdentifier(id)
+        .accessibilityLabel(preset.shortLabel)
+        .accessibilityValue(active ? "선택됨" : "")
+        .background(WorkspaceAccessibilityProbe(identifier: id, label: preset.shortLabel, value: active ? "선택됨" : ""))
     }
     private func focusButton(_ title: String, _ symbol: String, value: Binding<Bool>, id: String) -> some View {
         Button { value.wrappedValue.toggle() } label: {

@@ -87,18 +87,23 @@ public struct SettingsView: View {
             }
 
             Section("색상") {
+                Picker("테마", selection: $palette.preset) {
+                    ForEach(PurloryThemePreset.allCases) { preset in
+                        Text(preset.label).tag(preset)
+                    }
+                }
                 Toggle("색상 직접 고르기", isOn: $palette.enabled)
                 if let warning = palette.contrastWarning {
                     Text(warning)
                         .purloryUIFont(11)
-                        .foregroundStyle(PurloryTheme.of(colorScheme).warningC)
+                        .foregroundStyle(palette.theme(for: colorScheme).warningC)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityLabel(Text("대비 경고: \(warning)"))
                 }
                 caption(
                     palette.enabled
                         ? "아래에서 고른 색이 배경·툴바·사이드바·배지에 쓰여요 — 글자는 항상 읽히도록 따로 관리돼요."
-                        : "지금은 기본 색을 쓰고 있어요. 켜면 라이트·다크 각각 다섯 색을 직접 고를 수 있어요.")
+                        : "지금은 '\(palette.preset.label)' 테마를 쓰고 있어요. 켜면 라이트·다크 각각 다섯 색을 직접 고를 수 있어요.")
             }
 
             if palette.enabled {
@@ -371,7 +376,7 @@ public struct SettingsView: View {
             }
 
             Section("마크다운 서식") {
-                MarkdownCheatSheet(theme: PurloryTheme.of(colorScheme))
+                MarkdownCheatSheet(theme: palette.theme(for: colorScheme))
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }

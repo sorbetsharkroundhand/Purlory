@@ -456,35 +456,30 @@ struct WorkspaceSurface: View {
     }
 
     private func spatialTool(_ tile: WorkspaceTileID, theme: PurloryTheme) -> some View {
-        VStack(spacing: 0) {
-            SpatialTileHeader(tile: tile, title: spatialToolTitle(tile), theme: theme, actions: [])
-                .frame(height: 32)
-            Group {
-                switch tile {
-                case .search:
-                    WorkspaceSearchPane(session: projectSession, requests: editorRequests, spatial: spatial, theme: theme) {
-                        appearance = colorScheme == .dark ? "light" : "dark"
-                    }
-                case .margin:
-                    livingMarginPanel(theme: theme)
-                case .characters:
-                    WorkspaceCharacterCards(session: projectSession, requests: editorRequests, completion: completion, model: spatial, indexer: indexer, theme: theme)
-                case .map:
-                    StoryMapWorkspacePanel(session: projectSession, indexer: indexer, completion: completion,
-                        requests: editorRequests, theme: theme)
-                case .outline:
-                    DocumentOutlineView(controller: outline, requests: editorRequests, session: projectSession, theme: theme)
-                case .narrative:
-                    WorkspaceNarrativeCards(session: projectSession, requests: editorRequests, indexer: indexer, completion: completion, model: spatial, theme: theme)
-                case .review:
-                    WorkspaceReviewPane(session: projectSession, requests: editorRequests, indexer: indexer, theme: theme)
-                default:
-                    ProjectWriterToolsView(session: projectSession, completion: completion, editorRequests: editorRequests,
-                        section: tile == .characters ? .bible : (tile == .narrative ? .narrative : .context), theme: theme, spatial: spatial, indexer: indexer)
+        SpatialToolTile(spatial: spatial, tile: tile, title: spatialToolTitle(tile), theme: theme) { isActiveTool in
+            switch tile {
+            case .search:
+                WorkspaceSearchPane(session: projectSession, requests: editorRequests, spatial: spatial, theme: theme) {
+                    appearance = colorScheme == .dark ? "light" : "dark"
                 }
-            }.frame(maxWidth: .infinity, maxHeight: .infinity)
-        }.background(theme.cardSurfaceC)
-            .clipShape(RoundedRectangle(cornerRadius: PurloryRadius.lg))
+            case .margin:
+                livingMarginPanel(theme: theme, active: isActiveTool)
+            case .characters:
+                WorkspaceCharacterCards(session: projectSession, requests: editorRequests, completion: completion, model: spatial, indexer: indexer, theme: theme)
+            case .map:
+                StoryMapWorkspacePanel(session: projectSession, indexer: indexer, completion: completion,
+                    requests: editorRequests, theme: theme)
+            case .outline:
+                DocumentOutlineView(controller: outline, requests: editorRequests, session: projectSession, theme: theme)
+            case .narrative:
+                WorkspaceNarrativeCards(session: projectSession, requests: editorRequests, indexer: indexer, completion: completion, model: spatial, theme: theme)
+            case .review:
+                WorkspaceReviewPane(session: projectSession, requests: editorRequests, indexer: indexer, theme: theme)
+            default:
+                ProjectWriterToolsView(session: projectSession, completion: completion, editorRequests: editorRequests,
+                    section: tile == .characters ? .bible : (tile == .narrative ? .narrative : .context), theme: theme, spatial: spatial, indexer: indexer)
+            }
+        }
     }
 
     private func spatialToolTitle(_ tile: WorkspaceTileID) -> String {
@@ -525,7 +520,7 @@ struct WorkspaceSurface: View {
         outline.notePosition(offset, identity: identity)
     }
 
-    private func livingMarginPanel(theme: PurloryTheme) -> some View {
+    private func livingMarginPanel(theme: PurloryTheme, active: Bool = false) -> some View {
         VStack(spacing: 0) {
             if let writingDiagnostics {
                 WritingDiagnosticsStatusView(runtime: writingDiagnostics)
@@ -546,7 +541,8 @@ struct WorkspaceSurface: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(WorkspacePaperSurface(theme: theme, identifier: "purlory.living-margin"))
+        .background(WorkspacePaperSurface(theme: theme, identifier: "purlory.living-margin",
+            surface: active ? theme.activeToolSurface : theme.inactiveToolSurface))
     }
 
     private func navigateMarginEvidence(_ insight: MarginInsight, _ anchor: EvidenceAnchor) {
@@ -574,6 +570,29 @@ struct WorkspaceSurface: View {
 
     private var activeWritingMode: WritingMode {
         projectSession.projectPresentation?.mode ?? .general
+    }
+}
+
+/// Observes `SpatialWorkspaceController.selectedTile` inside each tool tile host so active luminance updates independently of layout changes.
+private struct SpatialToolTile<Content: View>: View {
+    @Bindable var spatial: SpatialWorkspaceController
+    let tile: WorkspaceTileID
+    let title: String
+    let theme: PurloryTheme
+    @ViewBuilder let content: (_ isActiveTool: Bool) -> Content
+
+    var body: some View {
+        let isActiveTool = spatial.selectedTile == tile
+        VStack(spacing: 0) {
+            SpatialTileHeader(tile: tile, title: title, theme: theme, active: isActiveTool, actions: [])
+                .frame(height: SpatialTileHeaderView.height)
+            content(isActiveTool)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .background(isActiveTool ? theme.activeToolSurfaceC : theme.inactiveToolSurfaceC)
+        .clipShape(RoundedRectangle(cornerRadius: PurloryRadius.lg, style: .continuous))
+        .overlay(WorkspaceTileRimOverlay(theme: theme, cornerRadius: PurloryRadius.lg, active: isActiveTool))
+        .animation(WorkspaceHTMLStyle.animation(0.16), value: isActiveTool)
     }
 }
 

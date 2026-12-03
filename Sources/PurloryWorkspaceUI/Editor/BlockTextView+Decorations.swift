@@ -182,11 +182,14 @@ extension BlockTextView {
                 let labelRange = NSRange(location: para.location + link.label.location, length: link.label.length)
                 let openBracket = NSRange(location: fullRange.location, length: max(0, labelRange.location - fullRange.location))
                 let tailSyntax = NSRange(location: labelRange.upperBound, length: max(0, fullRange.upperBound - labelRange.upperBound))
+                let syntaxColor = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+                    ? palette.workspaceMuted
+                    : palette.workspaceMuted.withAlphaComponent(0.75)
                 if openBracket.length > 0 {
-                    storage.addAttribute(.foregroundColor, value: palette.ink3, range: openBracket)
+                    storage.addAttribute(.foregroundColor, value: syntaxColor, range: openBracket)
                 }
                 if tailSyntax.length > 0 {
-                    storage.addAttribute(.foregroundColor, value: palette.ink3, range: tailSyntax)
+                    storage.addAttribute(.foregroundColor, value: syntaxColor, range: tailSyntax)
                 }
                 if labelRange.length > 0 {
                     storage.addAttributes([
@@ -305,13 +308,13 @@ extension BlockTextView {
             }
         case .h1:
             font = PurloryFonts.serif(editorialWorkspaceStyle ? baseFontSize * 1.52 : 31 * fontScale, weight: .bold)
-            ps.paragraphSpacingBefore = editorialWorkspaceStyle ? baseFontSize * 1.52 * 0.2 : 16
-            ps.paragraphSpacing = editorialWorkspaceStyle ? baseFontSize * 1.52 * 0.25 : 4
+            ps.paragraphSpacingBefore = editorialWorkspaceStyle ? round(baseFontSize * 1.35) : 16
+            ps.paragraphSpacing = editorialWorkspaceStyle ? round(baseFontSize * 0.55) : 4
         case .h2:
             font = PurloryFonts.serif(editorialWorkspaceStyle ? baseFontSize * 1.12 : 25 * fontScale, weight: editorialWorkspaceStyle ? .medium : .semibold)
             if editorialWorkspaceStyle { color = t.workspaceMuted }
-            ps.paragraphSpacingBefore = editorialWorkspaceStyle ? baseFontSize * 1.12 * 0.1 : 12
-            ps.paragraphSpacing = editorialWorkspaceStyle ? baseFontSize * 1.12 : 2
+            ps.paragraphSpacingBefore = editorialWorkspaceStyle ? round(baseFontSize * 1.15) : 12
+            ps.paragraphSpacing = editorialWorkspaceStyle ? round(baseFontSize * 0.45) : 2
         case .h3:
             font = PurloryFonts.serif(21 * fontScale, weight: .semibold)
             ps.paragraphSpacingBefore = 8
@@ -520,7 +523,7 @@ final class PurloryLayoutManager: NSLayoutManager {
 
             switch info.block {
             case .quote:
-                (editorialStyle ? theme.workspaceTerracotta : theme.ink2).setFill()
+                (editorialStyle ? theme.blue.withAlphaComponent(0.65) : theme.ink2).setFill()
                 let barWidth: CGFloat = editorialStyle ? 2 : 3
                 for level in 0...max(0, info.indent) {
                     let barX = rect.minX + CGFloat(level) * BlockTextView.quoteIndentStep
@@ -530,12 +533,12 @@ final class PurloryLayoutManager: NSLayoutManager {
             case .bullet:
                 let bullets = ["•", "◦", "▪"]
                 let symbol = bullets[max(0, info.indent) % bullets.count]
-                draw(marker: symbol, color: theme.ink2, size: markerSize,
+                draw(marker: symbol, color: theme.workspaceMuted, size: markerSize,
                      x: leftEdge(origin) + 8 + indentOffset, line: firstLine,
                      baseline: firstBaseline(charRange: para, line: firstLine))
             case .number:
                 // Align list numerals with the active body font size and baseline.
-                draw(marker: info.marker ?? "1.", color: theme.ink2, size: markerSize,
+                draw(marker: info.marker ?? "1.", color: theme.workspaceMuted, size: markerSize,
                      x: leftEdge(origin) + 6 + indentOffset, line: firstLine,
                      baseline: firstBaseline(charRange: para, line: firstLine))
             case .todo:
@@ -556,7 +559,7 @@ final class PurloryLayoutManager: NSLayoutManager {
                         let tag = NSAttributedString(
                             string: lang,
                             attributes: [
-                                .font: PurloryFonts.mono(10), .foregroundColor: theme.ink3,
+                                .font: PurloryFonts.mono(10), .foregroundColor: theme.workspaceMuted,
                                 .kern: 0.4,
                             ])
                         tag.draw(at: NSPoint(x: rect.maxX - tag.size().width - 12, y: rect.minY + 2))
@@ -583,7 +586,7 @@ final class PurloryLayoutManager: NSLayoutManager {
                     let tag = NSAttributedString(
                         string: "수식",
                         attributes: [
-                            .font: PurloryFonts.ui(10), .foregroundColor: theme.ink3,
+                            .font: PurloryFonts.ui(10), .foregroundColor: theme.workspaceMuted,
                             .kern: 0.6,
                         ])
                     tag.draw(at: NSPoint(x: rect.maxX - tag.size().width - 12, y: rect.minY + 6))
@@ -602,7 +605,7 @@ final class PurloryLayoutManager: NSLayoutManager {
                     let tag = NSAttributedString(
                         string: "이미지",
                         attributes: [
-                            .font: PurloryFonts.ui(10), .foregroundColor: theme.ink3,
+                            .font: PurloryFonts.ui(10), .foregroundColor: theme.workspaceMuted,
                             .kern: 0.6,
                         ])
                     tag.draw(at: NSPoint(x: rect.maxX - tag.size().width - 12, y: rect.minY + 6))

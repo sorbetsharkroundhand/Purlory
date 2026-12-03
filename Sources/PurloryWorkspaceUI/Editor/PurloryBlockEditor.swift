@@ -160,8 +160,8 @@ public struct PurloryBlockEditor: NSViewRepresentable {
         // Keep the first sentence clear of window chrome without changing the text origin logic.
         textView.textContainerInset = textView.editorialWorkspaceStyle
             ? NSSize(width: 48, height: 60) : NSSize(width: 56, height: 60)
-        // 커서는 잉크색(라이트=검정/다크=하양) — 높이는 커서 위치의 글자 크기를 따른다.
-        textView.insertionPointColor = theme.ink
+        // Caret color follows the active theme (ink on default themes, accent on Claude).
+        textView.insertionPointColor = theme.caret
         // 시스템 사각 선택 하이라이트는 끈다 — 선택 영역은 우리가 draw()에서
         // 라운드 사각형(테마 selection 틴트)으로 직접 그린다 (우리식 드래그 표시).
         textView.selectedTextAttributes = [.backgroundColor: NSColor.clear]
@@ -271,7 +271,7 @@ public struct PurloryBlockEditor: NSViewRepresentable {
         }
         if textView.palette != theme {
             textView.palette = theme
-            textView.insertionPointColor = theme.ink
+            textView.insertionPointColor = theme.caret
             needsRestyle = true
         }
         if textView.lineSpacing != lineSpacing {

@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import PurloryFoundation
 import PurloryDocumentEngine
@@ -10,6 +11,11 @@ struct WorkspaceCharacterCards: View {
     @Bindable var model: SpatialWorkspaceController
     var indexer: BackgroundIndexer? = nil
     let theme: PurloryTheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @State private var hoveringFooter = false
+    private var increaseContrast: Bool {
+        colorSchemeContrast == .increased || NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+    }
     private struct Record: Identifiable {
         let documentID: WritingDocumentID
         let card: CharacterCard
@@ -30,13 +36,54 @@ struct WorkspaceCharacterCards: View {
     }
     var body: some View {
         let allNames = Dictionary(uniqueKeysWithValues: records.map { ($0.card.id, $0.card.name) })
+        let hasCandidates = indexer != nil
+            && session.projectPresentation?.mode == .fiction
+            && session.selectedDocumentID.map {
+                indexer?.candidatesEntryID == $0.rawValue && indexer?.characterCandidates.isEmpty == false
+            } == true
         return VStack(spacing: 0) {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 6) {
-                    if let indexer, session.projectPresentation?.mode == .fiction, let selectedID = session.selectedDocumentID {
-                        ProjectCandidateReviewList(indexer: indexer, session: session, documentID: selectedID, theme: theme)
+            if records.isEmpty && !hasCandidates {
+                VStack(spacing: 8) {
+                    Image(systemName: "person.2")
+                        .font(.system(size: 18, weight: .light))
+                        .foregroundStyle(theme.inkC.opacity(theme.isDark ? 0.18 : 0.22))
+                    Text("아직 등록한 인물이 없어요")
+                        .purloryUIFont(11.5, .medium)
+                        .foregroundStyle(theme.ink2C)
+                    Text("아래 편집 버튼이나 주머니의 인물·작품 도구에서 추가할 수 있어요.")
+                        .purloryUIFont(10.5)
+                        .foregroundStyle(theme.workspaceMutedC)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 260)
+                    Button {
+                        model.selectTile(.characters)
+                        model.pouchSection = .object
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "plus")
+                                .font(.system(size: 9.5, weight: .semibold))
+                            Text("인물 추가")
+                                .purloryUIFont(10.5, .medium)
+                        }
+                        .foregroundStyle(theme.ink2C)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(theme.chipC, in: Capsule())
+                        .overlay(Capsule().strokeBorder(theme.sepStrongC, lineWidth: 0.5))
                     }
-                    ForEach(records) { record in
+                    .buttonStyle(.plain)
+                    .padding(.top, 2)
+                    .accessibilityIdentifier("purlory.characters.empty-add")
+                }
+                .padding(20)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 6) {
+                        if let indexer, session.projectPresentation?.mode == .fiction, let selectedID = session.selectedDocumentID {
+                            ProjectCandidateReviewList(indexer: indexer, session: session, documentID: selectedID, theme: theme)
+                        }
+                        ForEach(records) { record in
                         let card = record.card
                         let snap = knowledge(for: record.documentID)
                         let understanding = snap.map { CharacterSummarizer.understanding(of: card.id, snapshot: $0) } ?? []
@@ -118,13 +165,10 @@ struct WorkspaceCharacterCards: View {
                         }
                         .accessibilityAction(named: Text("인물 편집")) { session.selectDocument(record.documentID); model.selectTile(.characters); model.pouchSection = .object }
                     }
-                    if records.isEmpty {
-                        Text("아직 등록한 인물이 없어요. 아래 버튼이나 주머니의 인물·작품 도구에서 추가할 수 있어요.")
-                            .purloryUIFont(11).foregroundStyle(theme.workspaceMutedC).padding(2)
-                    }
-                }.padding(8).frame(maxWidth: .infinity, alignment: .leading)
+                    }.padding(8).frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
-            Divider()
+            Rectangle().fill(theme.sepC).frame(height: 0.5)
             HStack(spacing: 6) {
                 Button {
                     model.selectTile(.characters); model.pouchSection = .object
@@ -139,8 +183,12 @@ struct WorkspaceCharacterCards: View {
                     ManualIndexButton(indexer: indexer, theme: theme)
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
+            .padding(.horizontal, 14)
+            .frame(height: 30)
+            .contentShape(Rectangle())
+            .opacity(hoveringFooter || increaseContrast ? 0.96 : 0.72)
+            .onHover { hoveringFooter = $0 }
+            .animation(WorkspaceHTMLStyle.animation(0.24), value: hoveringFooter)
         }
         .contextMenu { Button("작품 정보 편집…") { model.selectTile(.characters); model.pouchSection = .object } }
     }

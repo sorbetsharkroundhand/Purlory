@@ -12,9 +12,14 @@ struct SpatialManilaTabBar: NSViewRepresentable {
     func makeNSView(context: Context) -> SpatialManilaTabBarView { SpatialManilaTabBarView() }
     func updateNSView(_ view: SpatialManilaTabBarView, context: Context) {
         let slot = model.layout.slot(containing: .document(documentID))
+        let activeID = slot?.tile.documentID ?? documentID
+        let isActiveTile = (model.selectedTile == nil ? session.selectedDocumentID == activeID : model.selectedTile == .document(activeID))
+        let editorFocused = (model.selectedTile == nil || model.selectedTile == .document(activeID))
+            && session.selectedDocumentID == activeID
         view.configure(documents: (slot?.tabs ?? [documentID]).compactMap { session.documentPresentation($0) },
-            active: slot?.tile.documentID ?? documentID, theme: theme, quiet: model.whisperTyping,
+            active: activeID, theme: theme, quiet: model.whisperTyping,
             typewriter: model.typewriter, focus: model.focusDimming, canCreate: session.isEditorEditable,
+            editorFocused: editorFocused, isActiveTile: isActiveTile,
             activate: { model.whisperTyping = false; model.open($0) }, close: { _ = model.close(.document($0)) },
             create: { model.open(documentID); _ = session.createDocument() },
             toggleTypewriter: { model.typewriter.toggle() }, toggleFocus: { model.focusDimming.toggle() })
@@ -26,14 +31,15 @@ struct SpatialManilaTabBar: NSViewRepresentable {
 
 /// Opaque paper tabs. The scrolling strip owns tab hit testing; the canvas owns drag capture.
 final class SpatialManilaTabBarView: NSView {
-    static let height: CGFloat = 34
+    static let height: CGFloat = 32
     private let scroll = NSScrollView()
     private let strip = FlippedView()
-    private let plus = WorkspacePouchButton(frame: .zero)
-    private let typewriter = WorkspacePouchButton(frame: .zero)
-    private let focus = WorkspacePouchButton(frame: .zero)
+    private let plus = TabBarActionButton(frame: .zero)
+    private let typewriter = TabBarActionButton(frame: .zero)
+    private let focus = TabBarActionButton(frame: .zero)
     private(set) var tabs: [SpatialManilaTabButton] = []
     private var active: WritingDocumentID?
+    private(set) var isActiveTile = true
     private var theme: PurloryTheme = .light
     private var create: (() -> Void)?
     private var toggleTypewriter: (() -> Void)?
@@ -51,6 +57,8 @@ final class SpatialManilaTabBarView: NSView {
         let typewriter: Bool
         let focus: Bool
         let canCreate: Bool
+        let editorFocused: Bool
+        let isActiveTile: Bool
     }
     private var renderedConfiguration: RenderedConfiguration?
     private let insertion = InsertionMarker()
@@ -76,16 +84,17 @@ final class SpatialManilaTabBarView: NSView {
     }
     required init?(coder: NSCoder) { nil }
 
-    private func configureButton(_ button: WorkspacePouchButton, symbol: String, label: String, id: String, action: Selector) {
+    private func configureButton(_ button: TabBarActionButton, symbol: String, label: String, id: String, action: Selector) {
         button.target = self; button.action = action; button.isBordered = false
         button.title = ""; button.imagePosition = .imageOnly
-        button.refusesFirstResponder = true; button.draggable = false
+        button.refusesFirstResponder = true
         button.image = WorkspaceIcons.image(symbol, size: 11)
         button.toolTip = label; button.setAccessibilityLabel(label); button.setAccessibilityIdentifier(id)
     }
 
     func configure(documents: [WritingDocument], active: WritingDocumentID, theme: PurloryTheme, quiet: Bool,
-                   typewriter: Bool, focus: Bool, canCreate: Bool,
+                   typewriter: Bool, focus: Bool, canCreate: Bool, editorFocused: Bool = true,
+                   isActiveTile: Bool = true,
                    activate: @escaping (WritingDocumentID) -> Void, close: @escaping (WritingDocumentID) -> Void,
                    create: @escaping () -> Void, toggleTypewriter: @escaping () -> Void, toggleFocus: @escaping () -> Void) {
         self.create = create
@@ -97,7 +106,9 @@ final class SpatialManilaTabBarView: NSView {
             quiet: quiet,
             typewriter: typewriter,
             focus: focus,
-            canCreate: canCreate
+            canCreate: canCreate,
+            editorFocused: editorFocused,
+            isActiveTile: isActiveTile
         )
         if renderedConfiguration == nextConfig {
             for tab in tabs {
@@ -109,13 +120,15 @@ final class SpatialManilaTabBarView: NSView {
         }
         renderedConfiguration = nextConfig
         revealActive = revealActive || self.active != active || tabs.map(\.documentID) != documents.map(\.id)
-        self.active = active; self.theme = theme
+        self.active = active; self.theme = theme; self.isActiveTile = isActiveTile
+        let singleTab = documents.count <= 1
         let previous = Dictionary(uniqueKeysWithValues: tabs.map { ($0.documentID, $0) })
         for tab in tabs where !documents.contains(where: { $0.id == tab.documentID }) { tab.removeFromSuperview() }
         tabs = documents.map { document in
             let tab = previous[document.id] ?? SpatialManilaTabButton(documentID: document.id)
             tab.title = document.title.isEmpty ? "제목 없음" : document.title
-            tab.active = document.id == active; tab.theme = theme
+            tab.active = document.id == active; tab.editorFocused = editorFocused
+            tab.isActiveTile = isActiveTile; tab.isSingleTab = singleTab; tab.theme = theme
             tab.activate = { activate(document.id) }; tab.close = { close(document.id) }
             tab.alphaValue = quiet && !tab.active ? 0.35 : 1
             tab.setAccessibilityLabel(tab.title)
@@ -127,16 +140,20 @@ final class SpatialManilaTabBarView: NSView {
         for (index, tab) in tabs.enumerated() {
             // A selected tab supplies its own silhouette; separators belong only
             // between neighboring inactive labels on the shared strip.
-            tab.showsTrailingSeparator = !tab.active && index + 1 < tabs.count && !tabs[index + 1].active
+            tab.showsTrailingSeparator = !singleTab && !tab.active && index + 1 < tabs.count && !tabs[index + 1].active
             tab.needsDisplay = true
         }
-        plus.isEnabled = canCreate; plus.alphaValue = quiet ? 0.35 : 1
-        self.typewriter.selected = typewriter; self.focus.selected = focus
+        plus.isEnabled = canCreate; plus.quiet = quiet
+        self.typewriter.selected = typewriter; self.typewriter.quiet = quiet
+        self.focus.selected = focus; self.focus.quiet = quiet
         for button in [plus, self.typewriter, self.focus] {
             button.theme = theme; button.refresh()
             button.setAccessibilityValue(NSNumber(value: button.selected))
         }
         insertion.layer?.backgroundColor = theme.novel.cgColor
+        if let activeTab = tabs.first(where: \.active) {
+            strip.addSubview(activeTab, positioned: .above, relativeTo: nil)
+        }
         strip.addSubview(insertion, positioned: .above, relativeTo: nil)
         needsLayout = true; needsDisplay = true
     }
@@ -148,21 +165,23 @@ final class SpatialManilaTabBarView: NSView {
 
     override func layout() {
         super.layout()
-        scroll.frame = CGRect(x: 0, y: 0, width: max(0, bounds.width - 64), height: Self.height)
-        typewriter.frame = CGRect(x: max(0, bounds.width - 60), y: 5, width: 26, height: 26)
-        focus.frame = CGRect(x: max(0, bounds.width - 32), y: 5, width: 26, height: 26)
+        let barHeight = bounds.height > 0 ? bounds.height : Self.height
+        let buttonY = floor((barHeight - 26) / 2)
+        scroll.frame = CGRect(x: 0, y: 0, width: max(0, bounds.width - 64), height: barHeight)
+        typewriter.frame = CGRect(x: max(0, bounds.width - 60), y: buttonY, width: 26, height: 26)
+        focus.frame = CGRect(x: max(0, bounds.width - 32), y: buttonY, width: 26, height: 26)
         var x: CGFloat = 4
         for tab in tabs {
             let measured = (tab.title as NSString).size(withAttributes: [.font: PurloryFonts.ui(11.5, weight: .semibold)]).width
-            let width = min(200, max(100, ceil(measured) + 52))
-            tab.frame = CGRect(x: x, y: 0, width: width, height: Self.height)
+            let width = min(220, max(112, ceil(measured) + 64))
+            tab.frame = CGRect(x: x, y: 0, width: width, height: barHeight)
             x += width - 1
         }
-        plus.frame = CGRect(x: x + 3, y: 5, width: 26, height: 26)
-        strip.frame = CGRect(x: 0, y: 0, width: max(scroll.bounds.width, x + 34), height: Self.height)
+        plus.frame = CGRect(x: x + 3, y: buttonY, width: 26, height: 26)
+        strip.frame = CGRect(x: 0, y: 0, width: max(scroll.bounds.width, x + 34), height: barHeight)
         if let index = insertionIndex {
             let edge = tabs.indices.contains(index) ? tabs[index].frame.minX : (tabs.last?.frame.maxX ?? 4)
-            insertion.frame = CGRect(x: edge, y: 8, width: 2, height: 23)
+            insertion.frame = CGRect(x: edge, y: floor((barHeight - 22) / 2), width: 2, height: 22)
         }
         if revealActive, let tab = tabs.first(where: \.active) {
             let trailing: CGFloat = tab === tabs.last ? 34 : 0
@@ -172,8 +191,14 @@ final class SpatialManilaTabBarView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
+        let tileSurface = isActiveTile ? theme.editorSurface : theme.inactiveEditorSurface
+        if tabs.count <= 1 {
+            // Single-tab headers sit flush on the tile's paper surface with no recessed strip or divider.
+            tileSurface.setFill(); bounds.fill()
+            return
+        }
         theme.cardSurface.setFill(); bounds.fill()
-        theme.sepStrong.setStroke()
+        theme.borderHairline.setStroke()
         let line = NSBezierPath(); line.lineWidth = 1 / (window?.backingScaleFactor ?? 2)
         line.move(to: CGPoint(x: 0, y: bounds.maxY - line.lineWidth / 2))
         line.line(to: CGPoint(x: bounds.maxX, y: bounds.maxY - line.lineWidth / 2)); line.stroke()
@@ -191,11 +216,32 @@ final class SpatialManilaTabBarView: NSView {
     @objc private func changeFocus() { toggleFocus?() }
     private final class FlippedView: NSView { override var isFlipped: Bool { true } }
     private final class InsertionMarker: NSView { override func hitTest(_ point: NSPoint) -> NSView? { nil } }
+    private final class TabBarActionButton: WorkspaceHTMLButton {
+        var quiet = false
+        override var mouseDownCanMoveWindow: Bool { false }
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override func refresh() {
+            super.refresh()
+            let active = selected || isHighlighted
+            layer?.backgroundColor = (active ? theme.ink.withAlphaComponent(0.08) : (hovered ? theme.hover : .clear)).cgColor
+            contentTintColor = selected ? theme.blue : (isEnabled ? theme.ink : theme.ink2)
+            if quiet {
+                alphaValue = 0.35
+            } else if selected || hovered || isHighlighted || NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast {
+                alphaValue = 1.0
+            } else {
+                alphaValue = 0.55
+            }
+        }
+    }
 }
 
 final class SpatialManilaTabButton: NSButton {
     let documentID: WritingDocumentID
     var active = false
+    var editorFocused = true
+    var isActiveTile = true
+    var isSingleTab = false
     var showsTrailingSeparator = false
     var theme: PurloryTheme = .light
     var activate: (() -> Void)?
@@ -230,7 +276,9 @@ final class SpatialManilaTabButton: NSButton {
     }
     override func layout() {
         super.layout()
-        closeButton.frame = CGRect(x: bounds.width - 28, y: 8, width: 20, height: 20)
+        let top: CGFloat = isSingleTab ? 0 : 4
+        let bodyMidY = top + (bounds.height - top) / 2
+        closeButton.frame = CGRect(x: bounds.width - 26, y: floor(bodyMidY - 10), width: 20, height: 20)
     }
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -257,33 +305,75 @@ final class SpatialManilaTabButton: NSButton {
 
     override func draw(_ dirtyRect: NSRect) {
         let pixel = 1 / (window?.backingScaleFactor ?? 2)
-        let top: CGFloat = 4
+        let top: CGFloat = isSingleTab ? 0 : 4
         let bottom = bounds.height
         let left: CGFloat = 6, right = bounds.width - 6, r: CGFloat = 6
+        let bodyMidY = top + (bottom - top) / 2
+        let tileSurface = isActiveTile ? theme.editorSurface : theme.inactiveEditorSurface
         if active {
-            let path = NSBezierPath()
-            path.move(to: CGPoint(x: 0, y: bottom))
-            path.curve(to: CGPoint(x: left, y: bottom - r), controlPoint1: CGPoint(x: left, y: bottom), controlPoint2: CGPoint(x: left, y: bottom))
-            path.line(to: CGPoint(x: left, y: top + r))
-            path.curve(to: CGPoint(x: left + r, y: top), controlPoint1: CGPoint(x: left, y: top), controlPoint2: CGPoint(x: left, y: top))
-            path.line(to: CGPoint(x: right - r, y: top))
-            path.curve(to: CGPoint(x: right, y: top + r), controlPoint1: CGPoint(x: right, y: top), controlPoint2: CGPoint(x: right, y: top))
-            path.line(to: CGPoint(x: right, y: bottom - r))
-            path.curve(to: CGPoint(x: bounds.width, y: bottom), controlPoint1: CGPoint(x: right, y: bottom), controlPoint2: CGPoint(x: right, y: bottom))
-            theme.editorSurface.setFill(); path.fill()
-            theme.novel.setFill(); NSBezierPath(ovalIn: CGRect(x: 15, y: top + 12, width: 6, height: 6)).fill()
-        } else if showsTrailingSeparator {
-            theme.sepStrong.setFill()
-            CGRect(x: bounds.width - 1, y: 11, width: pixel, height: 14).fill()
+            if !isSingleTab {
+                // Clear the strip's bottom hairline across this tab so the continuous paper seam owns the transition.
+                theme.cardSurface.setFill()
+                CGRect(x: 0, y: bottom - pixel, width: bounds.width, height: pixel).fill()
+
+                let path = NSBezierPath()
+                path.move(to: CGPoint(x: 0, y: bottom))
+                path.curve(to: CGPoint(x: left, y: bottom - r), controlPoint1: CGPoint(x: left, y: bottom), controlPoint2: CGPoint(x: left, y: bottom))
+                path.line(to: CGPoint(x: left, y: top + r))
+                path.curve(to: CGPoint(x: left + r, y: top), controlPoint1: CGPoint(x: left, y: top), controlPoint2: CGPoint(x: left, y: top))
+                path.line(to: CGPoint(x: right - r, y: top))
+                path.curve(to: CGPoint(x: right, y: top + r), controlPoint1: CGPoint(x: right, y: top), controlPoint2: CGPoint(x: right, y: top))
+                path.line(to: CGPoint(x: right, y: bottom - r))
+                path.curve(to: CGPoint(x: bounds.width, y: bottom), controlPoint1: CGPoint(x: right, y: bottom), controlPoint2: CGPoint(x: right, y: bottom))
+                tileSurface.setFill(); path.fill()
+
+                let half = pixel / 2
+                let seam = NSBezierPath()
+                seam.lineWidth = pixel
+                seam.move(to: CGPoint(x: 0, y: bottom - half))
+                seam.curve(
+                    to: CGPoint(x: left + half, y: bottom - r),
+                    controlPoint1: CGPoint(x: left + half, y: bottom - half),
+                    controlPoint2: CGPoint(x: left + half, y: bottom - half)
+                )
+                seam.line(to: CGPoint(x: left + half, y: top + r))
+                seam.curve(
+                    to: CGPoint(x: left + r, y: top + half),
+                    controlPoint1: CGPoint(x: left + half, y: top + half),
+                    controlPoint2: CGPoint(x: left + half, y: top + half)
+                )
+                seam.line(to: CGPoint(x: right - r, y: top + half))
+                seam.curve(
+                    to: CGPoint(x: right - half, y: top + r),
+                    controlPoint1: CGPoint(x: right - half, y: top + half),
+                    controlPoint2: CGPoint(x: right - half, y: top + half)
+                )
+                seam.line(to: CGPoint(x: right - half, y: bottom - r))
+                seam.curve(
+                    to: CGPoint(x: bounds.width, y: bottom - half),
+                    controlPoint1: CGPoint(x: right - half, y: bottom - half),
+                    controlPoint2: CGPoint(x: right - half, y: bottom - half)
+                )
+                theme.borderHairline.setStroke()
+                seam.stroke()
+            }
+
+            theme.novel.withAlphaComponent(editorFocused ? 1.0 : 0.25).setFill()
+            NSBezierPath(ovalIn: CGRect(x: 15, y: round(bodyMidY - 3), width: 6, height: 6)).fill()
+        } else if !isSingleTab && showsTrailingSeparator {
+            theme.borderHairline.setFill()
+            CGRect(x: bounds.width - 1, y: floor((bounds.height - 14) / 2), width: pixel, height: 14).fill()
         }
         let textX: CGFloat = active ? 27 : 15
         let paragraph = NSMutableParagraphStyle(); paragraph.lineBreakMode = .byTruncatingTail
-        (title as NSString).draw(in: CGRect(x: textX, y: top + 8, width: max(0, bounds.width - textX - 29), height: 17),
+        let increaseContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        let inactiveColor = theme.workspaceMuted.withAlphaComponent(increaseContrast ? 1.0 : (hovered ? 0.96 : 0.78))
+        (title as NSString).draw(in: CGRect(x: textX, y: floor(bodyMidY - 8) + 1, width: max(0, bounds.width - textX - 29), height: 17),
             withAttributes: [.font: PurloryFonts.ui(11.5, weight: active ? .semibold : .regular),
-                .foregroundColor: active ? theme.ink : theme.ink2, .paragraphStyle: paragraph])
+                .foregroundColor: active ? theme.ink : inactiveColor, .paragraphStyle: paragraph])
         if window?.firstResponder === self {
             NSColor.keyboardFocusIndicatorColor.setStroke()
-            let ring = NSBezierPath(roundedRect: bounds.insetBy(dx: 8, dy: 7), xRadius: 4, yRadius: 4)
+            let ring = NSBezierPath(roundedRect: bounds.insetBy(dx: 8, dy: 6), xRadius: 4, yRadius: 4)
             ring.lineWidth = 2; ring.stroke()
         }
     }

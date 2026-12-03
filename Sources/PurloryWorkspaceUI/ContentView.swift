@@ -316,6 +316,7 @@ struct EditorPane: View {
     var positionStore: WritingPositionStore = .shared
     var documentID: WritingDocumentID? = nil
     var showsChrome = true
+    var canvasSurface: Color? = nil
     /// 집중 모드 — 툴바·상태 바를 숨겨 글에만 집중 (L10). 본문 상단 inset(44pt)이
     /// 신호등 아래에서 시작하므로 타이틀바 없이도 첫 줄이 신호등과 겹치지 않는다.
     @AppStorage(PurloryUserDefaultsKeys.chromeHidden) private var chromeHidden = false
@@ -343,6 +344,7 @@ struct EditorPane: View {
 
     private var editor: some View {
         let _ = projectSession.externalSourceRevision
+        let fadeColor = canvasSurface ?? theme.editorSurfaceC
         return Group {
             if let identity = editorIdentity {
                 PurloryBlockEditor(
@@ -395,11 +397,30 @@ struct EditorPane: View {
                               case .project(let key) = editor.writingDocumentIdentity,
                               key.projectID == projectSession?.activeProject?.id else { return }
                         projectSession?.selectDocument(key.documentID)
+                        editorRequests?.spatialWorkspace?.selectTile(.document(key.documentID))
                         editorBridge?.connect(editor, currentSnapshot: { [weak projectSession] in projectSession?.selectedDocumentSnapshot })
                         editorRequests?.nativeEditor = editor; editorRequests?.nativeEditorKey = key
                         editor.isEditable = projectSession?.isEditorEditable == true
                         editorRequests?.scheduleSpatialNavigation()
                     })
+                .overlay(alignment: .top) {
+                    LinearGradient(
+                        colors: [fadeColor, fadeColor.opacity(0)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(height: 18)
+                    .allowsHitTesting(false)
+                }
+                .overlay(alignment: .bottom) {
+                    LinearGradient(
+                        colors: [fadeColor.opacity(0), fadeColor],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(height: 26)
+                    .allowsHitTesting(false)
+                }
             } else {
                 Text("프로젝트에서 문서를 선택하세요")
                     .purloryUIFont(13)

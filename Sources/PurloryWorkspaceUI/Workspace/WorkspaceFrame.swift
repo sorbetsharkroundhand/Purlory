@@ -37,6 +37,38 @@ struct WorkspacePaperSurface: NSViewRepresentable {
     }
 }
 
+/// Directional 0.5pt hairline rim giving tiles tactile separation on the glass well.
+struct WorkspaceTileRimOverlay: View {
+    let theme: PurloryTheme
+    var cornerRadius: CGFloat = PurloryRadius.lg
+    var active: Bool = true
+
+    var body: some View {
+        if cornerRadius > 0 {
+            Group {
+                if active {
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: [theme.tileRimTop, theme.tileRimBottom],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            lineWidth: 0.5
+                        )
+                } else {
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .strokeBorder(
+                            theme.borderHairlineC.opacity(theme.isDark ? 0.55 : 0.70),
+                            lineWidth: 0.5
+                        )
+                }
+            }
+            .allowsHitTesting(false)
+        }
+    }
+}
+
 struct WorkspaceWindowChrome: View {
     let projectTitle: String
     let theme: PurloryTheme
@@ -46,16 +78,31 @@ struct WorkspaceWindowChrome: View {
     var openCount: Int? = nil
     var glass = false
     @State private var trafficLightMaxX: CGFloat?
+    @State private var hoveringChrome = false
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+
+    private var increaseContrast: Bool {
+        colorSchemeContrast == .increased || NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+    }
 
     var body: some View {
-        WorkspaceProjectTitle(title: projectTitle, theme: theme, action: onTitlePress, documentTitle: documentTitle, openCount: openCount)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.leading, WindowChromeGeometry.leadingContentInset(trafficLightMaxX: trafficLightMaxX))
-            .padding(.trailing, trailingInset)
-            .frame(height: WorkspaceLayoutPolicy.chromeHeight)
-            .background { if !glass { WorkspaceChromeSurface(theme: theme).allowsHitTesting(false) } }
-            .background(WorkspaceWindowDragRegion())
-            .background(WindowChromeProbe(trafficLightMaxX: $trafficLightMaxX))
+        WorkspaceProjectTitle(
+            title: projectTitle,
+            theme: theme,
+            action: onTitlePress,
+            documentTitle: documentTitle,
+            openCount: openCount,
+            increaseContrast: increaseContrast
+        )
+        .opacity(increaseContrast ? 1.0 : (hoveringChrome ? 0.88 : 0.48))
+        .animation(WorkspaceHTMLStyle.animation(0.16), value: hoveringChrome)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.leading, WindowChromeGeometry.leadingContentInset(trafficLightMaxX: trafficLightMaxX))
+        .padding(.trailing, trailingInset)
+        .frame(height: WorkspaceLayoutPolicy.chromeHeight)
+        .background { if !glass { WorkspaceChromeSurface(theme: theme).allowsHitTesting(false) } }
+        .background(WorkspaceWindowDragRegion(onHover: { hoveringChrome = $0 }))
+        .background(WindowChromeProbe(trafficLightMaxX: $trafficLightMaxX))
     }
 }
 
@@ -65,6 +112,7 @@ private struct WorkspaceProjectTitle: NSViewRepresentable {
     let action: (() -> Void)?
     var documentTitle: String?
     var openCount: Int?
+    var increaseContrast = false
     func makeNSView(context: Context) -> NSTextField {
         let field = TitleField(labelWithString: title)
         field.font = PurloryFonts.serif(11.5, weight: .medium)
@@ -76,10 +124,11 @@ private struct WorkspaceProjectTitle: NSViewRepresentable {
     func updateNSView(_ field: NSTextField, context: Context) {
         field.stringValue = title; field.textColor = theme.ink2
         if let documentTitle {
+            let mutedAlpha: CGFloat = increaseContrast ? 1.0 : 0.65
             let value = NSMutableAttributedString(string: title, attributes: [.font: PurloryFonts.serif(11.5, weight: .medium), .foregroundColor: theme.ink2])
-            value.append(NSAttributedString(string: "  /  ", attributes: [.font: PurloryFonts.ui(11.5), .foregroundColor: theme.workspaceMuted.withAlphaComponent(0.35)]))
+            value.append(NSAttributedString(string: "  /  ", attributes: [.font: PurloryFonts.ui(11.5), .foregroundColor: theme.workspaceMuted.withAlphaComponent(mutedAlpha)]))
             value.append(NSAttributedString(string: documentTitle, attributes: [.font: PurloryFonts.ui(11.5), .foregroundColor: theme.workspaceMuted]))
-            if let openCount { value.append(NSAttributedString(string: "   \(openCount)개 열림", attributes: [.font: PurloryFonts.mono(10), .foregroundColor: theme.workspaceMuted])) }
+            if let openCount { value.append(NSAttributedString(string: "   \(openCount)개 열림", attributes: [.font: PurloryFonts.mono(10), .foregroundColor: theme.workspaceMuted.withAlphaComponent(mutedAlpha)])) }
             field.attributedStringValue = value
         }
         (field as? TitleField)?.onPress = action
@@ -107,17 +156,37 @@ private struct WorkspaceProjectTitle: NSViewRepresentable {
 }
 
 private struct WorkspaceWindowDragRegion: NSViewRepresentable {
+    var onHover: ((Bool) -> Void)? = nil
     func makeNSView(context: Context) -> DragView {
         let view = DragView(); view.setAccessibilityIdentifier("purlory.workspace.chrome")
+        view.onHover = onHover
         return view
     }
-    func updateNSView(_ view: DragView, context: Context) {}
+    func updateNSView(_ view: DragView, context: Context) {
+        view.onHover = onHover
+    }
     final class DragView: NSView {
+        var onHover: ((Bool) -> Void)?
+        private var tracking: NSTrackingArea?
         override var mouseDownCanMoveWindow: Bool { true }
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
         override func mouseDown(with event: NSEvent) {
             window?.performDrag(with: event)
         }
+        // Track chrome hover at the AppKit drag layer so hit-testing never detours through a SwiftUI overlay.
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            if let tracking { removeTrackingArea(tracking) }
+            let next = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+            addTrackingArea(next)
+            tracking = next
+        }
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window == nil { onHover?(false) }
+        }
+        override func mouseEntered(with event: NSEvent) { onHover?(true) }
+        override func mouseExited(with event: NSEvent) { onHover?(false) }
     }
 }
 

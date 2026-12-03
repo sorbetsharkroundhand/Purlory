@@ -1,4 +1,5 @@
 @testable import PurloryIntelligence
+import AppKit
 import XCTest
 
 @testable import PurloryCore
@@ -43,8 +44,36 @@ final class ContrastTests: XCTestCase {
         assertMeaningfulTextContrast(.dark)
     }
 
-    private func assertMeaningfulTextContrast(_ theme: PurloryTheme) {
-        for surface in [theme.editorSurface, theme.cardSurface, theme.workspaceSurface] {
+    func test클로드라이트테마_의미텍스트는45대1이상이다() {
+        let theme = PurloryTheme.claudeLight
+        assertMeaningfulTextContrast(theme)
+        assertMeaningfulTextContrast(
+            theme,
+            surfaces: [
+                theme.inactiveEditorSurface,
+                theme.activeToolSurface,
+                theme.inactiveToolSurface,
+            ])
+    }
+
+    func test클로드다크테마_의미텍스트는45대1이상이다() {
+        let theme = PurloryTheme.claudeDark
+        assertMeaningfulTextContrast(theme)
+        assertMeaningfulTextContrast(
+            theme,
+            surfaces: [
+                theme.inactiveEditorSurface,
+                theme.activeToolSurface,
+                theme.inactiveToolSurface,
+            ])
+    }
+
+    private func assertMeaningfulTextContrast(
+        _ theme: PurloryTheme,
+        surfaces: [NSColor]? = nil
+    ) {
+        let targets = surfaces ?? [theme.editorSurface, theme.cardSurface, theme.workspaceSurface]
+        for surface in targets {
             for (name, color) in [("ink", theme.ink), ("ink2", theme.ink2), ("ink3", theme.ink3)] {
                 XCTAssertGreaterThanOrEqual(ratio(color.hexValue, surface.hexValue), 4.5, name)
             }

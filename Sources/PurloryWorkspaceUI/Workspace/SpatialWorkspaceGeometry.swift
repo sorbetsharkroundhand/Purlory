@@ -5,7 +5,7 @@ struct SpatialWorkspaceGeometry {
     static let inset: CGFloat = 8
     static let columnGap: CGFloat = 8
     static let rowGap: CGFloat = 8
-    static let topInset: CGFloat = 8
+    static let topInset: CGFloat = 2
     static let bottomInset: CGFloat = 8
     var columns: [CGRect] = []
     var tiles: [WorkspaceTileID: CGRect] = [:]

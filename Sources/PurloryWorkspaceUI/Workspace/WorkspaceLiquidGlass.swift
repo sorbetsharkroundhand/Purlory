@@ -32,7 +32,7 @@ struct WorkspaceLiquidGlass: NSViewRepresentable {
             let dark = (theme.editorSurface.usingColorSpace(.sRGB)?.redComponent ?? 1) < 0.5
             effect?.isHidden = opaque
             layer?.backgroundColor = opaque ? theme.workspaceSurface.cgColor : NSColor.clear.cgColor
-            let tintColor = theme.workspaceSurface.withAlphaComponent(dark ? 0.82 : 0.78)
+            let tintColor = theme.workspaceSurface.withAlphaComponent(dark ? 0.72 : 0.78)
             if #available(macOS 26.0, *), let glass = effect as? NSGlassEffectView {
                 glass.style = .regular
                 glass.tintColor = tintColor
