@@ -430,7 +430,11 @@ final class PurloryLayoutManager: NSLayoutManager {
                 attrs[.purloryCodeLang] as? String
             )
         }
-        let snapshot = MainActor.assumeIsolated { view.tailBlockInfo }
+        let snapshot: (block: String?, checked: Bool, marker: String?, indent: Int, codeLang: String?)? =
+            MainActor.assumeIsolated {
+                view.isCaretOnEmptyTrailingParagraph ? view.tailBlockInfo : nil
+            }
+        guard let snapshot else { return (.p, false, nil, 0, nil) }
         return (
             snapshot.block.flatMap(PurloryBlock.init(rawValue:)) ?? .p,
             snapshot.checked, snapshot.marker, snapshot.indent, snapshot.codeLang

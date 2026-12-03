@@ -631,30 +631,42 @@ public struct PurloryBlockEditor: NSViewRepresentable {
         }
 
         private var selectionRefreshPending = false
+        private var deferredSelectionFromUndoRedo = false
 
         public func textViewDidChangeSelection(_ notification: Notification) {
             guard !isDocumentTransitioning,
                 let textView = notification.object as? BlockTextView
             else { return }
+            let isUndoingOrRedoing = textView.undoManager?.isUndoing == true
+                || textView.undoManager?.isRedoing == true
             // AppKit can announce selection from inside layout invalidation (including
-            // undo). Collapsing math here would recursively change storage before the
-            // layout manager has applied the original character delta.
-            if (textView.layoutManager as? PurloryLayoutManager)?.processingStorageEdit == true {
+            // undo) or mid-paste before didChangeText(). Collapsing math here would
+            // recursively mutate storage before layout/undo ranges catch up.
+            if (textView.layoutManager as? PurloryLayoutManager)?.processingStorageEdit == true
+                || textView.activeTextChangeDepth > 0
+                || isUndoingOrRedoing
+            {
+                if isUndoingOrRedoing { deferredSelectionFromUndoRedo = true }
                 guard !selectionRefreshPending else { return }
                 selectionRefreshPending = true
                 DispatchQueue.main.async { [weak self, weak textView] in
                     guard let self else { return }
                     self.selectionRefreshPending = false
-                    guard let textView, textView.window != nil else { return }
+                    guard let textView, textView.window != nil else {
+                        self.deferredSelectionFromUndoRedo = false
+                        return
+                    }
                     self.textViewDidChangeSelection(Notification(name: NSTextView.didChangeSelectionNotification, object: textView))
                 }
                 return
             }
+            let suppressInlineMathCollapse = deferredSelectionFromUndoRedo
+            deferredSelectionFromUndoRedo = false
             textView.syncTypingAttributes()
             // 커서가 선택된 이미지 밖으로 나가면 객체 선택을 푼다 (렌더 유지 조건 갱신 전에).
             textView.syncImageSelection()
             // 커서가 수식 문단에 들어오면 소스, 나가면 렌더로 전환.
-            textView.refreshRenderedBlocks()
+            textView.refreshRenderedBlocks(collapseInlineMath: !suppressInlineMathCollapse)
             // Selection notifications can arrive inside TextKit undo invalidation.
             // Measure only after its layout ranges have caught up with storage.
             textView.scheduleEditingOverlayRefresh()

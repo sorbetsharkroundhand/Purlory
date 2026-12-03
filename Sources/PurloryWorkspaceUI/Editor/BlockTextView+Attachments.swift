@@ -1353,9 +1353,10 @@ extension BlockTextView {
             atom.render(fontSize: size, color: palette.ink)
 
             if registersUndo {
-                guard shouldChangeText(in: span, replacementString: "") else { continue }
+                guard shouldChangeText(in: span, replacementString: Self.attachmentCharacter) else { continue }
             }
             // 주의: String(unichar)은 십진수 "65532"를 만든다 — 유니코드 스칼라로.
+            storage.beginEditing()
             storage.replaceCharacters(
                 in: span, with: Self.attachmentCharacter)
             var atomAttrs = baseAttrs
@@ -1365,6 +1366,7 @@ extension BlockTextView {
             // 바꿔 담당한다 (이슈 #22).
             storage.setAttributes(
                 atomAttrs, range: NSRange(location: span.location, length: 1))
+            storage.endEditing()
             if registersUndo {
                 nameCurrentUndo("수식 원자 전환")
                 didChangeText()
@@ -1657,7 +1659,9 @@ extension BlockTextView {
     }
 
     func refreshRenderedBlocks(
-        forceRender: Bool = false, limitToVisible: Bool = false
+        forceRender: Bool = false,
+        limitToVisible: Bool = false,
+        collapseInlineMath: Bool = true
     ) {
         let recorder = inputTraceRecorder
         let traceToken = recorder?.beginPhase(.renderRefresh)
@@ -1695,7 +1699,9 @@ extension BlockTextView {
                 return
             }
         }
-        if !limitToVisible {
+        if !limitToVisible, collapseInlineMath, activeTextChangeDepth == 0,
+            undoManager?.isUndoing != true, undoManager?.isRedoing != true
+        {
             collapseRawInlineMath(awayFrom: selectedRange(), in: mediaRenderWorkRanges(full: fullRefresh))
         }
         let scanRanges = mediaRenderWorkRanges(full: fullRefresh)

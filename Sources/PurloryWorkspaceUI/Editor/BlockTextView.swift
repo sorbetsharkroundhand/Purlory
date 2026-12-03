@@ -111,6 +111,9 @@ final class BlockTextView: NSTextView {
     nonisolated static let mathBoxMargin: CGFloat = 10
 
     var nativeTextUpdateDepth = 0
+    /// Active count of AppKit `shouldChangeText` transactions awaiting `didChangeText()`.
+    /// Prevents selection notifications fired mid-paste/edit from starting re-entrant storage mutations.
+    var activeTextChangeDepth = 0
     var writingDecorationLookupCount = 0
 
     var isEditingMath: Bool {

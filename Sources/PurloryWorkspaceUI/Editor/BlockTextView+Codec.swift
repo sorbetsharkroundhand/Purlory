@@ -9,8 +9,20 @@ import PurloryIntelligence
 // Markdown round-trip, source coordinates and serialization cache.
 extension BlockTextView {
 
+    /// True only when the caret sits (with empty selection) on an actual empty trailing paragraph.
+    var isCaretOnEmptyTrailingParagraph: Bool {
+        let ns = string as NSString
+        let sel = selectedRange()
+        guard sel.location == ns.length, sel.length == 0 else { return false }
+        return ns.length == 0 || ns.character(at: ns.length - 1) == 0x0A
+    }
+
     /// typingAttributes 변경 후 호출해 스냅샷을 갱신한다.
     func updateTailSnapshot() {
+        guard isCaretOnEmptyTrailingParagraph else {
+            tailBlockInfo = (nil, false, nil, 0, nil)
+            return
+        }
         tailBlockInfo = (
             typingAttributes[.purloryBlock] as? String,
             typingAttributes[.purloryChecked] as? Bool ?? false,
@@ -101,6 +113,7 @@ extension BlockTextView {
         guard let storage = textStorage else { return }
         isSourceMode = sourceMode
         lastTypingKeyTimestamp = nil
+        activeTextChangeDepth = 0
         invalidateMediaIndex()
         isTransforming = true
         let result = NSMutableAttributedString()
@@ -939,15 +952,17 @@ extension BlockTextView {
         )
     }
 
-    /// 문단의 블록 정보. 빈 마지막 문단은 typingAttributes에서 읽는다 (편집 규칙용).
+    /// 문단의 블록 정보. 빈 마지막 문단에 커서가 있을 때만 typingAttributes에서 읽는다 (편집 규칙용).
     func blockInfo(in paragraph: NSRange)
         -> (block: PurloryBlock, checked: Bool, marker: String?, indent: Int, codeLang: String?)
     {
         let attrs: [NSAttributedString.Key: Any]
         if let storage = textStorage, paragraph.location < storage.length {
             attrs = storage.attributes(at: paragraph.location, effectiveRange: nil)
-        } else {
+        } else if isCaretOnEmptyTrailingParagraph {
             attrs = typingAttributes
+        } else {
+            return (.p, false, nil, 0, nil)
         }
         let block = (attrs[.purloryBlock] as? String).flatMap(PurloryBlock.init(rawValue:)) ?? .p
         return (

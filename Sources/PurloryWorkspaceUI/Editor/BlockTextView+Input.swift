@@ -10,10 +10,12 @@ extension BlockTextView {
     @objc func undo(_ sender: Any?) {
         guard isEditable, !hasMarkedText(), let manager = undoManager, manager.canUndo else { return }
         breakUndoCoalescing(); manager.undo()
+        if !isSourceMode { refreshRenderedBlocks(collapseInlineMath: false) }
     }
     @objc func redo(_ sender: Any?) {
         guard isEditable, !hasMarkedText(), let manager = undoManager, manager.canRedo else { return }
         breakUndoCoalescing(); manager.redo()
+        if !isSourceMode { refreshRenderedBlocks(collapseInlineMath: false) }
     }
     func historyCommandEnabled(_ action: Selector?) -> Bool? {
         if action == #selector(undo(_:)) { return isEditable && !hasMarkedText() && undoManager?.canUndo == true }
@@ -126,15 +128,29 @@ extension BlockTextView {
         return super.shouldChangeText(in: affectedCharRange, replacementString: replacementString)
     }
 
+    override func shouldChangeText(
+        inRanges affectedRanges: [NSValue],
+        replacementStrings: [String]?
+    ) -> Bool {
+        let allowed = super.shouldChangeText(
+            inRanges: affectedRanges, replacementStrings: replacementStrings)
+        if allowed {
+            activeTextChangeDepth += 1
+        }
+        return allowed
+    }
+
     override func didChangeText() {
         super.didChangeText()
+        activeTextChangeDepth = max(0, activeTextChangeDepth - 1)
         guard !isTransforming else { return }
-        if !isSourceMode, !hasMarkedText() {
+        let isUndoingOrRedoing = undoManager?.isUndoing == true || undoManager?.isRedoing == true
+        if !isSourceMode, !hasMarkedText(), !isUndoingOrRedoing {
             transformMarkerIfNeeded()
             transformInlineMarkerIfNeeded()
         }
         // IME 조합 중에도 갱신 — 문단 위치가 밀리면 렌더 range를 다시 잡아야 한다.
-        if !isSourceMode {
+        if !isSourceMode, !isUndoingOrRedoing {
             refreshRenderedBlocks()
         }
         scheduleEditingOverlayRefresh(restartBlink: true)
@@ -1069,6 +1085,7 @@ extension BlockTextView {
         )
         isSourceMode = sourceMode
         lastTypingKeyTimestamp = nil
+        activeTextChangeDepth = 0
         invalidateMediaIndex()
         isTransforming = true
         storage.setAttributedString(snapshot)

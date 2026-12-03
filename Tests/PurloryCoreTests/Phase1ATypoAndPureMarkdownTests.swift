@@ -307,4 +307,359 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         _ = await model.runInline(.polish, editor: editor)
         XCTAssertEqual(WorkspaceAssistancePanel.activeTheme, .claudeDark)
     }
+
+    func testPasteAndSourceModeRoundTripPreservesInlineMathAtom() async throws {
+        let baseSample = "앞 $x^2$ 뒤\n$$\na + b\nc + d\n$$\n[테스트 링크](https://example.com)"
+        let variants: [(name: String, text: String)] = [
+            ("no-trailing-newline", baseSample),
+            ("with-trailing-newline", baseSample + "\n"),
+        ]
+
+        for variant in variants {
+            let h = try await FramedWorkspaceHarness(appearance: .dark, reduceMotion: true, mode: .fiction)
+            defer { h.close() }
+            h.window.makeKeyAndOrderFront(nil)
+            h.fixture.session.updateSelectedDocumentBody("")
+            await h.layout()
+
+            let editor = try await h.editor()
+            h.window.makeFirstResponder(editor)
+            await h.layout()
+
+            func assertInlineMathIntact(_ context: String) throws {
+                let ns = editor.string as NSString
+                XCTAssertTrue(
+                    ns.hasPrefix("앞 \u{FFFC} 뒤\n"),
+                    "[\(variant.name) / \(context)] expected '앞 \\u{FFFC} 뒤\\n' prefix, got: \(editor.string.debugDescription)"
+                )
+                XCTAssertEqual(
+                    editor.serialize(), variant.text,
+                    "[\(variant.name) / \(context)] serialize() mismatch: \(editor.serialize().debugDescription)"
+                )
+                let storage = try XCTUnwrap(editor.textStorage)
+                let attrs = storage.attributes(at: 2, effectiveRange: nil)
+                let atom = try XCTUnwrap(
+                    attrs[.attachment] as? MathAtomAttachment,
+                    "[\(variant.name) / \(context)] missing MathAtomAttachment at index 2; attrs=\(attrs)"
+                )
+                XCTAssertEqual(atom.latex, "x^2", "[\(variant.name) / \(context)] latex mismatch")
+                XCTAssertNotNil(atom.image, "[\(variant.name) / \(context)] atom.image is nil")
+                XCTAssertGreaterThan(atom.bounds.width, 0, "[\(variant.name) / \(context)] atom.bounds=\(atom.bounds)")
+                XCTAssertEqual(attrs[.purloryMath] as? Bool, true, "[\(variant.name) / \(context)] missing .purloryMath")
+                let layoutManager = try XCTUnwrap(editor.layoutManager)
+                let textContainer = try XCTUnwrap(editor.textContainer)
+                layoutManager.ensureLayout(for: textContainer)
+                let glyphs = layoutManager.glyphRange(forCharacterRange: NSRange(location: 2, length: 1), actualCharacterRange: nil)
+                let rect = layoutManager.boundingRect(forGlyphRange: glyphs, in: textContainer)
+                XCTAssertGreaterThan(rect.width, 1, "[\(variant.name) / \(context)] zero-width glyph rect=\(rect)")
+            }
+
+            // (a) Paste sample via NSPasteboard
+            let pb = NSPasteboard.withUniqueName()
+            pb.clearContents()
+            pb.setString(variant.text, forType: .string)
+            XCTAssertTrue(editor.readSelection(from: pb), "[\(variant.name)] readSelection failed")
+            await h.layout()
+
+            // (b) Post-paste checks
+            try assertInlineMathIntact("post-paste")
+
+            // (c) Source mode ON
+            editor.setSourceMode(true)
+            await h.layout()
+            XCTAssertTrue(editor.isSourceMode, "[\(variant.name)] expected source mode ON")
+            XCTAssertEqual(editor.string, variant.text, "[\(variant.name)] source mode string mismatch")
+            XCTAssertEqual(editor.serialize(), variant.text, "[\(variant.name)] source mode serialize mismatch")
+
+            // (d) Source mode OFF
+            editor.setSourceMode(false)
+            await h.layout()
+            XCTAssertFalse(editor.isSourceMode, "[\(variant.name)] expected source mode OFF")
+            try assertInlineMathIntact("after-first-roundtrip")
+            XCTAssertEqual(editor.mathRenders.count, 1, "[\(variant.name)] expected multiline math block rendered")
+
+            // (e) Adjust lineHeightMultiple, move caret into "c + d" math block, then toggle source mode via menu action twice
+            h.completion.settings.adjustLineHeightMultiple(by: 0.10)
+            let expectedSpacing = CGFloat(CompletionSettings.resolvedLineSpacing(
+                fontSize: h.completion.settings.editorFontSize,
+                multiple: h.completion.settings.lineHeightMultiple
+            ))
+            for _ in 0..<50 {
+                await h.layout()
+                if abs(editor.lineSpacing - expectedSpacing) < 0.01 { break }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            XCTAssertEqual(editor.lineSpacing, expectedSpacing, accuracy: 0.01)
+            try assertInlineMathIntact("after-line-height-1")
+
+            let cdRange = (editor.string as NSString).range(of: "c + d")
+            XCTAssertNotEqual(cdRange.location, NSNotFound)
+            editor.setSelectedRange(NSRange(location: NSMaxRange(cdRange), length: 0))
+            await h.layout()
+
+            editor.purloryToggleSourceMode(nil)
+            await h.layout()
+            XCTAssertTrue(editor.isSourceMode)
+            XCTAssertEqual(editor.string, variant.text)
+            XCTAssertEqual(editor.serialize(), variant.text)
+
+            editor.purloryToggleSourceMode(nil)
+            await h.layout()
+            XCTAssertFalse(editor.isSourceMode)
+            try assertInlineMathIntact("after-toggle-action-roundtrip")
+            XCTAssertEqual(editor.mathRenders.count, 1, "[\(variant.name)] expected multiline math block rendered after second toggle")
+        }
+    }
+
+    func testConvertInlineMathUndoRestoresRawLatexWithoutOrphanAttachment() async throws {
+        // Case 1: Paste multiline text containing inline math (triggers collapseRawInlineMath) then undo.
+        do {
+            let h = try await FramedWorkspaceHarness(appearance: .dark, reduceMotion: true, mode: .fiction)
+            defer { h.close() }
+            h.window.makeKeyAndOrderFront(nil)
+            h.fixture.session.updateSelectedDocumentBody("")
+            await h.layout()
+
+            let editor = try await h.editor()
+            h.window.makeFirstResponder(editor)
+            let pb = NSPasteboard.withUniqueName()
+            pb.clearContents()
+            pb.setString("앞 $x^2$ 뒤\n다음 줄", forType: .string)
+            XCTAssertTrue(editor.readSelection(from: pb))
+            await h.layout()
+
+            XCTAssertTrue(editor.string.contains("\u{FFFC}"))
+            let storage = try XCTUnwrap(editor.textStorage)
+            XCTAssertTrue(storage.attribute(.attachment, at: 2, effectiveRange: nil) is MathAtomAttachment)
+
+            editor.undo(nil)
+            await h.layout()
+
+            XCTAssertFalse(
+                editor.string.contains("\u{FFFC}"),
+                "Undo after paste+convertInlineMath must not leave an orphan U+FFFC, got: \(editor.string.debugDescription)"
+            )
+            XCTAssertFalse(
+                editor.serialize().contains("\u{FFFC}"),
+                "Serialized text after undo must not contain U+FFFC"
+            )
+        }
+
+        // Case 2: Paste, allow runloop undo group to close, then undo; also verify live typing `$x^2$` + undo.
+        do {
+            let h = try await FramedWorkspaceHarness(appearance: .dark, reduceMotion: true, mode: .fiction)
+            defer { h.close() }
+            h.window.makeKeyAndOrderFront(nil)
+            h.fixture.session.updateSelectedDocumentBody("")
+            await h.layout()
+
+            let editor = try await h.editor()
+            h.window.makeFirstResponder(editor)
+            let pb = NSPasteboard.withUniqueName()
+            pb.clearContents()
+            pb.setString("앞 $x^2$ 뒤\n다음 줄", forType: .string)
+            XCTAssertTrue(editor.readSelection(from: pb))
+            await h.layout()
+            try await Task.sleep(for: .milliseconds(30))
+            XCTAssertTrue(editor.string.contains("\u{FFFC}"))
+
+            editor.undo(nil)
+            await h.layout()
+            XCTAssertFalse(editor.string.contains("\u{FFFC}"))
+            XCTAssertFalse(editor.serialize().contains("\u{FFFC}"))
+
+            // Sub-case 2b: Type "앞 $x^2", break undo coalescing, type "$", verify atom, then undo.
+            h.fixture.session.updateSelectedDocumentBody("")
+            await h.layout()
+            editor.setSelectedRange(NSRange(location: 0, length: 0))
+            editor.insertText("앞 $x^2", replacementRange: editor.selectedRange())
+            try await Task.sleep(for: .milliseconds(30))
+            editor.breakUndoCoalescing()
+            editor.insertText("$", replacementRange: editor.selectedRange())
+            await h.layout()
+
+            XCTAssertEqual(editor.string, "앞 \u{FFFC}")
+            let storage = try XCTUnwrap(editor.textStorage)
+            XCTAssertTrue(storage.attribute(.attachment, at: 2, effectiveRange: nil) is MathAtomAttachment)
+            try await Task.sleep(for: .milliseconds(30))
+
+            editor.undo(nil)
+            await h.layout()
+            XCTAssertFalse(
+                editor.string.contains("\u{FFFC}"),
+                "Undo after typed inline math conversion must not leave U+FFFC, got: \(editor.string.debugDescription)"
+            )
+            XCTAssertFalse(editor.serialize().contains("\u{FFFC}"))
+            XCTAssertTrue(
+                editor.string.hasPrefix("앞 $x^2"),
+                "Expected raw LaTeX prefix after undo, got: \(editor.string.debugDescription)"
+            )
+        }
+    }
+
+    func testEmptyTrailingParagraphDoesNotInheritEarlierMathBlockTag() async throws {
+        let h = try await FramedWorkspaceHarness(appearance: .dark, reduceMotion: true, mode: .fiction)
+        defer { h.close() }
+        h.window.makeKeyAndOrderFront(nil)
+
+        let body = "앞 $x^2$ 뒤\n$$\na + b\nc + d\n$$\n[테스트 링크](https://example.com)\n"
+        h.fixture.session.updateSelectedDocumentBody(body)
+        await h.layout()
+
+        let editor = try await h.editor()
+        h.window.makeFirstResponder(editor)
+        let ns = editor.string as NSString
+        let cdRange = ns.range(of: "c + d")
+        XCTAssertNotEqual(cdRange.location, NSNotFound)
+
+        // Put caret inside the earlier .math block while an empty trailing paragraph exists at EOF.
+        editor.setSelectedRange(NSRange(location: NSMaxRange(cdRange), length: 0))
+        editor.syncTypingAttributes()
+        await h.layout()
+
+        XCTAssertFalse(editor.isCaretOnEmptyTrailingParagraph)
+        XCTAssertNil(
+            editor.tailBlockInfo.block,
+            "Caret inside earlier .math paragraph must not populate tailBlockInfo for trailing EOF line"
+        )
+        XCTAssertEqual(
+            editor.blockInfo(in: NSRange(location: (editor.string as NSString).length, length: 0)).block,
+            .p,
+            "Empty trailing paragraph must remain .p when caret is in an earlier block"
+        )
+
+        // Positive case: when caret actually sits on the empty trailing paragraph and a block is applied, tailBlockInfo tracks it.
+        let eofRange = NSRange(location: (editor.string as NSString).length, length: 0)
+        editor.setSelectedRange(eofRange)
+        editor.applyBlock(.bullet, to: eofRange, registerUndo: false)
+        XCTAssertEqual(editor.tailBlockInfo.block, PurloryBlock.bullet.rawValue)
+        XCTAssertEqual(editor.blockInfo(in: eofRange).block, .bullet)
+    }
+
+    func testPasteAndSourceModeWithWritingDiagnosticsPreservesInlineMathAtom() async throws {
+        let baseSample = "앞 $x^2$ 뒤\n$$\na + b\nc + d\n$$\n[테스트 링크](https://example.com)"
+        let variants: [(name: String, text: String)] = [
+            ("no-trailing-newline", baseSample),
+            ("with-trailing-newline", baseSample + "\n"),
+        ]
+
+        for variant in variants {
+            let writingDiagnostics = WritingDiagnosticsRuntime(observeEnergy: false)
+            defer { writingDiagnostics.stop() }
+            let h = try await FramedWorkspaceHarness(
+                appearance: .dark,
+                reduceMotion: true,
+                writingDiagnostics: writingDiagnostics,
+                mode: .fiction
+            )
+            defer { h.close() }
+            h.window.makeKeyAndOrderFront(nil)
+
+            func assertInlineMathIntact(_ editor: BlockTextView, context: String) throws {
+                let ns = editor.string as NSString
+                XCTAssertTrue(
+                    ns.hasPrefix("앞 \u{FFFC} 뒤\n"),
+                    "[\(variant.name) / \(context)] expected '앞 \\u{FFFC} 뒤\\n', got: \(editor.string.debugDescription)"
+                )
+                XCTAssertEqual(
+                    editor.serialize(), variant.text,
+                    "[\(variant.name) / \(context)] serialize() mismatch"
+                )
+                let storage = try XCTUnwrap(editor.textStorage)
+                let attrs = storage.attributes(at: 2, effectiveRange: nil)
+                let atom = try XCTUnwrap(
+                    attrs[.attachment] as? MathAtomAttachment,
+                    "[\(variant.name) / \(context)] missing MathAtomAttachment at index 2"
+                )
+                XCTAssertEqual(atom.latex, "x^2", "[\(variant.name) / \(context)] latex mismatch")
+                XCTAssertNotNil(atom.image, "[\(variant.name) / \(context)] atom.image is nil")
+                XCTAssertGreaterThan(atom.bounds.width, 0, "[\(variant.name) / \(context)] zero atom bounds")
+                XCTAssertEqual(attrs[.purloryMath] as? Bool, true, "[\(variant.name) / \(context)] missing .purloryMath")
+                let layoutManager = try XCTUnwrap(editor.layoutManager)
+                let textContainer = try XCTUnwrap(editor.textContainer)
+                layoutManager.ensureLayout(for: textContainer)
+                let glyphs = layoutManager.glyphRange(forCharacterRange: NSRange(location: 2, length: 1), actualCharacterRange: nil)
+                let rect = layoutManager.boundingRect(forGlyphRange: glyphs, in: textContainer)
+                XCTAssertGreaterThan(rect.width, 1, "[\(variant.name) / \(context)] zero glyph rect=\(rect)")
+            }
+
+            func pasteSample(into editor: BlockTextView) async {
+                let pb = NSPasteboard.withUniqueName()
+                pb.clearContents()
+                pb.setString(variant.text, forType: .string)
+                XCTAssertTrue(editor.readSelection(from: pb))
+                await h.layout()
+                try? await Task.sleep(for: .milliseconds(30))
+                await h.layout()
+            }
+
+            func waitForLineSpacing(_ editor: BlockTextView) async {
+                let expected = CGFloat(CompletionSettings.resolvedLineSpacing(
+                    fontSize: h.completion.settings.editorFontSize,
+                    multiple: h.completion.settings.lineHeightMultiple
+                ))
+                for _ in 0..<50 {
+                    await h.layout()
+                    if abs(editor.lineSpacing - expected) < 0.01 { break }
+                    try? await Task.sleep(for: .milliseconds(10))
+                }
+                XCTAssertEqual(editor.lineSpacing, expected, accuracy: 0.01)
+            }
+
+            // 1. Empty doc -> paste -> setSourceMode(true) -> setSourceMode(false)
+            h.fixture.session.updateSelectedDocumentBody("")
+            await h.layout()
+            let editor = try await h.editor()
+            h.window.makeFirstResponder(editor)
+            await pasteSample(into: editor)
+            try assertInlineMathIntact(editor, context: "seq1-post-paste")
+            editor.setSourceMode(true)
+            await h.layout()
+            editor.setSourceMode(false)
+            await h.layout()
+            try assertInlineMathIntact(editor, context: "seq1-after-source-roundtrip")
+
+            // 2. Empty doc -> paste -> adjust line height (+0.15) -> setSourceMode(true) -> setSourceMode(false)
+            h.fixture.session.updateSelectedDocumentBody("")
+            await h.layout()
+            await pasteSample(into: editor)
+            h.completion.settings.adjustLineHeightMultiple(by: 0.15)
+            await waitForLineSpacing(editor)
+            editor.setSourceMode(true)
+            await h.layout()
+            editor.setSourceMode(false)
+            await h.layout()
+            try assertInlineMathIntact(editor, context: "seq2-after-lineheight-and-source")
+
+            // 3. Empty doc -> paste -> setSourceMode(true) -> adjust line height (-0.10) in source mode -> setSourceMode(false)
+            h.fixture.session.updateSelectedDocumentBody("")
+            await h.layout()
+            await pasteSample(into: editor)
+            editor.setSourceMode(true)
+            await h.layout()
+            h.completion.settings.adjustLineHeightMultiple(by: -0.10)
+            await waitForLineSpacing(editor)
+            editor.setSourceMode(false)
+            await h.layout()
+            try assertInlineMathIntact(editor, context: "seq3-lineheight-in-source-mode")
+
+            // 4. Non-empty doc -> selectAll -> paste -> setSourceMode(true) -> setSourceMode(false)
+            h.fixture.session.updateSelectedDocumentBody("기존 텍스트")
+            await h.layout()
+            editor.selectAll(nil)
+            await pasteSample(into: editor)
+            editor.setSourceMode(true)
+            await h.layout()
+            editor.setSourceMode(false)
+            await h.layout()
+            try assertInlineMathIntact(editor, context: "seq4-replace-non-empty")
+
+            // 5. Paste -> saveNow -> reload from disk store
+            try await h.fixture.session.saveNow()
+            let reloaded = try await h.fixture.store.load(id: h.fixture.project.id)
+            let docID = try XCTUnwrap(h.initialDocumentID)
+            let saved = try XCTUnwrap(reloaded.documents.first { $0.id == docID })
+            XCTAssertTrue(saved.body.contains("앞 $x^2$ 뒤"), "[\(variant.name) / seq5-save] got: \(saved.body.debugDescription)")
+        }
+    }
 }
