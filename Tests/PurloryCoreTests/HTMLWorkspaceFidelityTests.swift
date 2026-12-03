@@ -20,23 +20,23 @@ import XCTest
         XCTAssertEqual(editor.selectedRange(), NSRange(location: 0, length: 3), "Presenting selection toolbar must not trigger selectAll on BlockTextView")
         let toolbar = try XCTUnwrap(editor.workspaceSelectionPanel?.contentView)
         let controls = h.elements(in: toolbar)
-        for identifier in ["font-size.smaller", "font-size.value", "font-size.larger", "color.default", "color.FF453A", "polish"] {
+        for identifier in ["strikethrough", "highlight", "link", "quote", "polish"] {
             XCTAssertTrue(controls.contains { $0.accessibilityIdentifier() == "purlory.selection.\(identifier)" })
         }
-        XCTAssertTrue(controls.contains { $0.accessibilityLabel() == "빨강" })
+        for retired in ["font-size.smaller", "font-size.value", "font-size.larger", "color.default", "color.FF453A"] {
+            XCTAssertFalse(controls.contains { $0.accessibilityIdentifier() == "purlory.selection.\(retired)" })
+        }
         XCTAssertFalse(controls.contains { $0.accessibilityLabel() == "메모 발췌" })
-        XCTAssertFalse(controls.contains { $0.accessibilityLabel() == "FF453A" })
-        editor.perform(.fontSize(18.5))
-        XCTAssertEqual(editor.currentSelectionState().fontSize, 18.5)
+        editor.perform(.toggleBold)
+        XCTAssertTrue(editor.currentSelectionState().bold)
+        XCTAssertTrue(h.window.firstResponder === editor)
         XCTAssertEqual(editor.selectedRange(), NSRange(location: 0, length: 3))
-        editor.perform(.fontSize(22))
+        editor.perform(.toggleHighlight)
         await h.layout()
-        XCTAssertEqual(editor.currentSelectionState().fontSize, 22)
-        let updatedControls = h.elements(in: try XCTUnwrap(editor.workspaceSelectionPanel?.contentView))
-        XCTAssertTrue(updatedControls.contains { $0.accessibilityIdentifier() == "purlory.selection.font-size.value" && ($0.accessibilityValue() as? String) == "22" })
-        editor.perform(.color("FF453A"))
-        XCTAssertEqual(editor.currentSelectionState().colorHex, "FF453A")
+        XCTAssertTrue(editor.currentSelectionState().highlight)
+        XCTAssertTrue(h.window.firstResponder === editor)
         XCTAssertEqual(editor.selectedRange(), NSRange(location: 0, length: 3))
+        XCTAssertEqual(editor.serialize(), "**==서식을==** 적용할 문장.")
         XCTAssertNotNil(editor.workspaceSelectionPanel)
     }
     func testSecondaryMenuKeepsModesAndAIStateAccessible() async throws {

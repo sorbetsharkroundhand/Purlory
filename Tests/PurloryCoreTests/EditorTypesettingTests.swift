@@ -101,7 +101,6 @@ final class EditorTypesettingTests: XCTestCase {
         harness.window.makeFirstResponder(editor)
         let undo = harness.window.testUndo
         undo.beginUndoGrouping()
-        editor.applyLineSpacing(12)
         editor.setSelectedRange(NSRange(location: 0, length: editor.string.utf16.count))
         editor.deleteBackward(nil)
         undo.endUndoGrouping()
@@ -116,7 +115,10 @@ final class EditorTypesettingTests: XCTestCase {
         XCTAssertEqual(attrs[.obliqueness] as? Double, 0.18)
         let style = try XCTUnwrap(attrs[.paragraphStyle] as? NSParagraphStyle)
         XCTAssertEqual(style.alignment, .right)
-        XCTAssertEqual(style.lineSpacing, 12)
+        XCTAssertEqual(
+            style.lineSpacing,
+            CGFloat(CompletionSettings.resolvedLineSpacing(fontSize: 24, multiple: harness.settings.lineHeightMultiple))
+        )
         undo.beginUndoGrouping()
         editor.insertText("다음", replacementRange: editor.selectedRange())
         undo.endUndoGrouping()
@@ -164,18 +166,16 @@ final class EditorTypesettingTests: XCTestCase {
 
     func testDocumentSwitchReusesEditorAndRestoresLayoutWithoutChangingExplicitFormatting() async throws {
         let harness = try await TypesettingHarness(mode: .fiction, kind: .manuscript,
-            body: "**첫 문단**\n다음 문단")
+            body: "<p align=\"right\">**첫 문단**</p>\n다음 문단")
         defer { harness.close() }
         let editor = try await harness.editor()
         harness.window.makeFirstResponder(editor)
         editor.setSelectedRange(NSRange(location: 1, length: 2))
-        harness.window.testUndo.beginUndoGrouping()
-        editor.applyAlignment("right")
-        editor.applyLineSpacing(12)
-        harness.window.testUndo.endUndoGrouping()
         harness.settings.editorFontSize = 24
         try await harness.waitUntil { editor.baseFontSize == 24 }
-        XCTAssertEqual(try paragraphStyle(editor, at: 0).lineSpacing, 12)
+        let expectedSpacing = CGFloat(CompletionSettings.resolvedLineSpacing(
+            fontSize: 24, multiple: harness.settings.lineHeightMultiple))
+        XCTAssertEqual(try paragraphStyle(editor, at: 0).lineSpacing, expectedSpacing)
         XCTAssertEqual(try paragraphStyle(editor, at: 0).alignment, .right)
         let formatted = editor.serialize()
         harness.session.selectDocument(harness.note.id)
@@ -190,8 +190,8 @@ final class EditorTypesettingTests: XCTestCase {
         XCTAssertEqual(editor.serialize(), formatted)
         let style = try paragraphStyle(editor, at: 0)
         XCTAssertEqual(style.firstLineHeadIndent, 24)
+        XCTAssertEqual(style.lineSpacing, expectedSpacing)
         XCTAssertEqual(style.alignment, .right)
-        // Per-paragraph line spacing is presentation-only and is not serialized.
         XCTAssertTrue(editor.textStorage?.attribute(.purloryBold, at: 0, effectiveRange: nil) as? Bool == true)
     }
 

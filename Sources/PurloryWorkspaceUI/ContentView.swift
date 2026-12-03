@@ -352,7 +352,7 @@ struct EditorPane: View {
                     currentSource: sourceProvider,
                     controller: completion,
                     theme: theme,
-                    lineSpacing: CGFloat(settings.lineSpacing),
+                    lineSpacing: CGFloat(settings.effectiveLineSpacing),
                     baseFontSize: CGFloat(settings.editorFontSize),
                     proseLayout: projectSession.projectPresentation?.mode == .fiction
                         && displayedDocument?.kind == .manuscript ? .continuous : .spaced,

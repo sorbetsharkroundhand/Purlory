@@ -83,6 +83,7 @@ import XCTest
         let spaced = try XCTUnwrap(editor.styleAttributes(for: .p, checked: false)[.paragraphStyle] as? NSParagraphStyle)
         XCTAssertEqual(spaced.firstLineHeadIndent, 0)
         XCTAssertEqual(spaced.paragraphSpacing, 12)
+        XCTAssertEqual(CompletionSettings.defaultLineHeightMultiple, 1.62)
         XCTAssertEqual(CompletionSettings.defaultLineSpacing, 11.5)
     }
 

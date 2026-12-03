@@ -130,7 +130,11 @@ struct WorkspacePouchTools: View {
                 }
                 stepper("글자 크기", value: $settings.editorFontSize,
                     range: CompletionSettings.minFontSize...CompletionSettings.maxFontSize, id: "font-size")
-                stepper("줄 간격", value: $settings.lineSpacing, range: 0...20, id: "line-spacing")
+                stepper("줄 간격", value: $settings.lineHeightMultiple,
+                    range: CompletionSettings.minLineHeightMultiple...CompletionSettings.maxLineHeightMultiple,
+                    step: CompletionSettings.lineHeightMultipleStep,
+                    id: "line-spacing",
+                    formatted: { String(format: "%.2f×", locale: Locale(identifier: "en_US_POSIX"), $0) })
             }
             divider
             VStack(alignment: .leading, spacing: 8) {
@@ -396,19 +400,34 @@ struct WorkspacePouchTools: View {
             .accessibilityValue(value.wrappedValue ? "켜짐" : "꺼짐")
             .background(WorkspaceAccessibilityProbe(identifier: id, label: title, value: value.wrappedValue ? "켜짐" : "꺼짐"))
     }
-    private func stepper(_ title: String, value: Binding<Double>, range: ClosedRange<Double>, id: String) -> some View {
+    private func stepper(
+        _ title: String,
+        value: Binding<Double>,
+        range: ClosedRange<Double>,
+        step: Double = 0.5,
+        id: String,
+        formatted: ((Double) -> String)? = nil
+    ) -> some View {
         let fullID = "purlory.workspace.pouch.\(id)"
+        let display = formatted?(value.wrappedValue)
+            ?? (value.wrappedValue.formatted(.number.precision(.fractionLength(0...1)).locale(Locale(identifier: "en_US_POSIX"))) + " pt")
         return HStack(spacing: 8) {
             Text(title).foregroundStyle(theme.ink2C)
             Spacer(minLength: 4)
-            Button { value.wrappedValue = max(range.lowerBound, value.wrappedValue - 0.5) } label: {
+            Button {
+                let next = ((value.wrappedValue - step) * 100.0).rounded() / 100.0
+                value.wrappedValue = min(range.upperBound, max(range.lowerBound, next))
+            } label: {
                 Image(systemName: "minus").frame(width: 28, height: 28)
-            }.disabled(value.wrappedValue <= range.lowerBound).accessibilityLabel(title + " 줄이기")
-            Text(value.wrappedValue.formatted(.number.precision(.fractionLength(0...1))) + " pt")
+            }.disabled(value.wrappedValue <= range.lowerBound + 0.0001).accessibilityLabel(title + " 줄이기")
+            Text(display)
                 .font(PurloryFonts.monoUI(11)).frame(width: 54)
-            Button { value.wrappedValue = min(range.upperBound, value.wrappedValue + 0.5) } label: {
+            Button {
+                let next = ((value.wrappedValue + step) * 100.0).rounded() / 100.0
+                value.wrappedValue = min(range.upperBound, max(range.lowerBound, next))
+            } label: {
                 Image(systemName: "plus").frame(width: 28, height: 28)
-            }.disabled(value.wrappedValue >= range.upperBound).accessibilityLabel(title + " 늘리기")
+            }.disabled(value.wrappedValue >= range.upperBound - 0.0001).accessibilityLabel(title + " 늘리기")
         }.buttonStyle(PouchRowButtonStyle()).accessibilityIdentifier(fullID)
             .background(WorkspaceAccessibilityProbe(identifier: fullID, label: title, role: .group))
     }

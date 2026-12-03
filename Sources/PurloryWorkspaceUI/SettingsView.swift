@@ -313,12 +313,12 @@ public struct SettingsView: View {
                 )
                 caption("본문·제목이 이 크기에 비례해요 (⌘+ / ⌘− / ⌘0).")
                 Stepper(
-                    "줄 간격: \(Int(settings.lineSpacing.rounded()))pt",
-                    value: $settings.lineSpacing,
-                    in: 0...20,
-                    step: 1
+                    "줄 간격: \(String(format: "%.2f", locale: Locale(identifier: "en_US_POSIX"), settings.lineHeightMultiple))×",
+                    value: $settings.lineHeightMultiple,
+                    in: CompletionSettings.minLineHeightMultiple...CompletionSettings.maxLineHeightMultiple,
+                    step: CompletionSettings.lineHeightMultipleStep
                 )
-                caption("줄 사이 여백을 조절해요 — 낮추면 촘촘하게, 높이면 시원하게.")
+                caption("글자 크기에 비례해 줄 간격을 유지해요 (기본 1.62×).")
             }
 
             if let projectSession, let writingDiagnostics {

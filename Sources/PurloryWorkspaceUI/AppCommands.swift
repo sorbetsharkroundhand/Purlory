@@ -8,7 +8,7 @@ import PurloryIntelligence
 
 /// 메뉴 막대 명령 (에디터 v3 — 상용 v1.0).
 ///
-/// 단일 `Window` 씬에서 ⌘N은 활성 프로젝트의 새 문서를 만든다. 서식·정렬·목록 명령은
+/// 단일 `Window` 씬에서 ⌘N은 활성 프로젝트의 새 문서를 만든다. 서식·목록 명령은
 /// 리스폰더 체인(NSApp.sendAction)으로 포커스된 `BlockTextView`에 도달한다 —
 /// 단축키의 단일 소스라 에디터의 performKeyEquivalent과 이중 처리되지 않는다.
 /// 에디터(BlockTextView 서브트리)에 포커스가 있는가 — 서식·찾기 명령의
@@ -197,12 +197,6 @@ public struct PurloryCommands: Commands {
                 .keyboardShortcut(.upArrow, modifiers: [.option])
             Button("문단 아래로 이동") { send(#selector(BlockTextView.purloryMoveParagraphDown(_:))) }
                 .keyboardShortcut(.downArrow, modifiers: [.option])
-
-            Divider()
-
-            Button("왼쪽 정렬") { send(#selector(BlockTextView.purloryAlignLeft(_:))) }
-            Button("가운데 정렬") { send(#selector(BlockTextView.purloryAlignCenter(_:))) }
-            Button("오른쪽 정렬") { send(#selector(BlockTextView.purloryAlignRight(_:))) }
 
             Divider()
 

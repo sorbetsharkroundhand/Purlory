@@ -814,11 +814,6 @@ extension BlockTextView {
         let ns = string as NSString
         let para = ns.paragraphRange(for: NSRange(location: min(sel.location, ns.length), length: 0))
         state.block = blockInfo(in: para).block
-        // 줄 간격은 문단 단위 — 선택 시작 문단의 저장값(없으면 전역 설정) 기준.
-        state.lineSpacing =
-            (para.location < storage.length
-                ? storage.attribute(.purloryLineSpacing, at: para.location, effectiveRange: nil)
-                    as? Double : nil) ?? Double(lineSpacing)
         let attrs = sel.location < storage.length
             ? storage.attributes(at: sel.location, effectiveRange: nil) : typingAttributes
         state.bold = attrs[.purloryBold] as? Bool == true
@@ -826,11 +821,6 @@ extension BlockTextView {
         state.strikethrough = attrs[.purloryStrikethrough] as? Bool == true
         state.highlight = attrs[.purloryHighlight] as? Bool == true
         state.code = attrs[.purloryCode] as? Bool == true
-        state.align = attrs[.purloryAlign] as? String
-        state.colorHex = attrs[.purloryColor] as? String
-        state.fontSize =
-            (attrs[.purloryFontSize] as? Double)
-            ?? Double((attrs[.font] as? NSFont ?? bodyFont).pointSize)
         return state
     }
 
@@ -843,10 +833,6 @@ extension BlockTextView {
         case .toggleHighlight: toggleInlineStyle(.purloryHighlight)
         case .toggleCode: toggleInlineStyle(.purloryCode)
         case .insertLink: insertMarkdownLinkAtSelection()
-        case .color(let hex): applyInlineColor(hex)
-        case .fontSize(let size): applyInlineFontSize(size)
-        case .lineSpacing(let v): applyLineSpacing(v)
-        case .align(let align): applyAlignment(align)
         case .block(let block): convertSelectionBlock(to: block)
         }
         overlayState.workspaceSelectionPanel?.makeFirstResponder(nil)
@@ -914,105 +900,6 @@ extension BlockTextView {
         redecorateParagraphs(in: sel)
         isTransforming = false
         didChangeText()
-    }
-
-    /// 선택 범위 글자색 적용 (nil = 기본 잉크색으로 복원).
-    func applyInlineColor(_ hex: String?) {
-        guard let storage = textStorage else { return }
-        let sel = selectedRange()
-        guard sel.length > 0 else { return }
-        guard shouldChangeText(in: sel, replacementString: nil) else { return }
-        isTransforming = true
-        if let hex {
-            storage.addAttribute(.purloryColor, value: hex, range: sel)
-        } else {
-            storage.removeAttribute(.purloryColor, range: sel)
-        }
-        redecorateParagraphs(in: sel)
-        isTransforming = false
-        didChangeText()
-    }
-
-    /// 선택 범위 글자 크기 적용 — 블록 기본 크기와 같아지면 속성을 제거한다
-    /// (저장 마크다운에 불필요한 `<font size>` 래퍼를 남기지 않는다).
-    func applyInlineFontSize(_ size: Double) {
-        guard let storage = textStorage else { return }
-        let sel = selectedRange()
-        guard sel.length > 0 else { return }
-        guard shouldChangeText(in: sel, replacementString: nil) else { return }
-        let ns = string as NSString
-        let para = ns.paragraphRange(for: NSRange(location: min(sel.location, ns.length), length: 0))
-        let info = blockInfo(in: para)
-        let baseSize =
-            (styleAttributes(
-                for: info.block, checked: info.checked,
-                indent: info.indent)[.font] as? NSFont)?
-            .pointSize ?? bodyFont.pointSize
-        isTransforming = true
-        if abs(CGFloat(size) - baseSize) < 0.5 {
-            storage.removeAttribute(.purloryFontSize, range: sel)
-        } else {
-            storage.addAttribute(.purloryFontSize, value: size, range: sel)
-        }
-        redecorateParagraphs(in: sel)
-        isTransforming = false
-        didChangeText()
-    }
-
-    /// 선택이 걸친 문단들의 정렬 지정 (nil = 왼쪽 기본).
-    /// 저장은 .p 문단만 지원 — 다른 블록에선 화면 정렬만 바뀐다.
-    func applyAlignment(_ align: String?) {
-        guard let storage = textStorage else { return }
-        let sel = selectedRange()
-        let ns = string as NSString
-        var location = sel.location
-        repeat {
-            let para = ns.paragraphRange(
-                for: NSRange(location: min(location, ns.length), length: 0))
-            if para.length > 0, para.location < storage.length {
-                _ = shouldChangeText(in: para, replacementString: nil)
-                isTransforming = true
-                if let align {
-                    storage.addAttribute(.purloryAlign, value: align, range: para)
-                } else {
-                    storage.removeAttribute(.purloryAlign, range: para)
-                }
-                let info = blockInfo(in: para)
-                applyBlock(
-                    info.block, checked: info.checked, marker: info.marker,
-                    indent: info.indent, codeLang: info.codeLang,
-                    to: para, registerUndo: false)
-                isTransforming = false
-                didChangeText()
-            }
-            location = para.upperBound
-        } while location < sel.upperBound
-    }
-
-    /// 선택이 걸친 문단들의 줄 간격(pt)을 지정한다 — 선택 줄에 한해 (요구 4).
-    /// 표시 전용 속성(.purloryLineSpacing)이라 마크다운엔 저장되지 않는다.
-    func applyLineSpacing(_ value: Double) {
-        guard let storage = textStorage else { return }
-        let sel = selectedRange()
-        let ns = string as NSString
-        var location = sel.location
-        repeat {
-            let para = ns.paragraphRange(
-                for: NSRange(location: min(location, ns.length), length: 0))
-            if para.length > 0, para.location < storage.length {
-                _ = shouldChangeText(in: para, replacementString: nil)
-                isTransforming = true
-                storage.addAttribute(.purloryLineSpacing, value: value, range: para)
-                let info = blockInfo(in: para)
-                applyBlock(
-                    info.block, checked: info.checked, marker: info.marker,
-                    indent: info.indent, codeLang: info.codeLang,
-                    to: para, registerUndo: false)
-                isTransforming = false
-                didChangeText()
-            }
-            location = para.upperBound
-        } while location < sel.upperBound
     }
 
     /// 선택이 걸친 문단들을 블록으로 전환 — 이미 그 블록이면 본문으로 토글.
@@ -1084,7 +971,7 @@ extension BlockTextView {
 
     // MARK: 메뉴 명령 (리스폰더 체인 — PurloryCommands가 NSApp.sendAction으로 호출)
     //
-    // 선택이 있으면 선택에, 없으면 커서 문단에 적용된다(convert/align은 문단 단위,
+    // 선택이 있으면 선택에, 없으면 커서 문단에 적용된다(convert는 문단 단위,
     // toggleInlineStyle은 선택이 있어야 동작). 에디터가 first responder일 때만 도달한다.
 
     @objc func purloryFormatBold(_ sender: Any?) { toggleInlineStyle(.purloryBold) }
@@ -1104,9 +991,6 @@ extension BlockTextView {
     @objc func purloryNumberedList(_ sender: Any?) { convertSelectionBlock(to: .number) }
     @objc func purloryQuoteBlock(_ sender: Any?) { convertSelectionBlock(to: .quote) }
     @objc func purloryCodeBlock(_ sender: Any?) { convertSelectionBlock(to: .code) }
-    @objc func purloryAlignLeft(_ sender: Any?) { applyAlignment(nil) }
-    @objc func purloryAlignCenter(_ sender: Any?) { applyAlignment("center") }
-    @objc func purloryAlignRight(_ sender: Any?) { applyAlignment("right") }
     @objc func purloryMoveParagraphUp(_ sender: Any?) { moveCurrentParagraph(direction: -1) }
     @objc func purloryMoveParagraphDown(_ sender: Any?) { moveCurrentParagraph(direction: 1) }
     @objc func purloryToggleSourceMode(_ sender: Any?) { setSourceMode(!isSourceMode) }
