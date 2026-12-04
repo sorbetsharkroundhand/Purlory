@@ -293,26 +293,49 @@ public struct PurloryTheme: Equatable, @unchecked Sendable {  // NSColor 불변 
     }
     var workspaceMutedC: Color { Color(nsColor: workspaceMuted) }
 
-    /// Prose link label color guaranteed >= 4.5:1 (or >= 7.0:1 under Increase Contrast) over editorSurface.
+    /// Prose link label color guaranteed >= 4.5:1 (or >= 7.0:1 under Increase Contrast)
+    /// over both active (`editorSurface`) and inactive (`inactiveEditorSurface`) surfaces.
     func linkLabelColor(increaseContrast: Bool) -> NSColor {
         let target: CGFloat = increaseContrast ? 7.0 : 4.5
-        let surface = editorSurface
-        if Self.composited(blue, over: surface).contrastRatio(against: surface) >= target {
-            return blue
-        }
-        let adjusted = blue.adjustedForContrast(against: surface, target: target, darken: !isDark)
-        if Self.composited(adjusted, over: surface).contrastRatio(against: surface) >= target {
-            return adjusted
-        }
-        if !increaseContrast, Self.composited(ink2, over: surface).contrastRatio(against: surface) >= target {
-            return ink2
-        }
-        return ink
+        return accessibleLinkColor(
+            startingFrom: blue,
+            target: target,
+            fallbacks: increaseContrast ? [ink] : [ink2, ink]
+        )
     }
 
-    /// Prose link syntax/URL delimiter color — quieter than body ink while staying >= 4.5:1 readable.
+    /// Prose link syntax/URL delimiter color — quieter than body ink while staying
+    /// >= 4.5:1 (or >= 7.0:1 under Increase Contrast) over both active and inactive surfaces.
     func linkSyntaxColor(increaseContrast: Bool) -> NSColor {
-        increaseContrast ? ink2 : ink3
+        let target: CGFloat = increaseContrast ? 7.0 : 4.5
+        return accessibleLinkColor(
+            startingFrom: increaseContrast ? ink2 : ink3,
+            target: target,
+            fallbacks: increaseContrast ? [ink] : [ink2, ink]
+        )
+    }
+
+    private func accessibleLinkColor(
+        startingFrom base: NSColor,
+        target: CGFloat,
+        fallbacks: [NSColor]
+    ) -> NSColor {
+        let surfaces = [editorSurface, inactiveEditorSurface]
+        func meetsTarget(_ color: NSColor) -> Bool {
+            surfaces.allSatisfy { Self.composited(color, over: $0).contrastRatio(against: $0) >= target }
+        }
+        if meetsTarget(base) { return base }
+        var candidate = base
+        for surface in surfaces {
+            if Self.composited(candidate, over: surface).contrastRatio(against: surface) < target {
+                candidate = candidate.adjustedForContrast(against: surface, target: target, darken: !isDark)
+            }
+        }
+        if meetsTarget(candidate) { return candidate }
+        for fallback in fallbacks where meetsTarget(fallback) {
+            return fallback
+        }
+        return ink
     }
 
     /// Translucent glass icon tokens keep symbols legible without stealing attention from prose.

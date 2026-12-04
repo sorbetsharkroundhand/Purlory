@@ -119,13 +119,28 @@ public final class CompletionSettings: ObservableObject {    /// 입력이 멈�
         normalizeLineHeightMultiple(current + delta)
     }
     public func adjustLineHeightMultiple(by delta: Double) {
-        lineHeightMultiple = Self.stepLineHeightMultiple(lineHeightMultiple, delta: delta)
+        let next = Self.stepLineHeightMultiple(lineHeightMultiple, delta: delta)
+        guard next != lineHeightMultiple else { return }
+        lineHeightMultiple = next
     }
     public func resetLineHeightMultiple() {
+        guard !isDefaultLineHeightMultiple else { return }
         lineHeightMultiple = Self.defaultLineHeightMultiple
     }
     public var isDefaultLineHeightMultiple: Bool {
         abs(lineHeightMultiple - Self.defaultLineHeightMultiple) < 0.0001
+    }
+    public var canIncreaseLineHeightMultiple: Bool {
+        lineHeightMultiple < Self.maxLineHeightMultiple - 0.0001
+    }
+    public var canDecreaseLineHeightMultiple: Bool {
+        lineHeightMultiple > Self.minLineHeightMultiple + 0.0001
+    }
+    private static func finiteNumericDouble(from raw: Any) -> Double? {
+        if CFGetTypeID(raw as CFTypeRef) == CFBooleanGetTypeID() { return nil }
+        guard let number = raw as? NSNumber else { return nil }
+        let value = number.doubleValue
+        return value.isFinite ? value : nil
     }
     private static func normalizeLineHeightMultiple(_ value: Double) -> Double {
         guard value.isFinite else { return defaultLineHeightMultiple }
@@ -198,14 +213,19 @@ public final class CompletionSettings: ObservableObject {    /// 입력이 멈�
         // Users who only customized editor.fontSize without editor.lineSpacing deliberately adopt
         // the proportional defaultLineHeightMultiple (1.62x) so large/small fonts keep optical rhythm.
         if let storedRaw = defaults.object(forKey: Keys.lineHeightMultiple) {
-            if let storedMultiple = storedRaw as? Double {
-                self.lineHeightMultiple = Self.normalizeLineHeightMultiple(storedMultiple)
+            if let storedMultiple = Self.finiteNumericDouble(from: storedRaw) {
+                let normalized = Self.normalizeLineHeightMultiple(storedMultiple)
+                self.lineHeightMultiple = normalized
+                if normalized != storedMultiple {
+                    defaults.set(normalized, forKey: Keys.lineHeightMultiple)
+                }
             } else {
                 self.lineHeightMultiple = Self.defaultLineHeightMultiple
                 defaults.set(Self.defaultLineHeightMultiple, forKey: Keys.lineHeightMultiple)
             }
-        } else if let legacyPt = defaults.object(forKey: Keys.lineSpacing) as? Double {
-            let safePt = legacyPt.isFinite ? max(0, legacyPt) : Self.defaultLineSpacing
+        } else if let legacyRaw = defaults.object(forKey: Keys.lineSpacing),
+                  let legacyPt = Self.finiteNumericDouble(from: legacyRaw) {
+            let safePt = max(0, legacyPt)
             let migrated = Self.normalizeLineHeightMultiple((loadedFontSize + safePt) / max(1, loadedFontSize))
             self.lineHeightMultiple = migrated
             defaults.set(migrated, forKey: Keys.lineHeightMultiple)

@@ -301,7 +301,7 @@ extension BlockTextView {
             let para = ns.paragraphRange(for: sel)
             if blockInfo(in: para).block.supportsInlineFormatting,
                sel.upperBound <= para.upperBound - (ns.substring(with: para).hasSuffix("\n") ? 1 : 0) {
-                let selectedText = ns.substring(with: sel)
+                let selectedText = expandedInlineMathText(in: sel)?.text ?? ns.substring(with: sel)
                 let replacement = "[\(selectedText)](\(raw))"
                 insertText(replacement, replacementRange: sel)
                 decorateInlineLinks(in: (string as NSString).paragraphRange(for: NSRange(location: sel.location, length: 0)))
@@ -621,6 +621,73 @@ extension BlockTextView {
             return
         }
         super.cancelOperation(sender)
+    }
+
+    /// Returns plain text for `range`, expanding every `MathAtomAttachment` (`U+FFFC`) back to `$latex$`.
+    /// Returns `nil` when `range` contains no `MathAtomAttachment` so fast paths avoid extra allocations.
+    func expandedInlineMathText(in range: NSRange) -> (text: String, deltas: [(location: Int, delta: Int)])? {
+        guard let storage = textStorage, range.length > 0, range.upperBound <= storage.length else {
+            return nil
+        }
+        var atoms: [(range: NSRange, source: String)] = []
+        storage.enumerateAttribute(.attachment, in: range, options: []) { value, run, _ in
+            guard let atom = value as? MathAtomAttachment else { return }
+            atoms.append((run, "$\(atom.latex)$"))
+        }
+        guard !atoms.isEmpty else { return nil }
+        let ns = storage.string as NSString
+        var output = ""
+        output.reserveCapacity(range.length + atoms.count * 8)
+        var cursor = range.location
+        var deltas: [(location: Int, delta: Int)] = []
+        for item in atoms {
+            if item.range.location > cursor {
+                output += ns.substring(with: NSRange(location: cursor, length: item.range.location - cursor))
+            }
+            output += item.source
+            deltas.append((item.range.location, (item.source as NSString).length - item.range.length))
+            cursor = item.range.upperBound
+        }
+        if cursor < range.upperBound {
+            output += ns.substring(with: NSRange(location: cursor, length: range.upperBound - cursor))
+        }
+        return (output, deltas)
+    }
+
+    private func expandedInlineMathSelectionString() -> String? {
+        let ranges = selectedRanges.map(\.rangeValue).filter { $0.length > 0 }
+        guard !ranges.isEmpty, let storage = textStorage else { return nil }
+        let ns = storage.string as NSString
+        var hasInlineMath = false
+        var segments: [String] = []
+        segments.reserveCapacity(ranges.count)
+        for range in ranges {
+            if let expanded = expandedInlineMathText(in: range) {
+                hasInlineMath = true
+                segments.append(expanded.text)
+            } else if range.upperBound <= ns.length {
+                segments.append(ns.substring(with: range))
+            }
+        }
+        return hasInlineMath ? segments.joined(separator: "\n") : nil
+    }
+
+    override func writeSelection(to pboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
+        if (type == .string || type.rawValue == "NSStringPboardType"),
+           let expanded = expandedInlineMathSelectionString() {
+            return pboard.setString(expanded, forType: type)
+        }
+        return super.writeSelection(to: pboard, type: type)
+    }
+
+    override func writeSelection(to pboard: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool {
+        guard (types.contains(.string) || types.contains(NSPasteboard.PasteboardType("NSStringPboardType"))),
+              let expanded = expandedInlineMathSelectionString()
+        else {
+            return super.writeSelection(to: pboard, types: types)
+        }
+        pboard.declareTypes([.string], owner: nil)
+        return pboard.setString(expanded, forType: .string)
     }
 
     /// 이미지 객체 선택 중 ⌘C/⌘X — 이미지 비트맵을 클립보드로 (그림 블럭 완성도).
@@ -1405,8 +1472,9 @@ extension BlockTextView {
         for paragraph in paragraphs.sorted(by: { $0.range.location > $1.range.location }) {
             let para = paragraph.range
             guard seen.insert(para.location).inserted else { continue }
+            let contentEnd = para.location + (paragraphContent(para) as NSString).length
             let caretInside = NSIntersectionRange(sel, para).length > 0
-                || (sel.location >= para.location && sel.location <= para.upperBound)
+                || (sel.location >= para.location && sel.location <= contentEnd)
             if !caretInside, convertInlineMath(in: para) > 0 { needsDisplay = true }
         }
         // Keep the flag conservative until load/global restyle. A scoped pass cannot
@@ -1443,12 +1511,19 @@ extension BlockTextView {
     func rerenderInlineAtoms() {
         guard let storage = textStorage else { return }
         let full = NSRange(location: 0, length: storage.length)
-        storage.enumerateAttribute(.purloryMath, in: full, options: []) { value, range, _ in
-            guard value as? Bool == true, range.length == 1 else { return }
+        var updatedRanges: [NSRange] = []
+        storage.enumerateAttribute(.attachment, in: full, options: []) { value, range, _ in
+            guard let atom = value as? MathAtomAttachment else { return }
             let attrs = storage.attributes(at: range.location, effectiveRange: nil)
-            guard let atom = attrs[.attachment] as? MathAtomAttachment else { return }
             let size = (attrs[.purloryFontSize] as? Double).map { CGFloat($0) } ?? baseFontSize
             atom.render(fontSize: size, color: palette.ink)
+            updatedRanges.append(range)
+        }
+        if let layoutManager {
+            for range in updatedRanges {
+                layoutManager.invalidateLayout(forCharacterRange: range, actualCharacterRange: nil)
+                layoutManager.invalidateDisplay(forCharacterRange: range)
+            }
         }
         needsDisplay = true
     }
@@ -1456,7 +1531,7 @@ extension BlockTextView {
     /// 더블클릭한 원자를 `$latex$` 소스로 펼쳐 내용을 선택한다 — 편집 후 커서가
     /// 문단을 떠나면 다시 원자로 접힌다(collapseRawInlineMath).
     func revealInlineMathSource(at point: NSPoint) -> Bool {
-        guard let layoutManager, let textContainer, let storage = textStorage else {
+        guard isEditable, let layoutManager, let textContainer, let storage = textStorage else {
             return false
         }
         let containerPoint = NSPoint(
@@ -1473,16 +1548,20 @@ extension BlockTextView {
         // 원자는 한 글자다 — 소스 텍스트로 갈아끼운다.
         let source = "$\(atom.latex)$"
         let span = NSRange(location: index, length: 1)
-        // 문단 속성은 교체 전에 채집 — 교체가 위치를 밀기 때문.
-        let paraAttrs = storage.attributes(at: span.location, effectiveRange: nil)
+        // Strip attachment/math atom keys so the expanded `$latex$` edits and serializes as plain text.
+        var cleanAttrs = attrs
+        cleanAttrs.removeValue(forKey: .attachment)
+        cleanAttrs.removeValue(forKey: .purloryMath)
         guard shouldChangeText(in: span, replacementString: source) else { return false }
         isTransforming = true
+        storage.beginEditing()
         storage.replaceCharacters(in: span, with: source)
         storage.setAttributes(
-            paraAttrs, range: NSRange(location: index, length: (source as NSString).length))
-        isTransforming = false
+            cleanAttrs, range: NSRange(location: index, length: (source as NSString).length))
+        storage.endEditing()
         nameCurrentUndo("수식 편집")
         didChangeText()
+        isTransforming = false
         setSelectedRange(
             NSRange(location: index + 1, length: (atom.latex as NSString).length))
         mediaState.mayHaveInlineMath = true

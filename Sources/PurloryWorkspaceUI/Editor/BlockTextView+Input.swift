@@ -921,19 +921,27 @@ extension BlockTextView {
     /// 선택이 걸친 문단들을 블록으로 전환 — 이미 그 블록이면 본문으로 토글.
     func convertSelectionBlock(to target: PurloryBlock) {
         let sel = selectedRange()
-        let ns = string as NSString
-        let firstPara = ns.paragraphRange(
-            for: NSRange(location: min(sel.location, ns.length), length: 0))
+        let initialNS = string as NSString
+        let firstPara = initialNS.paragraphRange(
+            for: NSRange(location: min(sel.location, initialNS.length), length: 0))
         let resolved: PurloryBlock = blockInfo(in: firstPara).block == target ? .p : target
+        let shouldGroupUndo = sel.upperBound > firstPara.upperBound
+        if shouldGroupUndo { undoManager?.beginUndoGrouping() }
         var location = sel.location
+        var endBound = sel.upperBound
         repeat {
-            let para = ns.paragraphRange(
-                for: NSRange(location: min(location, ns.length), length: 0))
+            let currentNS = string as NSString
+            let para = currentNS.paragraphRange(
+                for: NSRange(location: min(location, currentNS.length), length: 0))
+            let beforeLength = currentNS.length
             let current = blockInfo(in: para)
             let keepIndent = [.bullet, .number, .todo, .quote].contains(resolved) ? current.indent : 0
             applyBlock(resolved, indent: keepIndent, to: para)
-            location = para.upperBound
-        } while location < sel.upperBound
+            let delta = (string as NSString).length - beforeLength
+            endBound += delta
+            location = para.upperBound + delta
+        } while location < endBound
+        if shouldGroupUndo { undoManager?.endUndoGrouping() }
         refreshRenderedBlocks()
     }
 

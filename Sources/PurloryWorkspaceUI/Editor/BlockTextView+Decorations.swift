@@ -42,27 +42,62 @@ extension BlockTextView {
                 attrs[.purloryMathDelim] = resolvedDelim
             }
         }
+        var targetParagraph = paragraph
         if paragraph.length > 0 {
-            if registerUndo {
-                _ = shouldChangeText(in: paragraph, replacementString: nil)
-            }
             // setAttributes는 인라인 서식 키까지 지운다 — 코드·수식·구분선·이미지가
             // 아니면 보존했다가 되살린 뒤 폰트·색을 다시 조립한다.
             let keepInline = block.supportsInlineFormatting
-            let preserved = keepInline ? inlineSnapshot(in: paragraph) : []
-            storage.beginEditing()
-            storage.setAttributes(attrs, range: paragraph)
-            for (range, inline) in preserved {
-                storage.addAttributes(inline, range: range)
+            let expandedInlineMath = keepInline ? nil : expandedInlineMathText(in: paragraph)
+
+            if let expanded = expandedInlineMath {
+                let oldSelection = selectedRange()
+                if registerUndo {
+                    guard shouldChangeText(in: paragraph, replacementString: expanded.text) else {
+                        isTransforming = wasTransforming
+                        return
+                    }
+                }
+                let expandedLength = (expanded.text as NSString).length
+                targetParagraph = NSRange(location: paragraph.location, length: expandedLength)
+                storage.beginEditing()
+                storage.replaceCharacters(in: paragraph, with: expanded.text)
+                storage.setAttributes(attrs, range: targetParagraph)
+                decorateInline(in: targetParagraph)
+                applyStoredAlignment(base: attrs, in: targetParagraph)
+                storage.endEditing()
+                invalidateSerialCache()
+                var newSelLoc = oldSelection.location
+                var newSelLen = oldSelection.length
+                for item in expanded.deltas {
+                    if oldSelection.location > item.location {
+                        newSelLoc += item.delta
+                    } else if oldSelection.upperBound > item.location {
+                        newSelLen += item.delta
+                    }
+                }
+                let clampedLoc = min(max(0, newSelLoc), storage.length)
+                let clampedLen = min(max(0, newSelLen), storage.length - clampedLoc)
+                setSelectedRange(NSRange(location: clampedLoc, length: clampedLen))
+                if registerUndo { didChangeText() }
+            } else {
+                if registerUndo {
+                    _ = shouldChangeText(in: paragraph, replacementString: nil)
+                }
+                let preserved = keepInline ? inlineSnapshot(in: paragraph) : []
+                storage.beginEditing()
+                storage.setAttributes(attrs, range: paragraph)
+                for (range, inline) in preserved {
+                    storage.addAttributes(inline, range: range)
+                }
+                decorateInline(in: paragraph)
+                applyStoredAlignment(base: attrs, in: paragraph)
+                storage.endEditing()
+                if registerUndo { didChangeText() }
             }
-            decorateInline(in: paragraph)
-            applyStoredAlignment(base: attrs, in: paragraph)
-            storage.endEditing()
-            if registerUndo { didChangeText() }
         }
         // 커서가 이 문단 안에 있을 때만 typingAttributes를 덮는다.
         let caret = selectedRange().location
-        if caret >= paragraph.location, caret <= paragraph.upperBound {
+        if caret >= targetParagraph.location, caret <= targetParagraph.upperBound {
             typingAttributes = attrs
             updateTailSnapshot()
         }

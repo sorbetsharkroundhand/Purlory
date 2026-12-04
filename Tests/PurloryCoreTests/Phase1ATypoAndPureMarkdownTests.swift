@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 import XCTest
 @testable import PurloryCore
@@ -661,5 +662,385 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
             let saved = try XCTUnwrap(reloaded.documents.first { $0.id == docID })
             XCTAssertTrue(saved.body.contains("앞 $x^2$ 뒤"), "[\(variant.name) / seq5-save] got: \(saved.body.debugDescription)")
         }
+    }
+
+    // MARK: - #319 follow-up audit & #320 inline math regression tests
+
+    func testLinkColorsMeetContrastTargetsOnBothActiveAndInactiveSurfaces() {
+        let themes: [(name: String, theme: PurloryTheme)] = [
+            ("Purlory Light", .light),
+            ("Purlory Dark", .dark),
+            ("Claude Light", .claudeLight),
+            ("Claude Dark", .claudeDark),
+        ]
+
+        for entry in themes {
+            for increaseContrast in [false, true] {
+                let target: CGFloat = increaseContrast ? 7.0 : 4.5
+                let labelColor = entry.theme.linkLabelColor(increaseContrast: increaseContrast)
+                let syntaxColor = entry.theme.linkSyntaxColor(increaseContrast: increaseContrast)
+
+                for (surfaceName, surface) in [
+                    ("active", entry.theme.editorSurface),
+                    ("inactive", entry.theme.inactiveEditorSurface),
+                ] {
+                    let labelRatio = PurloryTheme.composited(labelColor, over: surface)
+                        .contrastRatio(against: surface)
+                    XCTAssertGreaterThanOrEqual(
+                        labelRatio, target,
+                        "[\(entry.name) / \(surfaceName) / ic=\(increaseContrast)] linkLabelColor contrast \(labelRatio) < \(target)"
+                    )
+                    let syntaxRatio = PurloryTheme.composited(syntaxColor, over: surface)
+                        .contrastRatio(against: surface)
+                    XCTAssertGreaterThanOrEqual(
+                        syntaxRatio, target,
+                        "[\(entry.name) / \(surfaceName) / ic=\(increaseContrast)] linkSyntaxColor contrast \(syntaxRatio) < \(target)"
+                    )
+                }
+            }
+        }
+    }
+
+    func testLineHeightMultipleRejectsCorruptBooleanAndPersistsNormalizedNonFinite() {
+        let corruptCases: [(name: String, value: Any)] = [
+            ("bool-true", true),
+            ("bool-false", false),
+            ("nan", Double.nan),
+            ("pos-inf", Double.infinity),
+            ("neg-inf", -Double.infinity),
+        ]
+
+        for testCase in corruptCases {
+            let suite = "purlory-phase1a-corrupt-\(testCase.name)-\(UUID().uuidString)"
+            let defaults = UserDefaults(suiteName: suite)!
+            defer { defaults.removePersistentDomain(forName: suite) }
+
+            defaults.set(testCase.value, forKey: "editor.lineHeightMultiple")
+            let settings = CompletionSettings(defaults: defaults)
+            XCTAssertEqual(
+                settings.lineHeightMultiple,
+                CompletionSettings.defaultLineHeightMultiple,
+                accuracy: 0.0001,
+                "[\(testCase.name)] expected default 1.62x, got \(settings.lineHeightMultiple)"
+            )
+            let persisted = defaults.object(forKey: "editor.lineHeightMultiple")
+            XCTAssertNotNil(persisted, "[\(testCase.name)] normalized value must be written back")
+            if let persisted {
+                XCTAssertNotEqual(
+                    CFGetTypeID(persisted as CFTypeRef),
+                    CFBooleanGetTypeID(),
+                    "[\(testCase.name)] persisted key must not remain CFBoolean"
+                )
+            }
+            let persistedDouble = defaults.double(forKey: "editor.lineHeightMultiple")
+            XCTAssertTrue(persistedDouble.isFinite, "[\(testCase.name)] persisted key must be finite")
+            XCTAssertEqual(
+                persistedDouble,
+                CompletionSettings.defaultLineHeightMultiple,
+                accuracy: 0.0001,
+                "[\(testCase.name)] persisted key must equal normalized 1.62x"
+            )
+        }
+
+        // Legacy editor.lineSpacing corrupt Boolean must not migrate as 0pt (1.25x) or 1pt.
+        let legacySuite = "purlory-phase1a-legacy-bool-\(UUID().uuidString)"
+        let legacyDefaults = UserDefaults(suiteName: legacySuite)!
+        defer { legacyDefaults.removePersistentDomain(forName: legacySuite) }
+        legacyDefaults.set(false, forKey: "editor.lineSpacing")
+        let legacySettings = CompletionSettings(defaults: legacyDefaults)
+        XCTAssertEqual(
+            legacySettings.lineHeightMultiple,
+            CompletionSettings.defaultLineHeightMultiple,
+            accuracy: 0.0001
+        )
+    }
+
+    func testSettingsLineHeightStepperDisablesAtBoundsAndDoesNotRepublish() async throws {
+        let suite = "purlory-phase1a-stepper-bounds-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let settings = CompletionSettings(defaults: defaults)
+        settings.lineHeightMultiple = CompletionSettings.maxLineHeightMultiple
+
+        var emissions: [Double] = []
+        let cancellable = settings.$lineHeightMultiple
+            .dropFirst()
+            .sink { emissions.append($0) }
+        defer { cancellable.cancel() }
+
+        // Adjusting past upper bound must not re-publish 2.10.
+        settings.adjustLineHeightMultiple(by: CompletionSettings.lineHeightMultipleStep)
+        XCTAssertTrue(emissions.isEmpty, "Upper-bound adjust must not re-publish, got \(emissions)")
+
+        // Mount real SettingsView and verify the line-height increment control is disabled at 2.10x.
+        _ = NSApplication.shared
+        let controller = NSHostingController(rootView: SettingsView(settings: settings).defaultAppStorage(defaults))
+        let host = controller.view
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 500, height: 520),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentViewController = controller
+        window.makeKeyAndOrderFront(nil)
+        defer { window.contentViewController = nil; window.close() }
+
+        func pumpLayout() async {
+            for _ in 0..<15 {
+                window.layoutIfNeeded()
+                host.layoutSubtreeIfNeeded()
+                try? await Task.sleep(for: .milliseconds(10))
+                await Task.yield()
+            }
+        }
+        await pumpLayout()
+
+        func findSteppers(in view: NSView) -> [NSStepper] {
+            var result: [NSStepper] = []
+            if let stepper = view as? NSStepper { result.append(stepper) }
+            for child in view.subviews { result += findSteppers(in: child) }
+            return result
+        }
+
+        let steppers = findSteppers(in: host)
+        // Writing tab has 2 native steppers: font size (index 0) and line height (index 1).
+        // SwiftUI AppKitStepper centers doubleValue at 0 and disables an arrow by collapsing minValue/maxValue to 0.
+        XCTAssertEqual(steppers.count, 2, "Expected font-size and line-height native steppers")
+        let lineHeightStepper = try XCTUnwrap(steppers.last)
+        XCTAssertEqual(
+            lineHeightStepper.maxValue,
+            lineHeightStepper.doubleValue,
+            accuracy: 0.0001,
+            "Increment arrow must be disabled (maxValue == doubleValue) at upper bound 2.10x"
+        )
+        XCTAssertLessThan(
+            lineHeightStepper.minValue,
+            lineHeightStepper.doubleValue,
+            "Decrement arrow must remain enabled at upper bound 2.10x"
+        )
+
+        // Incrementing native stepper at upper bound 2.10x must remain clamped and emit 0 publications.
+        let stepperCell: any NSAccessibilityProtocol = try XCTUnwrap(lineHeightStepper.cell)
+        let arrowButtons = (stepperCell.accessibilityChildren() ?? []).compactMap { $0 as? any NSAccessibilityProtocol }
+        XCTAssertEqual(arrowButtons.count, 2)
+        emissions.removeAll()
+        _ = stepperCell.accessibilityPerformIncrement()
+        await pumpLayout()
+        XCTAssertEqual(settings.lineHeightMultiple, 2.10, accuracy: 0.0001)
+        XCTAssertTrue(emissions.isEmpty, "Incrementing native stepper at 2.10x must not re-publish, got \(emissions)")
+
+        // Decrementing from 2.10x steps down to 2.05x cleanly and re-enables the increment arrow.
+        _ = stepperCell.accessibilityPerformDecrement()
+        await pumpLayout()
+        XCTAssertEqual(settings.lineHeightMultiple, 2.05, accuracy: 0.0001)
+        XCTAssertGreaterThan(
+            lineHeightStepper.maxValue,
+            lineHeightStepper.doubleValue,
+            "Increment arrow must re-enable below upper bound"
+        )
+
+        // Lower bound 1.25x: decrement arrow disables and emits 0 publications.
+        settings.lineHeightMultiple = CompletionSettings.minLineHeightMultiple
+        await pumpLayout()
+        XCTAssertEqual(
+            lineHeightStepper.minValue,
+            lineHeightStepper.doubleValue,
+            accuracy: 0.0001,
+            "Decrement arrow must be disabled (minValue == doubleValue) at lower bound 1.25x"
+        )
+        XCTAssertGreaterThan(
+            lineHeightStepper.maxValue,
+            lineHeightStepper.doubleValue,
+            "Increment arrow must remain enabled at lower bound 1.25x"
+        )
+        emissions.removeAll()
+        settings.adjustLineHeightMultiple(by: -CompletionSettings.lineHeightMultipleStep)
+        _ = stepperCell.accessibilityPerformDecrement()
+        await pumpLayout()
+        XCTAssertEqual(settings.lineHeightMultiple, 1.25, accuracy: 0.0001)
+        XCTAssertTrue(emissions.isEmpty, "Decrementing at 1.25x must not re-publish, got \(emissions)")
+    }
+
+    func testConvertingParagraphWithInlineMathToCodeOrMathBlockPreservesLatexAndUndo() async throws {
+        let h = try await FramedWorkspaceHarness(reduceMotion: true, mode: .fiction)
+        defer { h.close() }
+        h.window.makeKeyAndOrderFront(nil)
+
+        h.fixture.session.updateSelectedDocumentBody("앞 $x^2$ 뒤")
+        let editor = try await h.editor()
+        h.window.makeFirstResponder(editor)
+        await h.layout()
+
+        // Confirm atom exists before block conversion.
+        XCTAssertEqual(editor.string, "앞 \u{FFFC} 뒤")
+        editor.setSelectedRange(NSRange(location: 5, length: 0))
+
+        // Convert to code block.
+        editor.convertSelectionBlock(to: .code)
+        await h.layout()
+
+        XCTAssertEqual(editor.string, "앞 $x^2$ 뒤")
+        XCTAssertFalse(editor.string.contains("\u{FFFC}"), "Code block must expand inline math instead of leaving U+FFFC")
+        XCTAssertEqual(editor.serialize(), "```\n앞 $x^2$ 뒤\n```")
+
+        // Save and reload from disk store to verify durable persistence.
+        try await h.fixture.session.saveNow()
+        let reloaded = try await h.fixture.store.load(id: h.fixture.project.id)
+        let documentID = try XCTUnwrap(h.initialDocumentID)
+        let saved = try XCTUnwrap(reloaded.documents.first { $0.id == documentID })
+        XCTAssertEqual(saved.body, "```\n앞 $x^2$ 뒤\n```")
+        XCTAssertFalse(saved.body.contains("\u{FFFC}"))
+
+        // Undo must restore .p block with MathAtomAttachment intact.
+        editor.undo(nil)
+        await h.layout()
+        XCTAssertEqual(editor.string, "앞 \u{FFFC} 뒤")
+        let storage = try XCTUnwrap(editor.textStorage)
+        let restoredAtom = try XCTUnwrap(storage.attribute(.attachment, at: 2, effectiveRange: nil) as? MathAtomAttachment)
+        XCTAssertEqual(restoredAtom.latex, "x^2")
+        XCTAssertEqual(editor.serialize(), "앞 $x^2$ 뒤")
+
+        // Multi-paragraph selection conversion to .code must expand inline math in every paragraph cleanly.
+        h.fixture.session.updateSelectedDocumentBody("첫 $a^2$ 줄\n둘 $b^2$ 줄")
+        await h.layout()
+        editor.setSelectedRange(NSRange(location: 0, length: (editor.string as NSString).length))
+        editor.convertSelectionBlock(to: .code)
+        await h.layout()
+        XCTAssertEqual(editor.string, "첫 $a^2$ 줄\n둘 $b^2$ 줄")
+        XCTAssertFalse(editor.string.contains("\u{FFFC}"))
+        XCTAssertEqual(editor.serialize(), "```\n첫 $a^2$ 줄\n둘 $b^2$ 줄\n```")
+
+        // Converting a paragraph with inline math to .math block must also expand instead of leaving U+FFFC.
+        h.fixture.session.updateSelectedDocumentBody("앞 $z^2$ 뒤")
+        await h.layout()
+        editor.setSelectedRange(NSRange(location: 0, length: 0))
+        editor.convertSelectionBlock(to: .math)
+        await h.layout()
+        XCTAssertEqual(editor.string, "앞 $z^2$ 뒤")
+        XCTAssertFalse(editor.string.contains("\u{FFFC}"))
+    }
+
+    func testAdjacentInlineMathAtomsRerenderOnFontSizeAndThemeChange() throws {
+        let editor = BlockTextView(frame: NSRect(x: 0, y: 0, width: 600, height: 800))
+        editor.textStorage?.delegate = editor
+        editor.baseFontSize = 18.5
+        editor.load(markdown: "$x$$y$\n$x$ $y$")
+
+        let storage = try XCTUnwrap(editor.textStorage)
+        let adjX = try XCTUnwrap(storage.attribute(.attachment, at: 0, effectiveRange: nil) as? MathAtomAttachment)
+        let adjY = try XCTUnwrap(storage.attribute(.attachment, at: 1, effectiveRange: nil) as? MathAtomAttachment)
+        let sepX = try XCTUnwrap(storage.attribute(.attachment, at: 3, effectiveRange: nil) as? MathAtomAttachment)
+        let sepY = try XCTUnwrap(storage.attribute(.attachment, at: 5, effectiveRange: nil) as? MathAtomAttachment)
+
+        let initialAdjXHeight = adjX.bounds.height
+        let initialAdjYHeight = adjY.bounds.height
+
+        editor.baseFontSize = 32
+        editor.palette = .dark
+        editor.restyleAll()
+
+        XCTAssertGreaterThan(adjX.bounds.height, initialAdjXHeight * 1.4, "Adjacent first inline math atom failed to resize")
+        XCTAssertGreaterThan(adjY.bounds.height, initialAdjYHeight * 1.4, "Adjacent second inline math atom failed to resize")
+        XCTAssertEqual(adjX.bounds.height, sepX.bounds.height, accuracy: 0.01)
+        XCTAssertEqual(adjY.bounds.height, sepY.bounds.height, accuracy: 0.01)
+    }
+
+    func testCopyAndCutInlineMathWritesLatexInsteadOfReplacementCharacter() throws {
+        let editor = BlockTextView(frame: NSRect(x: 0, y: 0, width: 600, height: 800))
+        editor.textStorage?.delegate = editor
+        editor.load(markdown: "앞 $x^2$ 뒤")
+        XCTAssertEqual(editor.string, "앞 \u{FFFC} 뒤")
+
+        let pb = NSPasteboard.withUniqueName()
+        editor.setSelectedRange(NSRange(location: 0, length: (editor.string as NSString).length))
+        XCTAssertTrue(editor.writeSelection(to: pb, types: [.string]))
+        let copied = pb.string(forType: .string)
+        XCTAssertEqual(copied, "앞 $x^2$ 뒤", "Copying inline math must write $latex$, not bare U+FFFC")
+        XCTAssertFalse(copied?.contains("\u{FFFC}") ?? true)
+
+        // Pasting copied text into a second editor restores a valid MathAtomAttachment and round-trips.
+        let editor2 = BlockTextView(frame: NSRect(x: 0, y: 0, width: 600, height: 800))
+        editor2.textStorage?.delegate = editor2
+        editor2.load(markdown: "")
+        XCTAssertTrue(editor2.readSelection(from: pb))
+        XCTAssertEqual(editor2.serialize(), "앞 $x^2$ 뒤")
+        XCTAssertFalse(editor2.serialize().contains("\u{FFFC}"))
+
+        // Pasting a URL onto a selection containing inline math must not emit bare U+FFFC.
+        let urlPb = NSPasteboard.withUniqueName()
+        urlPb.clearContents()
+        urlPb.setString("https://example.com", forType: .string)
+        editor.setSelectedRange(NSRange(location: 0, length: 3)) // "앞 \u{FFFC}"
+        XCTAssertTrue(editor.readSelection(from: urlPb))
+        XCTAssertFalse(editor.string.contains("\u{FFFC}"))
+        XCTAssertTrue(editor.serialize().contains("[앞 $x^2$](https://example.com)"))
+    }
+
+    func testDoubleClickRevealInlineMathStripsAttachmentAndSupportsEditAndUndo() async throws {
+        let h = try await FramedWorkspaceHarness(reduceMotion: true, mode: .fiction)
+        defer { h.close() }
+        h.window.makeKeyAndOrderFront(nil)
+
+        h.fixture.session.updateSelectedDocumentBody("앞 $x^2$ 뒤\n다음 줄")
+        let editor = try await h.editor()
+        h.window.makeFirstResponder(editor)
+        await h.layout()
+
+        let storage = try XCTUnwrap(editor.textStorage)
+        let layoutManager = try XCTUnwrap(editor.layoutManager)
+        let textContainer = try XCTUnwrap(editor.textContainer)
+        layoutManager.ensureLayout(for: textContainer)
+        let glyphs = layoutManager.glyphRange(forCharacterRange: NSRange(location: 2, length: 1), actualCharacterRange: nil)
+        let rect = layoutManager.boundingRect(forGlyphRange: glyphs, in: textContainer)
+        let clickPoint = NSPoint(
+            x: rect.midX + editor.textContainerOrigin.x,
+            y: rect.midY + editor.textContainerOrigin.y
+        )
+
+        XCTAssertTrue(editor.revealInlineMathSource(at: clickPoint))
+        await h.layout()
+
+        XCTAssertTrue(editor.string.hasPrefix("앞 $x^2$ 뒤\n"), "Expected expanded source, got: \(editor.string.debugDescription)")
+        XCTAssertEqual(editor.selectedRange(), NSRange(location: 3, length: 3), "Expected inner LaTeX selected")
+
+        for idx in 2..<7 {
+            let attrs = storage.attributes(at: idx, effectiveRange: nil)
+            XCTAssertNil(attrs[.attachment], "Revealed source index \(idx) must not retain .attachment")
+            XCTAssertNil(attrs[.purloryMath], "Revealed source index \(idx) must not retain .purloryMath")
+        }
+
+        // Editing revealed source updates serialization cleanly and re-collapses on leaving paragraph.
+        editor.insertText("x^3", replacementRange: editor.selectedRange())
+        await h.layout()
+        XCTAssertEqual(editor.serialize(), "앞 $x^3$ 뒤\n다음 줄")
+
+        let nextLineLoc = (editor.string as NSString).range(of: "다음 줄").location
+        editor.setSelectedRange(NSRange(location: nextLineLoc, length: 0))
+        await h.layout()
+        XCTAssertEqual(editor.serialize(), "앞 $x^3$ 뒤\n다음 줄")
+        let updatedAtom = try XCTUnwrap(storage.attribute(.attachment, at: 2, effectiveRange: nil) as? MathAtomAttachment)
+        XCTAssertEqual(updatedAtom.latex, "x^3")
+
+        // Immediate undo after reveal restores original MathAtomAttachment without bare U+FFFC.
+        h.fixture.session.updateSelectedDocumentBody("앞 $x^2$ 뒤")
+        await h.layout()
+        layoutManager.ensureLayout(for: textContainer)
+        let glyphs2 = layoutManager.glyphRange(forCharacterRange: NSRange(location: 2, length: 1), actualCharacterRange: nil)
+        let rect2 = layoutManager.boundingRect(forGlyphRange: glyphs2, in: textContainer)
+        let clickPoint2 = NSPoint(
+            x: rect2.midX + editor.textContainerOrigin.x,
+            y: rect2.midY + editor.textContainerOrigin.y
+        )
+        XCTAssertTrue(editor.revealInlineMathSource(at: clickPoint2))
+        await h.layout()
+        editor.undo(nil)
+        await h.layout()
+        XCTAssertEqual(editor.string, "앞 \u{FFFC} 뒤")
+        let undoneAtom = try XCTUnwrap(storage.attribute(.attachment, at: 2, effectiveRange: nil) as? MathAtomAttachment)
+        XCTAssertEqual(undoneAtom.latex, "x^2")
+        XCTAssertEqual(editor.serialize(), "앞 $x^2$ 뒤")
     }
 }

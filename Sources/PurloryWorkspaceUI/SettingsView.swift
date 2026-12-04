@@ -315,9 +315,18 @@ public struct SettingsView: View {
                 HStack {
                     Stepper(
                         "줄 간격: \(String(format: "%.2f", locale: Locale(identifier: "en_US_POSIX"), settings.lineHeightMultiple))×",
-                        onIncrement: { settings.adjustLineHeightMultiple(by: CompletionSettings.lineHeightMultipleStep) },
-                        onDecrement: { settings.adjustLineHeightMultiple(by: -CompletionSettings.lineHeightMultipleStep) }
+                        value: Binding(
+                            get: { settings.lineHeightMultiple },
+                            set: { newValue in
+                                let normalized = CompletionSettings.stepLineHeightMultiple(newValue, delta: 0)
+                                guard normalized != settings.lineHeightMultiple else { return }
+                                settings.lineHeightMultiple = normalized
+                            }
+                        ),
+                        in: CompletionSettings.minLineHeightMultiple...CompletionSettings.maxLineHeightMultiple,
+                        step: CompletionSettings.lineHeightMultipleStep
                     )
+                    .accessibilityIdentifier("purlory.settings.line-spacing.stepper")
                     Button("기본값") {
                         settings.resetLineHeightMultiple()
                     }
