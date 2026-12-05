@@ -19,7 +19,8 @@ extension BlockTextView {
     func applyBlock(
         _ block: PurloryBlock, checked: Bool = false, marker: String? = nil,
         indent: Int = 0, codeLang: String? = nil, mathDelim: String? = nil,
-        to paragraph: NSRange, registerUndo: Bool = true
+        to paragraph: NSRange, registerUndo: Bool = true,
+        invalidateCache: Bool = true, notifyOverlays: Bool = true
     ) {
         guard let storage = textStorage else { return }
         let wasTransforming = isTransforming
@@ -65,7 +66,7 @@ extension BlockTextView {
                 decorateInline(in: targetParagraph)
                 applyStoredAlignment(base: attrs, in: targetParagraph)
                 storage.endEditing()
-                invalidateSerialCache()
+                if invalidateCache { invalidateSerialCache() }
                 var newSelLoc = oldSelection.location
                 var newSelLen = oldSelection.length
                 for item in expanded.deltas {
@@ -102,8 +103,10 @@ extension BlockTextView {
             updateTailSnapshot()
         }
         isTransforming = wasTransforming
-        needsDisplay = true
-        scheduleEditingOverlayRefresh()
+        if notifyOverlays {
+            needsDisplay = true
+            scheduleEditingOverlayRefresh()
+        }
     }
 
     /// 팔레트/테마 변경 시 문서 전체를 다시 입힌다.

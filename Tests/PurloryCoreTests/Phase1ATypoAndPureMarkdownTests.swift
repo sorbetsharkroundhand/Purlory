@@ -1043,4 +1043,249 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         XCTAssertEqual(undoneAtom.latex, "x^2")
         XCTAssertEqual(editor.serialize(), "앞 $x^2$ 뒤")
     }
+
+    // MARK: - 34a67456 follow-up audit regression tests
+
+    func testInsertMarkdownLinkAtSelectionPreservesInlineMathLatex() async throws {
+        let h = try await FramedWorkspaceHarness(reduceMotion: true, mode: .fiction)
+        defer { h.close() }
+        h.window.makeKeyAndOrderFront(nil)
+
+        h.fixture.session.updateSelectedDocumentBody("앞 $x^2$ 뒤")
+        let editor = try await h.editor()
+        h.window.makeFirstResponder(editor)
+        await h.layout()
+
+        // Case 1: Select "앞 \u{FFFC}" and invoke ⌘L (insertMarkdownLinkAtSelection).
+        editor.setSelectedRange(NSRange(location: 0, length: 3))
+        editor.insertMarkdownLinkAtSelection()
+        await h.layout()
+
+        XCTAssertFalse(editor.string.contains("\u{FFFC}"), "⌘L link label must not contain bare U+FFFC: \(editor.string.debugDescription)")
+        XCTAssertTrue(editor.serialize().hasPrefix("[앞 $x^2$]("), "Expected expanded $x^2$ in link label, got: \(editor.serialize().debugDescription)")
+
+        try await h.fixture.session.saveNow()
+        let reloaded = try await h.fixture.store.load(id: h.fixture.project.id)
+        let docID = try XCTUnwrap(h.initialDocumentID)
+        let saved = try XCTUnwrap(reloaded.documents.first { $0.id == docID })
+        XCTAssertFalse(saved.body.contains("\u{FFFC}"))
+        XCTAssertTrue(saved.body.hasPrefix("[앞 $x^2$]("))
+
+        // Case 2: Select ONLY the inline math atom ("\u{FFFC}") and invoke ⌘L — must not leak .attachment/.purloryMath.
+        h.fixture.session.updateSelectedDocumentBody("앞 $x^2$ 뒤")
+        await h.layout()
+        editor.setSelectedRange(NSRange(location: 2, length: 1))
+        editor.insertMarkdownLinkAtSelection()
+        await h.layout()
+
+        let storage = try XCTUnwrap(editor.textStorage)
+        XCTAssertFalse(editor.string.contains("\u{FFFC}"))
+        XCTAssertTrue(editor.serialize().hasPrefix("앞 [$x^2$]("), "Got: \(editor.serialize().debugDescription)")
+        for idx in 2..<min(storage.length, 10) {
+            let attrs = storage.attributes(at: idx, effectiveRange: nil)
+            XCTAssertNil(attrs[.attachment], "Link text at \(idx) must not inherit .attachment")
+            XCTAssertNil(attrs[.purloryMath], "Link text at \(idx) must not inherit .purloryMath")
+        }
+    }
+
+    func testConvertSelectionBlockIgnoresActiveHangulIMEComposition() async throws {
+        for initial in ["앞 $x^2$ 뒤", "일반 문단 뒤"] {
+            let h = try await FramedWorkspaceHarness(reduceMotion: true, mode: .fiction)
+            defer { h.close() }
+            h.window.makeKeyAndOrderFront(nil)
+
+            h.fixture.session.updateSelectedDocumentBody(initial)
+            let editor = try await h.editor()
+            h.window.makeFirstResponder(editor)
+            await h.layout()
+
+            let endLoc = (editor.string as NSString).length
+            editor.setSelectedRange(NSRange(location: endLoc, length: 0))
+            editor.setMarkedText("ㅎ", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+            XCTAssertTrue(editor.hasMarkedText())
+
+            // Triggering block conversion mid-composition must not tear down marked text.
+            editor.convertSelectionBlock(to: .code)
+            XCTAssertTrue(editor.hasMarkedText(), "[\(initial)] convertSelectionBlock must preserve active Hangul composition")
+
+            // Committing "한" replaces the marked "ㅎ" cleanly (producing "뒤한", never "뒤ㅎ한").
+            editor.insertText("한", replacementRange: NSRange(location: NSNotFound, length: 0))
+            await h.layout()
+
+            try await h.fixture.session.saveNow()
+            let reloaded = try await h.fixture.store.load(id: h.fixture.project.id)
+            let docID = try XCTUnwrap(h.initialDocumentID)
+            let saved = try XCTUnwrap(reloaded.documents.first { $0.id == docID })
+            XCTAssertEqual(saved.body, "\(initial)한", "[\(initial)] expected committed '한' without orphaned 'ㅎ'")
+            XCTAssertFalse(saved.body.contains("뒤ㅎ한"))
+        }
+    }
+
+    func testMultiSelectionCopyAndPasteWithInlineMathPreservesMultipleTextSelection() throws {
+        let editor = BlockTextView(frame: NSRect(x: 0, y: 0, width: 600, height: 800))
+        editor.isRichText = false
+        editor.textStorage?.delegate = editor
+        editor.load(markdown: "앞 $x^2$ 뒤\n둘째 줄")
+        // Line 1: "앞 \u{FFFC} 뒤" (0..<5), Line 2: "둘째 줄" (6..<10)
+        editor.selectedRanges = [
+            NSValue(range: NSRange(location: 0, length: 5)),
+            NSValue(range: NSRange(location: 6, length: 4)),
+        ]
+
+        let pb = NSPasteboard.withUniqueName()
+        XCTAssertTrue(editor.writeSelection(to: pb, types: editor.writablePasteboardTypes))
+        XCTAssertEqual(pb.string(forType: .string), "앞 $x^2$ 뒤\n둘째 줄")
+        XCTAssertNotNil(
+            pb.propertyList(forType: .multipleTextSelection),
+            "Multi-selection copy with inline math must preserve .multipleTextSelection pasteboard metadata"
+        )
+
+        // Pasting into two disjoint target ranges must replace each independently.
+        let target = BlockTextView(frame: NSRect(x: 0, y: 0, width: 600, height: 800))
+        target.isRichText = false
+        target.textStorage?.delegate = target
+        target.load(markdown: "ONE keep\nTWO keep")
+        target.selectedRanges = [
+            NSValue(range: NSRange(location: 0, length: 3)),
+            NSValue(range: NSRange(location: 9, length: 3)),
+        ]
+        XCTAssertTrue(target.readSelection(from: pb))
+        XCTAssertEqual(target.serialize(), "앞 $x^2$ 뒤 keep\n둘째 줄 keep")
+    }
+
+    func testCustomInvertedPaletteLinkColorsMaintainHighContrast() {
+        let blackPalette = PurloryPalette(hexes: Array(repeating: 0x000000, count: 5))
+        let lightOnBlack = PurloryTheme.light.tinted(with: blackPalette, dark: false)
+
+        let whitePalette = PurloryPalette(hexes: Array(repeating: 0xFFFFFF, count: 5))
+        let darkOnWhite = PurloryTheme.dark.tinted(with: whitePalette, dark: true)
+
+        for (name, theme) in [("Light-on-Black", lightOnBlack), ("Dark-on-White", darkOnWhite)] {
+            for ic in [false, true] {
+                let target: CGFloat = ic ? 7.0 : 4.5
+                for surface in [theme.editorSurface, theme.inactiveEditorSurface] {
+                    let labelRatio = PurloryTheme.composited(theme.linkLabelColor(increaseContrast: ic), over: surface)
+                        .contrastRatio(against: surface)
+                    let syntaxRatio = PurloryTheme.composited(theme.linkSyntaxColor(increaseContrast: ic), over: surface)
+                        .contrastRatio(against: surface)
+                    XCTAssertGreaterThanOrEqual(labelRatio, target, "[\(name) ic=\(ic)] label contrast \(labelRatio) < \(target)")
+                    XCTAssertGreaterThanOrEqual(syntaxRatio, target, "[\(name) ic=\(ic)] syntax contrast \(syntaxRatio) < \(target)")
+                }
+            }
+        }
+
+        // Mid-gray (#777777): neither black nor white reaches 7.0:1, so color must still choose the optimal contrast (>= 4.5:1).
+        let grayPalette = PurloryPalette(hexes: Array(repeating: 0x777777, count: 5))
+        let lightOnGray = PurloryTheme.light.tinted(with: grayPalette, dark: false)
+        for ic in [false, true] {
+            let labelRatio = PurloryTheme.composited(lightOnGray.linkLabelColor(increaseContrast: ic), over: lightOnGray.editorSurface)
+                .contrastRatio(against: lightOnGray.editorSurface)
+            let syntaxRatio = PurloryTheme.composited(lightOnGray.linkSyntaxColor(increaseContrast: ic), over: lightOnGray.editorSurface)
+                .contrastRatio(against: lightOnGray.editorSurface)
+            XCTAssertGreaterThanOrEqual(labelRatio, 4.5, "Mid-gray label contrast should pick optimal black/white (>= 4.5:1), got \(labelRatio)")
+            XCTAssertGreaterThanOrEqual(syntaxRatio, 4.5, "Mid-gray syntax contrast should pick optimal black/white (>= 4.5:1), got \(syntaxRatio)")
+        }
+    }
+
+    func testBulkMultiParagraphConvertSelectionBlockRebuildsSerialCacheAtMostOnce() async throws {
+        let h = try await FramedWorkspaceHarness(reduceMotion: true, mode: .fiction)
+        defer { h.close() }
+        h.window.makeKeyAndOrderFront(nil)
+
+        let lineCount = 48
+        let body = (0..<lineCount).map { "문단 \($0) $x_\($0)$ 끝" }.joined(separator: "\n")
+        h.fixture.session.updateSelectedDocumentBody(body)
+        let editor = try await h.editor()
+        h.window.makeFirstResponder(editor)
+        await h.layout()
+
+        // Prime serialization cache before measuring conversion rebuild count.
+        _ = editor.serialize()
+        let beforeRebuilds = editor.serialCacheRebuildCount
+
+        editor.setSelectedRange(NSRange(location: 0, length: (editor.string as NSString).length))
+        editor.convertSelectionBlock(to: .code)
+        await h.layout()
+        let serialized = editor.serialize()
+        let rebuildDelta = editor.serialCacheRebuildCount - beforeRebuilds
+
+        XCTAssertLessThanOrEqual(
+            rebuildDelta, 1,
+            "Bulk converting \(lineCount) paragraphs must rebuild serial cache at most once, got \(rebuildDelta)"
+        )
+        XCTAssertFalse(serialized.contains("\u{FFFC}"))
+        XCTAssertEqual(serialized, "```\n\(body)\n```")
+    }
+
+    func testMultiParagraphBlockConversionRestoresSelectionAcrossUndoAndRedo() async throws {
+        let h = try await FramedWorkspaceHarness(reduceMotion: true, mode: .fiction)
+        defer { h.close() }
+        h.window.makeKeyAndOrderFront(nil)
+
+        let initial = "# 제목 줄\n앞 **굵은** $x^2$ 뒤\n셋째 $y^2$ 줄\n넷째 줄"
+        h.fixture.session.updateSelectedDocumentBody(initial)
+        let editor = try await h.editor()
+        h.window.makeFirstResponder(editor)
+        await h.layout()
+
+        let originalSelection = NSRange(location: 2, length: 18)
+        editor.setSelectedRange(originalSelection)
+        editor.convertSelectionBlock(to: .code)
+        await h.layout()
+
+        let convertedSelection = editor.selectedRange()
+        XCTAssertGreaterThan(convertedSelection.length, originalSelection.length, "Expanded math should widen selection cleanly")
+        XCTAssertFalse(editor.string.contains("\u{FFFC}"))
+
+        editor.undo(nil)
+        await h.layout()
+        XCTAssertEqual(editor.serialize(), initial)
+        XCTAssertEqual(
+            editor.selectedRange(), originalSelection,
+            "Undo after multi-paragraph block conversion must restore exact original selection"
+        )
+
+        editor.redo(nil)
+        await h.layout()
+        XCTAssertFalse(editor.string.contains("\u{FFFC}"))
+        XCTAssertEqual(
+            editor.selectedRange(), convertedSelection,
+            "Redo after multi-paragraph block conversion must restore exact converted selection"
+        )
+    }
+
+    func testCorruptLegacyLineSpacingMarksMigrationCompleteOnce() {
+        let corruptLegacyValues: [(name: String, value: Any)] = [
+            ("bool-true", true),
+            ("bool-false", false),
+            ("nan", Double.nan),
+            ("pos-inf", Double.infinity),
+            ("string", "corrupt"),
+        ]
+
+        for testCase in corruptLegacyValues {
+            let suite = "purlory-phase1a-legacy-corrupt-\(testCase.name)-\(UUID().uuidString)"
+            let defaults = UserDefaults(suiteName: suite)!
+            defer { defaults.removePersistentDomain(forName: suite) }
+
+            defaults.set(testCase.value, forKey: "editor.lineSpacing")
+            let first = CompletionSettings(defaults: defaults)
+            XCTAssertEqual(first.lineHeightMultiple, CompletionSettings.defaultLineHeightMultiple, accuracy: 0.0001)
+            XCTAssertNotNil(
+                defaults.object(forKey: "editor.lineHeightMultiple"),
+                "[\(testCase.name)] corrupt legacy migration must still persist default 1.62x to mark migration complete"
+            )
+            XCTAssertEqual(defaults.double(forKey: "editor.lineHeightMultiple"), 1.62, accuracy: 0.0001)
+
+            // Mutating legacy key later must NOT re-trigger migration.
+            defaults.set(7.0, forKey: "editor.lineSpacing")
+            let second = CompletionSettings(defaults: defaults)
+            XCTAssertEqual(
+                second.lineHeightMultiple,
+                CompletionSettings.defaultLineHeightMultiple,
+                accuracy: 0.0001,
+                "[\(testCase.name)] subsequent reload must ignore later legacy editor.lineSpacing edits"
+            )
+        }
+    }
 }

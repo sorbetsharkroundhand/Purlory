@@ -654,6 +654,29 @@ extension BlockTextView {
         return (output, deltas)
     }
 
+    /// Replaces every `MathAtomAttachment` in `range` in place (reverse order) with `$latex$`
+    /// while preserving all surrounding paragraph/inline attributes. Caller must hold `storage.beginEditing()`.
+    func expandInlineMathAtomsInPlace(in range: NSRange) -> Int {
+        guard let storage = textStorage, range.length > 0, range.upperBound <= storage.length else {
+            return 0
+        }
+        var atoms: [(range: NSRange, source: String)] = []
+        storage.enumerateAttribute(.attachment, in: range, options: []) { value, run, _ in
+            guard let atom = value as? MathAtomAttachment else { return }
+            atoms.append((run, "$\(atom.latex)$"))
+        }
+        var totalDelta = 0
+        for item in atoms.reversed() {
+            let sourceLen = (item.source as NSString).length
+            storage.replaceCharacters(in: item.range, with: item.source)
+            let inserted = NSRange(location: item.range.location, length: sourceLen)
+            storage.removeAttribute(.attachment, range: inserted)
+            storage.removeAttribute(.purloryMath, range: inserted)
+            totalDelta += sourceLen - item.range.length
+        }
+        return totalDelta
+    }
+
     private func expandedInlineMathSelectionString() -> String? {
         let ranges = selectedRanges.map(\.rangeValue).filter { $0.length > 0 }
         guard !ranges.isEmpty, let storage = textStorage else { return nil }
@@ -678,16 +701,6 @@ extension BlockTextView {
             return pboard.setString(expanded, forType: type)
         }
         return super.writeSelection(to: pboard, type: type)
-    }
-
-    override func writeSelection(to pboard: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool {
-        guard (types.contains(.string) || types.contains(NSPasteboard.PasteboardType("NSStringPboardType"))),
-              let expanded = expandedInlineMathSelectionString()
-        else {
-            return super.writeSelection(to: pboard, types: types)
-        }
-        pboard.declareTypes([.string], owner: nil)
-        return pboard.setString(expanded, forType: .string)
     }
 
     /// 이미지 객체 선택 중 ⌘C/⌘X — 이미지 비트맵을 클립보드로 (그림 블럭 완성도).

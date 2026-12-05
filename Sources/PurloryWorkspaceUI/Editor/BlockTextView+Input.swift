@@ -862,7 +862,9 @@ extension BlockTextView {
         guard !hasMarkedText(), let storage = textStorage else { return }
         let sel = selectedRange()
         let ns = storage.string as NSString
-        let label = sel.length > 0 ? ns.substring(with: sel) : "링크"
+        let label = sel.length > 0
+            ? (expandedInlineMathText(in: sel)?.text ?? ns.substring(with: sel))
+            : "링크"
         guard !label.contains("\n") else { return }
         let pasteboardURL: String? = {
             guard let raw = NSPasteboard.general.string(forType: .string)?
@@ -876,9 +878,13 @@ extension BlockTextView {
         let replacement = "[\(label)](\(urlPart))"
         guard shouldChangeText(in: sel, replacementString: replacement) else { return }
         isTransforming = true
-        storage.replaceCharacters(in: sel, with: replacement)
         let insertedRange = NSRange(location: sel.location, length: (replacement as NSString).length)
+        storage.beginEditing()
+        storage.replaceCharacters(in: sel, with: replacement)
+        storage.removeAttribute(.attachment, range: insertedRange)
+        storage.removeAttribute(.purloryMath, range: insertedRange)
         redecorateParagraphs(in: insertedRange)
+        storage.endEditing()
         isTransforming = false
         didChangeText()
         let urlStart = sel.location + 1 + (label as NSString).length + 2
@@ -888,7 +894,7 @@ extension BlockTextView {
 
     /// 선택 범위의 인라인 속성 토글 — 전체가 켜져 있으면 끄고, 아니면 켠다.
     func toggleInlineStyle(_ key: NSAttributedString.Key) {
-        guard let storage = textStorage else { return }
+        guard !hasMarkedText(), let storage = textStorage else { return }
         let sel = selectedRange()
         guard sel.length > 0 else { return }
         var allOn = true
@@ -920,29 +926,98 @@ extension BlockTextView {
 
     /// 선택이 걸친 문단들을 블록으로 전환 — 이미 그 블록이면 본문으로 토글.
     func convertSelectionBlock(to target: PurloryBlock) {
+        guard isEditable, !hasMarkedText(), let storage = textStorage else { return }
         let sel = selectedRange()
         let initialNS = string as NSString
         let firstPara = initialNS.paragraphRange(
             for: NSRange(location: min(sel.location, initialNS.length), length: 0))
         let resolved: PurloryBlock = blockInfo(in: firstPara).block == target ? .p : target
-        let shouldGroupUndo = sel.upperBound > firstPara.upperBound
-        if shouldGroupUndo { undoManager?.beginUndoGrouping() }
-        var location = sel.location
-        var endBound = sel.upperBound
-        repeat {
-            let currentNS = string as NSString
-            let para = currentNS.paragraphRange(
-                for: NSRange(location: min(location, currentNS.length), length: 0))
-            let beforeLength = currentNS.length
+        let affectedRange: NSRange = sel.length == 0
+            ? firstPara
+            : initialNS.paragraphRange(for: sel)
+
+        if affectedRange.length == 0 {
+            let keepIndent = [.bullet, .number, .todo, .quote].contains(resolved)
+                ? blockInfo(in: affectedRange).indent : 0
+            applyBlock(resolved, indent: keepIndent, to: affectedRange)
+            refreshRenderedBlocks()
+            return
+        }
+
+        let keepInline = resolved.supportsInlineFormatting
+        let expanded = keepInline ? nil : expandedInlineMathText(in: affectedRange)
+        let newSelection: NSRange
+        if let expanded {
+            var newLoc = sel.location
+            var newLen = sel.length
+            for item in expanded.deltas {
+                if sel.location > item.location {
+                    newLoc += item.delta
+                } else if sel.upperBound > item.location {
+                    newLen += item.delta
+                }
+            }
+            newSelection = NSRange(location: max(0, newLoc), length: max(0, newLen))
+        } else {
+            newSelection = sel
+        }
+
+        undoManager?.beginUndoGrouping()
+        registerSelectionUndo(restoring: sel, inverse: newSelection)
+        guard shouldChangeText(in: affectedRange, replacementString: expanded?.text) else {
+            undoManager?.endUndoGrouping()
+            return
+        }
+
+        let wasTransforming = isTransforming
+        isTransforming = true
+        storage.beginEditing()
+        let totalDelta = expanded != nil ? expandInlineMathAtomsInPlace(in: affectedRange) : 0
+        let targetRange = NSRange(location: affectedRange.location, length: affectedRange.length + totalDelta)
+        var location = targetRange.location
+        while location < targetRange.upperBound {
+            let currentNS = storage.string as NSString
+            let para = currentNS.paragraphRange(for: NSRange(location: location, length: 0))
+            guard para.length > 0 else { break }
             let current = blockInfo(in: para)
             let keepIndent = [.bullet, .number, .todo, .quote].contains(resolved) ? current.indent : 0
-            applyBlock(resolved, indent: keepIndent, to: para)
-            let delta = (string as NSString).length - beforeLength
-            endBound += delta
-            location = para.upperBound + delta
-        } while location < endBound
-        if shouldGroupUndo { undoManager?.endUndoGrouping() }
+            applyBlock(
+                resolved, indent: keepIndent, to: para,
+                registerUndo: false, invalidateCache: false, notifyOverlays: false)
+            location = para.upperBound
+        }
+        storage.endEditing()
+        invalidateSerialCache()
+
+        let finalLength = (string as NSString).length
+        let clampedLoc = min(max(0, newSelection.location), finalLength)
+        let clampedLen = min(max(0, newSelection.length), finalLength - clampedLoc)
+        let clampedSelection = NSRange(location: clampedLoc, length: clampedLen)
+        setSelectedRange(clampedSelection)
+        didChangeText()
+        registerSelectionUndo(restoring: sel, inverse: clampedSelection)
+        undoManager?.endUndoGrouping()
+        isTransforming = wasTransforming
+        syncTypingAttributes()
+        needsDisplay = true
+        scheduleEditingOverlayRefresh()
         refreshRenderedBlocks()
+    }
+
+    private func registerSelectionUndo(restoring targetSelection: NSRange, inverse: NSRange) {
+        guard let undoManager else { return }
+        undoManager.registerUndo(withTarget: self) { view in
+            view.restoreSelectionWithUndo(to: targetSelection, inverse: inverse)
+        }
+    }
+
+    private func restoreSelectionWithUndo(to selection: NSRange, inverse: NSRange) {
+        let length = (string as NSString).length
+        let clampedLoc = min(max(0, selection.location), length)
+        let clampedLen = min(max(0, selection.length), length - clampedLoc)
+        let restored = NSRange(location: clampedLoc, length: clampedLen)
+        setSelectedRange(restored)
+        registerSelectionUndo(restoring: inverse, inverse: restored)
     }
 
     /// 범위에 걸친 문단들을 다시 장식 (블록 기본 + 인라인 조립, undo 미등록).

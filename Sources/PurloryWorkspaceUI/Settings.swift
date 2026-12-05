@@ -223,12 +223,16 @@ public final class CompletionSettings: ObservableObject {    /// 입력이 멈�
                 self.lineHeightMultiple = Self.defaultLineHeightMultiple
                 defaults.set(Self.defaultLineHeightMultiple, forKey: Keys.lineHeightMultiple)
             }
-        } else if let legacyRaw = defaults.object(forKey: Keys.lineSpacing),
-                  let legacyPt = Self.finiteNumericDouble(from: legacyRaw) {
-            let safePt = max(0, legacyPt)
-            let migrated = Self.normalizeLineHeightMultiple((loadedFontSize + safePt) / max(1, loadedFontSize))
-            self.lineHeightMultiple = migrated
-            defaults.set(migrated, forKey: Keys.lineHeightMultiple)
+        } else if let legacyRaw = defaults.object(forKey: Keys.lineSpacing) {
+            if let legacyPt = Self.finiteNumericDouble(from: legacyRaw) {
+                let safePt = max(0, legacyPt)
+                let migrated = Self.normalizeLineHeightMultiple((loadedFontSize + safePt) / max(1, loadedFontSize))
+                self.lineHeightMultiple = migrated
+                defaults.set(migrated, forKey: Keys.lineHeightMultiple)
+            } else {
+                self.lineHeightMultiple = Self.defaultLineHeightMultiple
+                defaults.set(Self.defaultLineHeightMultiple, forKey: Keys.lineHeightMultiple)
+            }
         } else {
             self.lineHeightMultiple = Self.defaultLineHeightMultiple
         }

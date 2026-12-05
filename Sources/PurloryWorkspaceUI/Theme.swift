@@ -321,21 +321,46 @@ public struct PurloryTheme: Equatable, @unchecked Sendable {  // NSColor 불변 
         fallbacks: [NSColor]
     ) -> NSColor {
         let surfaces = [editorSurface, inactiveEditorSurface]
-        func meetsTarget(_ color: NSColor) -> Bool {
-            surfaces.allSatisfy { Self.composited(color, over: $0).contrastRatio(against: $0) >= target }
+        func minContrast(_ color: NSColor) -> CGFloat {
+            surfaces
+                .map { Self.composited(color, over: $0).contrastRatio(against: $0) }
+                .min() ?? 1
         }
-        if meetsTarget(base) { return base }
-        var candidate = base
-        for surface in surfaces {
-            if Self.composited(candidate, over: surface).contrastRatio(against: surface) < target {
-                candidate = candidate.adjustedForContrast(against: surface, target: target, darken: !isDark)
+        if minContrast(base) >= target { return base }
+
+        // Choose adjustment direction from the actual background luminance rather than `isDark`
+        // so inverted custom palettes (e.g. black surface in light mode or white in dark mode)
+        // adjust away from the real background, then evaluate the opposite direction and extremes.
+        let prefersDarkText = editorSurface.relativeLuminance >= 0.5
+        let directions = prefersDarkText ? [true, false] : [false, true]
+        var best = base
+        var bestContrast = minContrast(base)
+
+        for darken in directions {
+            var candidate = base
+            for surface in surfaces {
+                if Self.composited(candidate, over: surface).contrastRatio(against: surface) < target {
+                    candidate = candidate.adjustedForContrast(against: surface, target: target, darken: darken)
+                }
+            }
+            let ratio = minContrast(candidate)
+            if ratio >= target { return candidate }
+            if ratio > bestContrast {
+                best = candidate
+                bestContrast = ratio
             }
         }
-        if meetsTarget(candidate) { return candidate }
-        for fallback in fallbacks where meetsTarget(fallback) {
-            return fallback
+
+        let extremes: [NSColor] = prefersDarkText ? [.black, .white] : [.white, .black]
+        for fallback in fallbacks + extremes {
+            let ratio = minContrast(fallback)
+            if ratio >= target { return fallback }
+            if ratio > bestContrast {
+                best = fallback
+                bestContrast = ratio
+            }
         }
-        return ink
+        return best
     }
 
     /// Translucent glass icon tokens keep symbols legible without stealing attention from prose.
