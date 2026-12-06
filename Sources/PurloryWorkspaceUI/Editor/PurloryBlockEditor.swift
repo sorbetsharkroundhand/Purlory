@@ -644,6 +644,7 @@ public struct PurloryBlockEditor: NSViewRepresentable {
             // recursively mutate storage before layout/undo ranges catch up.
             if (textView.layoutManager as? PurloryLayoutManager)?.processingStorageEdit == true
                 || textView.activeTextChangeDepth > 0
+                || textView.activePasteDepth > 0
                 || isUndoingOrRedoing
             {
                 if isUndoingOrRedoing { deferredSelectionFromUndoRedo = true }

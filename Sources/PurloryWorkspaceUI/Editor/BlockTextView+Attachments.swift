@@ -292,7 +292,7 @@ extension BlockTextView {
         guard isEditable else { return false }
         if insertImages(from: pasteboard) { return true }
         // 텍스트가 선택된 상태에서 URL을 붙여넣으면 `[선택 텍스트](URL)` 링크로 자동 감싼다.
-        if !isSourceMode, selectedRange().length > 0,
+        if !isSourceMode, selectedRanges.count == 1, selectedRange().length > 0,
            let raw = pasteboard.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines),
            (raw.hasPrefix("https://") || raw.hasPrefix("http://") || raw.hasPrefix("mailto:")),
            !raw.contains(where: \.isWhitespace) {
@@ -300,15 +300,58 @@ extension BlockTextView {
             let ns = string as NSString
             let para = ns.paragraphRange(for: sel)
             if blockInfo(in: para).block.supportsInlineFormatting,
-               sel.upperBound <= para.upperBound - (ns.substring(with: para).hasSuffix("\n") ? 1 : 0) {
-                let selectedText = expandedInlineMathText(in: sel)?.text ?? ns.substring(with: sel)
-                let replacement = "[\(selectedText)](\(raw))"
-                insertText(replacement, replacementRange: sel)
-                decorateInlineLinks(in: (string as NSString).paragraphRange(for: NSRange(location: sel.location, length: 0)))
+               sel.upperBound <= para.upperBound - (ns.substring(with: para).hasSuffix("\n") ? 1 : 0),
+               wrapSelectionAsMarkdownLink(urlPart: raw, selectURL: false) {
                 return true
             }
         }
-        return super.readSelection(from: pasteboard)
+        activePasteDepth += 1
+        let ok = super.readSelection(from: pasteboard)
+        activePasteDepth = max(0, activePasteDepth - 1)
+        if ok, activePasteDepth == 0, !isSourceMode, !hasMarkedText(),
+           undoManager?.isUndoing != true, undoManager?.isRedoing != true {
+            transformMarkerIfNeeded()
+            if mediaState.mayHaveInlineMath {
+                let pastedRanges = selectedRanges.map(\.rangeValue)
+                if pastedRanges.count > 1 {
+                    let ns = string as NSString
+                    let paras = pastedRanges.map { range in
+                        ns.paragraphRange(for: NSRange(location: min(range.location, ns.length), length: 0))
+                    }
+                    var seen = Set<Int>()
+                    var updatedRanges = pastedRanges
+                    for para in paras.sorted(by: { $0.location > $1.location }) {
+                        guard seen.insert(para.location).inserted else { continue }
+                        let beforeLen = (string as NSString).length
+                        if convertInlineMath(in: para) > 0 {
+                            let delta = (string as NSString).length - beforeLen
+                            updatedRanges = updatedRanges.map { r in
+                                if r.location >= para.upperBound {
+                                    return NSRange(location: max(0, r.location + delta), length: r.length)
+                                } else if r.location > para.location {
+                                    let paraEnd = max(para.location, para.upperBound + delta)
+                                    return NSRange(location: min(max(para.location, r.location + delta), paraEnd), length: 0)
+                                }
+                                return r
+                            }
+                        }
+                    }
+                    let finalLen = (string as NSString).length
+                    let clamped = updatedRanges.map { r -> NSValue in
+                        let loc = min(max(0, r.location), finalLen)
+                        let len = min(max(0, r.length), finalLen - loc)
+                        return NSValue(range: NSRange(location: loc, length: len))
+                    }
+                    if !clamped.isEmpty {
+                        setSelectedRanges(clamped, affinity: selectionAffinity, stillSelecting: false)
+                    }
+                } else {
+                    transformInlineMarkerIfNeeded()
+                }
+            }
+            refreshRenderedBlocks()
+        }
+        return ok
     }
 
     /// 툴바 버튼용 — 리스폰더 체인(NSApp.sendAction)으로 도달한다.
@@ -1791,7 +1834,7 @@ extension BlockTextView {
                 return
             }
         }
-        if !limitToVisible, collapseInlineMath, activeTextChangeDepth == 0,
+        if !limitToVisible, collapseInlineMath, activeTextChangeDepth == 0, activePasteDepth == 0,
             undoManager?.isUndoing != true, undoManager?.isRedoing != true
         {
             collapseRawInlineMath(awayFrom: selectedRange(), in: mediaRenderWorkRanges(full: fullRefresh))

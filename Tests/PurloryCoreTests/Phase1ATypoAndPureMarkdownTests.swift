@@ -1288,4 +1288,211 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
             )
         }
     }
+
+    // MARK: - 512b251f follow-up audit regression tests
+
+    func testMultiSelectionPasteWithInlineMathInFirstRangeSurvivesProjectEditorAndUndo() async throws {
+        let h = try await FramedWorkspaceHarness(reduceMotion: true, mode: .fiction)
+        defer { h.close() }
+        h.window.makeKeyAndOrderFront(nil)
+
+        h.fixture.session.updateSelectedDocumentBody("첫 $a^2$ 꼬리\n둘 $b$ 꼬리")
+        let editor = try await h.editor()
+        h.window.makeFirstResponder(editor)
+        await h.layout()
+
+        // Line 1: "첫 \u{FFFC} 꼬리\n" ("첫 \u{FFFC}" is {0, 3})
+        // Line 2: "둘 \u{FFFC} 꼬리" ("둘 \u{FFFC}" is {7, 3})
+        editor.selectedRanges = [
+            NSValue(range: NSRange(location: 0, length: 3)),
+            NSValue(range: NSRange(location: 7, length: 3)),
+        ]
+        let pb = NSPasteboard.withUniqueName()
+        XCTAssertTrue(editor.writeSelection(to: pb, types: editor.writablePasteboardTypes))
+        XCTAssertEqual(pb.string(forType: .string), "첫 $a^2$\n둘 $b$")
+        XCTAssertNotNil(pb.propertyList(forType: .multipleTextSelection))
+
+        // Switch to target content and paste across two disjoint selections.
+        h.fixture.session.updateSelectedDocumentBody("ONE A\nTWO B")
+        await h.layout()
+        editor.undoManager?.removeAllActions()
+        editor.selectedRanges = [
+            NSValue(range: NSRange(location: 0, length: 3)),
+            NSValue(range: NSRange(location: 6, length: 3)),
+        ]
+        XCTAssertTrue(editor.readSelection(from: pb))
+        await h.layout()
+
+        XCTAssertEqual(editor.serialize(), "첫 $a^2$ A\n둘 $b$ B")
+        let storage = try XCTUnwrap(editor.textStorage)
+        var atoms: [String] = []
+        storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length), options: []) { value, _, _ in
+            if let atom = value as? MathAtomAttachment { atoms.append(atom.latex) }
+        }
+        XCTAssertEqual(atoms, ["a^2", "b"], "Both pasted ranges should render as MathAtomAttachment after paste finishes")
+
+        try await h.fixture.session.saveNow()
+        let reloaded = try await h.fixture.store.load(id: h.fixture.project.id)
+        let docID = try XCTUnwrap(h.initialDocumentID)
+        let saved = try XCTUnwrap(reloaded.documents.first { $0.id == docID })
+        XCTAssertEqual(saved.body, "첫 $a^2$ A\n둘 $b$ B")
+
+        // Undo must cleanly restore target text without orphan U+FFFC or crash.
+        editor.undo(nil)
+        await h.layout()
+        XCTAssertFalse(editor.string.contains("\u{FFFC}"), "Undo after multi-paste must not leave bare U+FFFC: \(editor.string.debugDescription)")
+        XCTAssertFalse(editor.serialize().contains("\u{FFFC}"))
+    }
+
+    func testInsertMarkdownLinkAtSelectionPreservesInlineFormattingAndRoundTrips() async throws {
+        let h = try await FramedWorkspaceHarness(reduceMotion: true, mode: .fiction)
+        defer { h.close() }
+        h.window.makeKeyAndOrderFront(nil)
+
+        // Case A: Selection starts plain, spans bold + inline math ("앞 **굵게** $x$ 뒤").
+        h.fixture.session.updateSelectedDocumentBody("앞 **굵게** $x$ 뒤")
+        let editor = try await h.editor()
+        h.window.makeFirstResponder(editor)
+        await h.layout()
+
+        // Storage string: "앞 굵게 \u{FFFC} 뒤" -> "앞 굵게 \u{FFFC}" is {0, 6}
+        editor.setSelectedRange(NSRange(location: 0, length: 6))
+        editor.insertMarkdownLinkAtSelection()
+        await h.layout()
+        let caseASerialized = editor.serialize()
+        XCTAssertTrue(
+            caseASerialized.hasPrefix("[앞 **굵게** $x$]("),
+            "Case A must preserve **굵게** and $x$ inside link label, got: \(caseASerialized.debugDescription)"
+        )
+        XCTAssertTrue(caseASerialized.hasSuffix(") 뒤"))
+
+        let freshA = BlockTextView(frame: NSRect(x: 0, y: 0, width: 600, height: 800))
+        freshA.textStorage?.delegate = freshA
+        freshA.load(markdown: caseASerialized)
+        XCTAssertEqual(freshA.serialize(), caseASerialized, "Case A must round-trip cleanly after reload")
+
+        // Case B: Selection starts directly on bold text ("**굵게** $x$ 뒤").
+        h.fixture.session.updateSelectedDocumentBody("**굵게** $x$ 뒤")
+        await h.layout()
+        // Storage string: "굵게 \u{FFFC} 뒤" -> "굵게 \u{FFFC}" is {0, 4}
+        editor.setSelectedRange(NSRange(location: 0, length: 4))
+        editor.insertMarkdownLinkAtSelection()
+        await h.layout()
+        let caseBSerialized = editor.serialize()
+        XCTAssertTrue(
+            caseBSerialized.hasPrefix("[**굵게** $x$]("),
+            "Case B must not bleed bold onto brackets, $x$, or URL; got: \(caseBSerialized.debugDescription)"
+        )
+        XCTAssertTrue(caseBSerialized.hasSuffix(") 뒤"))
+
+        let freshB = BlockTextView(frame: NSRect(x: 0, y: 0, width: 600, height: 800))
+        freshB.textStorage?.delegate = freshB
+        freshB.load(markdown: caseBSerialized)
+        XCTAssertEqual(freshB.serialize(), caseBSerialized, "Case B must round-trip cleanly after reload")
+
+        // Undo / Redo after Case B link wrap must cleanly restore bold + inline math atom.
+        editor.undo(nil)
+        await h.layout()
+        XCTAssertEqual(editor.serialize(), "**굵게** $x$ 뒤")
+        let storageB = try XCTUnwrap(editor.textStorage)
+        XCTAssertEqual(storageB.attribute(.purloryBold, at: 0, effectiveRange: nil) as? Bool, true)
+        XCTAssertTrue(storageB.attribute(.attachment, at: 3, effectiveRange: nil) is MathAtomAttachment)
+        editor.redo(nil)
+        await h.layout()
+        XCTAssertEqual(editor.serialize(), caseBSerialized)
+
+        // Case C: URL paste over formatted selection containing bold + inline math.
+        h.fixture.session.updateSelectedDocumentBody("앞 **굵게** $x$ 뒤")
+        await h.layout()
+        let urlPb = NSPasteboard.withUniqueName()
+        urlPb.clearContents()
+        urlPb.setString("https://example.com", forType: .string)
+        editor.setSelectedRange(NSRange(location: 0, length: 6))
+        XCTAssertTrue(editor.readSelection(from: urlPb))
+        await h.layout()
+        XCTAssertEqual(editor.serialize(), "[앞 **굵게** $x$](https://example.com) 뒤")
+    }
+
+    func testSingleParagraphBlockConversionUsesIncrementalSerialCacheOnLargeDocument() async throws {
+        let h = try await FramedWorkspaceHarness(reduceMotion: true, mode: .fiction)
+        defer { h.close() }
+        h.window.makeKeyAndOrderFront(nil)
+
+        let body = (0..<1_000).map { "문단 \($0)" }.joined(separator: "\n")
+        h.fixture.session.updateSelectedDocumentBody(body)
+        let editor = try await h.editor()
+        h.window.makeFirstResponder(editor)
+        await h.layout()
+
+        _ = editor.serialize()
+        let beforeRebuilds = editor.serialCacheRebuildCount
+
+        // Convert only paragraph 0 to H1: must update cache incrementally (0 full rebuilds).
+        editor.setSelectedRange(NSRange(location: 0, length: 0))
+        editor.convertSelectionBlock(to: .h1)
+        await h.layout()
+        let afterH1 = editor.serialize()
+        XCTAssertEqual(
+            editor.serialCacheRebuildCount,
+            beforeRebuilds,
+            "Single-paragraph heading conversion must use incremental serial cache (0 full rebuilds)"
+        )
+        XCTAssertTrue(afterH1.hasPrefix("# 문단 0\n문단 1\n"))
+
+        // Convert paragraph 0 to code block: must still avoid full rebuild and emit code fences accurately.
+        editor.convertSelectionBlock(to: .code)
+        await h.layout()
+        let afterCode = editor.serialize()
+        XCTAssertEqual(
+            editor.serialCacheRebuildCount,
+            beforeRebuilds,
+            "Single-paragraph code conversion must use incremental serial cache (0 full rebuilds)"
+        )
+        XCTAssertTrue(afterCode.hasPrefix("```\n문단 0\n```\n문단 1\n"))
+    }
+
+    func testRejectedConvertSelectionBlockDoesNotCreateEmptyUndoAction() throws {
+        final class RejectingTextDelegate: NSObject, NSTextViewDelegate {
+            var calls = 0
+            func textView(_ textView: NSTextView, shouldChangeTextIn affectedCharRange: NSRange, replacementString: String?) -> Bool {
+                calls += 1
+                return false
+            }
+            func textView(_ textView: NSTextView, shouldChangeTextInRanges affectedRanges: [NSValue], replacementStrings: [String]?) -> Bool {
+                calls += 1
+                return false
+            }
+        }
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 600, height: 400),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        let editor = BlockTextView(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
+        editor.allowsUndo = true
+        editor.textStorage?.delegate = editor
+        editor.load(markdown: "앞 $x^2$ 뒤")
+        window.contentView = editor
+        window.makeKeyAndOrderFront(nil)
+        defer { window.contentView = nil; window.close() }
+
+        let delegate = RejectingTextDelegate()
+        editor.delegate = delegate
+        editor.undoManager?.removeAllActions()
+        XCTAssertEqual(editor.undoManager?.canUndo, false)
+
+        editor.setSelectedRange(NSRange(location: 0, length: (editor.string as NSString).length))
+        editor.convertSelectionBlock(to: .code)
+
+        XCTAssertGreaterThan(delegate.calls, 0, "Delegate must be consulted by shouldChangeText")
+        XCTAssertEqual(editor.serialize(), "앞 $x^2$ 뒤")
+        XCTAssertEqual(
+            editor.undoManager?.canUndo,
+            false,
+            "Rejected block conversion must not push an empty undo action"
+        )
+    }
 }

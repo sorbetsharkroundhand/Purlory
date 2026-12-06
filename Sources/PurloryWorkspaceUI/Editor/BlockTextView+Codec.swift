@@ -114,6 +114,7 @@ extension BlockTextView {
         isSourceMode = sourceMode
         lastTypingKeyTimestamp = nil
         activeTextChangeDepth = 0
+        activePasteDepth = 0
         invalidateMediaIndex()
         isTransforming = true
         let result = NSMutableAttributedString()

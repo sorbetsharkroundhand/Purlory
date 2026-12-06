@@ -145,12 +145,12 @@ extension BlockTextView {
         activeTextChangeDepth = max(0, activeTextChangeDepth - 1)
         guard !isTransforming else { return }
         let isUndoingOrRedoing = undoManager?.isUndoing == true || undoManager?.isRedoing == true
-        if !isSourceMode, !hasMarkedText(), !isUndoingOrRedoing {
+        if activePasteDepth == 0, !isSourceMode, !hasMarkedText(), !isUndoingOrRedoing {
             transformMarkerIfNeeded()
             transformInlineMarkerIfNeeded()
         }
         // IME 조합 중에도 갱신 — 문단 위치가 밀리면 렌더 range를 다시 잡아야 한다.
-        if !isSourceMode, !isUndoingOrRedoing {
+        if activePasteDepth == 0, !isSourceMode, !isUndoingOrRedoing {
             refreshRenderedBlocks()
         }
         scheduleEditingOverlayRefresh(restartBlink: true)
@@ -859,13 +859,6 @@ extension BlockTextView {
 
     /// 선택 범위를 `[선택](https://)` 마크다운 링크로 감싸고 URL 자리를 선택한다.
     public func insertMarkdownLinkAtSelection() {
-        guard !hasMarkedText(), let storage = textStorage else { return }
-        let sel = selectedRange()
-        let ns = storage.string as NSString
-        let label = sel.length > 0
-            ? (expandedInlineMathText(in: sel)?.text ?? ns.substring(with: sel))
-            : "링크"
-        guard !label.contains("\n") else { return }
         let pasteboardURL: String? = {
             guard let raw = NSPasteboard.general.string(forType: .string)?
                 .trimmingCharacters(in: .whitespacesAndNewlines),
@@ -874,27 +867,74 @@ extension BlockTextView {
             else { return nil }
             return raw
         }()
-        let urlPart = pasteboardURL ?? "https://"
+        _ = wrapSelectionAsMarkdownLink(urlPart: pasteboardURL ?? "https://", selectURL: true)
+    }
+
+    /// Wraps the current single-paragraph selection in `[label](urlPart)` while preserving
+    /// existing inline formatting inside the label and expanding any inline math atoms to `$latex$`.
+    @discardableResult
+    func wrapSelectionAsMarkdownLink(urlPart: String, selectURL: Bool) -> Bool {
+        guard isEditable, !hasMarkedText(), let storage = textStorage else { return false }
+        let sel = selectedRange()
+        let ns = storage.string as NSString
+        let rawSelected = sel.length > 0 ? ns.substring(with: sel) : ""
+        guard !rawSelected.contains("\n") else { return false }
+
+        let para = ns.paragraphRange(for: NSRange(location: min(sel.location, ns.length), length: 0))
+        let info = blockInfo(in: para)
+        var baseAttrs = styleAttributes(for: info.block, checked: info.checked, indent: info.indent)
+        baseAttrs[.purloryBlock] = info.block.rawValue
+        if info.checked { baseAttrs[.purloryChecked] = true }
+        if let marker = info.marker { baseAttrs[.purloryMarker] = marker }
+        if info.indent > 0 { baseAttrs[.purloryIndent] = info.indent }
+        if info.block == .code, let codeLang = info.codeLang, !codeLang.isEmpty {
+            baseAttrs[.purloryCodeLang] = codeLang
+        }
+        if let align = alignValue(at: para) {
+            baseAttrs[.purloryAlign] = align
+        }
+
+        let label = sel.length > 0
+            ? (expandedInlineMathText(in: sel)?.text ?? rawSelected)
+            : "링크"
         let replacement = "[\(label)](\(urlPart))"
-        guard shouldChangeText(in: sel, replacementString: replacement) else { return }
+        guard shouldChangeText(in: sel, replacementString: replacement) else { return false }
+
         isTransforming = true
-        let insertedRange = NSRange(location: sel.location, length: (replacement as NSString).length)
+        let insertedRange: NSRange
+        let urlStart: Int
+        let urlLen = (urlPart as NSString).length
         storage.beginEditing()
-        storage.replaceCharacters(in: sel, with: replacement)
-        storage.removeAttribute(.attachment, range: insertedRange)
-        storage.removeAttribute(.purloryMath, range: insertedRange)
+        if sel.length == 0 {
+            storage.replaceCharacters(in: sel, with: replacement)
+            insertedRange = NSRange(location: sel.location, length: (replacement as NSString).length)
+            storage.setAttributes(baseAttrs, range: insertedRange)
+            urlStart = sel.location + 1 + (label as NSString).length + 2
+        } else {
+            let suffix = "](\(urlPart))"
+            storage.insert(NSAttributedString(string: suffix, attributes: baseAttrs), at: sel.upperBound)
+            let mathDelta = expandInlineMathAtomsInPlace(in: sel)
+            storage.insert(NSAttributedString(string: "[", attributes: baseAttrs), at: sel.location)
+            let expandedLen = sel.length + mathDelta
+            insertedRange = NSRange(location: sel.location, length: 1 + expandedLen + (suffix as NSString).length)
+            urlStart = sel.location + 1 + expandedLen + 2
+        }
         redecorateParagraphs(in: insertedRange)
         storage.endEditing()
         isTransforming = false
         didChangeText()
-        let urlStart = sel.location + 1 + (label as NSString).length + 2
-        let urlLen = (urlPart as NSString).length
-        setSelectedRange(NSRange(location: urlStart, length: urlLen))
+
+        if selectURL {
+            setSelectedRange(NSRange(location: urlStart, length: urlLen))
+        } else {
+            setSelectedRange(NSRange(location: insertedRange.upperBound, length: 0))
+        }
+        return true
     }
 
     /// 선택 범위의 인라인 속성 토글 — 전체가 켜져 있으면 끄고, 아니면 켠다.
     func toggleInlineStyle(_ key: NSAttributedString.Key) {
-        guard !hasMarkedText(), let storage = textStorage else { return }
+        guard isEditable, !hasMarkedText(), let storage = textStorage else { return }
         let sel = selectedRange()
         guard sel.length > 0 else { return }
         var allOn = true
@@ -962,15 +1002,14 @@ extension BlockTextView {
             newSelection = sel
         }
 
-        undoManager?.beginUndoGrouping()
-        registerSelectionUndo(restoring: sel, inverse: newSelection)
         guard shouldChangeText(in: affectedRange, replacementString: expanded?.text) else {
-            undoManager?.endUndoGrouping()
             return
         }
 
         let wasTransforming = isTransforming
         isTransforming = true
+        // Use incremental paragraph-splice serialization rather than full cache invalidation.
+        serializationCache.notePendingEdit(tracked: false, removedNewlines: 0)
         storage.beginEditing()
         let totalDelta = expanded != nil ? expandInlineMathAtomsInPlace(in: affectedRange) : 0
         let targetRange = NSRange(location: affectedRange.location, length: affectedRange.length + totalDelta)
@@ -987,16 +1026,14 @@ extension BlockTextView {
             location = para.upperBound
         }
         storage.endEditing()
-        invalidateSerialCache()
 
         let finalLength = (string as NSString).length
         let clampedLoc = min(max(0, newSelection.location), finalLength)
         let clampedLen = min(max(0, newSelection.length), finalLength - clampedLoc)
         let clampedSelection = NSRange(location: clampedLoc, length: clampedLen)
         setSelectedRange(clampedSelection)
-        didChangeText()
         registerSelectionUndo(restoring: sel, inverse: clampedSelection)
-        undoManager?.endUndoGrouping()
+        didChangeText()
         isTransforming = wasTransforming
         syncTypingAttributes()
         needsDisplay = true
@@ -1012,12 +1049,39 @@ extension BlockTextView {
     }
 
     private func restoreSelectionWithUndo(to selection: NSRange, inverse: NSRange) {
+        registerSelectionUndo(restoring: inverse, inverse: selection)
+        guard let undoManager else {
+            applyClampedSelection(selection)
+            return
+        }
+        let notificationName: Notification.Name = undoManager.isRedoing
+            ? .NSUndoManagerDidRedoChange
+            : .NSUndoManagerDidUndoChange
+        if let existing = pendingPostUndoObserver {
+            NotificationCenter.default.removeObserver(existing)
+            pendingPostUndoObserver = nil
+        }
+        pendingPostUndoObserver = NotificationCenter.default.addObserver(
+            forName: notificationName,
+            object: undoManager,
+            queue: nil
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if let observer = self.pendingPostUndoObserver {
+                    NotificationCenter.default.removeObserver(observer)
+                    self.pendingPostUndoObserver = nil
+                }
+                self.applyClampedSelection(selection)
+            }
+        }
+    }
+
+    private func applyClampedSelection(_ selection: NSRange) {
         let length = (string as NSString).length
         let clampedLoc = min(max(0, selection.location), length)
         let clampedLen = min(max(0, selection.length), length - clampedLoc)
-        let restored = NSRange(location: clampedLoc, length: clampedLen)
-        setSelectedRange(restored)
-        registerSelectionUndo(restoring: inverse, inverse: restored)
+        setSelectedRange(NSRange(location: clampedLoc, length: clampedLen))
     }
 
     /// 범위에 걸친 문단들을 다시 장식 (블록 기본 + 인라인 조립, undo 미등록).
@@ -1169,6 +1233,7 @@ extension BlockTextView {
         isSourceMode = sourceMode
         lastTypingKeyTimestamp = nil
         activeTextChangeDepth = 0
+        activePasteDepth = 0
         invalidateMediaIndex()
         isTransforming = true
         storage.setAttributedString(snapshot)

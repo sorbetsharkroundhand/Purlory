@@ -60,13 +60,15 @@ extension BlockTextView {
                 }
                 let expandedLength = (expanded.text as NSString).length
                 targetParagraph = NSRange(location: paragraph.location, length: expandedLength)
+                if invalidateCache {
+                    serializationCache.notePendingEdit(tracked: false, removedNewlines: 0)
+                }
                 storage.beginEditing()
                 storage.replaceCharacters(in: paragraph, with: expanded.text)
                 storage.setAttributes(attrs, range: targetParagraph)
                 decorateInline(in: targetParagraph)
                 applyStoredAlignment(base: attrs, in: targetParagraph)
                 storage.endEditing()
-                if invalidateCache { invalidateSerialCache() }
                 var newSelLoc = oldSelection.location
                 var newSelLen = oldSelection.length
                 for item in expanded.deltas {

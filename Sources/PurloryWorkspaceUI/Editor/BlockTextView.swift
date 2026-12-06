@@ -114,6 +114,10 @@ final class BlockTextView: NSTextView {
     /// Active count of AppKit `shouldChangeText` transactions awaiting `didChangeText()`.
     /// Prevents selection notifications fired mid-paste/edit from starting re-entrant storage mutations.
     var activeTextChangeDepth = 0
+    /// Active count of `readSelection(from:)` pasteboard reads (including multi-selection paste loops).
+    /// Defers inline-math collapsing until AppKit finishes replacing every pasted range.
+    var activePasteDepth = 0
+    nonisolated(unsafe) var pendingPostUndoObserver: NSObjectProtocol?
     var writingDecorationLookupCount = 0
 
     var isEditingMath: Bool {
@@ -230,4 +234,10 @@ final class BlockTextView: NSTextView {
     var ghostGeneration: Int { overlayState.ghostGeneration }
     var caretBlinkTimer: Timer? { overlayState.caretBlinkTimer }
     var workspaceSelectionPanel: NSPanel? { overlayState.workspaceSelectionPanel }
+
+    deinit {
+        if let observer = pendingPostUndoObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
 }
