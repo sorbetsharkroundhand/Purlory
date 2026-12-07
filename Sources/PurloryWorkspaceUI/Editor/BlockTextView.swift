@@ -119,6 +119,9 @@ final class BlockTextView: NSTextView {
     var activePasteDepth = 0
     /// Post-paste character ranges actually mutated during an active `readSelection(from:)` call.
     var pastedEditRanges: [NSRange] = []
+    /// Caret offset where inline-marker conversion explicitly reset `typingAttributes` to plain paragraph style.
+    /// Prevents deferred selection notifications from re-inheriting bold/italic before the next edit or caret move.
+    var cleanTypingCaretLocation: Int?
     nonisolated(unsafe) var pendingPostUndoObserver: NSObjectProtocol?
     var writingDecorationLookupCount = 0
 

@@ -1648,4 +1648,197 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         XCTAssertEqual(delegate.calls, 1, "Delegate must only be consulted once on rejected URL link wrap")
         XCTAssertEqual(editor.undoManager?.canUndo, false, "Rejected URL link wrap must leave canUndo == false")
     }
+
+    // MARK: - 0f49170e follow-up audit regression tests
+
+    func testMultiSelectionPasteInSameParagraphPreservesCaretBeforeFollowingMath() async throws {
+        let h = try await FramedWorkspaceHarness(reduceMotion: true, mode: .fiction)
+        defer { h.close() }
+        h.window.makeKeyAndOrderFront(nil)
+
+        h.fixture.session.updateSelectedDocumentBody("가\n둘 $longformula$ 끝")
+        let editor = try await h.editor()
+        h.window.makeFirstResponder(editor)
+        await h.layout()
+
+        // Line 1: "가\n" -> "가" is {0, 1}
+        // Line 2: "둘 \u{FFFC} 끝" -> {2, 5}
+        editor.selectedRanges = [
+            NSValue(range: NSRange(location: 0, length: 1)),
+            NSValue(range: NSRange(location: 2, length: 5)),
+        ]
+        let pb = NSPasteboard.withUniqueName()
+        XCTAssertTrue(editor.writeSelection(to: pb, types: editor.writablePasteboardTypes))
+        XCTAssertEqual(pb.string(forType: .string), "가\n둘 $longformula$ 끝")
+        XCTAssertNotNil(pb.propertyList(forType: .multipleTextSelection))
+
+        h.fixture.session.updateSelectedDocumentBody("ONE A TWO B")
+        await h.layout()
+        editor.selectedRanges = [
+            NSValue(range: NSRange(location: 0, length: 3)),
+            NSValue(range: NSRange(location: 6, length: 3)),
+        ]
+        XCTAssertTrue(editor.readSelection(from: pb))
+        await h.layout()
+
+        let storage = try XCTUnwrap(editor.textStorage)
+        var atoms: [String] = []
+        storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length), options: []) { value, _, _ in
+            if let atom = value as? MathAtomAttachment { atoms.append(atom.latex) }
+        }
+        XCTAssertEqual(atoms, ["longformula"], "Inline math in second pasted chunk must collapse immediately")
+        XCTAssertEqual(
+            editor.selectedRange(),
+            NSRange(location: 1, length: 0),
+            "Caret after first chunk must not shift backward when collapsing a following math span in the same paragraph"
+        )
+
+        editor.insertText("!", replacementRange: NSRange(location: NSNotFound, length: 0))
+        await h.layout()
+        XCTAssertEqual(
+            editor.serialize(),
+            "가! A 둘 $longformula$ 끝 B",
+            "Subsequent typing must land immediately after first pasted chunk"
+        )
+    }
+
+    func testMultiSelectionPasteWithBoldAndMathAppliesBothImmediately() async throws {
+        let h = try await FramedWorkspaceHarness(reduceMotion: true, mode: .fiction)
+        defer { h.close() }
+        h.window.makeKeyAndOrderFront(nil)
+
+        let editor = try await h.editor()
+        h.window.makeFirstResponder(editor)
+        // Build a genuine native multi-selection pasteboard containing raw "**굵게**" and "$x$ 뒤".
+        editor.load(markdown: "**굵게**\n$x$ 뒤", sourceMode: true)
+        editor.selectedRanges = [
+            NSValue(range: NSRange(location: 0, length: 6)),
+            NSValue(range: NSRange(location: 7, length: 5)),
+        ]
+        let pb = NSPasteboard.withUniqueName()
+        XCTAssertTrue(editor.writeSelection(to: pb, types: editor.writablePasteboardTypes))
+        XCTAssertEqual(pb.string(forType: .string), "**굵게**\n$x$ 뒤")
+        XCTAssertNotNil(pb.propertyList(forType: .multipleTextSelection))
+
+        editor.load(markdown: "ONE A\nTWO B", sourceMode: false)
+        await h.layout()
+        editor.selectedRanges = [
+            NSValue(range: NSRange(location: 0, length: 3)),
+            NSValue(range: NSRange(location: 6, length: 3)),
+        ]
+        XCTAssertTrue(editor.readSelection(from: pb))
+        await h.layout()
+
+        let storage = try XCTUnwrap(editor.textStorage)
+        XCTAssertEqual(
+            editor.string,
+            "굵게 A\n\u{FFFC} 뒤 B",
+            "Multi-selection paste must convert bold markdown in first chunk and collapse math in second chunk immediately"
+        )
+        XCTAssertEqual(storage.attribute(.purloryBold, at: 0, effectiveRange: nil) as? Bool, true)
+        XCTAssertEqual(storage.attribute(.purloryBold, at: 1, effectiveRange: nil) as? Bool, true)
+        XCTAssertNil(storage.attribute(.purloryBold, at: 2, effectiveRange: nil))
+        let atom = storage.attribute(.attachment, at: 5, effectiveRange: nil) as? MathAtomAttachment
+        XCTAssertEqual(atom?.latex, "x")
+        XCTAssertEqual(editor.serialize(), "**굵게** A\n$x$ 뒤 B")
+
+        // Typing right after the converted bold chunk must land after "굵게" without bleeding bold.
+        editor.insertText("!", replacementRange: NSRange(location: NSNotFound, length: 0))
+        await h.layout()
+        XCTAssertEqual(editor.serialize(), "**굵게**! A\n$x$ 뒤 B")
+    }
+
+    func testMultiSelectionPasteReversedMathAndBoldAppliesBothAndPreservesCaret() async throws {
+        let h = try await FramedWorkspaceHarness(reduceMotion: true, mode: .fiction)
+        defer { h.close() }
+        h.window.makeKeyAndOrderFront(nil)
+
+        let editor = try await h.editor()
+        h.window.makeFirstResponder(editor)
+        editor.load(markdown: "$x$ 뒤\n**굵게**", sourceMode: true)
+        editor.selectedRanges = [
+            NSValue(range: NSRange(location: 0, length: 5)),
+            NSValue(range: NSRange(location: 6, length: 6)),
+        ]
+        let pb = NSPasteboard.withUniqueName()
+        XCTAssertTrue(editor.writeSelection(to: pb, types: editor.writablePasteboardTypes))
+        XCTAssertNotNil(pb.propertyList(forType: .multipleTextSelection))
+
+        editor.load(markdown: "ONE A\nTWO B", sourceMode: false)
+        await h.layout()
+        editor.selectedRanges = [
+            NSValue(range: NSRange(location: 0, length: 3)),
+            NSValue(range: NSRange(location: 6, length: 3)),
+        ]
+        XCTAssertTrue(editor.readSelection(from: pb))
+        await h.layout()
+
+        let storage = try XCTUnwrap(editor.textStorage)
+        XCTAssertEqual(editor.string, "\u{FFFC} 뒤 A\n굵게 B")
+        XCTAssertEqual((storage.attribute(.attachment, at: 0, effectiveRange: nil) as? MathAtomAttachment)?.latex, "x")
+        XCTAssertEqual(storage.attribute(.purloryBold, at: 7, effectiveRange: nil) as? Bool, true)
+        XCTAssertEqual(editor.serialize(), "$x$ 뒤 A\n**굵게** B")
+
+        editor.insertText("!", replacementRange: NSRange(location: NSNotFound, length: 0))
+        await h.layout()
+        XCTAssertEqual(editor.serialize(), "$x$ 뒤! A\n**굵게** B")
+    }
+
+    func testMultiSelectionPasteSameParagraphBoldAndMathPreservesCaretAndUndoRedo() async throws {
+        let h = try await FramedWorkspaceHarness(reduceMotion: true, mode: .fiction)
+        defer { h.close() }
+        h.window.makeKeyAndOrderFront(nil)
+
+        let editor = try await h.editor()
+        h.window.makeFirstResponder(editor)
+        editor.load(markdown: "**굵게**\n둘 $longformula$ 끝", sourceMode: true)
+        editor.selectedRanges = [
+            NSValue(range: NSRange(location: 0, length: 6)),
+            NSValue(range: NSRange(location: 7, length: 17)),
+        ]
+        let pb = NSPasteboard.withUniqueName()
+        XCTAssertTrue(editor.writeSelection(to: pb, types: editor.writablePasteboardTypes))
+        XCTAssertNotNil(pb.propertyList(forType: .multipleTextSelection))
+
+        editor.load(markdown: "ONE A TWO B", sourceMode: false)
+        editor.undoManager?.removeAllActions()
+        await h.layout()
+
+        editor.selectedRanges = [
+            NSValue(range: NSRange(location: 0, length: 3)),
+            NSValue(range: NSRange(location: 6, length: 3)),
+        ]
+        XCTAssertTrue(editor.readSelection(from: pb))
+        await h.layout()
+
+        let storage = try XCTUnwrap(editor.textStorage)
+        XCTAssertEqual(editor.string, "굵게 A 둘 \u{FFFC} 끝 B")
+        XCTAssertEqual(storage.attribute(.purloryBold, at: 0, effectiveRange: nil) as? Bool, true)
+        XCTAssertEqual(storage.attribute(.purloryBold, at: 1, effectiveRange: nil) as? Bool, true)
+        XCTAssertNil(storage.attribute(.purloryBold, at: 2, effectiveRange: nil))
+        XCTAssertEqual((storage.attribute(.attachment, at: 7, effectiveRange: nil) as? MathAtomAttachment)?.latex, "longformula")
+        XCTAssertEqual(editor.selectedRange(), NSRange(location: 2, length: 0))
+        XCTAssertEqual(editor.serialize(), "**굵게** A 둘 $longformula$ 끝 B")
+
+        editor.insertText("!", replacementRange: NSRange(location: NSNotFound, length: 0))
+        await h.layout()
+        XCTAssertEqual(editor.serialize(), "**굵게**! A 둘 $longformula$ 끝 B")
+
+        // Undo through typing and paste back to original paragraph, then redo back to final state.
+        var undoSteps = 0
+        while editor.undoManager?.canUndo == true, undoSteps < 10 {
+            editor.undoManager?.undo()
+            undoSteps += 1
+        }
+        await h.layout()
+        XCTAssertEqual(editor.serialize(), "ONE A TWO B")
+
+        var redoSteps = 0
+        while editor.undoManager?.canRedo == true, redoSteps < 10 {
+            editor.undoManager?.redo()
+            redoSteps += 1
+        }
+        await h.layout()
+        XCTAssertEqual(editor.serialize(), "**굵게**! A 둘 $longformula$ 끝 B")
+    }
 }

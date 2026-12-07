@@ -181,40 +181,50 @@ extension BlockTextView {
     /// 커서 바로 앞에서 완성된 인라인 마커(`***…***` `**…**` `*…*` `~~…~~` `==…==` `` `…` ``)를
     /// 소비해 서식 속성으로 바꾼다 — transformMarkdown의 인라인 판.
     func transformInlineMarkerIfNeeded() {
-        guard !isSourceMode, let storage = textStorage else { return }
         let sel = selectedRange()
         guard sel.length == 0 else { return }
+        _ = transformInlineMarkerIfNeeded(at: sel.location)
+    }
+
+    @discardableResult
+    func transformInlineMarkerIfNeeded(
+        at caretLocation: Int,
+        convertMath: Bool = true,
+        resetTypingAttributes: Bool = true,
+        onReplace: ((NSRange, Int) -> Void)? = nil
+    ) -> Bool {
+        guard !isSourceMode, let storage = textStorage else { return false }
         let ns = string as NSString
-        guard sel.location > 0, sel.location <= ns.length else { return }
-        let lastChar = ns.character(at: sel.location - 1)
+        guard caretLocation > 0, caretLocation <= ns.length else { return false }
+        let lastChar = ns.character(at: caretLocation - 1)
         // 인라인 마커(`$`, `*`, `~`, `=`, `` ` ``)나 링크 닫기(`)`)로 끝나는 입력만 검사한다.
         guard lastChar == 0x24 || lastChar == 0x2A || lastChar == 0x7E
             || lastChar == 0x3D || lastChar == 0x60 || lastChar == 0x29
-        else { return }
-        let para = ns.paragraphRange(for: sel)
-        guard sel.location > para.location else { return }
+        else { return false }
+        let para = ns.paragraphRange(for: NSRange(location: caretLocation, length: 0))
+        guard caretLocation > para.location else { return false }
         let info = blockInfo(in: para)
-        guard info.block.supportsInlineFormatting else { return }
+        guard info.block.supportsInlineFormatting else { return false }
         let text = paragraphContent(para)
         let nsText = text as NSString
-        let caretInPara = sel.location - para.location
+        let caretInPara = caretLocation - para.location
+        guard caretInPara <= nsText.length else { return false }
 
         // "$…$" 닫기 타이핑 — 인라인 수식 원자로 즉시 전환 (이슈 #20).
         // 코드 스팬·링크 목적지에 걸친 쌍은 변환하지 않는다.
-        if lastChar == 0x24 {
+        if convertMath, lastChar == 0x24 {
             if caretIsInsideUnclosedLinkDestination(in: para, content: text, caretInPara: caretInPara) {
-                return
+                return false
             }
             let skips = inlineCodeSkips(in: para, content: text)
             if MathScanner.closingInline(in: text, atCaret: caretInPara, skipping: skips) != nil {
-                convertInlineMath(in: para)
-                return
+                return convertInlineMath(in: para, onReplace: onReplace) > 0
             }
         }
 
         if lastChar != 0x29 && lastChar != 0x24 {
             if caretIsInsideUnclosedLinkDestination(in: para, content: text, caretInPara: caretInPara) {
-                return
+                return false
             }
             let links = inlineLinks(in: para, content: text)
             for rule in InlineMarkdown.typingRules {
@@ -227,34 +237,31 @@ extension BlockTextView {
                     links: links
                 ) else { continue }
                 let inner = nsText.substring(with: match.body)
+                let innerLength = (inner as NSString).length
                 let markerRange = NSRange(
                     location: para.location + match.range.location, length: match.range.length)
                 isTransforming = true
-                if shouldChangeText(in: markerRange, replacementString: inner) {
+                let changed = shouldChangeText(in: markerRange, replacementString: inner)
+                if changed {
                     storage.replaceCharacters(in: markerRange, with: inner)
                     storage.addAttributes(
                         rule.attrs,
-                        range: NSRange(
-                            location: markerRange.location, length: (inner as NSString).length))
+                        range: NSRange(location: markerRange.location, length: innerLength))
                     didChangeText()
                 }
                 isTransforming = false
+                guard changed else { return false }
+                onReplace?(markerRange, innerLength)
                 let newPara = (string as NSString).paragraphRange(
                     for: NSRange(location: para.location, length: 0))
                 applyBlock(
                     info.block, checked: info.checked, marker: info.marker,
                     indent: info.indent, codeLang: info.codeLang,
                     to: newPara, registerUndo: false)
-                // 변환 직후 이어지는 타이핑은 일반 글씨 — 서식이 계속 번지지 않게.
-                var typing = styleAttributes(for: info.block, checked: info.checked, indent: info.indent)
-                typing[.purloryBlock] = info.block.rawValue
-                if info.checked { typing[.purloryChecked] = true }
-                if let marker = info.marker { typing[.purloryMarker] = marker }
-                if info.indent > 0 { typing[.purloryIndent] = info.indent }
-                if let codeLang = info.codeLang { typing[.purloryCodeLang] = codeLang }
-                typingAttributes = typing
-                updateTailSnapshot()
-                return
+                if resetTypingAttributes {
+                    resetTypingAttributesToParagraphStyle(at: markerRange.location + innerLength)
+                }
+                return true
             }
         }
 
@@ -262,6 +269,24 @@ extension BlockTextView {
         if caretInPara > 0, nsText.character(at: caretInPara - 1) == 41 {
             decorateInlineLinks(in: para)
         }
+        return false
+    }
+
+    /// Resets `typingAttributes` to clean paragraph style without trailing inline emphasis.
+    func resetTypingAttributesToParagraphStyle(at location: Int) {
+        let ns = string as NSString
+        let clamped = min(max(0, location), ns.length)
+        let para = ns.paragraphRange(for: NSRange(location: clamped, length: 0))
+        let info = blockInfo(in: para)
+        var typing = styleAttributes(for: info.block, checked: info.checked, indent: info.indent)
+        typing[.purloryBlock] = info.block.rawValue
+        if info.checked { typing[.purloryChecked] = true }
+        if let marker = info.marker { typing[.purloryMarker] = marker }
+        if info.indent > 0 { typing[.purloryIndent] = info.indent }
+        if let codeLang = info.codeLang { typing[.purloryCodeLang] = codeLang }
+        typingAttributes = typing
+        cleanTypingCaretLocation = clamped
+        updateTailSnapshot()
     }
 
     func transformMarkerIfNeeded() {
@@ -1513,6 +1538,7 @@ extension BlockTextView: @preconcurrency NSTextStorageDelegate {
         }
         writingProjectionCapture.storageChanged(mask: editedMask, range: editedRange, delta: delta, storage: textStorage)
         if editedMask.contains(.editedCharacters) {
+            cleanTypingCaretLocation = nil
             writingDecorations.rebase(editedRange: editedRange, delta: delta, storageLength: textStorage.length)
             if activePasteDepth > 0 {
                 let replacedOld = NSRange(location: editedRange.location, length: max(0, editedRange.length - delta))

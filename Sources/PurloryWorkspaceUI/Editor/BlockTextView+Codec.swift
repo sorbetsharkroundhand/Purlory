@@ -116,6 +116,7 @@ extension BlockTextView {
         activeTextChangeDepth = 0
         activePasteDepth = 0
         pastedEditRanges.removeAll()
+        cleanTypingCaretLocation = nil
         invalidateMediaIndex()
         isTransforming = true
         let result = NSMutableAttributedString()

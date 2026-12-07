@@ -314,13 +314,86 @@ extension BlockTextView {
         if isOutermostPaste { pastedEditRanges.removeAll() }
         if ok, activePasteDepth == 0, !isSourceMode, !hasMarkedText(),
            undoManager?.isUndoing != true, undoManager?.isRedoing != true {
+            let beforeMarkerLen = (string as NSString).length
+            let beforeMarkerPara = (string as NSString).paragraphRange(
+                for: NSRange(location: min(selectedRange().location, beforeMarkerLen), length: 0)
+            )
             transformMarkerIfNeeded()
+            let afterMarkerLen = (string as NSString).length
+            var adjustedPasteRanges = recordedPasteRanges
+            if afterMarkerLen != beforeMarkerLen {
+                let delta = afterMarkerLen - beforeMarkerLen
+                let markerEdit = NSRange(location: beforeMarkerPara.location, length: max(0, -delta))
+                let insertedLen = max(0, delta)
+                adjustedPasteRanges = adjustedPasteRanges.map {
+                    rebaseMediaRange($0, replacing: markerEdit, withLength: insertedLen)
+                }
+            }
             if wasMultiSelectionPaste {
+                var targetRanges = adjustedPasteRanges.isEmpty
+                    ? selectedRanges.map(\.rangeValue)
+                    : adjustedPasteRanges
+                var updatedRanges = selectedRanges.map(\.rangeValue)
+                var transformedChunkEnds: [Int] = []
+                var didMutateDuringPostPaste = false
+
+                let applyEditRebase: (NSRange, Int) -> Void = { replacedRange, replacementLength in
+                    didMutateDuringPostPaste = true
+                    let total = (self.string as NSString).length
+                    updatedRanges = updatedRanges.map {
+                        Self.rebaseSelectionRange(
+                            $0,
+                            replacing: replacedRange,
+                            withLength: replacementLength,
+                            totalLength: total
+                        )
+                    }
+                    targetRanges = targetRanges.map {
+                        self.rebaseMediaRange(
+                            $0,
+                            replacing: replacedRange,
+                            withLength: replacementLength
+                        )
+                    }
+                    transformedChunkEnds = transformedChunkEnds.map { end in
+                        Self.rebaseSelectionRange(
+                            NSRange(location: end, length: 0),
+                            replacing: replacedRange,
+                            withLength: replacementLength,
+                            totalLength: total
+                        ).location
+                    }
+                }
+
+                // Pass 1: Inline Markdown markers (bold/italic/strike/highlight/code/link)
+                // at the end of each pasted chunk, in reverse document order.
+                let chunkOrder = targetRanges.indices.sorted {
+                    targetRanges[$0].upperBound > targetRanges[$1].upperBound
+                }
+                var seenInlineEnds = Set<Int>()
+                for idx in chunkOrder {
+                    let range = targetRanges[idx]
+                    guard range.length > 0 else { continue }
+                    let caretEnd = min(range.upperBound, (string as NSString).length)
+                    guard seenInlineEnds.insert(caretEnd).inserted else { continue }
+                    var transformedEnd: Int?
+                    let transformed = transformInlineMarkerIfNeeded(
+                        at: caretEnd,
+                        convertMath: false,
+                        resetTypingAttributes: false
+                    ) { replacedRange, replacementLength in
+                        applyEditRebase(replacedRange, replacementLength)
+                        transformedEnd = replacedRange.location + replacementLength
+                    }
+                    if transformed, let transformedEnd {
+                        transformedChunkEnds.append(transformedEnd)
+                    }
+                }
+
+                // Pass 2: Inline math (`$...$`) in every paragraph touched by the pasted chunks,
+                // rebasing selections per exact math span replacement.
                 if mediaState.mayHaveInlineMath {
                     let ns = string as NSString
-                    let targetRanges = recordedPasteRanges.isEmpty
-                        ? selectedRanges.map(\.rangeValue)
-                        : recordedPasteRanges
                     var paras: [NSRange] = []
                     var seen = Set<Int>()
                     for range in targetRanges {
@@ -334,22 +407,14 @@ extension BlockTextView {
                             loc = para.upperBound
                         } while loc < end
                     }
-                    var updatedRanges = selectedRanges.map(\.rangeValue)
                     for para in paras.sorted(by: { $0.location > $1.location }) {
-                        let beforeLen = (string as NSString).length
-                        if convertInlineMath(in: para) > 0 {
-                            let delta = (string as NSString).length - beforeLen
-                            updatedRanges = updatedRanges.map { r in
-                                if r.location >= para.upperBound {
-                                    return NSRange(location: max(0, r.location + delta), length: r.length)
-                                } else if r.location > para.location {
-                                    let paraEnd = max(para.location, para.upperBound + delta)
-                                    return NSRange(location: min(max(para.location, r.location + delta), paraEnd), length: 0)
-                                }
-                                return r
-                            }
+                        _ = convertInlineMath(in: para) { replacedRange, replacementLength in
+                            applyEditRebase(replacedRange, replacementLength)
                         }
                     }
+                }
+
+                if didMutateDuringPostPaste {
                     let finalLen = (string as NSString).length
                     let clamped = updatedRanges.map { r -> NSValue in
                         let loc = min(max(0, r.location), finalLen)
@@ -359,6 +424,12 @@ extension BlockTextView {
                     if !clamped.isEmpty {
                         setSelectedRanges(clamped, affinity: selectionAffinity, stillSelecting: false)
                     }
+                    let finalSel = selectedRange()
+                    if finalSel.length == 0, transformedChunkEnds.contains(finalSel.location) {
+                        resetTypingAttributesToParagraphStyle(at: finalSel.location)
+                    } else {
+                        syncTypingAttributes()
+                    }
                 }
             } else {
                 transformInlineMarkerIfNeeded()
@@ -366,6 +437,47 @@ extension BlockTextView {
             refreshRenderedBlocks()
         }
         return ok
+    }
+
+    /// Rebase a caret or selection range across an exact character replacement (`edit` -> `replacementLength`).
+    nonisolated static func rebaseSelectionRange(
+        _ range: NSRange,
+        replacing edit: NSRange,
+        withLength replacementLength: Int,
+        totalLength: Int
+    ) -> NSRange {
+        let delta = replacementLength - edit.length
+        if range.length == 0 {
+            let loc = range.location
+            let next: Int
+            if loc <= edit.location {
+                next = loc
+            } else if loc >= edit.upperBound {
+                next = loc + delta
+            } else {
+                next = edit.location + replacementLength
+            }
+            return NSRange(location: min(max(0, next), totalLength), length: 0)
+        }
+        let start: Int
+        if range.location <= edit.location {
+            start = range.location
+        } else if range.location >= edit.upperBound {
+            start = range.location + delta
+        } else {
+            start = edit.location
+        }
+        let end: Int
+        if range.upperBound <= edit.location {
+            end = range.upperBound
+        } else if range.upperBound >= edit.upperBound {
+            end = range.upperBound + delta
+        } else {
+            end = edit.location + replacementLength
+        }
+        let clampedStart = min(max(0, start), totalLength)
+        let clampedEnd = min(max(clampedStart, end), totalLength)
+        return NSRange(location: clampedStart, length: clampedEnd - clampedStart)
     }
 
     /// 툴바 버튼용 — 리스폰더 체인(NSApp.sendAction)으로 도달한다.
@@ -1462,7 +1574,11 @@ extension BlockTextView {
     /// 산문 문단의 `$…$` 스팬을 렌더 원자(attachment 한 글자)로 바꾼다.
     /// 변환한 스팬 수를 돌려준다. 코드 블록·수식/이미지/구분선 블록은 처음부터 건너뛴다.
     @discardableResult
-    func convertInlineMath(in paragraph: NSRange, registersUndo: Bool = true) -> Int {
+    func convertInlineMath(
+        in paragraph: NSRange,
+        registersUndo: Bool = true,
+        onReplace: ((NSRange, Int) -> Void)? = nil
+    ) -> Int {
         guard let storage = textStorage,
             blockInfo(in: paragraph).block.supportsInlineFormatting
         else { return 0 }
@@ -1477,6 +1593,7 @@ extension BlockTextView {
 
         if registersUndo { isTransforming = true }
         defer { if registersUndo { isTransforming = false } }
+        var converted = 0
         for region in regions.reversed() {
             let span = NSRange(
                 location: paragraph.location + region.range.location,
@@ -1508,8 +1625,10 @@ extension BlockTextView {
                 nameCurrentUndo("수식 원자 전환")
                 didChangeText()
             }
+            converted += 1
+            onReplace?(span, 1)
         }
-        return regions.count
+        return converted
     }
 
     /// 로드 직후 전 문서 1회 전환 — 로드는 undo 대상이 아니므로 storage를 곧장 고친다.

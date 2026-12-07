@@ -116,6 +116,7 @@ extension BlockTextView {
         let wasRestyling = isRestylingPresentation
         isRestylingPresentation = true
         defer { isRestylingPresentation = wasRestyling }
+        cleanTypingCaretLocation = nil
         let ns = string as NSString
         let caret = min(max(0, selectedRange().location), ns.length)
         let caretParagraph = ns.paragraphRange(for: NSRange(location: caret, length: 0))
@@ -163,8 +164,14 @@ extension BlockTextView {
     func syncTypingAttributes() {
         // The input method owns attributes while composing the first character.
         guard !hasMarkedText(), let storage = textStorage else { return }
-        let caret = selectedRange().location
+        let sel = selectedRange()
+        let caret = sel.location
         guard caret != NSNotFound else { return }
+        if sel.length == 0, let cleanLoc = cleanTypingCaretLocation, cleanLoc == caret {
+            updateTailSnapshot()
+            return
+        }
+        cleanTypingCaretLocation = nil
         let ns = string as NSString
         let para = ns.paragraphRange(for: NSRange(location: min(caret, ns.length), length: 0))
         if para.location < storage.length {
