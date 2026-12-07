@@ -132,10 +132,21 @@ extension BlockTextView {
         inRanges affectedRanges: [NSValue],
         replacementStrings: [String]?
     ) -> Bool {
+        let isOutermost = activeTextChangeDepth == 0
+        let priorCleanCaret = cleanTypingCaretLocation
         let allowed = super.shouldChangeText(
             inRanges: affectedRanges, replacementStrings: replacementStrings)
         if allowed {
             activeTextChangeDepth += 1
+            if isOutermost,
+               let priorCleanCaret,
+               replacementStrings != nil,
+               activePasteDepth == 0,
+               !isTransforming,
+               undoManager?.isUndoing != true,
+               undoManager?.isRedoing != true {
+                registerCleanTypingCaretUndo(restoring: priorCleanCaret, inverse: nil)
+            }
         }
         return allowed
     }
@@ -186,45 +197,49 @@ extension BlockTextView {
         _ = transformInlineMarkerIfNeeded(at: sel.location)
     }
 
+    /// Consumes a closing inline Markdown delimiter pair ending at `caretLocation` in place
+    /// (preserving embedded inline math atoms and nested attributes) and returns the post-edit
+    /// end offset of the converted inline span when an emphasis/code conversion occurred.
     @discardableResult
     func transformInlineMarkerIfNeeded(
         at caretLocation: Int,
         convertMath: Bool = true,
         resetTypingAttributes: Bool = true,
         onReplace: ((NSRange, Int) -> Void)? = nil
-    ) -> Bool {
-        guard !isSourceMode, let storage = textStorage else { return false }
+    ) -> Int? {
+        guard !isSourceMode, let storage = textStorage else { return nil }
         let ns = string as NSString
-        guard caretLocation > 0, caretLocation <= ns.length else { return false }
+        guard caretLocation > 0, caretLocation <= ns.length else { return nil }
         let lastChar = ns.character(at: caretLocation - 1)
         // 인라인 마커(`$`, `*`, `~`, `=`, `` ` ``)나 링크 닫기(`)`)로 끝나는 입력만 검사한다.
         guard lastChar == 0x24 || lastChar == 0x2A || lastChar == 0x7E
             || lastChar == 0x3D || lastChar == 0x60 || lastChar == 0x29
-        else { return false }
+        else { return nil }
         let para = ns.paragraphRange(for: NSRange(location: caretLocation, length: 0))
-        guard caretLocation > para.location else { return false }
+        guard caretLocation > para.location else { return nil }
         let info = blockInfo(in: para)
-        guard info.block.supportsInlineFormatting else { return false }
+        guard info.block.supportsInlineFormatting else { return nil }
         let text = paragraphContent(para)
         let nsText = text as NSString
         let caretInPara = caretLocation - para.location
-        guard caretInPara <= nsText.length else { return false }
+        guard caretInPara <= nsText.length else { return nil }
 
         // "$…$" 닫기 타이핑 — 인라인 수식 원자로 즉시 전환 (이슈 #20).
         // 코드 스팬·링크 목적지에 걸친 쌍은 변환하지 않는다.
         if convertMath, lastChar == 0x24 {
             if caretIsInsideUnclosedLinkDestination(in: para, content: text, caretInPara: caretInPara) {
-                return false
+                return nil
             }
             let skips = inlineCodeSkips(in: para, content: text)
             if MathScanner.closingInline(in: text, atCaret: caretInPara, skipping: skips) != nil {
-                return convertInlineMath(in: para, onReplace: onReplace) > 0
+                _ = convertInlineMath(in: para, onReplace: onReplace)
+                return nil
             }
         }
 
         if lastChar != 0x29 && lastChar != 0x24 {
             if caretIsInsideUnclosedLinkDestination(in: para, content: text, caretInPara: caretInPara) {
-                return false
+                return nil
             }
             let links = inlineLinks(in: para, content: text)
             for rule in InlineMarkdown.typingRules {
@@ -236,32 +251,64 @@ extension BlockTextView {
                     atCaret: caretInPara,
                     links: links
                 ) else { continue }
-                let inner = nsText.substring(with: match.body)
-                let innerLength = (inner as NSString).length
+                let openRange = NSRange(
+                    location: para.location + match.range.location,
+                    length: match.body.location - match.range.location)
+                let bodyRange = NSRange(
+                    location: para.location + match.body.location,
+                    length: match.body.length)
+                let closeRange = NSRange(
+                    location: para.location + match.body.upperBound,
+                    length: match.range.upperBound - match.body.upperBound)
                 let markerRange = NSRange(
                     location: para.location + match.range.location, length: match.range.length)
+                let expandedBody = isCode ? expandedInlineMathText(in: bodyRange) : nil
+                let expectedInner = expandedBody?.text ?? nsText.substring(with: match.body)
+                let priorCleanCaret = cleanTypingCaretLocation
                 isTransforming = true
-                let changed = shouldChangeText(in: markerRange, replacementString: inner)
+                let changed = shouldChangeText(in: markerRange, replacementString: expectedInner)
+                var finalBodyLength = bodyRange.length
                 if changed {
-                    storage.replaceCharacters(in: markerRange, with: inner)
-                    storage.addAttributes(
-                        rule.attrs,
-                        range: NSRange(location: markerRange.location, length: innerLength))
+                    storage.beginEditing()
+                    if closeRange.length > 0 {
+                        storage.deleteCharacters(in: closeRange)
+                        onReplace?(closeRange, 0)
+                    }
+                    var styledBodyRange = bodyRange
+                    if isCode {
+                        let mathDelta = expandInlineMathAtomsInPlace(in: bodyRange, onReplace: onReplace)
+                        styledBodyRange = NSRange(
+                            location: bodyRange.location,
+                            length: bodyRange.length + mathDelta)
+                        finalBodyLength = styledBodyRange.length
+                        storage.removeAttribute(.purloryBold, range: styledBodyRange)
+                        storage.removeAttribute(.purloryItalic, range: styledBodyRange)
+                        storage.removeAttribute(.purloryStrikethrough, range: styledBodyRange)
+                        storage.removeAttribute(.purloryHighlight, range: styledBodyRange)
+                        storage.removeAttribute(.purloryColor, range: styledBodyRange)
+                    }
+                    storage.addAttributes(rule.attrs, range: styledBodyRange)
+                    if openRange.length > 0 {
+                        storage.deleteCharacters(in: openRange)
+                        onReplace?(openRange, 0)
+                    }
+                    storage.endEditing()
+                    let newPara = (string as NSString).paragraphRange(
+                        for: NSRange(location: para.location, length: 0))
+                    applyBlock(
+                        info.block, checked: info.checked, marker: info.marker,
+                        indent: info.indent, codeLang: info.codeLang,
+                        to: newPara, registerUndo: false)
                     didChangeText()
                 }
                 isTransforming = false
-                guard changed else { return false }
-                onReplace?(markerRange, innerLength)
-                let newPara = (string as NSString).paragraphRange(
-                    for: NSRange(location: para.location, length: 0))
-                applyBlock(
-                    info.block, checked: info.checked, marker: info.marker,
-                    indent: info.indent, codeLang: info.codeLang,
-                    to: newPara, registerUndo: false)
+                guard changed else { return nil }
+                let finalBodyEnd = markerRange.location + finalBodyLength
                 if resetTypingAttributes {
-                    resetTypingAttributesToParagraphStyle(at: markerRange.location + innerLength)
+                    resetTypingAttributesToParagraphStyle(at: finalBodyEnd)
+                    registerCleanTypingCaretUndo(restoring: priorCleanCaret, inverse: finalBodyEnd)
                 }
-                return true
+                return finalBodyEnd
             }
         }
 
@@ -269,7 +316,7 @@ extension BlockTextView {
         if caretInPara > 0, nsText.character(at: caretInPara - 1) == 41 {
             decorateInlineLinks(in: para)
         }
-        return false
+        return nil
     }
 
     /// Resets `typingAttributes` to clean paragraph style without trailing inline emphasis.
@@ -1072,25 +1119,86 @@ extension BlockTextView {
     }
 
     private func registerSelectionUndo(restoring targetSelection: NSRange, inverse: NSRange) {
+        registerSelectionStateUndo(
+            restoring: [targetSelection],
+            cleanCaret: nil,
+            inverseSelections: [inverse],
+            inverseCleanCaret: nil
+        )
+    }
+
+    func registerSelectionStateUndo(
+        restoring targetSelections: [NSRange],
+        cleanCaret targetCleanCaret: Int?,
+        inverseSelections: [NSRange],
+        inverseCleanCaret: Int?
+    ) {
         guard let undoManager else { return }
         undoManager.registerUndo(withTarget: self) { view in
-            view.restoreSelectionWithUndo(to: targetSelection, inverse: inverse)
+            view.restoreSelectionStateWithUndo(
+                to: targetSelections,
+                cleanCaret: targetCleanCaret,
+                inverseSelections: inverseSelections,
+                inverseCleanCaret: inverseCleanCaret
+            )
         }
     }
 
-    private func restoreSelectionWithUndo(to selection: NSRange, inverse: NSRange) {
-        registerSelectionUndo(restoring: inverse, inverse: selection)
+    private func restoreSelectionStateWithUndo(
+        to selections: [NSRange],
+        cleanCaret: Int?,
+        inverseSelections: [NSRange],
+        inverseCleanCaret: Int?
+    ) {
+        registerSelectionStateUndo(
+            restoring: inverseSelections,
+            cleanCaret: inverseCleanCaret,
+            inverseSelections: selections,
+            inverseCleanCaret: cleanCaret
+        )
+        schedulePostUndoAction { [weak self] in
+            guard let self else { return }
+            self.applyClampedSelections(selections)
+            self.applyRestoredCleanTypingCaret(cleanCaret)
+        }
+    }
+
+    func registerCleanTypingCaretUndo(restoring targetCleanCaret: Int?, inverse inverseCleanCaret: Int?) {
+        guard let undoManager else { return }
+        undoManager.registerUndo(withTarget: self) { view in
+            view.restoreCleanTypingCaretWithUndo(to: targetCleanCaret, inverse: inverseCleanCaret)
+        }
+    }
+
+    private func restoreCleanTypingCaretWithUndo(to cleanCaret: Int?, inverse: Int?) {
+        registerCleanTypingCaretUndo(restoring: inverse, inverse: cleanCaret)
+        schedulePostUndoAction { [weak self] in
+            self?.applyRestoredCleanTypingCaret(cleanCaret)
+        }
+    }
+
+    private func applyRestoredCleanTypingCaret(_ cleanCaret: Int?) {
+        if let cleanCaret {
+            let sel = selectedRange()
+            if sel.length == 0, sel.location == cleanCaret {
+                resetTypingAttributesToParagraphStyle(at: cleanCaret)
+                return
+            }
+        }
+        cleanTypingCaretLocation = nil
+        syncTypingAttributes()
+    }
+
+    private func schedulePostUndoAction(_ action: @escaping @MainActor () -> Void) {
         guard let undoManager else {
-            applyClampedSelection(selection)
+            action()
             return
         }
+        pendingPostUndoActions.append(action)
+        guard pendingPostUndoObserver == nil else { return }
         let notificationName: Notification.Name = undoManager.isRedoing
             ? .NSUndoManagerDidRedoChange
             : .NSUndoManagerDidUndoChange
-        if let existing = pendingPostUndoObserver {
-            NotificationCenter.default.removeObserver(existing)
-            pendingPostUndoObserver = nil
-        }
         pendingPostUndoObserver = NotificationCenter.default.addObserver(
             forName: notificationName,
             object: undoManager,
@@ -1102,16 +1210,24 @@ extension BlockTextView {
                     NotificationCenter.default.removeObserver(observer)
                     self.pendingPostUndoObserver = nil
                 }
-                self.applyClampedSelection(selection)
+                let actions = self.pendingPostUndoActions
+                self.pendingPostUndoActions.removeAll()
+                for pending in actions {
+                    pending()
+                }
             }
         }
     }
 
-    private func applyClampedSelection(_ selection: NSRange) {
+    private func applyClampedSelections(_ selections: [NSRange]) {
+        guard !selections.isEmpty else { return }
         let length = (string as NSString).length
-        let clampedLoc = min(max(0, selection.location), length)
-        let clampedLen = min(max(0, selection.length), length - clampedLoc)
-        setSelectedRange(NSRange(location: clampedLoc, length: clampedLen))
+        let clamped = selections.map { selection -> NSValue in
+            let clampedLoc = min(max(0, selection.location), length)
+            let clampedLen = min(max(0, selection.length), length - clampedLoc)
+            return NSValue(range: NSRange(location: clampedLoc, length: clampedLen))
+        }
+        setSelectedRanges(clamped, affinity: selectionAffinity, stillSelecting: false)
     }
 
     /// 범위에 걸친 문단들을 다시 장식 (블록 기본 + 인라인 조립, undo 미등록).

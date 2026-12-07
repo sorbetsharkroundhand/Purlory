@@ -123,6 +123,7 @@ final class BlockTextView: NSTextView {
     /// Prevents deferred selection notifications from re-inheriting bold/italic before the next edit or caret move.
     var cleanTypingCaretLocation: Int?
     nonisolated(unsafe) var pendingPostUndoObserver: NSObjectProtocol?
+    var pendingPostUndoActions: [@MainActor () -> Void] = []
     var writingDecorationLookupCount = 0
 
     var isEditingMath: Bool {

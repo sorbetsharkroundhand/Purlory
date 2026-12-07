@@ -473,19 +473,20 @@ extension BlockTextView {
         }
         var prefixLength = InlineMarkdown.serialize(storage,
             in: NSRange(location: para.location, length: length)).utf16.count
-        if length > 0 {
-            var run = NSRange()
-            let attrs = storage.attributes(at: para.location + length - 1, effectiveRange: &run)
-            if NSMaxRange(run) > para.location + length,
-                !(attrs[.attachment] is MathAtomAttachment) {
-                if attrs[.purloryCode] as? Bool == true { prefixLength -= 1 }
+        if length > 0, length < plain.utf16.count {
+            let prevStyle = InlineMarkdown.inlineStyle(
+                of: storage.attributes(at: para.location + length - 1, effectiveRange: nil))
+            let nextStyle = InlineMarkdown.inlineStyle(
+                of: storage.attributes(at: para.location + length, effectiveRange: nil))
+            if prevStyle == nextStyle {
+                if prevStyle.code { prefixLength -= 1 }
                 else {
-                    prefixLength -= (attrs[.purloryBold] as? Bool == true ? 2 : 0)
-                        + (attrs[.purloryItalic] as? Bool == true ? 1 : 0)
-                        + (attrs[.purloryStrikethrough] as? Bool == true ? 2 : 0)
-                        + (attrs[.purloryHighlight] as? Bool == true ? 2 : 0)
+                    prefixLength -= (prevStyle.bold ? 2 : 0)
+                        + (prevStyle.italic ? 1 : 0)
+                        + (prevStyle.strikethrough ? 2 : 0)
+                        + (prevStyle.highlight ? 2 : 0)
                 }
-                if attrs[.purloryColor] != nil || attrs[.purloryFontSize] != nil { prefixLength -= 7 }
+                if prevStyle.color != nil || prevStyle.fontSize != nil { prefixLength -= 7 }
             }
         }
         return baseSourceOffset + blockPrefix + max(0, prefixLength)

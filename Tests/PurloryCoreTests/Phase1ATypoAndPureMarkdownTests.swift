@@ -1841,4 +1841,312 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         await h.layout()
         XCTAssertEqual(editor.serialize(), "**굵게**! A 둘 $longformula$ 끝 B")
     }
+
+    // MARK: - e6ad6d30 follow-up audit regression tests
+
+    func testMultiSelectionPasteWrappingExistingMathAtomPreservesAtom() async throws {
+        let h = try await FramedWorkspaceHarness(reduceMotion: true, mode: .fiction)
+        defer { h.close() }
+        h.window.makeKeyAndOrderFront(nil)
+
+        let editor = try await h.editor()
+        h.window.makeFirstResponder(editor)
+        editor.load(markdown: "**가\n끝**", sourceMode: true)
+        editor.selectedRanges = [
+            NSValue(range: NSRange(location: 0, length: 3)),
+            NSValue(range: NSRange(location: 4, length: 3)),
+        ]
+        let pb = NSPasteboard.withUniqueName()
+        XCTAssertTrue(editor.writeSelection(to: pb, types: editor.writablePasteboardTypes))
+        XCTAssertNotNil(pb.propertyList(forType: .multipleTextSelection))
+
+        h.fixture.session.updateSelectedDocumentBody("ONE $x$ TWO B")
+        await h.layout()
+        editor.undoManager?.removeAllActions()
+        // "ONE \u{FFFC} TWO B": ONE={0,3}, TWO={6,3}
+        editor.selectedRanges = [
+            NSValue(range: NSRange(location: 0, length: 3)),
+            NSValue(range: NSRange(location: 6, length: 3)),
+        ]
+        XCTAssertTrue(editor.readSelection(from: pb))
+        await h.layout()
+
+        let storage = try XCTUnwrap(editor.textStorage)
+        var atoms: [String] = []
+        var bareObjectReplacements = 0
+        let ns = storage.string as NSString
+        for i in 0..<ns.length where ns.character(at: i) == 0xFFFC {
+            if let atom = storage.attribute(.attachment, at: i, effectiveRange: nil) as? MathAtomAttachment {
+                atoms.append(atom.latex)
+            } else {
+                bareObjectReplacements += 1
+            }
+        }
+        XCTAssertEqual(bareObjectReplacements, 0, "Wrapping an existing inline math atom in bold markers must not strip its attachment")
+        XCTAssertEqual(atoms, ["x"], "Existing inline math atom must survive wrapping emphasis markers")
+        XCTAssertEqual(editor.serialize(), "**가 $x$ 끝** B")
+
+        try await h.fixture.session.saveNow()
+        let reloaded = try await h.fixture.store.load(id: h.fixture.project.id)
+        let docID = try XCTUnwrap(h.initialDocumentID)
+        let saved = try XCTUnwrap(reloaded.documents.first { $0.id == docID })
+        XCTAssertEqual(saved.body, "**가 $x$ 끝** B")
+        XCTAssertFalse(saved.body.contains("\u{FFFC}"), "Saved Markdown must never contain bare U+FFFC")
+
+        editor.load(markdown: saved.body)
+        let reloadedStorage = try XCTUnwrap(editor.textStorage)
+        var reloadedAtoms: [String] = []
+        reloadedStorage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: reloadedStorage.length), options: []) { value, _, _ in
+            if let atom = value as? MathAtomAttachment { reloadedAtoms.append(atom.latex) }
+        }
+        XCTAssertEqual(reloadedAtoms, ["x"])
+
+        // Also verify inline-code markers wrapping an existing math atom expand it to literal `$x$` (never bare U+FFFC).
+        editor.load(markdown: "`가\n끝`", sourceMode: true)
+        editor.selectedRanges = [
+            NSValue(range: NSRange(location: 0, length: 2)),
+            NSValue(range: NSRange(location: 3, length: 2)),
+        ]
+        let codePb = NSPasteboard.withUniqueName()
+        XCTAssertTrue(editor.writeSelection(to: codePb, types: editor.writablePasteboardTypes))
+        editor.load(markdown: "ONE $x$ TWO B", sourceMode: false)
+        await h.layout()
+        editor.selectedRanges = [
+            NSValue(range: NSRange(location: 0, length: 3)),
+            NSValue(range: NSRange(location: 6, length: 3)),
+        ]
+        XCTAssertTrue(editor.readSelection(from: codePb))
+        await h.layout()
+        XCTAssertFalse(editor.string.contains("\u{FFFC}"), "Wrapping math atom in inline code must expand to literal $x$")
+        XCTAssertEqual(editor.serialize(), "`가 $x$ 끝` B")
+    }
+
+    func testMultiSelectionPasteCrossChunkEmphasisKeepsCaretAfterFirstChunk() async throws {
+        let h = try await FramedWorkspaceHarness(reduceMotion: true, mode: .fiction)
+        defer { h.close() }
+        h.window.makeKeyAndOrderFront(nil)
+
+        let editor = try await h.editor()
+        h.window.makeFirstResponder(editor)
+
+        for (openChunk, closeChunk, expected) in [
+            ("**가", "나**", "**가! A 나** B"),
+            ("~~가", "나~~", "~~가! A 나~~ B"),
+        ] {
+            editor.load(markdown: "\(openChunk)\n\(closeChunk)", sourceMode: true)
+            editor.selectedRanges = [
+                NSValue(range: NSRange(location: 0, length: (openChunk as NSString).length)),
+                NSValue(range: NSRange(location: (openChunk as NSString).length + 1, length: (closeChunk as NSString).length)),
+            ]
+            let pb = NSPasteboard.withUniqueName()
+            XCTAssertTrue(editor.writeSelection(to: pb, types: editor.writablePasteboardTypes))
+            XCTAssertNotNil(pb.propertyList(forType: .multipleTextSelection))
+
+            editor.load(markdown: "ONE A TWO B", sourceMode: false)
+            await h.layout()
+            editor.selectedRanges = [
+                NSValue(range: NSRange(location: 0, length: 3)),
+                NSValue(range: NSRange(location: 6, length: 3)),
+            ]
+            XCTAssertTrue(editor.readSelection(from: pb))
+            await h.layout()
+
+            XCTAssertEqual(
+                editor.selectedRange(),
+                NSRange(location: 1, length: 0),
+                "Caret must remain right after first chunk '가', not jump to end of cross-chunk emphasis"
+            )
+            editor.insertText("!", replacementRange: NSRange(location: NSNotFound, length: 0))
+            await h.layout()
+            XCTAssertEqual(editor.serialize(), expected)
+        }
+    }
+
+    func testBoldInlineMathRoundTripsWithoutDroppingOrSplittingEmphasis() async throws {
+        let h = try await FramedWorkspaceHarness(reduceMotion: true, mode: .fiction)
+        defer { h.close() }
+        h.window.makeKeyAndOrderFront(nil)
+
+        let editor = try await h.editor()
+        h.window.makeFirstResponder(editor)
+
+        for (chunk1, expectedLine1) in [
+            ("**$x$**", "**$x$** A"),
+            ("**앞 $x$ 뒤**", "**앞 $x$ 뒤** A"),
+        ] {
+            editor.load(markdown: "\(chunk1)\n둘", sourceMode: true)
+            editor.selectedRanges = [
+                NSValue(range: NSRange(location: 0, length: (chunk1 as NSString).length)),
+                NSValue(range: NSRange(location: (chunk1 as NSString).length + 1, length: 1)),
+            ]
+            let pb = NSPasteboard.withUniqueName()
+            XCTAssertTrue(editor.writeSelection(to: pb, types: editor.writablePasteboardTypes))
+            XCTAssertNotNil(pb.propertyList(forType: .multipleTextSelection))
+
+            h.fixture.session.updateSelectedDocumentBody("ONE A\nTWO B")
+            await h.layout()
+            editor.selectedRanges = [
+                NSValue(range: NSRange(location: 0, length: 3)),
+                NSValue(range: NSRange(location: 6, length: 3)),
+            ]
+            XCTAssertTrue(editor.readSelection(from: pb))
+            await h.layout()
+
+            let expected = "\(expectedLine1)\n둘 B"
+            XCTAssertEqual(editor.serialize(), expected, "First serialization must preserve emphasis around math for \(chunk1)")
+
+            try await h.fixture.session.saveNow()
+            let reloaded = try await h.fixture.store.load(id: h.fixture.project.id)
+            let docID = try XCTUnwrap(h.initialDocumentID)
+            let saved = try XCTUnwrap(reloaded.documents.first { $0.id == docID })
+            XCTAssertEqual(saved.body, expected)
+
+            editor.load(markdown: saved.body)
+            XCTAssertEqual(editor.serialize(), expected, "Reload + reserialize must preserve emphasis around math for \(chunk1)")
+        }
+    }
+
+    func testMultiSelectionPasteSameParagraphUndoRedoPasteOnlyRestoresCaret() async throws {
+        let h = try await FramedWorkspaceHarness(reduceMotion: true, mode: .fiction)
+        defer { h.close() }
+        h.window.makeKeyAndOrderFront(nil)
+
+        let editor = try await h.editor()
+        h.window.makeFirstResponder(editor)
+        editor.load(markdown: "**굵게**\n둘 $longformula$ 끝", sourceMode: true)
+        editor.selectedRanges = [
+            NSValue(range: NSRange(location: 0, length: 6)),
+            NSValue(range: NSRange(location: 7, length: 17)),
+        ]
+        let pb = NSPasteboard.withUniqueName()
+        XCTAssertTrue(editor.writeSelection(to: pb, types: editor.writablePasteboardTypes))
+        XCTAssertNotNil(pb.propertyList(forType: .multipleTextSelection))
+
+        editor.load(markdown: "ONE A TWO B", sourceMode: false)
+        editor.undoManager?.removeAllActions()
+        await h.layout()
+
+        editor.selectedRanges = [
+            NSValue(range: NSRange(location: 0, length: 3)),
+            NSValue(range: NSRange(location: 6, length: 3)),
+        ]
+        XCTAssertTrue(editor.readSelection(from: pb))
+        await h.layout()
+        XCTAssertEqual(editor.selectedRange(), NSRange(location: 2, length: 0))
+
+        // Undo only the paste, then redo only the paste.
+        editor.undoManager?.undo()
+        await h.layout()
+        XCTAssertEqual(editor.serialize(), "ONE A TWO B")
+
+        editor.undoManager?.redo()
+        await h.layout()
+        XCTAssertEqual(editor.serialize(), "**굵게** A 둘 $longformula$ 끝 B")
+        XCTAssertEqual(
+            editor.selectedRange(),
+            NSRange(location: 2, length: 0),
+            "Redoing only the multi-selection paste must restore caret to {2, 0}, not after the math atom"
+        )
+        XCTAssertNil(editor.pendingPostUndoObserver, "Post-undo observer must be cleaned up synchronously")
+
+        editor.insertText("?", replacementRange: NSRange(location: NSNotFound, length: 0))
+        await h.layout()
+        XCTAssertEqual(editor.serialize(), "**굵게**? A 둘 $longformula$ 끝 B")
+    }
+
+    func testUndoSingleCharAndRestyleAfterBoldPastePreserveCleanTypingAttributes() async throws {
+        let h = try await FramedWorkspaceHarness(reduceMotion: true, mode: .fiction)
+        defer { h.close() }
+        h.window.makeKeyAndOrderFront(nil)
+
+        let editor = try await h.editor()
+        h.window.makeFirstResponder(editor)
+
+        func drainUndoEvent(_ manager: UndoManager) {
+            let deadline = Date().addingTimeInterval(1)
+            while manager.groupingLevel > 0, Date() < deadline {
+                RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.001))
+            }
+            XCTAssertEqual(manager.groupingLevel, 0)
+        }
+
+        // Subcase A: Undo only the "!" typed after converted bold paste (using native groupsByEvent), then type "?".
+        let manager = try XCTUnwrap(editor.undoManager)
+        let originalGroupsByEvent = manager.groupsByEvent
+        manager.groupsByEvent = true
+        defer { manager.groupsByEvent = originalGroupsByEvent }
+
+        editor.load(markdown: "**굵게**\n둘 $longformula$ 끝", sourceMode: true)
+        editor.selectedRanges = [
+            NSValue(range: NSRange(location: 0, length: 6)),
+            NSValue(range: NSRange(location: 7, length: 17)),
+        ]
+        let pb = NSPasteboard.withUniqueName()
+        XCTAssertTrue(editor.writeSelection(to: pb, types: editor.writablePasteboardTypes))
+
+        editor.load(markdown: "ONE A TWO B", sourceMode: false)
+        manager.removeAllActions()
+        await h.layout()
+        editor.selectedRanges = [
+            NSValue(range: NSRange(location: 0, length: 3)),
+            NSValue(range: NSRange(location: 6, length: 3)),
+        ]
+        XCTAssertTrue(editor.readSelection(from: pb))
+        drainUndoEvent(manager)
+        await h.layout()
+
+        editor.insertText("!", replacementRange: NSRange(location: NSNotFound, length: 0))
+        drainUndoEvent(manager)
+        await h.layout()
+        XCTAssertEqual(editor.serialize(), "**굵게**! A 둘 $longformula$ 끝 B")
+
+        manager.undo()
+        drainUndoEvent(manager)
+        await h.layout()
+        XCTAssertEqual(editor.serialize(), "**굵게** A 둘 $longformula$ 끝 B")
+        XCTAssertEqual(editor.selectedRange(), NSRange(location: 2, length: 0))
+
+        // Redo and undo "!" a second time to verify symmetric clean-caret undo restoration.
+        manager.redo()
+        drainUndoEvent(manager)
+        await h.layout()
+        XCTAssertEqual(editor.serialize(), "**굵게**! A 둘 $longformula$ 끝 B")
+
+        manager.undo()
+        drainUndoEvent(manager)
+        await h.layout()
+        XCTAssertEqual(editor.serialize(), "**굵게** A 둘 $longformula$ 끝 B")
+        XCTAssertEqual(editor.selectedRange(), NSRange(location: 2, length: 0))
+
+        editor.insertText("?", replacementRange: NSRange(location: NSNotFound, length: 0))
+        drainUndoEvent(manager)
+        await h.layout()
+        XCTAssertEqual(
+            editor.serialize(),
+            "**굵게**? A 둘 $longformula$ 끝 B",
+            "Undoing only '!' must preserve clean non-bold typing attributes at the bold boundary"
+        )
+
+        // Subcase B: Restyling (font size change) right after pasting "**굵게**" must preserve clean typing attributes.
+        let singlePb = NSPasteboard.withUniqueName()
+        singlePb.clearContents()
+        singlePb.setString("**굵게**", forType: .string)
+        editor.load(markdown: "", sourceMode: false)
+        await h.layout()
+        XCTAssertTrue(editor.readSelection(from: singlePb))
+        await h.layout()
+        XCTAssertEqual(editor.selectedRange(), NSRange(location: 2, length: 0))
+
+        editor.baseFontSize = 22
+        editor.restyleAll()
+        await h.layout()
+
+        editor.insertText("?", replacementRange: NSRange(location: NSNotFound, length: 0))
+        await h.layout()
+        XCTAssertEqual(
+            editor.serialize(),
+            "**굵게**?",
+            "Font-size restyleAll right after bold conversion must not re-inherit bold onto subsequent typing"
+        )
+    }
 }

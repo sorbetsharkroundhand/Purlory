@@ -306,6 +306,8 @@ extension BlockTextView {
         }
         let isOutermostPaste = activePasteDepth == 0
         let wasMultiSelectionPaste = selectedRanges.count > 1
+        let prePasteSelections = selectedRanges.map(\.rangeValue)
+        let prePasteCleanCaret = cleanTypingCaretLocation
         if isOutermostPaste { pastedEditRanges.removeAll() }
         activePasteDepth += 1
         let ok = super.readSelection(from: pasteboard)
@@ -376,16 +378,12 @@ extension BlockTextView {
                     guard range.length > 0 else { continue }
                     let caretEnd = min(range.upperBound, (string as NSString).length)
                     guard seenInlineEnds.insert(caretEnd).inserted else { continue }
-                    var transformedEnd: Int?
-                    let transformed = transformInlineMarkerIfNeeded(
+                    if let transformedEnd = transformInlineMarkerIfNeeded(
                         at: caretEnd,
                         convertMath: false,
-                        resetTypingAttributes: false
-                    ) { replacedRange, replacementLength in
-                        applyEditRebase(replacedRange, replacementLength)
-                        transformedEnd = replacedRange.location + replacementLength
-                    }
-                    if transformed, let transformedEnd {
+                        resetTypingAttributes: false,
+                        onReplace: applyEditRebase
+                    ) {
                         transformedChunkEnds.append(transformedEnd)
                     }
                 }
@@ -416,13 +414,17 @@ extension BlockTextView {
 
                 if didMutateDuringPostPaste {
                     let finalLen = (string as NSString).length
-                    let clamped = updatedRanges.map { r -> NSValue in
+                    let clampedRanges = updatedRanges.map { r -> NSRange in
                         let loc = min(max(0, r.location), finalLen)
                         let len = min(max(0, r.length), finalLen - loc)
-                        return NSValue(range: NSRange(location: loc, length: len))
+                        return NSRange(location: loc, length: len)
                     }
-                    if !clamped.isEmpty {
-                        setSelectedRanges(clamped, affinity: selectionAffinity, stillSelecting: false)
+                    if !clampedRanges.isEmpty {
+                        setSelectedRanges(
+                            clampedRanges.map(NSValue.init(range:)),
+                            affinity: selectionAffinity,
+                            stillSelecting: false
+                        )
                     }
                     let finalSel = selectedRange()
                     if finalSel.length == 0, transformedChunkEnds.contains(finalSel.location) {
@@ -430,9 +432,26 @@ extension BlockTextView {
                     } else {
                         syncTypingAttributes()
                     }
+                    registerSelectionStateUndo(
+                        restoring: prePasteSelections,
+                        cleanCaret: prePasteCleanCaret,
+                        inverseSelections: clampedRanges.isEmpty ? selectedRanges.map(\.rangeValue) : clampedRanges,
+                        inverseCleanCaret: cleanTypingCaretLocation
+                    )
+                } else if prePasteCleanCaret != nil, cleanTypingCaretLocation != prePasteCleanCaret {
+                    registerCleanTypingCaretUndo(
+                        restoring: prePasteCleanCaret,
+                        inverse: cleanTypingCaretLocation
+                    )
                 }
             } else {
                 transformInlineMarkerIfNeeded()
+                if prePasteCleanCaret != nil, cleanTypingCaretLocation != prePasteCleanCaret {
+                    registerCleanTypingCaretUndo(
+                        restoring: prePasteCleanCaret,
+                        inverse: cleanTypingCaretLocation
+                    )
+                }
             }
             refreshRenderedBlocks()
         }
@@ -825,7 +844,10 @@ extension BlockTextView {
 
     /// Replaces every `MathAtomAttachment` in `range` in place (reverse order) with `$latex$`
     /// while preserving all surrounding paragraph/inline attributes. Caller must hold `storage.beginEditing()`.
-    func expandInlineMathAtomsInPlace(in range: NSRange) -> Int {
+    func expandInlineMathAtomsInPlace(
+        in range: NSRange,
+        onReplace: ((NSRange, Int) -> Void)? = nil
+    ) -> Int {
         guard let storage = textStorage, range.length > 0, range.upperBound <= storage.length else {
             return 0
         }
@@ -842,6 +864,7 @@ extension BlockTextView {
             storage.removeAttribute(.attachment, range: inserted)
             storage.removeAttribute(.purloryMath, range: inserted)
             totalDelta += sourceLen - item.range.length
+            onReplace?(item.range, sourceLen)
         }
         return totalDelta
     }

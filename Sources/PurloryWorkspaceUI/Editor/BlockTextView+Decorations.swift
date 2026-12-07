@@ -116,6 +116,7 @@ extension BlockTextView {
         let wasRestyling = isRestylingPresentation
         isRestylingPresentation = true
         defer { isRestylingPresentation = wasRestyling }
+        let preservedCleanCaret = cleanTypingCaretLocation
         cleanTypingCaretLocation = nil
         let ns = string as NSString
         let caret = min(max(0, selectedRange().location), ns.length)
@@ -151,7 +152,12 @@ extension BlockTextView {
         }
         textStorage?.endEditing()
         lastAppliedIncreaseContrast = resolvedIncreaseContrast
-        syncTypingAttributes()
+        let currentSel = selectedRange()
+        if currentSel.length == 0, let cleanLoc = preservedCleanCaret, cleanLoc == currentSel.location {
+            resetTypingAttributesToParagraphStyle(at: cleanLoc)
+        } else {
+            syncTypingAttributes()
+        }
         // 테마가 바뀌면 잉크 색으로 수식을 다시 렌더한다.
         rerenderInlineAtoms()
         // Rebuild visible/rendered media blocks without wiping the paragraph index.
