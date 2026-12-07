@@ -890,6 +890,11 @@ extension BlockTextView {
         if info.block == .code, let codeLang = info.codeLang, !codeLang.isEmpty {
             baseAttrs[.purloryCodeLang] = codeLang
         }
+        if info.block == .math, para.length > 0, para.location < storage.length,
+           let mathDelim = storage.attribute(.purloryMathDelim, at: para.location, effectiveRange: nil) as? String,
+           !mathDelim.isEmpty {
+            baseAttrs[.purloryMathDelim] = mathDelim
+        }
         if let align = alignValue(at: para) {
             baseAttrs[.purloryAlign] = align
         }
@@ -1234,6 +1239,7 @@ extension BlockTextView {
         lastTypingKeyTimestamp = nil
         activeTextChangeDepth = 0
         activePasteDepth = 0
+        pastedEditRanges.removeAll()
         invalidateMediaIndex()
         isTransforming = true
         storage.setAttributedString(snapshot)
@@ -1508,6 +1514,13 @@ extension BlockTextView: @preconcurrency NSTextStorageDelegate {
         writingProjectionCapture.storageChanged(mask: editedMask, range: editedRange, delta: delta, storage: textStorage)
         if editedMask.contains(.editedCharacters) {
             writingDecorations.rebase(editedRange: editedRange, delta: delta, storageLength: textStorage.length)
+            if activePasteDepth > 0 {
+                let replacedOld = NSRange(location: editedRange.location, length: max(0, editedRange.length - delta))
+                pastedEditRanges = pastedEditRanges.map {
+                    rebaseMediaRange($0, replacing: replacedOld, withLength: editedRange.length)
+                }
+                pastedEditRanges.append(editedRange)
+            }
         }
         updateMediaRenderIndex(mask: editedMask, range: editedRange, delta: delta)
         // 직렬화 증분 캐시 판정 — 모든 편집에 대해 먼저(마커 조기 반환에 가리지 않게).

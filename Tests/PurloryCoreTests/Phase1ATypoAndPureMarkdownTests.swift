@@ -1495,4 +1495,157 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
             "Rejected block conversion must not push an empty undo action"
         )
     }
+
+    // MARK: - a9103987 follow-up audit regression tests
+
+    func testInsertMarkdownLinkInsideMultilineMathPreservesMathDelimiter() async throws {
+        let h = try await FramedWorkspaceHarness(reduceMotion: true, mode: .fiction)
+        defer { h.close() }
+        h.window.makeKeyAndOrderFront(nil)
+
+        h.fixture.session.updateSelectedDocumentBody("$$\na+b\nc+d\n$$")
+        let editor = try await h.editor()
+        h.window.makeFirstResponder(editor)
+        await h.layout()
+
+        let ns = editor.string as NSString
+        let abRange = ns.range(of: "a+b")
+        XCTAssertNotEqual(abRange.location, NSNotFound)
+        editor.setSelectedRange(abRange)
+        editor.insertMarkdownLinkAtSelection()
+        await h.layout()
+
+        let storage = try XCTUnwrap(editor.textStorage)
+        let delim = storage.attribute(.purloryMathDelim, at: abRange.location, effectiveRange: nil) as? String
+        XCTAssertEqual(delim, "mid", "Link insertion at start of multiline math row must preserve .purloryMathDelim")
+
+        let serialized = editor.serialize()
+        XCTAssertFalse(
+            serialized.contains("$$[a+b]"),
+            "Multiline math mid row must not gain extra $$ delimiters, got: \(serialized.debugDescription)"
+        )
+        XCTAssertTrue(serialized.hasPrefix("$$\n[a+b]("), "Got: \(serialized.debugDescription)")
+        XCTAssertTrue(serialized.hasSuffix("\nc+d\n$$"), "Got: \(serialized.debugDescription)")
+
+        try await h.fixture.session.saveNow()
+        let reloaded = try await h.fixture.store.load(id: h.fixture.project.id)
+        let docID = try XCTUnwrap(h.initialDocumentID)
+        let saved = try XCTUnwrap(reloaded.documents.first { $0.id == docID })
+        XCTAssertEqual(saved.body, serialized)
+        XCTAssertFalse(saved.body.contains("$$[a+b]"))
+    }
+
+    func testPastingPlainBoldMarkdownAppliesInlineBoldWithoutMathPresent() async throws {
+        let h = try await FramedWorkspaceHarness(reduceMotion: true, mode: .fiction)
+        defer { h.close() }
+        h.window.makeKeyAndOrderFront(nil)
+
+        h.fixture.session.updateSelectedDocumentBody("")
+        let editor = try await h.editor()
+        h.window.makeFirstResponder(editor)
+        await h.layout()
+
+        let pb = NSPasteboard.withUniqueName()
+        pb.clearContents()
+        pb.setString("**굵게**", forType: .string)
+        XCTAssertTrue(editor.readSelection(from: pb))
+        await h.layout()
+
+        XCTAssertEqual(editor.string, "굵게", "Pasting **굵게** must consume asterisks and style bold")
+        let storage = try XCTUnwrap(editor.textStorage)
+        XCTAssertEqual(storage.attribute(.purloryBold, at: 0, effectiveRange: nil) as? Bool, true)
+        XCTAssertEqual(editor.serialize(), "**굵게**")
+    }
+
+    func testMultiSelectionPasteWithTrailingTextAfterInlineMathCollapsesAllChunksImmediately() async throws {
+        let h = try await FramedWorkspaceHarness(reduceMotion: true, mode: .fiction)
+        defer { h.close() }
+        h.window.makeKeyAndOrderFront(nil)
+
+        h.fixture.session.updateSelectedDocumentBody("첫 $a^2$ 꼬리\n둘 $b$ 끝")
+        let editor = try await h.editor()
+        h.window.makeFirstResponder(editor)
+        await h.layout()
+
+        // Line 1: "첫 \u{FFFC} 꼬리\n" -> "첫 \u{FFFC} 꼬리" is {0, 6}
+        // Line 2: "둘 \u{FFFC} 끝" -> {7, 5}
+        editor.selectedRanges = [
+            NSValue(range: NSRange(location: 0, length: 6)),
+            NSValue(range: NSRange(location: 7, length: 5)),
+        ]
+        let pb = NSPasteboard.withUniqueName()
+        XCTAssertTrue(editor.writeSelection(to: pb, types: editor.writablePasteboardTypes))
+        XCTAssertEqual(pb.string(forType: .string), "첫 $a^2$ 꼬리\n둘 $b$ 끝")
+        XCTAssertNotNil(pb.propertyList(forType: .multipleTextSelection))
+
+        h.fixture.session.updateSelectedDocumentBody("ONE A\nTWO B")
+        await h.layout()
+        editor.selectedRanges = [
+            NSValue(range: NSRange(location: 0, length: 3)),
+            NSValue(range: NSRange(location: 6, length: 3)),
+        ]
+        XCTAssertTrue(editor.readSelection(from: pb))
+        await h.layout()
+
+        XCTAssertEqual(editor.serialize(), "첫 $a^2$ 꼬리 A\n둘 $b$ 끝 B")
+        let storage = try XCTUnwrap(editor.textStorage)
+        var atoms: [String] = []
+        storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length), options: []) { value, _, _ in
+            if let atom = value as? MathAtomAttachment { atoms.append(atom.latex) }
+        }
+        XCTAssertEqual(
+            atoms, ["a^2", "b"],
+            "Both pasted chunks with trailing text after math must collapse immediately without leaving caret"
+        )
+    }
+
+    func testRejectedURLPasteLinkWrapDoesNotFallThroughToPlainTextPaste() throws {
+        final class SelectiveURLDelegate: NSObject, NSTextViewDelegate {
+            var calls = 0
+            func textView(_ textView: NSTextView, shouldChangeTextIn affectedCharRange: NSRange, replacementString: String?) -> Bool {
+                calls += 1
+                if let replacementString, replacementString.hasPrefix("[") {
+                    return false
+                }
+                return true
+            }
+            func textView(_ textView: NSTextView, shouldChangeTextInRanges affectedRanges: [NSValue], replacementStrings: [String]?) -> Bool {
+                calls += 1
+                if let first = replacementStrings?.first, first.hasPrefix("[") {
+                    return false
+                }
+                return true
+            }
+        }
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 600, height: 400),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        let editor = BlockTextView(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
+        editor.allowsUndo = true
+        editor.textStorage?.delegate = editor
+        editor.load(markdown: "원고")
+        window.contentView = editor
+        window.makeKeyAndOrderFront(nil)
+        defer { window.contentView = nil; window.close() }
+
+        let delegate = SelectiveURLDelegate()
+        editor.delegate = delegate
+        editor.undoManager?.removeAllActions()
+        XCTAssertEqual(editor.undoManager?.canUndo, false)
+
+        let pb = NSPasteboard.withUniqueName()
+        pb.clearContents()
+        pb.setString("https://example.com", forType: .string)
+
+        editor.setSelectedRange(NSRange(location: 0, length: (editor.string as NSString).length))
+        XCTAssertFalse(editor.readSelection(from: pb))
+        XCTAssertEqual(editor.serialize(), "원고", "Rejected URL link wrap must not overwrite selection with raw URL")
+        XCTAssertEqual(delegate.calls, 1, "Delegate must only be consulted once on rejected URL link wrap")
+        XCTAssertEqual(editor.undoManager?.canUndo, false, "Rejected URL link wrap must leave canUndo == false")
+    }
 }

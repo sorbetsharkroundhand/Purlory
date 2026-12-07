@@ -300,28 +300,42 @@ extension BlockTextView {
             let ns = string as NSString
             let para = ns.paragraphRange(for: sel)
             if blockInfo(in: para).block.supportsInlineFormatting,
-               sel.upperBound <= para.upperBound - (ns.substring(with: para).hasSuffix("\n") ? 1 : 0),
-               wrapSelectionAsMarkdownLink(urlPart: raw, selectURL: false) {
-                return true
+               sel.upperBound <= para.upperBound - (ns.substring(with: para).hasSuffix("\n") ? 1 : 0) {
+                return wrapSelectionAsMarkdownLink(urlPart: raw, selectURL: false)
             }
         }
+        let isOutermostPaste = activePasteDepth == 0
+        let wasMultiSelectionPaste = selectedRanges.count > 1
+        if isOutermostPaste { pastedEditRanges.removeAll() }
         activePasteDepth += 1
         let ok = super.readSelection(from: pasteboard)
         activePasteDepth = max(0, activePasteDepth - 1)
+        let recordedPasteRanges = isOutermostPaste ? pastedEditRanges : []
+        if isOutermostPaste { pastedEditRanges.removeAll() }
         if ok, activePasteDepth == 0, !isSourceMode, !hasMarkedText(),
            undoManager?.isUndoing != true, undoManager?.isRedoing != true {
             transformMarkerIfNeeded()
-            if mediaState.mayHaveInlineMath {
-                let pastedRanges = selectedRanges.map(\.rangeValue)
-                if pastedRanges.count > 1 {
+            if wasMultiSelectionPaste {
+                if mediaState.mayHaveInlineMath {
                     let ns = string as NSString
-                    let paras = pastedRanges.map { range in
-                        ns.paragraphRange(for: NSRange(location: min(range.location, ns.length), length: 0))
-                    }
+                    let targetRanges = recordedPasteRanges.isEmpty
+                        ? selectedRanges.map(\.rangeValue)
+                        : recordedPasteRanges
+                    var paras: [NSRange] = []
                     var seen = Set<Int>()
-                    var updatedRanges = pastedRanges
+                    for range in targetRanges {
+                        let start = min(max(0, range.location), ns.length)
+                        let end = min(max(start, range.upperBound), ns.length)
+                        var loc = start
+                        repeat {
+                            let para = ns.paragraphRange(for: NSRange(location: min(loc, ns.length), length: 0))
+                            if seen.insert(para.location).inserted { paras.append(para) }
+                            guard para.upperBound > loc else { break }
+                            loc = para.upperBound
+                        } while loc < end
+                    }
+                    var updatedRanges = selectedRanges.map(\.rangeValue)
                     for para in paras.sorted(by: { $0.location > $1.location }) {
-                        guard seen.insert(para.location).inserted else { continue }
                         let beforeLen = (string as NSString).length
                         if convertInlineMath(in: para) > 0 {
                             let delta = (string as NSString).length - beforeLen
@@ -345,9 +359,9 @@ extension BlockTextView {
                     if !clamped.isEmpty {
                         setSelectedRanges(clamped, affinity: selectionAffinity, stillSelecting: false)
                     }
-                } else {
-                    transformInlineMarkerIfNeeded()
                 }
+            } else {
+                transformInlineMarkerIfNeeded()
             }
             refreshRenderedBlocks()
         }

@@ -117,6 +117,8 @@ final class BlockTextView: NSTextView {
     /// Active count of `readSelection(from:)` pasteboard reads (including multi-selection paste loops).
     /// Defers inline-math collapsing until AppKit finishes replacing every pasted range.
     var activePasteDepth = 0
+    /// Post-paste character ranges actually mutated during an active `readSelection(from:)` call.
+    var pastedEditRanges: [NSRange] = []
     nonisolated(unsafe) var pendingPostUndoObserver: NSObjectProtocol?
     var writingDecorationLookupCount = 0
 
