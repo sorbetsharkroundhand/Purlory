@@ -2149,4 +2149,328 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
             "Font-size restyleAll right after bold conversion must not re-inherit bold onto subsequent typing"
         )
     }
+
+    // MARK: - 2da15833 follow-up audit regression tests
+
+    func testStyledMathContainingAsterisksSurvivesSaveReloadAndEdit() async throws {
+        let h = try await FramedWorkspaceHarness(reduceMotion: true, mode: .fiction)
+        defer { h.close() }
+        h.window.makeKeyAndOrderFront(nil)
+
+        let editor = try await h.editor()
+        h.window.makeFirstResponder(editor)
+        let docID = try XCTUnwrap(h.initialDocumentID)
+
+        for latex in ["x^{**}", "a*b"] {
+            h.fixture.session.updateSelectedDocumentBody("앞 $\(latex)$ 뒤")
+            await h.layout()
+            // "앞 \u{FFFC} 뒤": math atom is at index 2
+            editor.setSelectedRange(NSRange(location: 2, length: 1))
+            editor.toggleInlineStyle(.purloryBold)
+            await h.layout()
+
+            let expectedBold = "앞 **$\(latex)$** 뒤"
+            XCTAssertEqual(editor.serialize(), expectedBold)
+
+            try await h.fixture.session.saveNow()
+            let reloaded = try await h.fixture.store.load(id: h.fixture.project.id)
+            let saved = try XCTUnwrap(reloaded.documents.first { $0.id == docID })
+            XCTAssertEqual(saved.body, expectedBold)
+
+            // Reload from persisted Markdown into a clean editor buffer and append "!" at EOF.
+            editor.load(markdown: saved.body)
+            await h.layout()
+
+            let storage = try XCTUnwrap(editor.textStorage)
+            XCTAssertEqual(editor.string, "앞 \u{FFFC} 뒤", "Reloaded bold $\(latex)$ must not leak asterisks or corrupt text")
+            let atom = try XCTUnwrap(storage.attribute(.attachment, at: 2, effectiveRange: nil) as? MathAtomAttachment)
+            XCTAssertEqual(atom.latex, latex, "Reloaded LaTeX must remain verbatim without stripping asterisks")
+            XCTAssertEqual(storage.attribute(.purloryBold, at: 2, effectiveRange: nil) as? Bool, true)
+            XCTAssertEqual(editor.serialize(), expectedBold)
+
+            editor.setSelectedRange(NSRange(location: (editor.string as NSString).length, length: 0))
+            editor.insertText("!", replacementRange: NSRange(location: NSNotFound, length: 0))
+            await h.layout()
+            XCTAssertEqual(editor.serialize(), "\(expectedBold)!")
+
+            try await h.fixture.session.saveNow()
+            let reloadedAfterEdit = try await h.fixture.store.load(id: h.fixture.project.id)
+            let savedAfterEdit = try XCTUnwrap(reloadedAfterEdit.documents.first { $0.id == docID })
+            XCTAssertEqual(savedAfterEdit.body, "\(expectedBold)!")
+        }
+    }
+
+    func testMultiSelectionPasteCrossChunkInlineCodePreservesLiteralMarkdown() async throws {
+        let h = try await FramedWorkspaceHarness(reduceMotion: true, mode: .fiction)
+        defer { h.close() }
+        h.window.makeKeyAndOrderFront(nil)
+
+        let editor = try await h.editor()
+        h.window.makeFirstResponder(editor)
+        let docID = try XCTUnwrap(h.initialDocumentID)
+
+        for literal in ["**가**", "~~가~~"] {
+            let openChunk = "`\(literal)"
+            let closeChunk = "끝`"
+            editor.load(markdown: "\(openChunk)\n\(closeChunk)", sourceMode: true)
+            editor.selectedRanges = [
+                NSValue(range: NSRange(location: 0, length: (openChunk as NSString).length)),
+                NSValue(range: NSRange(location: (openChunk as NSString).length + 1, length: (closeChunk as NSString).length)),
+            ]
+            let pb = NSPasteboard.withUniqueName()
+            XCTAssertTrue(editor.writeSelection(to: pb, types: editor.writablePasteboardTypes))
+            XCTAssertNotNil(pb.propertyList(forType: .multipleTextSelection))
+
+            h.fixture.session.updateSelectedDocumentBody("ONE A TWO B")
+            await h.layout()
+            editor.selectedRanges = [
+                NSValue(range: NSRange(location: 0, length: 3)),
+                NSValue(range: NSRange(location: 6, length: 3)),
+            ]
+            XCTAssertTrue(editor.readSelection(from: pb))
+            await h.layout()
+
+            let expectedCode = "`\(literal) A 끝` B"
+            XCTAssertEqual(editor.string, "\(literal) A 끝 B", "Literal delimiters inside cross-chunk inline code must not be stripped")
+            XCTAssertEqual(editor.serialize(), expectedCode)
+
+            try await h.fixture.session.saveNow()
+            let reloaded = try await h.fixture.store.load(id: h.fixture.project.id)
+            let saved = try XCTUnwrap(reloaded.documents.first { $0.id == docID })
+            XCTAssertEqual(saved.body, expectedCode)
+        }
+    }
+
+    func testWrappingExistingItalicWithBoldRoundTripsCleanly() async throws {
+        let h = try await FramedWorkspaceHarness(reduceMotion: true, mode: .fiction)
+        defer { h.close() }
+        h.window.makeKeyAndOrderFront(nil)
+
+        let editor = try await h.editor()
+        h.window.makeFirstResponder(editor)
+        let docID = try XCTUnwrap(h.initialDocumentID)
+
+        editor.load(markdown: "**가\n끝**", sourceMode: true)
+        editor.selectedRanges = [
+            NSValue(range: NSRange(location: 0, length: 3)),
+            NSValue(range: NSRange(location: 4, length: 3)),
+        ]
+        let pb = NSPasteboard.withUniqueName()
+        XCTAssertTrue(editor.writeSelection(to: pb, types: editor.writablePasteboardTypes))
+
+        h.fixture.session.updateSelectedDocumentBody("ONE *속* TWO B")
+        await h.layout()
+        // "ONE 속 TWO B": ONE={0,3}, TWO={6,3}
+        editor.selectedRanges = [
+            NSValue(range: NSRange(location: 0, length: 3)),
+            NSValue(range: NSRange(location: 6, length: 3)),
+        ]
+        XCTAssertTrue(editor.readSelection(from: pb))
+        await h.layout()
+
+        XCTAssertEqual(editor.serialize(), "**가 *속* 끝** B")
+        XCTAssertFalse(editor.serialize().contains("*****"), "Nested bold+italic must not emit colliding five-asterisk runs")
+
+        try await h.fixture.session.saveNow()
+        let reloaded = try await h.fixture.store.load(id: h.fixture.project.id)
+        let saved = try XCTUnwrap(reloaded.documents.first { $0.id == docID })
+        XCTAssertEqual(saved.body, "**가 *속* 끝** B")
+
+        editor.load(markdown: saved.body)
+        XCTAssertEqual(editor.string, "가 속 끝 B", "Reloading nested bold+italic must not expose raw asterisks")
+        let storage = try XCTUnwrap(editor.textStorage)
+        XCTAssertEqual(storage.attribute(.purloryBold, at: 0, effectiveRange: nil) as? Bool, true)
+        XCTAssertNil(storage.attribute(.purloryItalic, at: 0, effectiveRange: nil))
+        XCTAssertEqual(storage.attribute(.purloryBold, at: 2, effectiveRange: nil) as? Bool, true)
+        XCTAssertEqual(storage.attribute(.purloryItalic, at: 2, effectiveRange: nil) as? Bool, true)
+        XCTAssertEqual(storage.attribute(.purloryBold, at: 4, effectiveRange: nil) as? Bool, true)
+        XCTAssertNil(storage.attribute(.purloryItalic, at: 4, effectiveRange: nil))
+        XCTAssertEqual(editor.serialize(), "**가 *속* 끝** B")
+
+        // Also verify wrapping existing strikethrough with bold does not emit colliding `****`.
+        h.fixture.session.updateSelectedDocumentBody("ONE ~~속~~ TWO B")
+        await h.layout()
+        editor.selectedRanges = [
+            NSValue(range: NSRange(location: 0, length: 3)),
+            NSValue(range: NSRange(location: 6, length: 3)),
+        ]
+        XCTAssertTrue(editor.readSelection(from: pb))
+        await h.layout()
+        XCTAssertEqual(editor.serialize(), "**가 ~~속~~ 끝** B")
+        editor.load(markdown: editor.serialize())
+        XCTAssertEqual(editor.string, "가 속 끝 B")
+        XCTAssertEqual(editor.serialize(), "**가 ~~속~~ 끝** B")
+    }
+
+    func testMultiSelectionPasteAndTypingInSameUndoGroupRedoPreservesFinalCaret() async throws {
+        let h = try await FramedWorkspaceHarness(reduceMotion: true, mode: .fiction)
+        defer { h.close() }
+        h.window.makeKeyAndOrderFront(nil)
+
+        let editor = try await h.editor()
+        h.window.makeFirstResponder(editor)
+        let manager = try XCTUnwrap(editor.undoManager)
+        let originalGroupsByEvent = manager.groupsByEvent
+        manager.groupsByEvent = true
+        defer { manager.groupsByEvent = originalGroupsByEvent }
+
+        func drainUndoEvent(_ manager: UndoManager) {
+            let deadline = Date().addingTimeInterval(1)
+            while manager.groupingLevel > 0, Date() < deadline {
+                RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.001))
+            }
+            XCTAssertEqual(manager.groupingLevel, 0)
+        }
+
+        editor.load(markdown: "**굵게**\n둘 $longformula$ 끝", sourceMode: true)
+        editor.selectedRanges = [
+            NSValue(range: NSRange(location: 0, length: 6)),
+            NSValue(range: NSRange(location: 7, length: 17)),
+        ]
+        let pb = NSPasteboard.withUniqueName()
+        XCTAssertTrue(editor.writeSelection(to: pb, types: editor.writablePasteboardTypes))
+
+        editor.load(markdown: "ONE A TWO B", sourceMode: false)
+        manager.removeAllActions()
+        await h.layout()
+        editor.selectedRanges = [
+            NSValue(range: NSRange(location: 0, length: 3)),
+            NSValue(range: NSRange(location: 6, length: 3)),
+        ]
+
+        // Paste and immediate typing in the exact same Undo group (one event turn before drain).
+        XCTAssertTrue(editor.readSelection(from: pb))
+        editor.insertText("!", replacementRange: NSRange(location: NSNotFound, length: 0))
+        drainUndoEvent(manager)
+        await h.layout()
+
+        XCTAssertEqual(editor.serialize(), "**굵게**! A 둘 $longformula$ 끝 B")
+        XCTAssertEqual(editor.selectedRange(), NSRange(location: 3, length: 0))
+
+        manager.undo()
+        drainUndoEvent(manager)
+        await h.layout()
+        XCTAssertEqual(editor.serialize(), "ONE A TWO B")
+
+        manager.redo()
+        drainUndoEvent(manager)
+        await h.layout()
+        XCTAssertEqual(editor.serialize(), "**굵게**! A 둘 $longformula$ 끝 B")
+        XCTAssertEqual(
+            editor.selectedRange(),
+            NSRange(location: 3, length: 0),
+            "Redoing a combined paste+typing undo group must preserve the post-typing caret {3, 0}, not overwrite it with {2, 0}"
+        )
+
+        editor.insertText("?", replacementRange: NSRange(location: NSNotFound, length: 0))
+        await h.layout()
+        XCTAssertEqual(editor.serialize(), "**굵게**!? A 둘 $longformula$ 끝 B")
+    }
+
+    func testApplyingInlineCodeToSelectedMathAtomExpandsImmediately() async throws {
+        let h = try await FramedWorkspaceHarness(reduceMotion: true, mode: .fiction)
+        defer { h.close() }
+        h.window.makeKeyAndOrderFront(nil)
+
+        let editor = try await h.editor()
+        h.window.makeFirstResponder(editor)
+
+        // Entry point A: Inline Code command (`purloryFormatCode` / `toggleInlineStyle(.purloryCode)`).
+        editor.load(markdown: "앞 $x$ 뒤", sourceMode: false)
+        editor.undoManager?.removeAllActions()
+        await h.layout()
+        editor.setSelectedRange(NSRange(location: 2, length: 1))
+        editor.purloryFormatCode(nil)
+        await h.layout()
+
+        let storageA = try XCTUnwrap(editor.textStorage)
+        XCTAssertEqual(editor.string, "앞 $x$ 뒤", "Applying inline code to a math atom must expand it to 3 editable characters immediately")
+        XCTAssertFalse(editor.string.contains("\u{FFFC}"))
+        XCTAssertEqual(storageA.attribute(.purloryCode, at: 2, effectiveRange: nil) as? Bool, true)
+        XCTAssertEqual(storageA.attribute(.purloryCode, at: 3, effectiveRange: nil) as? Bool, true)
+        XCTAssertEqual(storageA.attribute(.purloryCode, at: 4, effectiveRange: nil) as? Bool, true)
+        XCTAssertEqual(editor.selectedRange(), NSRange(location: 2, length: 3))
+        XCTAssertEqual(editor.serialize(), "앞 `$x$` 뒤")
+
+        editor.undoManager?.undo()
+        await h.layout()
+        XCTAssertEqual(editor.string, "앞 \u{FFFC} 뒤")
+        XCTAssertEqual((storageA.attribute(.attachment, at: 2, effectiveRange: nil) as? MathAtomAttachment)?.latex, "x")
+        XCTAssertEqual(editor.selectedRange(), NSRange(location: 2, length: 1))
+
+        editor.undoManager?.redo()
+        await h.layout()
+        XCTAssertEqual(editor.string, "앞 $x$ 뒤")
+        XCTAssertEqual(editor.selectedRange(), NSRange(location: 2, length: 3))
+        XCTAssertEqual(editor.serialize(), "앞 `$x$` 뒤")
+
+        // Entry point B: Typing backtick (`) while `$x$` is selected.
+        editor.load(markdown: "앞 $x$ 뒤", sourceMode: false)
+        await h.layout()
+        editor.setSelectedRange(NSRange(location: 2, length: 1))
+        editor.insertText("`", replacementRange: NSRange(location: NSNotFound, length: 0))
+        await h.layout()
+
+        let storageB = try XCTUnwrap(editor.textStorage)
+        XCTAssertEqual(editor.string, "앞 $x$ 뒤", "Typing backtick over a selected math atom must expand it to 3 editable characters immediately")
+        XCTAssertFalse(editor.string.contains("\u{FFFC}"))
+        XCTAssertEqual(storageB.attribute(.purloryCode, at: 2, effectiveRange: nil) as? Bool, true)
+        XCTAssertEqual(editor.serialize(), "앞 `$x$` 뒤")
+    }
+
+    func testUndoingSecondFormattedPastePreservesFirstCleanTypingBoundary() async throws {
+        let h = try await FramedWorkspaceHarness(reduceMotion: true, mode: .fiction)
+        defer { h.close() }
+        h.window.makeKeyAndOrderFront(nil)
+
+        let editor = try await h.editor()
+        h.window.makeFirstResponder(editor)
+        let manager = try XCTUnwrap(editor.undoManager)
+        let originalGroupsByEvent = manager.groupsByEvent
+        manager.groupsByEvent = true
+        defer { manager.groupsByEvent = originalGroupsByEvent }
+
+        func drainUndoEvent(_ manager: UndoManager) {
+            let deadline = Date().addingTimeInterval(1)
+            while manager.groupingLevel > 0, Date() < deadline {
+                RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.001))
+            }
+            XCTAssertEqual(manager.groupingLevel, 0)
+        }
+
+        editor.load(markdown: "", sourceMode: false)
+        manager.removeAllActions()
+        await h.layout()
+
+        let pb1 = NSPasteboard.withUniqueName()
+        pb1.clearContents()
+        pb1.setString("**가**", forType: .string)
+        XCTAssertTrue(editor.readSelection(from: pb1))
+        drainUndoEvent(manager)
+        await h.layout()
+        XCTAssertEqual(editor.serialize(), "**가**")
+
+        let pb2 = NSPasteboard.withUniqueName()
+        pb2.clearContents()
+        pb2.setString("~~나~~", forType: .string)
+        XCTAssertTrue(editor.readSelection(from: pb2))
+        drainUndoEvent(manager)
+        await h.layout()
+        XCTAssertEqual(editor.serialize(), "**가**~~나~~")
+
+        manager.undo()
+        drainUndoEvent(manager)
+        await h.layout()
+        XCTAssertEqual(editor.serialize(), "**가**")
+        XCTAssertEqual(editor.selectedRange(), NSRange(location: 1, length: 0))
+
+        editor.insertText("?", replacementRange: NSRange(location: NSNotFound, length: 0))
+        drainUndoEvent(manager)
+        await h.layout()
+        XCTAssertEqual(
+            editor.serialize(),
+            "**가**?",
+            "Undoing a second formatted paste must restore the first paste's clean typing boundary"
+        )
+    }
 }

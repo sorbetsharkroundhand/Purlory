@@ -122,6 +122,9 @@ final class BlockTextView: NSTextView {
     /// Caret offset where inline-marker conversion explicitly reset `typingAttributes` to plain paragraph style.
     /// Prevents deferred selection notifications from re-inheriting bold/italic before the next edit or caret move.
     var cleanTypingCaretLocation: Int?
+    /// Monotonic counter incremented on every `.editedCharacters` storage edit; lets post-redo
+    /// selection/caret restores detect when a later edit in the same undo group supersedes them.
+    var storageEditGeneration: UInt64 = 0
     nonisolated(unsafe) var pendingPostUndoObserver: NSObjectProtocol?
     var pendingPostUndoActions: [@MainActor () -> Void] = []
     var writingDecorationLookupCount = 0

@@ -478,13 +478,16 @@ extension BlockTextView {
                 of: storage.attributes(at: para.location + length - 1, effectiveRange: nil))
             let nextStyle = InlineMarkdown.inlineStyle(
                 of: storage.attributes(at: para.location + length, effectiveRange: nil))
-            if prevStyle == nextStyle {
-                if prevStyle.code { prefixLength -= 1 }
-                else {
-                    prefixLength -= (prevStyle.bold ? 2 : 0)
-                        + (prevStyle.italic ? 1 : 0)
-                        + (prevStyle.strikethrough ? 2 : 0)
-                        + (prevStyle.highlight ? 2 : 0)
+            if prevStyle.code == nextStyle.code,
+               prevStyle.color == nextStyle.color,
+               prevStyle.fontSize == nextStyle.fontSize {
+                if prevStyle.code {
+                    prefixLength -= 1
+                } else {
+                    prefixLength -= (prevStyle.bold && nextStyle.bold ? 2 : 0)
+                        + (prevStyle.italic && nextStyle.italic ? 1 : 0)
+                        + (prevStyle.strikethrough && nextStyle.strikethrough ? 2 : 0)
+                        + (prevStyle.highlight && nextStyle.highlight ? 2 : 0)
                 }
                 if prevStyle.color != nil || prevStyle.fontSize != nil { prefixLength -= 7 }
             }

@@ -65,45 +65,19 @@ enum InlineMarkdown {
         return value
     }
 
-    private static func styleDelimiters(for style: MarkdownInlineScanner.Style) -> (prefix: String, suffix: String) {
-        var prefix = ""
-        var suffix = ""
-        if style.code {
-            prefix = "`"
-            suffix = "`"
-        } else {
-            if style.strikethrough {
-                prefix = "~~" + prefix
-                suffix += "~~"
-            }
-            if style.highlight {
-                prefix = "==" + prefix
-                suffix += "=="
-            }
-            if style.bold && style.italic {
-                prefix = "***" + prefix
-                suffix += "***"
-            } else if style.bold {
-                prefix = "**" + prefix
-                suffix += "**"
-            } else if style.italic {
-                prefix = "*" + prefix
-                suffix += "*"
-            }
-        }
+    private static func fontTagDelimiters(
+        color: String?,
+        fontSize: Double?
+    ) -> (prefix: String, suffix: String) {
         var tagAttrs: [String] = []
-        if let hex = style.color {
+        if let hex = color {
             tagAttrs.append("color=\"#\(hex)\"")
         }
-        if let size = style.fontSize {
+        if let size = fontSize {
             tagAttrs.append("size=\"\(String(format: "%g", size))\"")
         }
-        if !tagAttrs.isEmpty {
-            let opening = "<font \(tagAttrs.joined(separator: " "))>"
-            prefix = opening + prefix
-            suffix += "</font>"
-        }
-        return (prefix, suffix)
+        guard !tagAttrs.isEmpty else { return ("", "") }
+        return ("<font \(tagAttrs.joined(separator: " "))>", "</font>")
     }
 
     static func serialize(_ storage: NSAttributedString, in range: NSRange,
@@ -129,61 +103,169 @@ enum InlineMarkdown {
                 runs.append(Run(attrs: attrs, style: runStyle, atom: atom, range: runRange))
             }
         }
+
+        var prefixForRun = Array(repeating: "", count: runs.count)
+        var suffixForRun = Array(repeating: "", count: runs.count)
+
+        func wrap(_ range: Range<Int>, open: String, close: String) {
+            guard !range.isEmpty else { return }
+            prefixForRun[range.lowerBound] += open
+            suffixForRun[range.upperBound - 1] = close + suffixForRun[range.upperBound - 1]
+        }
+
+        func applyEmphasis(
+            in slice: Range<Int>,
+            inheritedBold: Bool,
+            inheritedItalic: Bool,
+            inheritedHighlight: Bool,
+            inheritedStrike: Bool
+        ) {
+            var pos = slice.lowerBound
+            while pos < slice.upperBound {
+                let s = runs[pos].style
+                let needBold = s.bold && !inheritedBold
+                let needItalic = s.italic && !inheritedItalic
+                let needHighlight = s.highlight && !inheritedHighlight
+                let needStrike = s.strikethrough && !inheritedStrike
+                guard needBold || needItalic || needHighlight || needStrike else {
+                    pos += 1
+                    continue
+                }
+                func spanEnd(_ predicate: (MarkdownInlineScanner.Style) -> Bool) -> Int {
+                    var end = pos + 1
+                    while end < slice.upperBound && predicate(runs[end].style) {
+                        end += 1
+                    }
+                    return end
+                }
+                let boldEnd = needBold ? spanEnd(\.bold) : pos
+                let italicEnd = needItalic ? spanEnd(\.italic) : pos
+                let highlightEnd = needHighlight ? spanEnd(\.highlight) : pos
+                let strikeEnd = needStrike ? spanEnd(\.strikethrough) : pos
+                let maxEnd = max(max(boldEnd, italicEnd), max(highlightEnd, strikeEnd))
+
+                if needBold && needItalic && boldEnd == maxEnd && italicEnd == maxEnd {
+                    wrap(pos..<maxEnd, open: "***", close: "***")
+                    applyEmphasis(
+                        in: pos..<maxEnd,
+                        inheritedBold: true,
+                        inheritedItalic: true,
+                        inheritedHighlight: inheritedHighlight,
+                        inheritedStrike: inheritedStrike
+                    )
+                } else if needBold && boldEnd == maxEnd {
+                    wrap(pos..<maxEnd, open: "**", close: "**")
+                    applyEmphasis(
+                        in: pos..<maxEnd,
+                        inheritedBold: true,
+                        inheritedItalic: inheritedItalic,
+                        inheritedHighlight: inheritedHighlight,
+                        inheritedStrike: inheritedStrike
+                    )
+                } else if needItalic && italicEnd == maxEnd {
+                    wrap(pos..<maxEnd, open: "*", close: "*")
+                    applyEmphasis(
+                        in: pos..<maxEnd,
+                        inheritedBold: inheritedBold,
+                        inheritedItalic: true,
+                        inheritedHighlight: inheritedHighlight,
+                        inheritedStrike: inheritedStrike
+                    )
+                } else if needHighlight && highlightEnd == maxEnd {
+                    wrap(pos..<maxEnd, open: "==", close: "==")
+                    applyEmphasis(
+                        in: pos..<maxEnd,
+                        inheritedBold: inheritedBold,
+                        inheritedItalic: inheritedItalic,
+                        inheritedHighlight: true,
+                        inheritedStrike: inheritedStrike
+                    )
+                } else {
+                    wrap(pos..<maxEnd, open: "~~", close: "~~")
+                    applyEmphasis(
+                        in: pos..<maxEnd,
+                        inheritedBold: inheritedBold,
+                        inheritedItalic: inheritedItalic,
+                        inheritedHighlight: inheritedHighlight,
+                        inheritedStrike: true
+                    )
+                }
+                pos = maxEnd
+            }
+        }
+
+        // Partition by `<font color/size>` and `code` first so `<font>` stays outermost and code stays atomic.
+        var groupStart = 0
+        while groupStart < runs.count {
+            let first = runs[groupStart].style
+            var groupEnd = groupStart + 1
+            while groupEnd < runs.count,
+                  runs[groupEnd].style.code == first.code,
+                  runs[groupEnd].style.color == first.color,
+                  runs[groupEnd].style.fontSize == first.fontSize {
+                groupEnd += 1
+            }
+            let (fontOpen, fontClose) = fontTagDelimiters(color: first.color, fontSize: first.fontSize)
+            if !fontOpen.isEmpty {
+                wrap(groupStart..<groupEnd, open: fontOpen, close: fontClose)
+            }
+            if first.code {
+                wrap(groupStart..<groupEnd, open: "`", close: "`")
+            } else {
+                applyEmphasis(
+                    in: groupStart..<groupEnd,
+                    inheritedBold: false,
+                    inheritedItalic: false,
+                    inheritedHighlight: false,
+                    inheritedStrike: false
+                )
+            }
+            groupStart = groupEnd
+        }
+
         let ns = storage.string as NSString
         var out = ""
         var sourceOffset = 0
-        var groupStart = 0
-        while groupStart < runs.count {
-            let groupStyle = runs[groupStart].style
-            var groupEnd = groupStart + 1
-            while groupEnd < runs.count && runs[groupEnd].style == groupStyle {
-                groupEnd += 1
-            }
-            let (groupPrefix, groupSuffix) = styleDelimiters(for: groupStyle)
-            out += groupPrefix
-            for idx in groupStart..<groupEnd {
-                let item = runs[idx]
-                let spanPrefixBase = idx == groupStart ? groupPrefix : ""
-                let spanSuffix = idx == groupEnd - 1 ? groupSuffix : ""
-                if let atom = item.atom {
-                    let fragment = "$\(atom.latex)$"
-                    out += fragment
-                    if let capture {
-                        let fullPrefix = spanPrefixBase + fragment
-                        let length = fullPrefix.utf16.count + spanSuffix.utf16.count
-                        capture(SerializedSpan(
-                            source: NSRange(location: sourceOffset, length: length),
-                            body: nil,
-                            native: item.range,
-                            style: groupStyle,
-                            prefix: fullPrefix,
-                            suffix: spanSuffix,
-                            opaqueID: ObjectIdentifier(atom)
-                        ))
-                        sourceOffset += length
-                    }
-                } else {
-                    let text = ns.substring(with: item.range)
-                    out += text
-                    if let capture {
-                        // Native run lengths already give body UTF-16 size, including emoji/NFD.
-                        let prefixLength = spanPrefixBase.utf16.count
-                        let suffixLength = spanSuffix.utf16.count
-                        let length = prefixLength + item.range.length + suffixLength
-                        capture(SerializedSpan(
-                            source: NSRange(location: sourceOffset, length: length),
-                            body: NSRange(location: sourceOffset + prefixLength, length: item.range.length),
-                            native: item.range,
-                            style: groupStyle,
-                            prefix: spanPrefixBase,
-                            suffix: spanSuffix
-                        ))
-                        sourceOffset += length
-                    }
+        for idx in runs.indices {
+            let item = runs[idx]
+            let spanPrefixBase = prefixForRun[idx]
+            let spanSuffix = suffixForRun[idx]
+            if let atom = item.atom {
+                let fragment = "$\(atom.latex)$"
+                out += spanPrefixBase + fragment + spanSuffix
+                if let capture {
+                    let fullPrefix = spanPrefixBase + fragment
+                    let length = fullPrefix.utf16.count + spanSuffix.utf16.count
+                    capture(SerializedSpan(
+                        source: NSRange(location: sourceOffset, length: length),
+                        body: nil,
+                        native: item.range,
+                        style: item.style,
+                        prefix: fullPrefix,
+                        suffix: spanSuffix,
+                        opaqueID: ObjectIdentifier(atom)
+                    ))
+                    sourceOffset += length
+                }
+            } else {
+                let text = ns.substring(with: item.range)
+                out += spanPrefixBase + text + spanSuffix
+                if let capture {
+                    // Native run lengths already give body UTF-16 size, including emoji/NFD.
+                    let prefixLength = spanPrefixBase.utf16.count
+                    let suffixLength = spanSuffix.utf16.count
+                    let length = prefixLength + item.range.length + suffixLength
+                    capture(SerializedSpan(
+                        source: NSRange(location: sourceOffset, length: length),
+                        body: NSRange(location: sourceOffset + prefixLength, length: item.range.length),
+                        native: item.range,
+                        style: item.style,
+                        prefix: spanPrefixBase,
+                        suffix: spanSuffix
+                    ))
+                    sourceOffset += length
                 }
             }
-            out += groupSuffix
-            groupStart = groupEnd
         }
         return out
     }

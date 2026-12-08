@@ -205,6 +205,7 @@ extension BlockTextView {
         at caretLocation: Int,
         convertMath: Bool = true,
         resetTypingAttributes: Bool = true,
+        registerCleanCaretUndo: Bool = true,
         onReplace: ((NSRange, Int) -> Void)? = nil
     ) -> Int? {
         guard !isSourceMode, let storage = textStorage else { return nil }
@@ -217,6 +218,10 @@ extension BlockTextView {
         else { return nil }
         let para = ns.paragraphRange(for: NSRange(location: caretLocation, length: 0))
         guard caretLocation > para.location else { return nil }
+        // Never consume Markdown/math delimiters inside an existing inline code span.
+        if storage.attribute(.purloryCode, at: caretLocation - 1, effectiveRange: nil) as? Bool == true {
+            return nil
+        }
         let info = blockInfo(in: para)
         guard info.block.supportsInlineFormatting else { return nil }
         let text = paragraphContent(para)
@@ -242,6 +247,21 @@ extension BlockTextView {
                 return nil
             }
             let links = inlineLinks(in: para, content: text)
+            var codeAttrRanges: [NSRange] = []
+            storage.enumerateAttribute(.purloryCode, in: para, options: []) { value, run, _ in
+                if value as? Bool == true {
+                    codeAttrRanges.append(
+                        NSRange(location: run.location - para.location, length: run.length))
+                }
+            }
+            let rawMathRanges: [NSRange]
+            if nsText.range(of: "$", options: .literal).location != NSNotFound {
+                let skips = inlineCodeSkips(in: para, content: text)
+                rawMathRanges = MathScanner.regions(in: text, skipping: skips).map(\.range)
+            } else {
+                rawMathRanges = []
+            }
+            let nonCodeProtected = rawMathRanges.isEmpty ? codeAttrRanges : (codeAttrRanges + rawMathRanges)
             for rule in InlineMarkdown.typingRules {
                 let isCode = rule.attrs[.purloryCode] as? Bool == true
                 guard let match = MarkdownInlineScanner.closingTypingMatch(
@@ -249,7 +269,8 @@ extension BlockTextView {
                     isCode: isCode,
                     in: text,
                     atCaret: caretInPara,
-                    links: links
+                    links: links,
+                    protectedRanges: isCode ? codeAttrRanges : nonCodeProtected
                 ) else { continue }
                 let openRange = NSRange(
                     location: para.location + match.range.location,
@@ -306,7 +327,9 @@ extension BlockTextView {
                 let finalBodyEnd = markerRange.location + finalBodyLength
                 if resetTypingAttributes {
                     resetTypingAttributesToParagraphStyle(at: finalBodyEnd)
-                    registerCleanTypingCaretUndo(restoring: priorCleanCaret, inverse: finalBodyEnd)
+                    if registerCleanCaretUndo {
+                        registerCleanTypingCaretUndo(restoring: priorCleanCaret, inverse: finalBodyEnd)
+                    }
                 }
                 return finalBodyEnd
             }
@@ -1021,10 +1044,24 @@ extension BlockTextView {
                 stop.pointee = true
             }
         }
-        guard shouldChangeText(in: sel, replacementString: nil) else { return }
+        let expandedMath = (!allOn && key == .purloryCode) ? expandedInlineMathText(in: sel) : nil
+        guard shouldChangeText(in: sel, replacementString: expandedMath?.text) else { return }
         isTransforming = true
+        var targetRange = sel
         if allOn {
             storage.removeAttribute(key, range: sel)
+        } else if key == .purloryCode, expandedMath != nil {
+            storage.beginEditing()
+            let delta = expandInlineMathAtomsInPlace(in: sel)
+            targetRange = NSRange(location: sel.location, length: sel.length + delta)
+            storage.addAttribute(key, value: true, range: targetRange)
+            // 인라인 코드는 배타 — 굵게·기울임·취소선·하이라이트·색과 겹치지 않는다.
+            storage.removeAttribute(.purloryBold, range: targetRange)
+            storage.removeAttribute(.purloryItalic, range: targetRange)
+            storage.removeAttribute(.purloryStrikethrough, range: targetRange)
+            storage.removeAttribute(.purloryHighlight, range: targetRange)
+            storage.removeAttribute(.purloryColor, range: targetRange)
+            storage.endEditing()
         } else {
             storage.addAttribute(key, value: true, range: sel)
             if key == .purloryCode {
@@ -1036,7 +1073,11 @@ extension BlockTextView {
                 storage.removeAttribute(.purloryColor, range: sel)
             }
         }
-        redecorateParagraphs(in: sel)
+        redecorateParagraphs(in: targetRange)
+        if targetRange != sel {
+            setSelectedRange(targetRange)
+            registerSelectionUndo(restoring: sel, inverse: targetRange)
+        }
         isTransforming = false
         didChangeText()
     }
@@ -1156,8 +1197,13 @@ extension BlockTextView {
             inverseSelections: selections,
             inverseCleanCaret: cleanCaret
         )
+        let isRedoing = undoManager?.isRedoing == true
+        let generationAtInvocation = storageEditGeneration
         schedulePostUndoAction { [weak self] in
             guard let self else { return }
+            if isRedoing && self.storageEditGeneration != generationAtInvocation {
+                return
+            }
             self.applyClampedSelections(selections)
             self.applyRestoredCleanTypingCaret(cleanCaret)
         }
@@ -1172,8 +1218,14 @@ extension BlockTextView {
 
     private func restoreCleanTypingCaretWithUndo(to cleanCaret: Int?, inverse: Int?) {
         registerCleanTypingCaretUndo(restoring: inverse, inverse: cleanCaret)
+        let isRedoing = undoManager?.isRedoing == true
+        let generationAtInvocation = storageEditGeneration
         schedulePostUndoAction { [weak self] in
-            self?.applyRestoredCleanTypingCaret(cleanCaret)
+            guard let self else { return }
+            if isRedoing && self.storageEditGeneration != generationAtInvocation {
+                return
+            }
+            self.applyRestoredCleanTypingCaret(cleanCaret)
         }
     }
 
@@ -1654,6 +1706,7 @@ extension BlockTextView: @preconcurrency NSTextStorageDelegate {
         }
         writingProjectionCapture.storageChanged(mask: editedMask, range: editedRange, delta: delta, storage: textStorage)
         if editedMask.contains(.editedCharacters) {
+            storageEditGeneration &+= 1
             cleanTypingCaretLocation = nil
             writingDecorations.rebase(editedRange: editedRange, delta: delta, storageLength: textStorage.length)
             if activePasteDepth > 0 {

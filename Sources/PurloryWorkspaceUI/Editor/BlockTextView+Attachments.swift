@@ -308,6 +308,12 @@ extension BlockTextView {
         let wasMultiSelectionPaste = selectedRanges.count > 1
         let prePasteSelections = selectedRanges.map(\.rangeValue)
         let prePasteCleanCaret = cleanTypingCaretLocation
+        let prePasteTypingAttributes = typingAttributes
+        let isPlainStringOnlyPaste = !wasMultiSelectionPaste
+            && pasteboard.string(forType: .string) != nil
+            && pasteboard.data(forType: .rtf) == nil
+            && pasteboard.data(forType: .rtfd) == nil
+            && pasteboard.data(forType: .html) == nil
         if isOutermostPaste { pastedEditRanges.removeAll() }
         activePasteDepth += 1
         let ok = super.readSelection(from: pasteboard)
@@ -316,6 +322,23 @@ extension BlockTextView {
         if isOutermostPaste { pastedEditRanges.removeAll() }
         if ok, activePasteDepth == 0, !isSourceMode, !hasMarkedText(),
            undoManager?.isUndoing != true, undoManager?.isRedoing != true {
+            // When pasting plain text at a clean inline-marker boundary (`**가**|`),
+            // NSMutableAttributedString inherits emphasis from the preceding bold/italic glyph.
+            // Re-apply the clean pre-paste typingAttributes onto the pasted range so pasted text
+            // matches live typing at that boundary.
+            if isPlainStringOnlyPaste,
+               let prePasteCleanCaret,
+               prePasteSelections == [NSRange(location: prePasteCleanCaret, length: 0)],
+               let storage = textStorage {
+                for pastedRange in recordedPasteRanges where pastedRange.length > 0 && pastedRange.upperBound <= storage.length {
+                    if shouldChangeText(in: pastedRange, replacementString: nil) {
+                        isTransforming = true
+                        storage.setAttributes(prePasteTypingAttributes, range: pastedRange)
+                        didChangeText()
+                        isTransforming = false
+                    }
+                }
+            }
             let beforeMarkerLen = (string as NSString).length
             let beforeMarkerPara = (string as NSString).paragraphRange(
                 for: NSRange(location: min(selectedRange().location, beforeMarkerLen), length: 0)
@@ -382,6 +405,7 @@ extension BlockTextView {
                         at: caretEnd,
                         convertMath: false,
                         resetTypingAttributes: false,
+                        registerCleanCaretUndo: false,
                         onReplace: applyEditRebase
                     ) {
                         transformedChunkEnds.append(transformedEnd)
@@ -438,15 +462,21 @@ extension BlockTextView {
                         inverseSelections: clampedRanges.isEmpty ? selectedRanges.map(\.rangeValue) : clampedRanges,
                         inverseCleanCaret: cleanTypingCaretLocation
                     )
-                } else if prePasteCleanCaret != nil, cleanTypingCaretLocation != prePasteCleanCaret {
+                } else if cleanTypingCaretLocation != prePasteCleanCaret {
                     registerCleanTypingCaretUndo(
                         restoring: prePasteCleanCaret,
                         inverse: cleanTypingCaretLocation
                     )
                 }
             } else {
-                transformInlineMarkerIfNeeded()
-                if prePasteCleanCaret != nil, cleanTypingCaretLocation != prePasteCleanCaret {
+                let sel = selectedRange()
+                if sel.length == 0 {
+                    _ = transformInlineMarkerIfNeeded(
+                        at: sel.location,
+                        registerCleanCaretUndo: false
+                    )
+                }
+                if cleanTypingCaretLocation != prePasteCleanCaret {
                     registerCleanTypingCaretUndo(
                         restoring: prePasteCleanCaret,
                         inverse: cleanTypingCaretLocation
