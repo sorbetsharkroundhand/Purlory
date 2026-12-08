@@ -35,6 +35,8 @@ extension BlockTextView {
             overlayState.teardown()
             mediaState.cancelAsyncWork()
             workspaceInteraction?.detach()
+            pendingPostUndoObserver = nil
+            pendingPostUndoActions.removeAll()
             hideSelectionToolbar()
             hideImageToolbar()
             hideImageAltEditor()
@@ -1256,17 +1258,14 @@ extension BlockTextView {
         let notificationName: Notification.Name = undoManager.isRedoing
             ? .NSUndoManagerDidRedoChange
             : .NSUndoManagerDidUndoChange
-        pendingPostUndoObserver = NotificationCenter.default.addObserver(
+        let observer = NotificationCenter.default.addObserver(
             forName: notificationName,
             object: undoManager,
             queue: nil
         ) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                if let observer = self.pendingPostUndoObserver {
-                    NotificationCenter.default.removeObserver(observer)
-                    self.pendingPostUndoObserver = nil
-                }
+                self.pendingPostUndoObserver = nil
                 let actions = self.pendingPostUndoActions
                 self.pendingPostUndoActions.removeAll()
                 for pending in actions {
@@ -1274,6 +1273,7 @@ extension BlockTextView {
                 }
             }
         }
+        pendingPostUndoObserver = PostUndoObserverToken(observer)
     }
 
     private func applyClampedSelections(_ selections: [NSRange]) {

@@ -125,7 +125,13 @@ final class BlockTextView: NSTextView {
     /// Monotonic counter incremented on every `.editedCharacters` storage edit; lets post-redo
     /// selection/caret restores detect when a later edit in the same undo group supersedes them.
     var storageEditGeneration: UInt64 = 0
-    nonisolated(unsafe) var pendingPostUndoObserver: NSObjectProtocol?
+    final class PostUndoObserverToken {
+        let token: NSObjectProtocol
+        init(_ token: NSObjectProtocol) { self.token = token }
+        deinit { NotificationCenter.default.removeObserver(token) }
+    }
+
+    var pendingPostUndoObserver: PostUndoObserverToken?
     var pendingPostUndoActions: [@MainActor () -> Void] = []
     var writingDecorationLookupCount = 0
 
@@ -243,10 +249,4 @@ final class BlockTextView: NSTextView {
     var ghostGeneration: Int { overlayState.ghostGeneration }
     var caretBlinkTimer: Timer? { overlayState.caretBlinkTimer }
     var workspaceSelectionPanel: NSPanel? { overlayState.workspaceSelectionPanel }
-
-    deinit {
-        if let observer = pendingPostUndoObserver {
-            NotificationCenter.default.removeObserver(observer)
-        }
-    }
 }
