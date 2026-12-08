@@ -254,14 +254,19 @@ extension BlockTextView {
                         NSRange(location: run.location - para.location, length: run.length))
                 }
             }
+            let rawCodeRanges = MarkdownInlineScanner.rawInlineCodeRanges(
+                in: text, links: links, protectedRanges: codeAttrRanges)
             let rawMathRanges: [NSRange]
             if nsText.range(of: "$", options: .literal).location != NSNotFound {
-                let skips = inlineCodeSkips(in: para, content: text)
+                var skips = inlineCodeSkips(in: para, content: text)
+                if !rawCodeRanges.isEmpty { skips.append(contentsOf: rawCodeRanges) }
                 rawMathRanges = MathScanner.regions(in: text, skipping: skips).map(\.range)
             } else {
                 rawMathRanges = []
             }
-            let nonCodeProtected = rawMathRanges.isEmpty ? codeAttrRanges : (codeAttrRanges + rawMathRanges)
+            var nonCodeProtected = codeAttrRanges
+            if !rawCodeRanges.isEmpty { nonCodeProtected.append(contentsOf: rawCodeRanges) }
+            if !rawMathRanges.isEmpty { nonCodeProtected.append(contentsOf: rawMathRanges) }
             for rule in InlineMarkdown.typingRules {
                 let isCode = rule.attrs[.purloryCode] as? Bool == true
                 guard let match = MarkdownInlineScanner.closingTypingMatch(

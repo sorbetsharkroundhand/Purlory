@@ -331,14 +331,44 @@ package enum MarkdownInlineScanner {
         return ranges
     }
 
+    /// Returns non-overlapping raw inline code ranges (`` `...` ``) in `text`, respecting
+    /// opaque link destinations and any already-protected ranges (e.g. applied `.purloryCode` runs).
+    package static func rawInlineCodeRanges(
+        in text: String,
+        links: [MarkdownLinkScanner.Link],
+        protectedRanges: [NSRange] = []
+    ) -> [NSRange] {
+        let ns = text as NSString
+        guard ns.range(of: "`", options: .literal).location != NSNotFound else { return [] }
+        let codeRule = ruleSpecs[1]
+        let normalizedProtected = normalizedRanges(protectedRanges)
+        var ranges: [NSRange] = []
+        var cursor = 0
+        while cursor < ns.length {
+            guard let found = findNextValidRegexMatch(
+                rule: codeRule,
+                in: text,
+                length: ns.length,
+                from: cursor,
+                offset: 0,
+                links: links[...],
+                protectedRanges: normalizedProtected[...]
+            ) else { break }
+            ranges.append(found.range)
+            cursor = found.range.upperBound
+        }
+        return ranges
+    }
+
     private static func scanInlineMathRanges(in text: String, links: [MarkdownLinkScanner.Link]) -> [NSRange] {
         let ns = text as NSString
         guard ns.range(of: "$", options: .literal).location != NSNotFound else { return [] }
         let codeRanges = scanCodeRanges(in: text, links: links[...])
-        let skips = links.isEmpty ? codeRanges : (codeRanges + links.map(\.opaqueRange))
+        let skips = normalizedRanges(links.isEmpty ? codeRanges : (codeRanges + links.map(\.opaqueRange)))
         if ns.range(of: "\n", options: .literal).location == NSNotFound {
             return MathScanner.regions(in: text, skipping: skips).map(\.range)
         }
+        let skipSlice = skips[...]
         var result: [NSRange] = []
         var lineStart = 0
         while lineStart < ns.length {
@@ -347,7 +377,7 @@ package enum MarkdownInlineScanner {
             let contentRange = NSRange(location: lineRange.location, length: lineRange.length - (hasNL ? 1 : 0))
             if contentRange.length > 0 {
                 let lineText = ns.substring(with: contentRange)
-                let localSkips = skips.compactMap { s -> NSRange? in
+                let localSkips = sliceRanges(intersecting: contentRange, in: skipSlice).compactMap { s -> NSRange? in
                     let inter = NSIntersectionRange(s, contentRange)
                     guard inter.length > 0 else { return nil }
                     return NSRange(location: inter.location - contentRange.location, length: inter.length)
@@ -372,22 +402,28 @@ package enum MarkdownInlineScanner {
         guard let codeRanges = await scanCodeRangesAsync(
             in: text, links: links[...], isolation: isolation, checkpoint: checkpoint
         ) else { return nil }
-        let skips = links.isEmpty ? codeRanges : (codeRanges + links.map(\.opaqueRange))
+        let skips = normalizedRanges(links.isEmpty ? codeRanges : (codeRanges + links.map(\.opaqueRange)))
         if ns.range(of: "\n", options: .literal).location == NSNotFound {
             guard let regions = await MathScanner.regions(
                 in: text, skipping: skips, isolation: isolation, checkpoint: checkpoint
             ) else { return nil }
             return regions.map(\.range)
         }
+        let skipSlice = skips[...]
         var result: [NSRange] = []
         var lineStart = 0
+        var nextYield = 2_048
         while lineStart < ns.length {
+            if lineStart >= nextYield {
+                guard await checkpoint() else { return nil }
+                nextYield = lineStart + 2_048
+            }
             let lineRange = ns.lineRange(for: NSRange(location: lineStart, length: 0))
             let hasNL = lineRange.length > 0 && ns.character(at: lineRange.upperBound - 1) == 0x0A
             let contentRange = NSRange(location: lineRange.location, length: lineRange.length - (hasNL ? 1 : 0))
             if contentRange.length > 0 {
                 let lineText = ns.substring(with: contentRange)
-                let localSkips = skips.compactMap { s -> NSRange? in
+                let localSkips = sliceRanges(intersecting: contentRange, in: skipSlice).compactMap { s -> NSRange? in
                     let inter = NSIntersectionRange(s, contentRange)
                     guard inter.length > 0 else { return nil }
                     return NSRange(location: inter.location - contentRange.location, length: inter.length)
@@ -815,7 +851,6 @@ package enum MarkdownInlineScanner {
             }
 
             let bodyStart = openEnd
-            var firstSkippedMatch: Int?
             var retryAt: Int?
             var hitLineEnd = false
 
@@ -854,11 +889,14 @@ package enum MarkdownInlineScanner {
                                 }
                                 return candidate
                             }
-                        } else if firstSkippedMatch == nil {
-                            firstSkippedMatch = j
+                            j = closeEnd
+                            continue
+                        } else {
+                            // Encountered same delimiter while inner complementary emphasis is still open
+                            // (e.g. `**` inside `*` in `***a** x **b***`). Reject this opener immediately.
+                            retryAt = j
+                            break
                         }
-                        j = closeEnd
-                        continue
                     } else if canNest, closeRunLen == otherLen {
                         innerOther += 1
                         j = closeEnd
@@ -884,7 +922,7 @@ package enum MarkdownInlineScanner {
                         continue
                     } else {
                         // Disallowed delimiter run inside body (e.g. `~` inside `~~`, or `***` with even inner `*`).
-                        retryAt = firstSkippedMatch ?? closeEnd
+                        retryAt = closeEnd
                         break
                     }
                 }
@@ -893,8 +931,6 @@ package enum MarkdownInlineScanner {
 
             if let retryAt {
                 cursor = max(openStart + 1, retryAt)
-            } else if let skipped = firstSkippedMatch {
-                cursor = max(openStart + 1, skipped)
             } else if hitLineEnd {
                 cursor = j
             } else {
@@ -964,7 +1000,6 @@ package enum MarkdownInlineScanner {
             }
 
             let bodyStart = openEnd
-            var firstSkippedMatch: Int?
             var retryAt: Int?
             var hitLineEnd = false
 
@@ -1007,11 +1042,12 @@ package enum MarkdownInlineScanner {
                                 }
                                 return (candidate, false)
                             }
-                        } else if firstSkippedMatch == nil {
-                            firstSkippedMatch = j
+                            j = closeEnd
+                            continue
+                        } else {
+                            retryAt = j
+                            break
                         }
-                        j = closeEnd
-                        continue
                     } else if canNest, closeRunLen == otherLen {
                         innerOther += 1
                         j = closeEnd
@@ -1036,7 +1072,7 @@ package enum MarkdownInlineScanner {
                         j = closeEnd
                         continue
                     } else {
-                        retryAt = firstSkippedMatch ?? closeEnd
+                        retryAt = closeEnd
                         break
                     }
                 }
@@ -1045,8 +1081,6 @@ package enum MarkdownInlineScanner {
 
             if let retryAt {
                 cursor = max(openStart + 1, retryAt)
-            } else if let skipped = firstSkippedMatch {
-                cursor = max(openStart + 1, skipped)
             } else if hitLineEnd {
                 cursor = j
             } else {

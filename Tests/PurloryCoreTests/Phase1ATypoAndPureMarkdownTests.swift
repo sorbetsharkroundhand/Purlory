@@ -2473,4 +2473,119 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
             "Undoing a second formatted paste must restore the first paste's clean typing boundary"
         )
     }
+
+    // MARK: - 6de69c9a follow-up audit regression tests
+
+    func testOuterItalicWithBoldAtBothEndsRoundTripsWithoutCorruptingMiddleProse() async throws {
+        let h = try await FramedWorkspaceHarness(reduceMotion: true, mode: .fiction)
+        defer { h.close() }
+        h.window.makeKeyAndOrderFront(nil)
+
+        let editor = try await h.editor()
+        h.window.makeFirstResponder(editor)
+
+        // Build `"a"(bold+italic) + " x "(italic) + "b"(bold+italic)` via `**a** x **b**` + italic all.
+        editor.load(markdown: "**a** x **b**", sourceMode: false)
+        editor.setSelectedRange(NSRange(location: 0, length: (editor.string as NSString).length))
+        editor.toggleInlineStyle(.purloryItalic)
+        await h.layout()
+        XCTAssertEqual(editor.serialize(), "***a** x **b***")
+
+        // Reload and verify middle " x " remains italic-only (NOT polluted with bold).
+        editor.load(markdown: "***a** x **b***", sourceMode: false)
+        let storage = try XCTUnwrap(editor.textStorage)
+        XCTAssertEqual(editor.string, "a x b")
+        XCTAssertEqual(storage.attribute(.purloryBold, at: 0, effectiveRange: nil) as? Bool, true)
+        XCTAssertEqual(storage.attribute(.purloryItalic, at: 0, effectiveRange: nil) as? Bool, true)
+        XCTAssertNil(storage.attribute(.purloryBold, at: 2, effectiveRange: nil), "Middle prose 'x' must stay non-bold")
+        XCTAssertEqual(storage.attribute(.purloryItalic, at: 2, effectiveRange: nil) as? Bool, true)
+        XCTAssertEqual(storage.attribute(.purloryBold, at: 4, effectiveRange: nil) as? Bool, true)
+        XCTAssertEqual(storage.attribute(.purloryItalic, at: 4, effectiveRange: nil) as? Bool, true)
+        XCTAssertEqual(editor.serialize(), "***a** x **b***")
+
+        // Adjacent bold runs inside outer italic (`***a** **b***`) and symmetric outer bold (`***a* x *b***`).
+        for source in ["***a** **b***", "***a* x *b***"] {
+            editor.load(markdown: source, sourceMode: false)
+            XCTAssertEqual(editor.serialize(), source, "Nested emphasis \(source) must round-trip intact")
+        }
+
+        // Verify sync/async parity in MarkdownInlineScanner for `***a** x **b***`.
+        let syncSpans = MarkdownInlineScanner.scan("***a** x **b***")
+        let asyncSpans = await MarkdownInlineScanner.scan("***a** x **b***") { true }
+        XCTAssertEqual(syncSpans.map(\.text), ["a", " x ", "b"])
+        XCTAssertEqual(syncSpans.map(\.style.bold), [true, false, true])
+        XCTAssertEqual(syncSpans.map(\.style.italic), [true, true, true])
+        XCTAssertEqual(asyncSpans?.map(\.text), syncSpans.map(\.text))
+        XCTAssertEqual(asyncSpans?.map(\.style), syncSpans.map(\.style))
+    }
+
+    func testUnconvertedRawInlineCodeProtectsInnerDelimitersDuringMultiAndSinglePaste() async throws {
+        let h = try await FramedWorkspaceHarness(reduceMotion: true, mode: .fiction)
+        defer { h.close() }
+        h.window.makeKeyAndOrderFront(nil)
+
+        let editor = try await h.editor()
+        h.window.makeFirstResponder(editor)
+
+        // Multi-selection paste: chunk 0 is complete raw code `` `**가` ``, chunk 1 is unmatched closing `끝**`.
+        for (codeChunk, tailChunk, expected) in [
+            ("`**가`", "끝**", "`**가` A 끝** B"),
+            ("`~~가`", "끝~~", "`~~가` A 끝~~ B"),
+        ] {
+            editor.load(markdown: "\(codeChunk)\n\(tailChunk)", sourceMode: true)
+            editor.selectedRanges = [
+                NSValue(range: NSRange(location: 0, length: (codeChunk as NSString).length)),
+                NSValue(range: NSRange(location: (codeChunk as NSString).length + 1, length: (tailChunk as NSString).length)),
+            ]
+            let pb = NSPasteboard.withUniqueName()
+            XCTAssertTrue(editor.writeSelection(to: pb, types: editor.writablePasteboardTypes))
+            XCTAssertNotNil(pb.propertyList(forType: .multipleTextSelection))
+
+            editor.load(markdown: "ONE A TWO B", sourceMode: false)
+            await h.layout()
+            editor.selectedRanges = [
+                NSValue(range: NSRange(location: 0, length: 3)),
+                NSValue(range: NSRange(location: 6, length: 3)),
+            ]
+            XCTAssertTrue(editor.readSelection(from: pb))
+            await h.layout()
+            XCTAssertEqual(
+                editor.serialize(),
+                expected,
+                "Trailing unmatched delimiter must not pair with delimiter inside unconverted raw inline code"
+            )
+        }
+
+        // Single paste: `` `**가` 끝** `` must not consume `**` inside raw backtick span.
+        editor.load(markdown: "", sourceMode: false)
+        await h.layout()
+        let singlePb = NSPasteboard.withUniqueName()
+        singlePb.clearContents()
+        singlePb.setString("`**가` 끝**", forType: .string)
+        XCTAssertTrue(editor.readSelection(from: singlePb))
+        await h.layout()
+        XCTAssertEqual(editor.string, "`**가` 끝**", "Single paste must not consume bold delimiters inside raw inline code")
+        XCTAssertNil(editor.textStorage?.attribute(.purloryBold, at: 3, effectiveRange: nil))
+        XCTAssertEqual(editor.serialize(), "`**가` 끝**")
+    }
+
+    func testSourceCursorOffsetExactAcrossPartiallyOverlappingStyles() throws {
+        let editor = BlockTextView(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
+        editor.textStorage?.delegate = editor
+        let source = "~~**가**나**다**~~**라**"
+        editor.load(markdown: source, sourceMode: false)
+        XCTAssertEqual(editor.serialize(), source)
+        // Native string is "가나다라" (length 4).
+        // Source offsets:
+        // 0 -> 0 ("")
+        // 1 -> 7 ("~~**가**")
+        // 2 -> 8 ("~~**가**나")
+        // 3 -> 15 ("~~**가**나**다**~~")
+        // 4 -> 20 ("~~**가**나**다**~~**라**")
+        XCTAssertEqual(editor.sourceCursorOffset(at: 0), 0)
+        XCTAssertEqual(editor.sourceCursorOffset(at: 1), 7)
+        XCTAssertEqual(editor.sourceCursorOffset(at: 2), 8)
+        XCTAssertEqual(editor.sourceCursorOffset(at: 3), 15)
+        XCTAssertEqual(editor.sourceCursorOffset(at: 4), 20)
+    }
 }

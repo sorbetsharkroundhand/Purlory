@@ -471,27 +471,22 @@ extension BlockTextView {
             info.block.supportsInlineFormatting else {
             return baseSourceOffset + blockPrefix + length
         }
-        var prefixLength = InlineMarkdown.serialize(storage,
-            in: NSRange(location: para.location, length: length)).utf16.count
-        if length > 0, length < plain.utf16.count {
-            let prevStyle = InlineMarkdown.inlineStyle(
-                of: storage.attributes(at: para.location + length - 1, effectiveRange: nil))
-            let nextStyle = InlineMarkdown.inlineStyle(
-                of: storage.attributes(at: para.location + length, effectiveRange: nil))
-            if prevStyle.code == nextStyle.code,
-               prevStyle.color == nextStyle.color,
-               prevStyle.fontSize == nextStyle.fontSize {
-                if prevStyle.code {
-                    prefixLength -= 1
-                } else {
-                    prefixLength -= (prevStyle.bold && nextStyle.bold ? 2 : 0)
-                        + (prevStyle.italic && nextStyle.italic ? 1 : 0)
-                        + (prevStyle.strikethrough && nextStyle.strikethrough ? 2 : 0)
-                        + (prevStyle.highlight && nextStyle.highlight ? 2 : 0)
-                }
-                if prevStyle.color != nil || prevStyle.fontSize != nil { prefixLength -= 7 }
+        guard length > 0 else { return baseSourceOffset + blockPrefix }
+        let contentRange = NSRange(location: para.location, length: plain.utf16.count)
+        let targetNative = para.location + length
+        var resolvedPrefixLength: Int?
+        _ = InlineMarkdown.serialize(storage, in: contentRange) { span in
+            guard resolvedPrefixLength == nil,
+                  targetNative > span.native.location,
+                  targetNative <= span.native.upperBound else { return }
+            if targetNative < span.native.upperBound, let body = span.body {
+                resolvedPrefixLength = body.location + (targetNative - span.native.location)
+            } else {
+                resolvedPrefixLength = span.source.upperBound
             }
         }
+        let prefixLength = resolvedPrefixLength
+            ?? InlineMarkdown.serialize(storage, in: NSRange(location: para.location, length: length)).utf16.count
         return baseSourceOffset + blockPrefix + max(0, prefixLength)
     }
 
