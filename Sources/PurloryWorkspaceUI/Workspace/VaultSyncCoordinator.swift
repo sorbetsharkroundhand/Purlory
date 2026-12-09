@@ -185,12 +185,15 @@ public final class VaultSyncCoordinator {
         externalWatcher = nil
     }
 
+    package func seedExternalConflictsForTesting(_ conflicts: [VaultV2Conflict]) {
+        externalConflicts = conflicts
+    }
+
     public func resolveExternalConflict(
         id conflictID: UUID,
         resolution: VaultV2ConflictResolution
     ) async throws {
-        guard let index = externalConflicts.firstIndex(where: { $0.id == conflictID }) else { return }
-        let conflict = externalConflicts[index]
+        guard let conflict = externalConflicts.first(where: { $0.id == conflictID }) else { return }
         switch resolution {
         case .keepLocal:
             _ = try await store.updateDocument(id: conflict.documentID, body: conflict.localUnsavedBody)
@@ -212,7 +215,9 @@ public final class VaultSyncCoordinator {
                 inFolder: VaultV2Layout.folderPath(forRelativePath: conflict.relativePath)
             )
         }
-        externalConflicts.remove(at: index)
+        if let currentIndex = externalConflicts.firstIndex(where: { $0.id == conflictID }) {
+            externalConflicts.remove(at: currentIndex)
+        }
     }
 
     private func resolveCloudKitEngine() -> VaultCloudKitSyncEngine {
@@ -313,7 +318,12 @@ struct VaultCloudKitConflictSheet: View {
 
             HStack(alignment: .top, spacing: 12) {
                 previewColumn("이 기기 원고", text: conflict.localText ?? "(바이너리 데이터)")
-                previewColumn("다른 기기 원고", text: conflict.remoteText ?? "(바이너리 데이터)")
+                previewColumn(
+                    "다른 기기 원고",
+                    text: conflict.isRemoteDeletion
+                        ? "(다른 기기에서 삭제됨)"
+                        : (conflict.remoteText ?? "(바이너리 데이터)")
+                )
             }
 
             HStack(spacing: 8) {
@@ -322,16 +332,18 @@ struct VaultCloudKitConflictSheet: View {
                 }
                 .buttonStyle(EditorialSecondaryButtonStyle(theme: theme))
 
-                Button("다른 기기 내용 적용") {
+                Button(conflict.isRemoteDeletion ? "삭제 반영" : "다른 기기 내용 적용") {
                     resolve(conflict, with: .acceptRemote)
                 }
                 .buttonStyle(EditorialSecondaryButtonStyle(theme: theme))
 
-                Button("둘 다 사본으로 보존") {
-                    resolve(conflict, with: .saveBothAsCopy(copyTitle: "\(conflict.title) (충돌 사본)"))
+                if !conflict.isRemoteDeletion {
+                    Button("둘 다 사본으로 보존") {
+                        resolve(conflict, with: .saveBothAsCopy(copyTitle: "\(conflict.title) (충돌 사본)"))
+                    }
+                    .buttonStyle(EditorialPrimaryButtonStyle(theme: theme))
+                    .padding(.horizontal, 10)
                 }
-                .buttonStyle(EditorialPrimaryButtonStyle(theme: theme))
-                .padding(.horizontal, 10)
             }
             .disabled(resolvingID == conflict.id)
         }

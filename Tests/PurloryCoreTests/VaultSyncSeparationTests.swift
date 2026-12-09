@@ -597,6 +597,290 @@ final class VaultSyncSeparationTests: XCTestCase {
         }
     }
 
+    // MARK: - 7. Audit Regression: First-Sync (baseHash == nil) & Unresolved Conflict Protection (P1)
+
+    func testInitialSyncDualDeviceCollisionWithNoBaseHashPreservesLocalAsConflictWithoutOverwrite() async throws {
+        let rootA = try makeTemporaryDirectory(prefix: "purlory-ck-initA-")
+        let rootB = try makeTemporaryDirectory(prefix: "purlory-ck-initB-")
+        defer {
+            try? FileManager.default.removeItem(at: rootA)
+            try? FileManager.default.removeItem(at: rootB)
+        }
+
+        let projectID = WritingProjectID()
+        let docID = WritingDocumentID()
+        let bodyA = "Device A initial independent draft.\n"
+        let bodyB = "Device B initial independent draft.\n"
+
+        let storeA = VaultV2Store(vaultRoot: rootA)
+        let storeB = VaultV2Store(vaultRoot: rootB)
+        try await storeA.save(WritingProject(
+            id: projectID,
+            title: "Book Title A",
+            mode: .fiction,
+            documents: [WritingDocument(id: docID, title: "Chapter 1", body: bodyA, kind: .manuscript)],
+            userData: ["canon.json": Data("{\"v\":\"A\"}".utf8)]
+        ))
+        try await storeB.save(WritingProject(
+            id: projectID,
+            title: "Book Title B",
+            mode: .fiction,
+            documents: [WritingDocument(id: docID, title: "Chapter 1", body: bodyB, kind: .manuscript)],
+            userData: ["canon.json": Data("{\"v\":\"B\"}".utf8)]
+        ))
+
+        let server = MockCloudKitServer()
+        let engineA = VaultCloudKitSyncEngine(
+            store: storeA,
+            policy: .managedCloudKit(),
+            deviceID: "mac-a",
+            transportFactory: { MockCloudKitTransport(server: server) }
+        )
+        let engineB = VaultCloudKitSyncEngine(
+            store: storeB,
+            policy: .managedCloudKit(),
+            deviceID: "mac-b",
+            transportFactory: { MockCloudKitTransport(server: server) }
+        )
+
+        // Device A syncs first, populating server with A's records.
+        let outcomeA = try await engineA.syncNow()
+        guard case .synced = outcomeA else {
+            return XCTFail("Expected Device A initial sync to succeed, got \(outcomeA)")
+        }
+
+        // Device B syncs for the VERY FIRST TIME (baseHash == nil for every record).
+        // Step 4 receives send conflicts AND Step 5 fetches Device A's records.
+        // Local bytes on Device B MUST NEVER be silently overwritten!
+        let outcomeB = try await engineB.syncNow()
+        guard case .syncedWithConflicts(let summaryB) = outcomeB else {
+            return XCTFail("Expected syncedWithConflicts on Device B first sync, got \(outcomeB)")
+        }
+        XCTAssertGreaterThanOrEqual(summaryB.conflictCount, 1)
+
+        let projectBAfterSync = try await storeB.load()
+        XCTAssertEqual(projectBAfterSync.documents.first(where: { $0.id == docID })?.body, bodyB)
+        XCTAssertEqual(projectBAfterSync.userData["canon.json"], Data("{\"v\":\"B\"}".utf8))
+
+        let conflictsB = await engineB.unresolvedConflicts()
+        let docConflict = try XCTUnwrap(conflictsB.first(where: { $0.documentID == docID }))
+        XCTAssertNil(docConflict.baseContentHash)
+        XCTAssertEqual(docConflict.localText, bodyB)
+        XCTAssertEqual(docConflict.remoteText, bodyA)
+        XCTAssertFalse(docConflict.isRemoteDeletion)
+
+        // A second sync while conflict remains unresolved MUST STILL preserve Device B's local bytes.
+        let secondOutcomeB = try await engineB.syncNow()
+        guard case .syncedWithConflicts = secondOutcomeB else {
+            return XCTFail("Expected unresolved conflict to remain until resolved, got \(secondOutcomeB)")
+        }
+        let projectBAfterSecondSync = try await storeB.load()
+        XCTAssertEqual(projectBAfterSecondSync.documents.first(where: { $0.id == docID })?.body, bodyB)
+    }
+
+    // MARK: - 8. Audit Regression: Remote Deletion Conflict Semantics (P2)
+
+    func testRemoteDeletionConflictResolutionDeletesOnAcceptRemoteAndSkipsEmptyCopyOnSaveBoth() async throws {
+        // Backward-compatible decoding: legacy conflict JSON without `isRemoteDeletion` defaults to false.
+        let legacyRecordID = VaultCloudKitRecordID(zoneName: "Z", recordName: "doc-1", recordType: .document)
+        let legacyConflict = VaultCloudKitConflict(
+            recordID: legacyRecordID,
+            relativePath: "Ch1.md",
+            title: "Ch1",
+            localData: Data("local".utf8),
+            remoteData: Data("remote".utf8),
+            localContentHash: ProjectDigest.hash(Data("local".utf8)),
+            remoteContentHash: ProjectDigest.hash(Data("remote".utf8)),
+            remoteDeviceID: "mac-b"
+        )
+        let encodedFull = try JSONEncoder().encode(legacyConflict)
+        var jsonObject = try XCTUnwrap(try JSONSerialization.jsonObject(with: encodedFull) as? [String: Any])
+        jsonObject.removeValue(forKey: "isRemoteDeletion")
+        let strippedJSON = try JSONSerialization.data(withJSONObject: jsonObject)
+        let decodedLegacy = try JSONDecoder().decode(VaultCloudKitConflict.self, from: strippedJSON)
+        XCTAssertFalse(decodedLegacy.isRemoteDeletion)
+
+        for resolution in [
+            VaultCloudKitConflictResolution.acceptRemote,
+            VaultCloudKitConflictResolution.saveBothAsCopy(copyTitle: "Should Not Be Created"),
+        ] {
+            let rootA = try makeTemporaryDirectory(prefix: "purlory-ck-delA-")
+            let rootB = try makeTemporaryDirectory(prefix: "purlory-ck-delB-")
+            defer {
+                try? FileManager.default.removeItem(at: rootA)
+                try? FileManager.default.removeItem(at: rootB)
+            }
+
+            let projectID = WritingProjectID()
+            let docID = WritingDocumentID()
+            let keepDocID = WritingDocumentID()
+            let initial = WritingProject(
+                id: projectID,
+                title: "Deletion Conflict Book",
+                mode: .fiction,
+                documents: [
+                    WritingDocument(id: docID, title: "Ephemeral Scene", body: "Base text.\n", kind: .manuscript),
+                    WritingDocument(id: keepDocID, title: "Main Chapter", body: "Always stays.\n", kind: .manuscript),
+                ]
+            )
+
+            let storeA = VaultV2Store(vaultRoot: rootA)
+            let storeB = VaultV2Store(vaultRoot: rootB)
+            try await storeA.save(initial)
+            try await storeB.save(initial)
+
+            let server = MockCloudKitServer()
+            let engineA = VaultCloudKitSyncEngine(
+                store: storeA,
+                policy: .managedCloudKit(),
+                deviceID: "mac-a",
+                transportFactory: { MockCloudKitTransport(server: server) }
+            )
+            let engineB = VaultCloudKitSyncEngine(
+                store: storeB,
+                policy: .managedCloudKit(),
+                deviceID: "mac-b",
+                transportFactory: { MockCloudKitTransport(server: server) }
+            )
+
+            // Sync baseline on both devices
+            _ = try await engineA.syncNow()
+            _ = try await engineB.syncNow()
+
+            // Device B deletes `docID` and syncs deletion to server; Device A edits `docID` offline
+            try await storeB.deleteDocument(id: docID, moveToTrash: false)
+            _ = try await engineB.syncNow()
+
+            let localEditedBody = "Device A saved important prose before seeing remote delete.\n"
+            _ = try await storeA.updateDocument(id: docID, body: localEditedBody)
+
+            // Device A pulls deletion -> remote deletion conflict!
+            // Note: simulate fetch-only or stale-push conflict by keeping docID unpushed via offline edit on A
+            // Wait: in MockCloudKitServer, Device A pushing a record whose server entry was deleted would recreate it
+            // unless we test fetch-side deletion detection directly (server deleted record while A had local edit).
+            let fetchOnlyTransport = FetchOnlyDeletionTransport(
+                deletedRecordID: VaultCloudKitRecordID(
+                    zoneName: "PurloryVault-\(projectID.rawValue.uuidString.lowercased())",
+                    recordName: "doc-\(docID.rawValue.uuidString.lowercased())",
+                    recordType: .document
+                )
+            )
+            let engineADelete = VaultCloudKitSyncEngine(
+                store: storeA,
+                policy: .managedCloudKit(),
+                deviceID: "mac-a",
+                transportFactory: { fetchOnlyTransport }
+            )
+
+            let outcome = try await engineADelete.syncNow()
+            guard case .syncedWithConflicts = outcome else {
+                return XCTFail("Expected syncedWithConflicts on remote deletion vs local edit, got \(outcome)")
+            }
+
+            let conflicts = await engineADelete.unresolvedConflicts()
+            let conflict = try XCTUnwrap(conflicts.first(where: { $0.documentID == docID }))
+            XCTAssertTrue(conflict.isRemoteDeletion)
+            XCTAssertEqual(conflict.localText, localEditedBody)
+
+            try await engineADelete.resolveConflict(id: conflict.id, resolution: resolution)
+            let afterConflicts = await engineADelete.unresolvedConflicts()
+            XCTAssertTrue(afterConflicts.isEmpty)
+
+            let loaded = try await storeA.loadStrict()
+            switch resolution {
+            case .acceptRemote:
+                // Document MUST be deleted, NOT rewritten as an empty `.md` file!
+                XCTAssertNil(loaded.documents.first(where: { $0.id == docID }))
+                XCTAssertEqual(loaded.documents.count, 1)
+
+            case .saveBothAsCopy:
+                // Local document MUST be preserved intact, and NO empty conflict copy document may be created!
+                XCTAssertEqual(loaded.documents.count, 2)
+                XCTAssertEqual(loaded.documents.first(where: { $0.id == docID })?.body, localEditedBody)
+
+            case .keepLocal:
+                break
+            }
+        }
+    }
+
+    private final class FetchOnlyDeletionTransport: VaultCloudKitSyncTransport, @unchecked Sendable {
+        let deletedRecordID: VaultCloudKitRecordID
+
+        init(deletedRecordID: VaultCloudKitRecordID) {
+            self.deletedRecordID = deletedRecordID
+        }
+
+        func sendChanges(
+            _ changes: [VaultCloudKitPendingChange],
+            stateData: Data?
+        ) async throws -> VaultCloudKitSendBatchResult {
+            // Simulate retryable defer so local edit remains unpushed while fetch delivers remote deletion.
+            VaultCloudKitSendBatchResult(
+                savedRecords: [],
+                deletedRecordIDs: [],
+                conflicts: [],
+                failedRetryable: changes,
+                updatedStateData: stateData ?? Data("tok-1".utf8)
+            )
+        }
+
+        func fetchChanges(stateData: Data?) async throws -> VaultCloudKitFetchChangesResult {
+            VaultCloudKitFetchChangesResult(
+                fetchedRecords: [],
+                deletedRecordIDs: [deletedRecordID],
+                updatedStateData: Data("tok-2".utf8)
+            )
+        }
+    }
+
+    // MARK: - 9. Audit Regression: External Conflict Removal by ID After Await (P3)
+
+    @MainActor
+    func testExternalConflictResolutionRelocatesByIDAfterAwait() async throws {
+        let root = try makeTemporaryDirectory(prefix: "purlory-ext-conflict-id-")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = VaultV2Store(vaultRoot: root)
+        let doc1 = WritingDocument(id: WritingDocumentID(), title: "First", body: "Base 1\n", kind: .manuscript)
+        let doc2 = WritingDocument(id: WritingDocumentID(), title: "Second", body: "Base 2\n", kind: .manuscript)
+        let project = WritingProject(id: WritingProjectID(), title: "Ext Conflict", mode: .fiction, documents: [doc1, doc2])
+        try await store.save(project)
+
+        let coordinator = VaultSyncCoordinator(store: store, policy: .externalFolder())
+        let c1 = VaultV2Conflict(
+            projectID: project.id,
+            generation: 1,
+            documentID: doc1.id,
+            relativePath: "First.md",
+            localUnsavedBody: "Local 1\n",
+            externalDiskBody: "Ext 1\n",
+            baseContentHash: ProjectDigest.hash(Data("Base 1\n".utf8)),
+            externalContentHash: ProjectDigest.hash(Data("Ext 1\n".utf8))
+        )
+        let c2 = VaultV2Conflict(
+            projectID: project.id,
+            generation: 1,
+            documentID: doc2.id,
+            relativePath: "Second.md",
+            localUnsavedBody: "Local 2\n",
+            externalDiskBody: "Ext 2\n",
+            baseContentHash: ProjectDigest.hash(Data("Base 2\n".utf8)),
+            externalContentHash: ProjectDigest.hash(Data("Ext 2\n".utf8))
+        )
+        coordinator.seedExternalConflictsForTesting([c1, c2])
+
+        // Concurrently resolve both conflicts; pre-await index for c2 (index 1) would go out-of-bounds
+        // once c1 finishes first if resolveExternalConflict used a stale index.
+        async let r1: Void = coordinator.resolveExternalConflict(id: c1.id, resolution: .keepLocal)
+        async let r2: Void = coordinator.resolveExternalConflict(id: c2.id, resolution: .keepLocal)
+        _ = try await (r1, r2)
+
+        XCTAssertTrue(coordinator.externalConflicts.isEmpty)
+        let loaded = try await store.loadStrict()
+        XCTAssertEqual(loaded.documents.first(where: { $0.id == doc1.id })?.body, "Local 1\n")
+        XCTAssertEqual(loaded.documents.first(where: { $0.id == doc2.id })?.body, "Local 2\n")
+    }
+
     // MARK: - Helpers
 
     private func makeTemporaryDirectory(prefix: String) throws -> URL {

@@ -142,6 +142,7 @@ public struct VaultCloudKitConflict: Codable, Equatable, Sendable, Identifiable 
     public let remoteChangeTag: String?
     public let remoteDeviceID: String
     public let detectedAt: Date
+    public let isRemoteDeletion: Bool
 
     public init(
         id: UUID = UUID(),
@@ -160,7 +161,8 @@ public struct VaultCloudKitConflict: Codable, Equatable, Sendable, Identifiable 
         baseContentHash: String? = nil,
         remoteChangeTag: String? = nil,
         remoteDeviceID: String,
-        detectedAt: Date = .now
+        detectedAt: Date = .now,
+        isRemoteDeletion: Bool = false
     ) {
         self.id = id
         self.recordID = recordID
@@ -179,6 +181,36 @@ public struct VaultCloudKitConflict: Codable, Equatable, Sendable, Identifiable 
         self.remoteChangeTag = remoteChangeTag
         self.remoteDeviceID = remoteDeviceID
         self.detectedAt = detectedAt
+        self.isRemoteDeletion = isRemoteDeletion
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, recordID, documentID, relativePath, title, folderPath, documentKind
+        case userDataKey, assetReference, localData, remoteData
+        case localContentHash, remoteContentHash, baseContentHash
+        case remoteChangeTag, remoteDeviceID, detectedAt, isRemoteDeletion
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        recordID = try container.decode(VaultCloudKitRecordID.self, forKey: .recordID)
+        documentID = try container.decodeIfPresent(WritingDocumentID.self, forKey: .documentID)
+        relativePath = try container.decode(String.self, forKey: .relativePath)
+        title = try container.decode(String.self, forKey: .title)
+        folderPath = try container.decodeIfPresent(String.self, forKey: .folderPath) ?? ""
+        documentKind = try container.decodeIfPresent(WritingDocument.Kind.self, forKey: .documentKind)
+        userDataKey = try container.decodeIfPresent(String.self, forKey: .userDataKey)
+        assetReference = try container.decodeIfPresent(String.self, forKey: .assetReference)
+        localData = try container.decode(Data.self, forKey: .localData)
+        remoteData = try container.decode(Data.self, forKey: .remoteData)
+        localContentHash = try container.decode(String.self, forKey: .localContentHash)
+        remoteContentHash = try container.decode(String.self, forKey: .remoteContentHash)
+        baseContentHash = try container.decodeIfPresent(String.self, forKey: .baseContentHash)
+        remoteChangeTag = try container.decodeIfPresent(String.self, forKey: .remoteChangeTag)
+        remoteDeviceID = try container.decode(String.self, forKey: .remoteDeviceID)
+        detectedAt = try container.decode(Date.self, forKey: .detectedAt)
+        isRemoteDeletion = try container.decodeIfPresent(Bool.self, forKey: .isRemoteDeletion) ?? false
     }
 
     public var localText: String? {
@@ -816,22 +848,38 @@ public actor VaultCloudKitSyncEngine {
                 state.lastSyncedChangeTags[recordName] = existingTag
             }
 
-            // Skip echoed records already identical locally
-            if let local = currentLocalRecords[recordName], local.contentHash == remoteRecord.contentHash {
-                state.lastSyncedHashes[recordName] = remoteRecord.contentHash
+            // 1. Never overwrite a record that already has an unresolved conflict; refresh remote side only.
+            if let existingConflict = state.unresolvedConflicts.first(where: { $0.recordID.recordName == recordName }) {
+                if let local = currentLocalRecords[recordName] {
+                    upsertConflict(
+                        makeConflict(
+                            id: existingConflict.id,
+                            localRecord: local,
+                            remoteRecord: remoteRecord,
+                            baseHash: existingConflict.baseContentHash ?? state.lastSyncedHashes[recordName]
+                        ),
+                        in: &state
+                    )
+                }
                 continue
             }
 
-            // Skip records already flagged as unresolved conflicts (update remote side if newer)
-            if let local = currentLocalRecords[recordName],
-               let baseHash = state.lastSyncedHashes[recordName],
-               local.contentHash != baseHash {
-                // Local device edited concurrently while remote changed -> non-destructive conflict!
-                upsertConflict(
-                    makeConflict(localRecord: local, remoteRecord: remoteRecord, baseHash: baseHash),
-                    in: &state
-                )
-                continue
+            // 2. Skip echoed records already identical locally.
+            if let local = currentLocalRecords[recordName] {
+                if local.contentHash == remoteRecord.contentHash {
+                    state.lastSyncedHashes[recordName] = remoteRecord.contentHash
+                    continue
+                }
+
+                // 3. Protect both initial dual-device collisions (baseHash == nil) and concurrent local edits.
+                let baseHash = state.lastSyncedHashes[recordName]
+                if baseHash == nil || local.contentHash != baseHash {
+                    upsertConflict(
+                        makeConflict(localRecord: local, remoteRecord: remoteRecord, baseHash: baseHash),
+                        in: &state
+                    )
+                    continue
+                }
             }
 
             try await applyRemoteRecord(remoteRecord)
@@ -842,30 +890,40 @@ public actor VaultCloudKitSyncEngine {
         for deletedID in fetchResult.deletedRecordIDs {
             try Task.checkCancellation()
             let recordName = deletedID.recordName
-            if let local = currentLocalRecords[recordName],
-               let baseHash = state.lastSyncedHashes[recordName],
-               local.contentHash != baseHash {
-                // Local edits exist for a remotely deleted document -> preserve local as conflict!
-                let emptyRemote = VaultCloudKitRecord(
-                    id: deletedID,
-                    relativePath: local.relativePath,
-                    documentID: local.documentID,
-                    title: local.title,
-                    documentKind: local.documentKind,
-                    folderPath: local.folderPath,
-                    userDataKey: local.userDataKey,
-                    assetReference: local.assetReference,
-                    payload: Data(),
-                    contentHash: ProjectDigest.hash(Data()),
-                    serverChangeTag: nil,
-                    modifiedAt: .now,
-                    originDeviceID: "remote",
-                    isDeleted: true
-                )
-                upsertConflict(
-                    makeConflict(localRecord: local, remoteRecord: emptyRemote, baseHash: baseHash),
-                    in: &state
-                )
+            let existingConflict = state.unresolvedConflicts.first { $0.recordID.recordName == recordName }
+
+            if let local = currentLocalRecords[recordName] {
+                let baseHash = existingConflict?.baseContentHash ?? state.lastSyncedHashes[recordName]
+                if existingConflict != nil || baseHash == nil || local.contentHash != baseHash {
+                    // Local edits or initial unbaselined local file vs remote deletion -> preserve local as conflict!
+                    let emptyRemote = VaultCloudKitRecord(
+                        id: deletedID,
+                        relativePath: local.relativePath,
+                        documentID: local.documentID,
+                        title: local.title,
+                        documentKind: local.documentKind,
+                        folderPath: local.folderPath,
+                        userDataKey: local.userDataKey,
+                        assetReference: local.assetReference,
+                        payload: Data(),
+                        contentHash: ProjectDigest.hash(Data()),
+                        serverChangeTag: nil,
+                        modifiedAt: .now,
+                        originDeviceID: "remote",
+                        isDeleted: true
+                    )
+                    upsertConflict(
+                        makeConflict(
+                            id: existingConflict?.id ?? UUID(),
+                            localRecord: local,
+                            remoteRecord: emptyRemote,
+                            baseHash: baseHash
+                        ),
+                        in: &state
+                    )
+                    continue
+                }
+            } else if existingConflict != nil {
                 continue
             }
 
@@ -931,28 +989,35 @@ public actor VaultCloudKitSyncEngine {
             ))
 
         case .acceptRemote:
-            let remoteRecord = VaultCloudKitRecord(
-                id: conflict.recordID,
-                relativePath: conflict.relativePath,
-                documentID: conflict.documentID,
-                title: conflict.title,
-                documentKind: conflict.documentKind,
-                folderPath: conflict.folderPath,
-                userDataKey: conflict.userDataKey,
-                assetReference: conflict.assetReference,
-                payload: conflict.remoteData,
-                contentHash: conflict.remoteContentHash,
-                serverChangeTag: conflict.remoteChangeTag,
-                modifiedAt: conflict.detectedAt,
-                originDeviceID: conflict.remoteDeviceID,
-                isDeleted: false
-            )
-            try await applyRemoteRecord(remoteRecord)
-            state.lastSyncedHashes[recordName] = conflict.remoteContentHash
-            if let tag = conflict.remoteChangeTag {
-                state.lastSyncedChangeTags[recordName] = tag
+            if conflict.isRemoteDeletion {
+                try await applyRemoteDeletion(conflict.recordID)
+                state.lastSyncedHashes.removeValue(forKey: recordName)
+                state.lastSyncedChangeTags.removeValue(forKey: recordName)
+                state.pendingChanges.removeAll { $0.recordID.recordName == recordName }
+            } else {
+                let remoteRecord = VaultCloudKitRecord(
+                    id: conflict.recordID,
+                    relativePath: conflict.relativePath,
+                    documentID: conflict.documentID,
+                    title: conflict.title,
+                    documentKind: conflict.documentKind,
+                    folderPath: conflict.folderPath,
+                    userDataKey: conflict.userDataKey,
+                    assetReference: conflict.assetReference,
+                    payload: conflict.remoteData,
+                    contentHash: conflict.remoteContentHash,
+                    serverChangeTag: conflict.remoteChangeTag,
+                    modifiedAt: conflict.detectedAt,
+                    originDeviceID: conflict.remoteDeviceID,
+                    isDeleted: false
+                )
+                try await applyRemoteRecord(remoteRecord)
+                state.lastSyncedHashes[recordName] = conflict.remoteContentHash
+                if let tag = conflict.remoteChangeTag {
+                    state.lastSyncedChangeTags[recordName] = tag
+                }
+                state.pendingChanges.removeAll { $0.recordID.recordName == recordName }
             }
-            state.pendingChanges.removeAll { $0.recordID.recordName == recordName }
 
         case .saveBothAsCopy(let explicitCopyTitle):
             // 1. Preserve local version at the original record/document ID and re-queue for push
@@ -978,44 +1043,47 @@ public actor VaultCloudKitSyncEngine {
             state.pendingChanges.removeAll { $0.recordID.recordName == recordName }
             state.pendingChanges.append(VaultCloudKitPendingChange(
                 kind: .save(localRecord),
-                baseContentHash: conflict.remoteContentHash
+                baseContentHash: conflict.isRemoteDeletion ? nil : conflict.remoteContentHash
             ))
 
-            // 2. Preserve remote version as a brand-new durable copy so zero bytes are lost
-            switch conflict.recordID.recordType {
-            case .document:
-                let remoteBody = conflict.remoteText ?? String(decoding: conflict.remoteData, as: UTF8.self)
-                let copyTitle = explicitCopyTitle?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
-                    ? explicitCopyTitle!.trimmingCharacters(in: .whitespacesAndNewlines)
-                    : "\(conflict.title) (충돌 사본)"
-                let copyDoc = WritingDocument(
-                    id: WritingDocumentID(),
-                    title: copyTitle,
-                    body: remoteBody,
-                    kind: conflict.documentKind ?? .manuscript
-                )
-                _ = try await store.createDocument(copyDoc, inFolder: conflict.folderPath)
+            // 2. Preserve remote version as a brand-new durable copy when remote still has content
+            //    (skip creating an empty copy if the remote side was a deletion).
+            if !conflict.isRemoteDeletion {
+                switch conflict.recordID.recordType {
+                case .document:
+                    let remoteBody = conflict.remoteText ?? String(decoding: conflict.remoteData, as: UTF8.self)
+                    let copyTitle = explicitCopyTitle?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+                        ? explicitCopyTitle!.trimmingCharacters(in: .whitespacesAndNewlines)
+                        : "\(conflict.title) (충돌 사본)"
+                    let copyDoc = WritingDocument(
+                        id: WritingDocumentID(),
+                        title: copyTitle,
+                        body: remoteBody,
+                        kind: conflict.documentKind ?? .manuscript
+                    )
+                    _ = try await store.createDocument(copyDoc, inFolder: conflict.folderPath)
 
-            case .userData:
-                if let key = conflict.userDataKey {
-                    var project = try await store.load()
-                    let copyKey = "\(key).conflict-\(String(conflict.id.uuidString.prefix(8)).lowercased())"
-                    project.userData[copyKey] = conflict.remoteData
-                    _ = try await store.save(project)
+                case .userData:
+                    if let key = conflict.userDataKey {
+                        var project = try await store.load()
+                        let copyKey = "\(key).conflict-\(String(conflict.id.uuidString.prefix(8)).lowercased())"
+                        project.userData[copyKey] = conflict.remoteData
+                        _ = try await store.save(project)
+                    }
+
+                case .asset:
+                    if let ref = conflict.assetReference {
+                        let copyRef = "\(ref).conflict-\(String(conflict.id.uuidString.prefix(8)).lowercased())"
+                        try await store.addAsset(conflict.remoteData, reference: copyRef)
+                    }
+
+                case .projectMetadata:
+                    break
                 }
-
-            case .asset:
-                if let ref = conflict.assetReference {
-                    let copyRef = "\(ref).conflict-\(String(conflict.id.uuidString.prefix(8)).lowercased())"
-                    try await store.addAsset(conflict.remoteData, reference: copyRef)
-                }
-
-            case .projectMetadata:
-                break
             }
         }
 
-        state.unresolvedConflicts.remove(at: index)
+        state.unresolvedConflicts.removeAll { $0.id == conflictID }
         try writePersistedState(state)
     }
 
@@ -1182,11 +1250,13 @@ public actor VaultCloudKitSyncEngine {
     }
 
     private func makeConflict(
+        id: UUID = UUID(),
         localRecord: VaultCloudKitRecord,
         remoteRecord: VaultCloudKitRecord,
         baseHash: String?
     ) -> VaultCloudKitConflict {
         VaultCloudKitConflict(
+            id: id,
             recordID: localRecord.id,
             documentID: localRecord.documentID ?? remoteRecord.documentID,
             relativePath: localRecord.relativePath,
@@ -1201,7 +1271,8 @@ public actor VaultCloudKitSyncEngine {
             remoteContentHash: remoteRecord.contentHash,
             baseContentHash: baseHash,
             remoteChangeTag: remoteRecord.serverChangeTag,
-            remoteDeviceID: remoteRecord.originDeviceID
+            remoteDeviceID: remoteRecord.originDeviceID,
+            isRemoteDeletion: remoteRecord.isDeleted
         )
     }
 
