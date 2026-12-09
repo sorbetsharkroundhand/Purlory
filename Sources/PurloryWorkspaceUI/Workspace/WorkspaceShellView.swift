@@ -338,6 +338,9 @@ struct WorkspaceSurface: View {
                 return AnyView(SpatialDocumentTile(session: projectSession, requests: editorRequests,
                     completion: completion, model: spatial, documentID: id, theme: theme,
                     editorBridge: editorBridge, positionStore: positionStore))
+            case .scrivenings:
+                return AnyView(SpatialScriveningsTile(session: projectSession, requests: editorRequests,
+                    completion: completion, model: spatial, theme: theme))
             case .navigator:
                 return AnyView(SpatialNavigatorPane(session: projectSession, requests: editorRequests, model: spatial,
                     completion: completion, theme: theme, onClose: { spatial.toggle(.navigator); sidebarVisible = false; editorRequests.focusEditor() }))
@@ -398,6 +401,20 @@ struct WorkspaceSurface: View {
                 },
                 WorkspacePouchAction(id: "purlory.workspace.pouch.open-all", label: "문서 나란히 펼치기", symbol: "rectangle.split.3x1") {
                     spatial.openAll(); editorRequests.focusEditor()
+                },
+                WorkspacePouchAction(
+                    id: "purlory.workspace.scrivenings",
+                    label: spatial.scriveningsScope != nil ? "단일 문서로 돌아가기" : "연속 편집 (Scrivenings)",
+                    symbol: "doc.on.doc",
+                    selected: { spatial.scriveningsScope != nil }
+                ) {
+                    if spatial.scriveningsScope != nil {
+                        spatial.closeScrivenings(activating: projectSession.selectedDocumentID)
+                    } else {
+                        let title = projectSession.projectPresentation?.title ?? "연속 편집"
+                        spatial.openScrivenings(ScriveningsScope(kind: .allManuscripts, title: title))
+                    }
+                    editorRequests.focusEditor()
                 },
                 WorkspacePouchAction(id: "purlory.workspace.theme", label: "테마 전환", symbol: "circle.lefthalf.filled") {
                     appearance = colorScheme == .dark ? "light" : "dark"

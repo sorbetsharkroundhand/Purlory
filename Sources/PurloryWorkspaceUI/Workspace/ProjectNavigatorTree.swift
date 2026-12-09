@@ -217,6 +217,8 @@ struct ProjectNavigatorView: View {
         .accessibilityAction { navigator.toggle(folder.id) }
         .accessibilityAction(named: Text("이름 바꾸기")) { startRename(node, title: folder.name) }
         .contextMenu {
+            Button("연속 편집으로 열기") { navigator.openFolderInScrivenings(folder.id) }
+            Divider()
             Button("새 원고") { navigator.createDocument(.manuscript, in: folder.id) }
             Button("새 메모") { navigator.createDocument(.note, in: folder.id) }
             Button("새 참고자료") { navigator.createDocument(.reference, in: folder.id) }
