@@ -1,43 +1,124 @@
 import AppKit
 import SwiftUI
 
-/// The reference's Lucide vectors, rendered by AppKit without a web runtime.
+/// Native macOS SF Symbols iconography for workspace chrome, pouch, headers, and transient panels.
+/// Consistent stroke weight and optical point sizing without custom SVG overrides.
 @MainActor enum WorkspaceIcons {
-    private static var cache: [String: NSImage] = [:]
-    private static let names = [
-        "folder": "folder", "person.2": "users", "person.2.fill": "users",
-        "arrow.triangle.branch": "git-branch", "point.topleft.down.curvedto.point.bottomright.up": "git-branch",
-        "sparkles": "sparkles", "magnifyingglass": "search", "circle.lefthalf.filled": "sun-moon",
-        "rectangle.split.3x1": "columns-3", "plus": "plus", "xmark": "x",
-        "doc.text": "file-text", "doc.text.fill": "file-text", "align.vertical.center": "text-align-center",
-        "eye": "eye", "text.quote": "quote", "wand.and.stars": "wand-sparkles",
-        "arrow.up.forward.square": "bookmark-plus", "chevron.up": "chevron-up", "chevron.down": "chevron-down",
-        "grip-vertical": "grip-vertical", "file-symlink": "file-symlink", "person": "user",
+    static let usesCustomSVGOverrides = false
+
+    /// Canonical SF Symbol identifiers used across workspace chrome, pouch, headers, and interactions.
+    static let canonicalSymbols: [String] = [
+        "folder",
+        "folder.badge.plus",
+        "person",
+        "person.2",
+        "person.2.fill",
+        "arrow.triangle.branch",
+        "point.topleft.down.curvedto.point.bottomright.up",
+        "sparkles",
+        "magnifyingglass",
+        "circle.lefthalf.filled",
+        "rectangle.split.3x1",
+        "plus",
+        "minus",
+        "xmark",
+        "doc.text",
+        "doc.text.fill",
+        "doc.on.doc",
+        "doc.badge.arrow.up",
+        "doc.text.magnifyingglass",
+        "align.vertical.center",
+        "eye",
+        "text.quote",
+        "wand.and.stars",
+        "arrow.up.forward.square",
+        "chevron.up",
+        "chevron.down",
+        "line.3.horizontal",
+        "slider.horizontal.3",
+        "ellipsis",
+        "square.and.pencil",
+        "clock.arrow.circlepath",
+        "arrow.down.right.and.arrow.up.left",
+        "text.book.closed",
+        "checkmark.seal",
+        "command",
+        "text.magnifyingglass",
+        "gearshape",
+        "text.alignleft",
+        "text.bubble",
+        "pencil",
+        "map",
+        "arrow.up.arrow.down",
+        "square.grid.2x2",
+        "viewfinder",
+        "text.line.first.and.arrowtriangle.forward",
+        "bookmark",
+        "bookmark.fill",
+        "sun.max",
+        "moon",
+        "arrow.counterclockwise",
+        "book.closed",
+        "sidebar.right",
     ]
-    static func image(_ symbol: String, size: CGFloat = 14) -> NSImage? {
-        guard let name = names[symbol] else { return NSImage(systemSymbolName: symbol, accessibilityDescription: nil) }
-        let original: NSImage?
-        if let cached = cache[name] { original = cached }
-        else {
-            let bundle: Bundle?
-            if Bundle.main.bundleURL.pathExtension == "app" {
-                bundle = Bundle.main.url(forResource: "Purlory_PurloryWorkspaceUI", withExtension: "bundle").flatMap(Bundle.init(url:))
-            } else { bundle = .module }
-            original = bundle?.url(forResource: "purlory-icon-\(name)", withExtension: "svg").flatMap { NSImage(contentsOf: $0) }
-            if let original { original.isTemplate = true; cache[name] = original }
+
+    /// Legacy Lucide aliases retained only as safe fallbacks to native macOS SF Symbols.
+    private static let legacyAliases: [String: String] = [
+        "grip-vertical": "line.3.horizontal",
+        "file-symlink": "doc.badge.arrow.up",
+    ]
+
+    private struct CacheKey: Hashable {
+        let name: String
+        let sizeTenths: Int
+        let weightRaw: CGFloat
+    }
+
+    private static var cache: [CacheKey: NSImage] = [:]
+
+    static func resolvedSystemSymbolName(for symbol: String) -> String {
+        legacyAliases[symbol] ?? symbol
+    }
+
+    static func image(
+        _ symbol: String,
+        size: CGFloat = 14,
+        weight: NSFont.Weight = .regular
+    ) -> NSImage? {
+        let resolved = resolvedSystemSymbolName(for: symbol)
+        let key = CacheKey(
+            name: resolved,
+            sizeTenths: Int((size * 10).rounded()),
+            weightRaw: weight.rawValue
+        )
+        if let cached = cache[key] {
+            return cached.copy() as? NSImage
         }
-        let result = original?.copy() as? NSImage
-        result?.size = .init(width: size, height: size)
-        return result
+        guard let base = NSImage(systemSymbolName: resolved, accessibilityDescription: nil) else {
+            return nil
+        }
+        let configuration = NSImage.SymbolConfiguration(
+            pointSize: size,
+            weight: weight,
+            scale: .medium
+        )
+        let configured = base.withSymbolConfiguration(configuration) ?? base
+        configured.isTemplate = true
+        cache[key] = configured
+        return configured.copy() as? NSImage
     }
 }
 
 struct WorkspaceIcon: View {
     let name: String
     var size: CGFloat = 14
+    var weight: Font.Weight = .regular
+
     var body: some View {
-        if let image = WorkspaceIcons.image(name, size: size) {
-            Image(nsImage: image).resizable().frame(width: size, height: size).accessibilityHidden(true)
-        }
+        Image(systemName: WorkspaceIcons.resolvedSystemSymbolName(for: name))
+            .font(.system(size: size, weight: weight))
+            .imageScale(.medium)
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
     }
 }

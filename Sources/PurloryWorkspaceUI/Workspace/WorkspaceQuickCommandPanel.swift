@@ -4,9 +4,13 @@ import PurloryDocumentEngine
 import PurloryIntelligence
 
 @MainActor final class WorkspaceQuickCommandPanel: NSWindowController, NSWindowDelegate, NSSearchFieldDelegate, NSTableViewDataSource, NSTableViewDelegate {
-    private static var active: WorkspaceQuickCommandPanel?
+    private(set) static var active: WorkspaceQuickCommandPanel?
+    static var activeTheme: PurloryTheme? { active?.theme }
     let searchField = NSSearchField()
     private let table = WorkspaceCommandTable()
+    private let surface = NSView()
+    private let searchIcon = NSImageView()
+    private let escapeLabel = NSTextField(labelWithString: "ESC")
     private let session: ProjectSession
     private let requests: ProjectEditorRequests
     private let inspection: ProjectSourceInspection
@@ -18,7 +22,7 @@ import PurloryIntelligence
     private var searchTask: Task<Void, Never>?
     private var searchGeneration: UInt64 = 0
     private var closing = false
-    private let theme: PurloryTheme
+    private(set) var theme: PurloryTheme
     private let backdrop = WorkspaceModalBackdrop()
     private let emptyLabel = NSTextField(labelWithString: "일치하는 장면이나 명령이 없습니다")
 
@@ -47,25 +51,24 @@ import PurloryIntelligence
         window.isReleasedWhenClosed = false; window.hidesOnDeactivate = true
         super.init(window: window); window.delegate = self
         window.isOpaque = false; window.backgroundColor = .clear; window.hasShadow = true
-        let surface = NSView(); surface.wantsLayer = true
-        surface.layer?.backgroundColor = theme.pill.cgColor; surface.layer?.cornerRadius = 13
+        surface.wantsLayer = true
+        surface.layer?.cornerRadius = 13
+        surface.layer?.borderWidth = 1
         surface.layer?.masksToBounds = true; window.contentView = surface
         searchField.placeholderString = "장면, 인물, 원고 본문 검색 또는 명령 실행…"
-        searchField.font = PurloryFonts.ui(12); searchField.textColor = theme.ink
+        searchField.font = PurloryFonts.ui(12)
         searchField.isBordered = false; searchField.drawsBackground = false
         searchField.maximumRecents = 0; searchField.sendsSearchStringImmediately = true; searchField.delegate = self
         (searchField.cell as? NSSearchFieldCell)?.searchButtonCell = nil
         (searchField.cell as? NSSearchFieldCell)?.cancelButtonCell = nil
         searchField.setAccessibilityIdentifier("purlory.commands.query"); searchField.setAccessibilityLabel("빠른 검색 및 명령")
-        let searchIcon = NSImageView()
-        searchIcon.image = WorkspaceIcons.image("magnifyingglass", size: 16); searchIcon.contentTintColor = theme.workspaceMuted
+        searchIcon.image = WorkspaceIcons.image("magnifyingglass", size: 16)
         searchIcon.translatesAutoresizingMaskIntoConstraints = false
         searchIcon.widthAnchor.constraint(equalToConstant: 16).isActive = true
         searchIcon.heightAnchor.constraint(equalToConstant: 16).isActive = true
-        let escape = NSTextField(labelWithString: "ESC")
-        escape.font = PurloryFonts.mono(9.5); escape.textColor = theme.workspaceMuted
-        escape.setContentHuggingPriority(.required, for: .horizontal)
-        let header = NSStackView(views: [searchIcon, searchField, escape]); header.spacing = 10
+        escapeLabel.font = PurloryFonts.mono(9.5)
+        escapeLabel.setContentHuggingPriority(.required, for: .horizontal)
+        let header = NSStackView(views: [searchIcon, searchField, escapeLabel]); header.spacing = 10
         table.addTableColumn(NSTableColumn(identifier: .init("command"))); table.headerView = nil
         table.rowHeight = 46; table.intercellSpacing = .init(width: 0, height: 2)
         table.dataSource = self; table.delegate = self; table.backgroundColor = .clear
@@ -75,7 +78,7 @@ import PurloryIntelligence
         table.hover = { [weak self] row in self?.table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false) }
         let scroll = NSScrollView(); scroll.documentView = table; scroll.hasVerticalScroller = true
         scroll.drawsBackground = false; scroll.autohidesScrollers = true
-        emptyLabel.font = PurloryFonts.ui(12); emptyLabel.textColor = theme.workspaceMuted; emptyLabel.alignment = .center
+        emptyLabel.font = PurloryFonts.ui(12); emptyLabel.alignment = .center
         for view in [header, scroll, emptyLabel] { view.translatesAutoresizingMaskIntoConstraints = false; surface.addSubview(view) }
         NSLayoutConstraint.activate([
             header.leadingAnchor.constraint(equalTo: surface.leadingAnchor, constant: 14),
@@ -89,6 +92,7 @@ import PurloryIntelligence
             emptyLabel.centerXAnchor.constraint(equalTo: scroll.centerXAnchor),
             emptyLabel.topAnchor.constraint(equalTo: scroll.topAnchor, constant: 24)
         ])
+        applyTheme(theme)
         if let monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: { [weak self] event in
             if let self, event.window !== self.window { self.close(); return nil }; return event
         }) { monitors.append(monitor) }
@@ -96,11 +100,43 @@ import PurloryIntelligence
             guard let self, let parent = notification.object as? NSWindow, parent === self.window?.parent else { return }
             self.close()
         }.store(in: &subscriptions)
+        let palette = PaletteSettings.shared
+        Publishers.CombineLatest4(palette.$preset, palette.$enabled, palette.$light, palette.$dark)
+            .dropFirst()
+            .sink { [weak self] preset, enabled, light, dark in
+                guard let self, !self.closing else { return }
+                let resolved = enabled
+                    ? PurloryTheme.of(self.theme.isDark ? .dark : .light, palette: self.theme.isDark ? dark : light)
+                    : PurloryTheme.of(self.theme.isDark ? .dark : .light, preset: preset)
+                self.applyTheme(resolved)
+            }
+            .store(in: &subscriptions)
+        NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification)
+            .sink { [weak self] _ in
+                guard let self, !self.closing else { return }
+                self.applyTheme(self.theme)
+            }
+            .store(in: &subscriptions)
         session.activeProjectChanges.dropFirst().sink { [weak self] _ in self?.close() }.store(in: &subscriptions)
         session.isTransitioningChanges.dropFirst().sink { [weak self] value in if value { self?.close() } }.store(in: &subscriptions)
         reload()
     }
     required init?(coder: NSCoder) { nil }
+    private func applyTheme(_ next: PurloryTheme) {
+        theme = next
+        let increaseContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        let secondaryInk = next.panelSecondaryInk(increaseContrast: increaseContrast)
+        window?.appearance = NSAppearance(named: next.isDark ? .darkAqua : .aqua)
+        surface.layer?.backgroundColor = next.pill.withAlphaComponent(1).cgColor
+        surface.layer?.borderColor = (increaseContrast ? next.ink.withAlphaComponent(0.32) : next.pillBorder).cgColor
+        searchField.textColor = next.ink
+        searchIcon.contentTintColor = secondaryInk
+        escapeLabel.textColor = secondaryInk
+        emptyLabel.textColor = secondaryInk
+        let selected = table.selectedRowIndexes
+        table.reloadData()
+        if !selected.isEmpty { table.selectRowIndexes(selected, byExtendingSelection: false) }
+    }
     private func reload() {
         searchTask?.cancel()
         searchTask = nil
@@ -222,11 +258,12 @@ import PurloryIntelligence
         let item = items[row]
         let title = NSTextField(labelWithString: item.title), detail = NSTextField(labelWithString: item.detail)
         let kind = NSTextField(labelWithString: item.kind.rawValue), enter = NSTextField(labelWithString: "↵")
+        let secondaryInk = theme.panelSecondaryInk()
         title.font = PurloryFonts.ui(12, weight: .medium); title.textColor = theme.ink
-        detail.font = PurloryFonts.ui(10.5); detail.textColor = theme.workspaceMuted
+        detail.font = PurloryFonts.ui(10.5); detail.textColor = secondaryInk
         kind.font = PurloryFonts.ui(9.5, weight: .semibold); kind.textColor = theme.ink2
         kind.wantsLayer = true; kind.layer?.backgroundColor = theme.chip.cgColor; kind.layer?.cornerRadius = 4
-        enter.font = .monospacedSystemFont(ofSize: 10, weight: .regular); enter.textColor = theme.workspaceMuted
+        enter.font = .monospacedSystemFont(ofSize: 10, weight: .regular); enter.textColor = secondaryInk
         for field in [title, detail] { field.lineBreakMode = .byTruncatingTail; field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal) }
         let labels = NSStackView(views: [title, detail]); labels.orientation = .vertical; labels.alignment = .leading; labels.spacing = 2
         let rowView = NSView()

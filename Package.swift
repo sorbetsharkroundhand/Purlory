@@ -48,12 +48,11 @@ let package = Package(
         .target(name: "PurloryKoreanBackend", dependencies: ["CKiwiBridge"],
             path: "Packages/PurloryKoreanBackend/Sources/PurloryKoreanBackend",
             resources: [.copy("Resources/Kiwi")]),
-        // Native workspace composition owns views, editor integration and icons.
+        // Native workspace composition owns views, editor integration and SF Symbol icons.
         .target(
             name: "PurloryWorkspaceUI",
             dependencies: ["PurloryFoundation", "PurloryStorage", "PurloryInference", "PurloryDocumentEngine", "PurloryIntelligence",
-                           "PurloryKoreanBackend", .product(name: "SwiftMath", package: "SwiftMath")],
-            resources: [.process("Resources/Icons")]
+                           "PurloryKoreanBackend", .product(name: "SwiftMath", package: "SwiftMath")]
         ),
         .target(name: "PurloryCore", dependencies: ["PurloryFoundation", "PurloryStorage", "PurloryInference", "PurloryDocumentEngine", "PurloryIntelligence", "PurloryWorkspaceUI"]),
         // @main 진입점만 담은 얇은 실행 셸. 실제 화면/로직은 PurloryCore에 있다.

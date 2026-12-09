@@ -1,5 +1,6 @@
 @testable import PurloryIntelligence
 import AppKit
+import SwiftUI
 import XCTest
 
 @testable import PurloryCore
@@ -68,6 +69,22 @@ final class ContrastTests: XCTestCase {
             ])
     }
 
+    func test모든큐레이션테마_의미텍스트는45대1이상이다() {
+        for preset in PurloryThemePreset.allCases {
+            for scheme in [ColorScheme.light, .dark] {
+                let theme = PurloryTheme.of(scheme, preset: preset)
+                assertMeaningfulTextContrast(theme)
+                assertMeaningfulTextContrast(
+                    theme,
+                    surfaces: [
+                        theme.inactiveEditorSurface,
+                        theme.activeToolSurface,
+                        theme.inactiveToolSurface,
+                    ])
+            }
+        }
+    }
+
     private func assertMeaningfulTextContrast(
         _ theme: PurloryTheme,
         surfaces: [NSColor]? = nil
@@ -89,7 +106,8 @@ final class ContrastTests: XCTestCase {
     }
 
     func test링크레이블과구문색은모든프리셋에서합성대비를충족한다() {
-        for theme in [PurloryTheme.light, .dark, .claudeLight, .claudeDark] {
+        let themes = PurloryThemePreset.allCases.flatMap { [PurloryTheme.of(.light, preset: $0), PurloryTheme.of(.dark, preset: $0)] }
+        for theme in themes {
             let normalLabel = PurloryTheme.composited(
                 theme.linkLabelColor(increaseContrast: false),
                 over: theme.editorSurface

@@ -74,10 +74,9 @@ public struct SettingsView: View {
     // MARK: - Appearance
 
     private var appearanceTab: some View {
-        Form {
+        let activeTheme = palette.theme(for: colorScheme)
+        return Form {
             Section("외형") {
-                // 3상태 — 시스템/라이트/다크를 모두 노출한다 (#29).
-                // 과거 토글은 "시스템 따름"을 숨겨 선택지를 깎았다.
                 Picker("모양", selection: appearanceBinding) {
                     Text("시스템 따름").tag("")
                     Text("라이트").tag("light")
@@ -86,67 +85,126 @@ public struct SettingsView: View {
                 .pickerStyle(.segmented)
             }
 
-            Section("색상") {
-                Picker("테마", selection: $palette.preset) {
+            Section("테마") {
+                LazyVGrid(
+                    columns: [
+                        GridItem(.flexible(), spacing: 10),
+                        GridItem(.flexible(), spacing: 10),
+                    ],
+                    spacing: 10
+                ) {
                     ForEach(PurloryThemePreset.allCases) { preset in
-                        Text(preset.label).tag(preset)
+                        curatedThemeCard(preset, activeTheme: activeTheme)
                     }
                 }
-                Toggle("색상 직접 고르기", isOn: $palette.enabled)
-                if let warning = palette.contrastWarning {
-                    Text(warning)
-                        .purloryUIFont(11)
-                        .foregroundStyle(palette.theme(for: colorScheme).warningC)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityLabel(Text("대비 경고: \(warning)"))
-                }
-                caption(
-                    palette.enabled
-                        ? "아래에서 고른 색이 배경·툴바·사이드바·배지에 쓰여요 — 글자는 항상 읽히도록 따로 관리돼요."
-                        : "지금은 '\(palette.preset.label)' 테마를 쓰고 있어요. 켜면 라이트·다크 각각 다섯 색을 직접 고를 수 있어요.")
-            }
+                .padding(.vertical, 4)
 
-            if palette.enabled {
-                paletteSection(dark: false)
-                paletteSection(dark: true)
+                caption("라이트·다크 모드에 맞춰 조율된 원고 팔레트가 열려 있는 창과 패널에 즉시 반영돼요.")
+
+                if palette.enabled {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "info.circle")
+                                .foregroundStyle(activeTheme.warningC)
+                            Text("이전 버전에서 설정한 사용자 지정 색상이 유지되고 있어요.")
+                                .purloryUIFont(11.5, .medium)
+                            Spacer()
+                            Button("추천 테마로 전환") {
+                                palette.selectPreset(palette.preset)
+                            }
+                            .controlSize(.small)
+                        }
+                        if let warning = palette.contrastWarning {
+                            Text(warning)
+                                .purloryUIFont(11)
+                                .foregroundStyle(activeTheme.warningC)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .accessibilityLabel(Text("대비 경고: \(warning)"))
+                        }
+                    }
+                    .padding(.top, 4)
+                }
             }
         }
         .formStyle(.grouped)
     }
 
-    /// 색상 팔레트 — 밝기 순 5슬롯을 라이트/다크 각각 고른다.
-    ///
-    /// 팔레트는 **배경·표면에만** 쓰인다. 글자색은 팔레트와 무관하게 유지되고,
-    /// 액센트만 팔레트에서 색상을 물려받아 대비에 맞게 명도를 조정한다 —
-    /// 그러지 않으면 밝은 색만 고른 순간 글자가 사라진다.
-    @ViewBuilder private func paletteSection(dark: Bool) -> some View {
-        Section(dark ? "색상 — 다크 모드" : "색상 — 라이트 모드") {
-            ForEach(0..<PurloryPalette.slotCount, id: \.self) { slot in
-                ColorPicker(
-                    PurloryPalette.slotLabels[slot],
-                    selection: paletteBinding(dark: dark, slot: slot),
-                    supportsOpacity: false)
-            }
-            Button("기본값으로 되돌리기") {
-                palette.reset(dark: dark)
-            }
-        }
-    }
+    private func curatedThemeCard(_ preset: PurloryThemePreset, activeTheme: PurloryTheme) -> some View {
+        let preview = PurloryTheme.of(colorScheme, preset: preset)
+        let isSelected = !palette.enabled && palette.preset == preset
+        return Button {
+            palette.selectPreset(preset)
+        } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 0) {
+                    preview.cardSurfaceC
+                        .frame(width: 28)
+                    ZStack(alignment: .leading) {
+                        preview.editorSurfaceC
+                        VStack(alignment: .leading, spacing: 4) {
+                            RoundedRectangle(cornerRadius: 1.5)
+                                .fill(preview.inkC)
+                                .frame(width: 68, height: 3)
+                            RoundedRectangle(cornerRadius: 1.5)
+                                .fill(preview.ink2C.opacity(0.8))
+                                .frame(width: 92, height: 2.5)
+                            HStack(spacing: 4) {
+                                Capsule()
+                                    .fill(preview.blueC)
+                                    .frame(width: 22, height: 4)
+                                RoundedRectangle(cornerRadius: 1.5)
+                                    .fill(preview.ink3C.opacity(0.65))
+                                    .frame(width: 44, height: 2.5)
+                            }
+                        }
+                        .padding(.horizontal, 10)
+                    }
+                }
+                .frame(height: 44)
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(preview.borderHairlineC, lineWidth: 1)
+                )
 
-    /// 슬롯 하나의 색 바인딩 — SwiftUI `Color` ↔ 저장용 hex 왕복.
-    private func paletteBinding(dark: Bool, slot: Int) -> Binding<Color> {
-        Binding(
-            get: {
-                let current = dark ? palette.dark : palette.light
-                return Color(nsColor: current.color(slot))
-            },
-            set: { newValue in
-                let hex = NSColor(newValue).hexValue
-                var current = dark ? palette.dark : palette.light
-                current.hexes[slot] = hex
-                if dark { palette.dark = current } else { palette.light = current }
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(preset.label)
+                        .purloryUIFont(12, .semibold)
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    if isSelected {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(activeTheme.blueC)
+                    }
+                }
+
+                Text(preset.subtitle)
+                    .purloryUIFont(10.5)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-        )
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(isSelected ? activeTheme.activeBgC : Color.primary.opacity(0.03))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(
+                        isSelected ? activeTheme.blueC : Color.primary.opacity(0.10),
+                        lineWidth: isSelected ? 1.5 : 1
+                    )
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("purlory.settings.theme.\(preset.rawValue)")
+        .accessibilityLabel(preset.label)
+        .accessibilityValue(isSelected ? "선택됨" : "")
     }
 
     // MARK: - 자동완성
