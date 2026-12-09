@@ -15,6 +15,7 @@ package struct DualSearchPreparation: Sendable {
     package let revisions: [WritingDocumentID: String]
     package let bodyTokens: [WritingDocumentID: [KoreanLemmaToken]]
     package let titleTokens: [WritingDocumentID: [KoreanLemmaToken]]
+    package let notesTokens: [WritingDocumentID: [KoreanLemmaToken]]
     package let notesByDocument: [WritingDocumentID: String]
     package let tagsByDocument: [WritingDocumentID: Set<String>]
     package let positiveQueryLemmas: [String: [String]]
@@ -42,6 +43,7 @@ public actor ProjectSourceIndex {
         let outline: DocumentOutline
         let bodyTokens: [KoreanLemmaToken]
         let titleTokens: [KoreanLemmaToken]
+        let notesTokens: [KoreanLemmaToken]
         let notes: String
         let tags: Set<String>
     }
@@ -52,7 +54,7 @@ public actor ProjectSourceIndex {
 
     public init(store: ProjectStore) {
         self.store = store
-        self.tokenizer = KoreanSearchTokenizer()
+        self.tokenizer = KoreanSearchTokenizer.shared
     }
 
     package init(store: ProjectStore, tokenizer: KoreanSearchTokenizer) {
@@ -63,18 +65,19 @@ public actor ProjectSourceIndex {
     public func releaseMemory() {
         prepared.removeAll()
         projectID = nil
-        let tokenizer = tokenizer
-        Task { await tokenizer.releaseMemory() }
     }
 
     package func setMemoryPressurePaused(_ paused: Bool) {
         memoryPressurePaused = paused
-        if paused { releaseMemory() }
+        if paused {
+            releaseMemory()
+            let tokenizer = tokenizer
+            Task { await tokenizer.releaseMemory() }
+        }
     }
 
     package func setThermalOrLowPowerPaused(_ paused: Bool) async {
         thermalOrLowPowerPaused = paused
-        await tokenizer.setThermalOrLowPowerPaused(paused)
     }
 
     package func prepare(terms: [String], in project: WritingProject) async throws -> SourceIndexPreparation {
@@ -114,19 +117,22 @@ public actor ProjectSourceIndex {
 
         var positiveQueryLemmas: [String: [String]] = [:]
         var negatedQueryLemmas: [String: [String]] = [:]
-        var lemmaGroups: [[String]] = []
-        var exactTerms: [String] = []
+        var termQueries: [DualFTS5TermQuery] = []
 
         for term in query.positiveTerms {
             try Task.checkCancellation()
-            exactTerms.append(term.text)
+            let exactTerm: String? = (term.text.unicodeScalars.count >= 3 && IndexedSource.hasSafeTrigrams(term.text))
+                ? term.text
+                : nil
+            var lemmaTerms: [String] = []
             if useKiwi && !term.isPhrase {
                 let lemmas = try await tokenizer.queryLemmas(for: term.text)
                 if !lemmas.isEmpty {
                     positiveQueryLemmas[term.text] = lemmas
-                    lemmaGroups.append(lemmas)
+                    lemmaTerms = lemmas
                 }
             }
+            termQueries.append(DualFTS5TermQuery(exactTerm: exactTerm, lemmaTerms: lemmaTerms))
         }
         if useKiwi {
             for term in query.negatedTerms where !term.isPhrase {
@@ -139,8 +145,7 @@ public actor ProjectSourceIndex {
         }
 
         let rows = next.values.map(\.row)
-        let exactTermsSnapshot = exactTerms
-        let lemmaGroupsSnapshot = lemmaGroups
+        let termQueriesSnapshot = termQueries
         let ranked = try await store.withIntelligenceFile(
             projectID: project.id,
             name: IntelligenceDatabase.fileName,
@@ -148,7 +153,7 @@ public actor ProjectSourceIndex {
         ) { url in
             try IntelligenceDatabase.withConnection(at: url) { database in
                 try database.reconcileSources(rows)
-                return try database.rankedDualSearch(exactTerms: exactTermsSnapshot, lemmaGroups: lemmaGroupsSnapshot)
+                return try database.rankedDualSearch(termQueries: termQueriesSnapshot)
             }
         }
         try Task.checkCancellation()
@@ -159,6 +164,7 @@ public actor ProjectSourceIndex {
             revisions: next.mapValues { String(ProjectDigest.hash(Data($0.row.body.utf8)).prefix(16)) },
             bodyTokens: next.mapValues(\.bodyTokens),
             titleTokens: next.mapValues(\.titleTokens),
+            notesTokens: next.mapValues(\.notesTokens),
             notesByDocument: next.mapValues(\.notes),
             tagsByDocument: next.mapValues(\.tags),
             positiveQueryLemmas: positiveQueryLemmas,
@@ -268,6 +274,7 @@ public actor ProjectSourceIndex {
                 outline: outline,
                 bodyTokens: bodyTokens,
                 titleTokens: titleTokens,
+                notesTokens: notesTokens,
                 notes: metadata.notes,
                 tags: metadata.tags
             )

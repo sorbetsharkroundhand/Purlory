@@ -349,23 +349,15 @@ public enum SourceSearch {
         let usedIndex = preparation != nil
         let usedLemmatization = preparation?.usedLemmatization ?? false
 
-        // Can we safely prune documents using SQLite Dual FTS5?
-        // Only when there are positive terms, no aliases, and every positive term is covered by
-        // trigram (>= 3 chars & safe trigrams) so 1-2 char substrings are never falsely pruned.
-        let canPruneWithFTS: Bool = {
-            guard let preparation, !parsed.positiveTerms.isEmpty, aliasList.isEmpty else { return false }
-            let allTrigramSafe = parsed.positiveTerms.allSatisfy {
-                $0.text.unicodeScalars.count >= 3 && IndexedSource.hasSafeTrigrams($0.text)
-            }
-            return allTrigramSafe && !preparation.ranked.indexedDocuments.isEmpty
-        }()
-
+        // Per-term Dual FTS5 intersection: each trigram-safe positive term evaluates
+        // `(exactDocs(t) ∪ lemmaDocs(t) ∪ fallback)` and intersects across terms, so mixed
+        // lemma + substring/phrase multi-term queries never falsely prune valid documents.
         let ftsCandidateIDs: Set<WritingDocumentID>? = {
-            guard canPruneWithFTS, let preparation else { return nil }
-            var ids = Set(preparation.ranked.exactBM25.keys)
-            ids.formUnion(preparation.ranked.lemmaBM25.keys)
-            ids.formUnion(preparation.ranked.literalFallbackDocuments)
-            return ids
+            guard let preparation,
+                  !parsed.positiveTerms.isEmpty,
+                  aliasList.isEmpty,
+                  !preparation.ranked.indexedDocuments.isEmpty else { return nil }
+            return preparation.ranked.candidateDocuments
         }()
 
         var outlines = preparation?.outlines ?? [:]
@@ -420,8 +412,9 @@ public enum SourceSearch {
 
             let bodyTokens = preparation?.bodyTokens[document.id] ?? []
             let titleTokens = preparation?.titleTokens[document.id] ?? []
+            let notesTokens = preparation?.notesTokens[document.id] ?? []
 
-            // Negation check (-term, -"phrase") against scoped content
+            // Negation check (-term, -"phrase") against scoped content (including Kiwi lemmas on title, body, and notes)
             if matchesAnyNegation(
                 parsed.negatedTerms,
                 title: document.title,
@@ -430,6 +423,7 @@ public enum SourceSearch {
                 regions: regions,
                 bodyTokens: bodyTokens,
                 titleTokens: titleTokens,
+                notesTokens: notesTokens,
                 negatedQueryLemmas: preparation?.negatedQueryLemmas ?? [:],
                 includeTitleAndNotes: options.scope == .project && sceneFilters.isEmpty
             ) {
@@ -443,32 +437,34 @@ public enum SourceSearch {
 
             // Filter-only query (no positive terms): emit an anchored hit per matching region/document
             if parsed.positiveTerms.isEmpty {
-                if let region = regions.first {
-                    let anchorRange = openingAnchorRange(in: ns, region: region)
-                    let context = evidenceContextRange(in: ns, region: region, match: anchorRange)
-                    let scene = sceneContaining(anchorRange.location, in: outline)
-                    let (snippet, _) = buildHighlightedSnippet(in: ns, region: region, match: anchorRange)
-                    let hit = SourceSearchHit(
-                        projectID: project.id,
+                let region = regions.first ?? (0..<0)
+                let anchorRange = openingAnchorRange(in: ns, region: region)
+                let hasBodyAnchor = anchorRange.length > 0
+                let context = hasBodyAnchor ? evidenceContextRange(in: ns, region: region, match: anchorRange) : NSRange(location: 0, length: 0)
+                let scene = hasBodyAnchor ? sceneContaining(anchorRange.location, in: outline) : nil
+                let quote = hasBodyAnchor ? ns.substring(with: context) : document.title
+                let matchedText = hasBodyAnchor ? ns.substring(with: anchorRange) : document.title
+                let snippet = hasBodyAnchor ? buildHighlightedSnippet(in: ns, region: region, match: anchorRange).0 : document.title
+                let hit = SourceSearchHit(
+                    projectID: project.id,
+                    documentID: document.id,
+                    title: document.title,
+                    evidence: EvidenceAnchor(
                         documentID: document.id,
-                        title: document.title,
-                        evidence: EvidenceAnchor(
-                            documentID: document.id,
-                            sceneHash: scene?.contentHash,
-                            quote: ns.substring(with: context),
-                            utf16Hint: context.location
-                        ),
-                        revision: revision,
-                        matchedText: ns.substring(with: anchorRange),
-                        matchedRange: anchorRange,
-                        reason: .title,
-                        score: 10.0,
-                        sceneHeading: sceneHeadingLabel(for: scene),
-                        snippet: snippet,
-                        highlightRanges: []
-                    )
-                    allHits.append(RankedCandidateHit(hit: hit, documentIndex: documentIndex, reasonPriority: 4))
-                }
+                        sceneHash: scene?.contentHash,
+                        quote: quote,
+                        utf16Hint: hasBodyAnchor ? context.location : 0
+                    ),
+                    revision: revision,
+                    matchedText: matchedText,
+                    matchedRange: hasBodyAnchor ? anchorRange : NSRange(location: 0, length: 0),
+                    reason: .title,
+                    score: 10.0,
+                    sceneHeading: sceneHeadingLabel(for: scene),
+                    snippet: snippet,
+                    highlightRanges: []
+                )
+                allHits.append(RankedCandidateHit(hit: hit, documentIndex: documentIndex, reasonPriority: 4))
                 continue
             }
 
@@ -493,8 +489,12 @@ public enum SourceSearch {
                 )
                 if !titleHit { titleMatchedAllTerms = false }
 
-                let notesHit = allowTitleAndNotes && !metadata.notes.isEmpty
-                    && metadata.notes.range(of: term.text, options: .caseInsensitive) != nil
+                let notesHit = allowTitleAndNotes && !metadata.notes.isEmpty && matchesTextOrLemmas(
+                    term: term,
+                    text: metadata.notes,
+                    tokens: notesTokens,
+                    queryLemmas: queryLemmas
+                )
                 if !notesHit { notesMatchedAllTerms = false }
 
                 var termOccurrences: [OccurrenceCandidate] = []
@@ -578,17 +578,34 @@ public enum SourceSearch {
             let deduped = deduplicateOccurrences(perDocOccurrences)
 
             if deduped.isEmpty {
-                // Title-only or notes-only match: anchor safely into document opening so navigation/evidence stays valid
-                guard let region = regions.first else { continue }
+                // Title-only or notes-only match: anchor safely into document opening when body is non-empty,
+                // or fall back to a zero-length anchor with title/notes evidence when body is empty.
+                let region = regions.first ?? (0..<0)
                 let anchorRange = openingAnchorRange(in: ns, region: region)
-                guard anchorRange.length > 0 else { continue }
-                let context = evidenceContextRange(in: ns, region: region, match: anchorRange)
-                let scene = sceneContaining(anchorRange.location, in: outline)
+                let hasBodyAnchor = anchorRange.length > 0
+                let context = hasBodyAnchor
+                    ? evidenceContextRange(in: ns, region: region, match: anchorRange)
+                    : NSRange(location: 0, length: 0)
+                let scene = hasBodyAnchor ? sceneContaining(anchorRange.location, in: outline) : nil
                 let isTitleHit = titleMatchedAllTerms
                 let tierScore = isTitleHit ? 100.0 : (notesMatchedAllTerms ? 2.0 : 5.0)
+                let bodyPreview = hasBodyAnchor ? ns.substring(with: context) : ""
                 let (snippet, highlights) = isTitleHit
-                    ? buildTitleSnippet(title: document.title, terms: parsed.positiveTerms, bodyPreview: ns.substring(with: context))
-                    : buildNotesSnippet(notes: metadata.notes, terms: parsed.positiveTerms)
+                    ? buildTitleSnippet(
+                        title: document.title,
+                        terms: parsed.positiveTerms,
+                        titleTokens: titleTokens,
+                        positiveQueryLemmas: preparation?.positiveQueryLemmas ?? [:],
+                        bodyPreview: bodyPreview
+                    )
+                    : buildNotesSnippet(
+                        notes: metadata.notes,
+                        terms: parsed.positiveTerms,
+                        notesTokens: notesTokens,
+                        positiveQueryLemmas: preparation?.positiveQueryLemmas ?? [:]
+                    )
+                let quote = hasBodyAnchor ? bodyPreview : (snippet.isEmpty ? document.title : snippet)
+                let matchedText = hasBodyAnchor ? ns.substring(with: anchorRange) : document.title
                 let hit = SourceSearchHit(
                     projectID: project.id,
                     documentID: document.id,
@@ -596,12 +613,12 @@ public enum SourceSearch {
                     evidence: EvidenceAnchor(
                         documentID: document.id,
                         sceneHash: scene?.contentHash,
-                        quote: ns.substring(with: context),
-                        utf16Hint: context.location
+                        quote: quote,
+                        utf16Hint: hasBodyAnchor ? context.location : 0
                     ),
                     revision: revision,
-                    matchedText: ns.substring(with: anchorRange),
-                    matchedRange: anchorRange,
+                    matchedText: matchedText,
+                    matchedRange: hasBodyAnchor ? anchorRange : NSRange(location: 0, length: 0),
                     reason: .title,
                     score: tierScore + ftsBM25Score,
                     sceneHeading: sceneHeadingLabel(for: scene),
@@ -833,6 +850,7 @@ public enum SourceSearch {
         regions: [Range<Int>],
         bodyTokens: [KoreanLemmaToken],
         titleTokens: [KoreanLemmaToken],
+        notesTokens: [KoreanLemmaToken],
         negatedQueryLemmas: [String: [String]],
         includeTitleAndNotes: Bool
     ) -> Bool {
@@ -842,7 +860,7 @@ public enum SourceSearch {
                 if matchesTextOrLemmas(term: neg, text: title, tokens: titleTokens, queryLemmas: lemmas) {
                     return true
                 }
-                if !notes.isEmpty, notes.range(of: neg.text, options: .caseInsensitive) != nil {
+                if !notes.isEmpty, matchesTextOrLemmas(term: neg, text: notes, tokens: notesTokens, queryLemmas: lemmas) {
                     return true
                 }
             }
@@ -952,23 +970,38 @@ public enum SourceSearch {
     private static func buildTitleSnippet(
         title: String,
         terms: [ParsedSearchQuery.Term],
+        titleTokens: [KoreanLemmaToken],
+        positiveQueryLemmas: [String: [String]],
         bodyPreview: String
     ) -> (String, [NSRange]) {
         let cleanPreview = bodyPreview.replacingOccurrences(of: "\n", with: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let snippet = cleanPreview.isEmpty ? title : "\(title) — \(cleanPreview)"
         let ns = snippet as NSString
+        let titleLength = (title as NSString).length
         var highlights: [NSRange] = []
         for term in terms {
-            let r = ns.range(of: term.text, options: .caseInsensitive, range: NSRange(location: 0, length: (title as NSString).length))
-            if r.location != NSNotFound { highlights.append(r) }
+            let r = ns.range(of: term.text, options: .caseInsensitive, range: NSRange(location: 0, length: titleLength))
+            if r.location != NSNotFound {
+                highlights.append(r)
+            } else if !term.isPhrase, let lemmas = positiveQueryLemmas[term.text], !lemmas.isEmpty {
+                let target = Set(lemmas)
+                for token in titleTokens where target.contains(token.lemma) {
+                    let tr = token.range.nsRange
+                    if tr.location >= 0 && NSMaxRange(tr) <= titleLength {
+                        highlights.append(tr)
+                    }
+                }
+            }
         }
         return (snippet, highlights)
     }
 
     private static func buildNotesSnippet(
         notes: String,
-        terms: [ParsedSearchQuery.Term]
+        terms: [ParsedSearchQuery.Term],
+        notesTokens: [KoreanLemmaToken],
+        positiveQueryLemmas: [String: [String]]
     ) -> (String, [NSRange]) {
         let clean = notes.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
         let bounded = String(clean.prefix(120))
@@ -976,7 +1009,17 @@ public enum SourceSearch {
         var highlights: [NSRange] = []
         for term in terms {
             let r = ns.range(of: term.text, options: .caseInsensitive)
-            if r.location != NSNotFound { highlights.append(r) }
+            if r.location != NSNotFound {
+                highlights.append(r)
+            } else if !term.isPhrase, let lemmas = positiveQueryLemmas[term.text], !lemmas.isEmpty {
+                let target = Set(lemmas)
+                for token in notesTokens where target.contains(token.lemma) {
+                    let surfaceRange = ns.range(of: token.surface, options: .caseInsensitive)
+                    if surfaceRange.location != NSNotFound {
+                        highlights.append(surfaceRange)
+                    }
+                }
+            }
         }
         return (bounded, highlights)
     }

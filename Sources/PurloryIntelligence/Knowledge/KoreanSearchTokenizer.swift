@@ -4,6 +4,8 @@ import PurloryKoreanBackend
 /// Shared lazy Kiwi lemmatizer for project search indexing and query normalization.
 /// Never runs on the foreground typing or Ghost prediction hot paths.
 package actor KoreanSearchTokenizer {
+    package static let shared = KoreanSearchTokenizer()
+
     private let resourcesURL: URL?
     private var worker: KoreanNativeWorker?
     private var morphology: KoreanMorphology?
@@ -26,10 +28,14 @@ package actor KoreanSearchTokenizer {
     }
 
     /// Tokenizes arbitrary-length text into normalized Korean/multilingual search lemmas
-    /// with exact original UTF-16 surface ranges.
+    /// with exact original UTF-16 surface ranges. Non-Hangul text uses fast Unicode tokenization
+    /// directly so English/symbol-only documents never incur Kiwi model initialization.
     package func tokenize(_ text: String, respectEnergyPolicy: Bool = false) async throws -> [KoreanLemmaToken] {
         try Task.checkCancellation()
         guard !text.isEmpty else { return [] }
+        guard Self.containsHangul(text) else {
+            return Self.fallbackTokens(in: text)
+        }
         if respectEnergyPolicy && isEnergyConstrained() {
             return Self.fallbackTokens(in: text)
         }
@@ -100,6 +106,17 @@ package actor KoreanSearchTokenizer {
         self.worker = createdWorker
         self.morphology = createdMorphology
         return createdMorphology
+    }
+
+    package static func containsHangul(_ text: String) -> Bool {
+        text.unicodeScalars.contains { scalar in
+            let v = scalar.value
+            return (0xAC00...0xD7A3).contains(v)
+                || (0x1100...0x11FF).contains(v)
+                || (0x3130...0x318F).contains(v)
+                || (0xA960...0xA97F).contains(v)
+                || (0xD7B0...0xD7FF).contains(v)
+        }
     }
 
     /// Deterministic whitespace/punctuation fallback when Kiwi is unavailable or energy-paused.

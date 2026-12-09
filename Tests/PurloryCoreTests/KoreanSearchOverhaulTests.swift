@@ -729,6 +729,160 @@ final class KoreanSearchOverhaulTests: XCTestCase {
         await index.setThermalOrLowPowerPaused(false)
     }
 
+    // MARK: - 8. Audit Regressions: Mixed Multi-Term Dual FTS5, Empty-Body Title, Notes Lemmatization
+
+    func testMixedMultiTermLemmaAndSubstringOrPhraseDoesNotFalselyPrune() async throws {
+        let root = try temporaryProjectRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ProjectStore(root: root)
+
+        let target = WritingDocument(
+            id: WritingDocumentID(),
+            title: "혼합 검색 대상",
+            body: "민준은 차가운 바람 속을 끝까지 달렸다. 단서 코드는 xxabcdefyy 였다.",
+            kind: .manuscript
+        )
+        let distractor1 = WritingDocument(
+            id: WritingDocumentID(),
+            title: "오답 1",
+            body: "민준은 공원을 달렸다. 다른 코드는 zzzzzz 였다.",
+            kind: .manuscript
+        )
+        let distractor2 = WritingDocument(
+            id: WritingDocumentID(),
+            title: "오답 2",
+            body: "차가운 바람과 xxabcdefyy 단서만 남아 있다.",
+            kind: .manuscript
+        )
+        let project = WritingProject(
+            id: WritingProjectID(),
+            title: "혼합 다중 항 회귀",
+            mode: .fiction,
+            documents: [target, distractor1, distractor2]
+        )
+        try await store.save(project)
+        let index = ProjectSourceIndex(store: store)
+
+        // Term 1 ("달리다") matches ONLY via Kiwi lemma ("달렸다");
+        // Term 2 ("abcdef") matches ONLY via trigram substring ("xxabcdefyy").
+        let mixedSubstring = try await SourceSearch.search(
+            query: "달리다 abcdef",
+            in: project,
+            origin: target.id,
+            cursor: 0,
+            options: SourceSearchOptions(scope: .project, limit: 20),
+            index: index
+        )
+        XCTAssertTrue(mixedSubstring.usedIndex)
+        XCTAssertEqual(Set(mixedSubstring.hits.map(\.documentID)), [target.id],
+                       "Mixed lemma + trigram-substring multi-term query must not falsely prune valid document")
+
+        // Term 1 ("달리다") matches ONLY via Kiwi lemma ("달렸다");
+        // Term 2 ("차가운 바람") is a quoted phrase (trigram only, no lemma expansion).
+        let mixedPhrase = try await SourceSearch.search(
+            query: "달리다 \"차가운 바람\"",
+            in: project,
+            origin: target.id,
+            cursor: 0,
+            options: SourceSearchOptions(scope: .project, limit: 20),
+            index: index
+        )
+        XCTAssertTrue(mixedPhrase.usedIndex)
+        XCTAssertEqual(Set(mixedPhrase.hits.map(\.documentID)), [target.id],
+                       "Mixed lemma + quoted phrase multi-term query must not falsely prune valid document")
+    }
+
+    func testEmptyBodyTitleHitsAndNotesKiwiLemmatizationWorkConsistently() async throws {
+        let root = try temporaryProjectRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ProjectStore(root: root)
+
+        let emptyExactStub = WritingDocument(
+            id: WritingDocumentID(),
+            title: "달리다 초고",
+            body: "",
+            kind: .manuscript
+        )
+        let emptyInflectedStub = WritingDocument(
+            id: WritingDocumentID(),
+            title: "어둠 속을 달렸다",
+            body: "",
+            kind: .manuscript
+        )
+        let notesDoc = WritingDocument(
+            id: WritingDocumentID(),
+            title: "등장인물 설정",
+            body: "이 문서 본문에는 일반적인 배경 묘사만 적혀 있다.",
+            kind: .note
+        )
+        let notesExcludeDoc = WritingDocument(
+            id: WritingDocumentID(),
+            title: "항구 메모",
+            body: "조용한 항구 풍경 묘사.",
+            kind: .note
+        )
+        let notesKeepDoc = WritingDocument(
+            id: WritingDocumentID(),
+            title: "항구 기록",
+            body: "조용한 항구 풍경 묘사.",
+            kind: .note
+        )
+
+        var project = WritingProject(
+            id: WritingProjectID(),
+            title: "빈 본문 및 메모 표제어 회귀",
+            mode: .fiction,
+            documents: [emptyExactStub, emptyInflectedStub, notesDoc, notesExcludeDoc, notesKeepDoc]
+        )
+        project.userData[WriterDocumentData.key(for: notesDoc.id)] = try WriterDocumentData(
+            documentID: notesDoc.id,
+            characters: [CharacterCard(name: "서연", note: "어린 시절 바닷가를 매일 힘껏 달렸다.")]
+        ).encoded()
+        project.userData[WriterDocumentData.key(for: notesExcludeDoc.id)] = try WriterDocumentData(
+            documentID: notesExcludeDoc.id,
+            characters: [CharacterCard(name: "선원", note: "폭풍을 피해 밤새 달렸다.")]
+        ).encoded()
+        project.userData[WriterDocumentData.key(for: notesKeepDoc.id)] = try WriterDocumentData(
+            documentID: notesKeepDoc.id,
+            characters: [CharacterCard(name: "등대지기", note: "항상 자리를 지킨다.")]
+        ).encoded()
+        try await store.save(project)
+        let index = ProjectSourceIndex(store: store)
+
+        // Empty-body title matches (both exact "달리다 초고" and inflected "어둠 속을 달렸다") AND inflected notes match ("달렸다") must all be returned
+        let page = try await SourceSearch.search(
+            query: "달리다",
+            in: project,
+            origin: notesDoc.id,
+            cursor: 0,
+            options: SourceSearchOptions(scope: .project, limit: 20),
+            index: index
+        )
+        let matchedDocIDs = Set(page.hits.map(\.documentID))
+        XCTAssertTrue(matchedDocIDs.contains(emptyExactStub.id), "Empty-body exact title hit must not be dropped")
+        XCTAssertTrue(matchedDocIDs.contains(emptyInflectedStub.id), "Empty-body inflected title hit must not be dropped")
+        XCTAssertTrue(matchedDocIDs.contains(notesDoc.id), "Inflected Korean term in character notes must match via Kiwi lemmas")
+
+        // Empty-body title hit must still have valid snippet & title highlight
+        let emptyHit = try XCTUnwrap(page.hits.first { $0.documentID == emptyExactStub.id })
+        XCTAssertEqual(emptyHit.reason, .title)
+        XCTAssertFalse(emptyHit.snippet.isEmpty)
+        XCTAssertFalse(emptyHit.highlightRanges.isEmpty)
+
+        // Lemmatized negation ("항구 -달리다") must also exclude notesExcludeDoc whose notes contain inflected "달렸다"
+        let negNotesPage = try await SourceSearch.search(
+            query: "항구 -달리다",
+            in: project,
+            origin: notesDoc.id,
+            cursor: 0,
+            options: SourceSearchOptions(scope: .project, limit: 20),
+            index: index
+        )
+        let negDocIDs = Set(negNotesPage.hits.map(\.documentID))
+        XCTAssertFalse(negDocIDs.contains(notesExcludeDoc.id), "Negated inflected term in notes must exclude document")
+        XCTAssertTrue(negDocIDs.contains(notesKeepDoc.id))
+    }
+
     // MARK: - SQLite Helpers
 
     private func executeSQLite(at url: URL, _ body: (OpaquePointer) throws -> Void) throws {

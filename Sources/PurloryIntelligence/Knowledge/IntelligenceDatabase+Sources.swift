@@ -2,11 +2,26 @@ import Foundation
 import SQLite3
 import PurloryFoundation
 
+package struct DualFTS5TermQuery: Sendable, Equatable {
+    /// Non-nil when the term is >= 3 Unicode scalars and trigram-safe for `source_fts`.
+    package let exactTerm: String?
+    /// Normalized Kiwi lemmas for `source_lemma_fts` (empty for quoted exact phrases or when disabled).
+    package let lemmaTerms: [String]
+
+    package init(exactTerm: String?, lemmaTerms: [String]) {
+        self.exactTerm = exactTerm
+        self.lemmaTerms = lemmaTerms
+    }
+}
+
 package struct DualFTS5SearchResult: Sendable, Equatable {
-    /// Raw SQLite FTS5 `bm25()` scores from `source_fts` (trigram). Lower (more negative) = better match.
+    /// Accumulated SQLite FTS5 `bm25()` scores from `source_fts` (trigram). Lower (more negative) = better match.
     package let exactBM25: [WritingDocumentID: Double]
-    /// Raw SQLite FTS5 `bm25()` scores from `source_lemma_fts` (`unicode61` over Kiwi lemmas). Lower = better match.
+    /// Accumulated SQLite FTS5 `bm25()` scores from `source_lemma_fts` (`unicode61` over Kiwi lemmas). Lower = better match.
     package let lemmaBM25: [WritingDocumentID: Double]
+    /// Exact intersection across all trigram-safe positive terms of `(exactDocs(t) ∪ lemmaDocs(t) ∪ fallback)`.
+    /// Nil when no positive term can safely prune via FTS5.
+    package let candidateDocuments: Set<WritingDocumentID>?
     /// Documents requiring literal scan fallback due to non-trigram-safe scripts/marks.
     package let literalFallbackDocuments: Set<WritingDocumentID>
     /// All indexed document IDs currently in the database for this project.
@@ -125,8 +140,10 @@ extension IntelligenceDatabase {
         return candidates
     }
 
-    /// Dual FTS5 ranked lookup combining trigram exact/substring BM25 and Kiwi-lemmatized `unicode61` BM25.
-    func rankedDualSearch(exactTerms: [String], lemmaGroups: [[String]]) throws -> DualFTS5SearchResult {
+    /// Dual FTS5 ranked lookup evaluating each positive term independently across `source_fts` (trigram)
+    /// and `source_lemma_fts` (`unicode61`), intersecting per-term `(exact ∪ lemma ∪ fallback)` candidate
+    /// sets so mixed lemma + substring/phrase multi-term queries never falsely prune valid documents.
+    func rankedDualSearch(termQueries: [DualFTS5TermQuery]) throws -> DualFTS5SearchResult {
         var fallback: Set<WritingDocumentID> = []
         var indexed: Set<WritingDocumentID> = []
         try query("SELECT document_id, literal_fallback FROM sources") { row in
@@ -140,13 +157,19 @@ extension IntelligenceDatabase {
         }
 
         var exactBM25: [WritingDocumentID: Double] = [:]
-        let trigramSafeTerms = exactTerms.filter {
-            $0.unicodeScalars.count >= 3 && IndexedSource.hasSafeTrigrams($0)
-        }
-        if !trigramSafeTerms.isEmpty {
-            let clauses = trigramSafeTerms.compactMap { SearchQueryParser.escapeFTS5Token($0) }
-            if !clauses.isEmpty {
-                let matchExpr = clauses.joined(separator: " AND ")
+        var lemmaBM25: [WritingDocumentID: Double] = [:]
+        var intersectedCandidates: Set<WritingDocumentID>?
+
+        for termQuery in termQueries {
+            try Task.checkCancellation()
+            var termCandidates: Set<WritingDocumentID> = fallback
+            let canPruneThisTerm: Bool
+
+            if let exact = termQuery.exactTerm,
+               exact.unicodeScalars.count >= 3,
+               IndexedSource.hasSafeTrigrams(exact),
+               let escaped = SearchQueryParser.escapeFTS5Token(exact) {
+                canPruneThisTerm = true
                 try query(
                     """
                     SELECT sources.document_id, bm25(source_fts, \(Self.bm25WeightSQL))
@@ -154,36 +177,46 @@ extension IntelligenceDatabase {
                     JOIN sources ON sources.id = source_fts.rowid
                     WHERE source_fts MATCH ?
                     """,
+                    [.text(escaped)]
+                ) { row in
+                    if let id = UUID(uuidString: Self.text(row, 0)) {
+                        let docID = WritingDocumentID(rawValue: id)
+                        exactBM25[docID, default: 0] += Self.double(row, 1)
+                        termCandidates.insert(docID)
+                    }
+                }
+            } else {
+                canPruneThisTerm = false
+            }
+
+            let lemmaTokens = termQuery.lemmaTerms.compactMap { SearchQueryParser.escapeFTS5Token($0) }
+            if !lemmaTokens.isEmpty {
+                let matchExpr = lemmaTokens.count == 1
+                    ? lemmaTokens[0]
+                    : lemmaTokens.joined(separator: " AND ")
+                try query(
+                    """
+                    SELECT sources.document_id, bm25(source_lemma_fts, \(Self.bm25WeightSQL))
+                    FROM source_lemma_fts
+                    JOIN sources ON sources.id = source_lemma_fts.rowid
+                    WHERE source_lemma_fts MATCH ?
+                    """,
                     [.text(matchExpr)]
                 ) { row in
                     if let id = UUID(uuidString: Self.text(row, 0)) {
-                        exactBM25[WritingDocumentID(rawValue: id)] = Self.double(row, 1)
+                        let docID = WritingDocumentID(rawValue: id)
+                        lemmaBM25[docID, default: 0] += Self.double(row, 1)
+                        termCandidates.insert(docID)
                     }
                 }
             }
-        }
 
-        var lemmaBM25: [WritingDocumentID: Double] = [:]
-        let nonEmptyGroups = lemmaGroups.map { group in
-            group.compactMap { SearchQueryParser.escapeFTS5Token($0) }
-        }.filter { !$0.isEmpty }
-        if !nonEmptyGroups.isEmpty {
-            // Every query term group is ANDed; multiple lemmas from one query term are ANDed inside the group.
-            let groupClauses = nonEmptyGroups.map { group in
-                group.count == 1 ? group[0] : "(" + group.joined(separator: " AND ") + ")"
-            }
-            let matchExpr = groupClauses.joined(separator: " AND ")
-            try query(
-                """
-                SELECT sources.document_id, bm25(source_lemma_fts, \(Self.bm25WeightSQL))
-                FROM source_lemma_fts
-                JOIN sources ON sources.id = source_lemma_fts.rowid
-                WHERE source_lemma_fts MATCH ?
-                """,
-                [.text(matchExpr)]
-            ) { row in
-                if let id = UUID(uuidString: Self.text(row, 0)) {
-                    lemmaBM25[WritingDocumentID(rawValue: id)] = Self.double(row, 1)
+            if canPruneThisTerm {
+                if var current = intersectedCandidates {
+                    current.formIntersection(termCandidates)
+                    intersectedCandidates = current
+                } else {
+                    intersectedCandidates = termCandidates
                 }
             }
         }
@@ -191,6 +224,7 @@ extension IntelligenceDatabase {
         return DualFTS5SearchResult(
             exactBM25: exactBM25,
             lemmaBM25: lemmaBM25,
+            candidateDocuments: intersectedCandidates,
             literalFallbackDocuments: fallback,
             indexedDocuments: indexed
         )
