@@ -24,12 +24,12 @@ final class WorkspaceThemeAndChromeTests: XCTestCase {
         XCTAssertEqual(light.sepStrong.hexValue, 0xD6D2C6)
         XCTAssertEqual(light.borderHairline.hexValue, 0xE2DFD5)
         XCTAssertEqual(light.ink.hexValue, 0x292724)
-        XCTAssertEqual(light.ink2.hexValue, 0x5A5751)
+        XCTAssertEqual(light.ink2.hexValue, 0x514E48)
         XCTAssertEqual(light.ink3.hexValue, 0x66635C)
         XCTAssertEqual(light.mutedInk.hexValue, 0x85827A)
-        XCTAssertEqual(light.caret.hexValue, 0xC86442)
-        XCTAssertEqual(light.novel.hexValue, 0xC86442)
-        XCTAssertEqual(light.blue.hexValue, 0xC86442)
+        XCTAssertEqual(light.caret.hexValue, 0xA64726)
+        XCTAssertEqual(light.novel.hexValue, 0xA64726)
+        XCTAssertEqual(light.blue.hexValue, 0xA64726)
         XCTAssertEqual(light.pill.hexValue, 0xFAF8F2)
         XCTAssertEqual(light.pillBorder.hexValue, 0xE2DFD5)
 
@@ -49,25 +49,31 @@ final class WorkspaceThemeAndChromeTests: XCTestCase {
         XCTAssertEqual(dark.sepStrong.hexValue, 0x3E3B36)
         XCTAssertEqual(dark.borderHairline.hexValue, 0x33312D)
         XCTAssertEqual(dark.ink.hexValue, 0xE8E6DF)
-        XCTAssertEqual(dark.ink2.hexValue, 0xB5B2A8)
-        XCTAssertEqual(dark.ink3.hexValue, 0x9B988F)
+        XCTAssertEqual(dark.ink2.hexValue, 0xBBB8AE)
+        XCTAssertEqual(dark.ink3.hexValue, 0xA6A39A)
         XCTAssertEqual(dark.mutedInk.hexValue, 0x8C8980)
-        XCTAssertEqual(dark.caret.hexValue, 0xD97757)
-        XCTAssertEqual(dark.novel.hexValue, 0xD97757)
-        XCTAssertEqual(dark.blue.hexValue, 0xD97757)
+        XCTAssertEqual(dark.caret.hexValue, 0xE18464)
+        XCTAssertEqual(dark.novel.hexValue, 0xE18464)
+        XCTAssertEqual(dark.blue.hexValue, 0xE18464)
         XCTAssertEqual(dark.pill.hexValue, 0x282623)
         XCTAssertEqual(dark.pillBorder.hexValue, 0x3E3B36)
 
         let increaseContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
         XCTAssertEqual(light.workspaceMuted.hexValue, increaseContrast ? 0x66635C : 0x85827A)
-        XCTAssertEqual(dark.workspaceMuted.hexValue, increaseContrast ? 0x9B988F : 0x8C8980)
+        XCTAssertEqual(dark.workspaceMuted.hexValue, increaseContrast ? 0xA6A39A : 0x8C8980)
 
         XCTAssertEqual(PurloryTheme.of(.light, preset: .purlory), .light)
         XCTAssertEqual(PurloryTheme.of(.dark, preset: .purlory), .dark)
         XCTAssertEqual(PurloryTheme.of(.light, preset: .claude), .claudeLight)
         XCTAssertEqual(PurloryTheme.of(.dark, preset: .claude), .claudeDark)
+        XCTAssertEqual(PurloryTheme.of(.light, preset: .sepia), .sepiaLight)
+        XCTAssertEqual(PurloryTheme.of(.dark, preset: .sepia), .sepiaDark)
+        XCTAssertEqual(PurloryTheme.of(.light, preset: .sage), .sageLight)
+        XCTAssertEqual(PurloryTheme.of(.dark, preset: .sage), .sageDark)
         XCTAssertEqual(PurloryThemePreset.purlory.shortLabel, "기본")
         XCTAssertEqual(PurloryThemePreset.claude.shortLabel, "Claude")
+        XCTAssertEqual(PurloryThemePreset.sepia.shortLabel, "세피아")
+        XCTAssertEqual(PurloryThemePreset.sage.shortLabel, "서재")
     }
 
     func testPaletteSettingsPresetPersistenceRoundTripAndThemeSwitching() {
@@ -105,7 +111,7 @@ final class WorkspaceThemeAndChromeTests: XCTestCase {
     }
 
     func testFourTierSurfaceLuminanceHierarchyAcrossAllPresets() {
-        for theme in [PurloryTheme.claudeLight, .claudeDark, .dark] {
+        for theme in [PurloryTheme.claudeLight, .claudeDark, .dark, .sepiaLight, .sepiaDark, .sageLight, .sageDark] {
             let windowLum = theme.workspaceSurface.relativeLuminance
             let sidebarLum = theme.cardSurface.relativeLuminance
             let inactiveCanvasLum = theme.inactiveEditorSurface.relativeLuminance
@@ -126,7 +132,8 @@ final class WorkspaceThemeAndChromeTests: XCTestCase {
         XCTAssertLessThan(lightWindowLum, lightInactiveLum)
         XCTAssertLessThan(lightInactiveLum, lightActiveLum)
 
-        for theme in [PurloryTheme.claudeLight, .claudeDark, .light, .dark] {
+        let allThemes = PurloryThemePreset.allCases.flatMap { [PurloryTheme.of(.light, preset: $0), PurloryTheme.of(.dark, preset: $0)] }
+        for theme in allThemes {
             XCTAssertLessThan(theme.inactiveToolSurface.relativeLuminance, theme.activeToolSurface.relativeLuminance)
             XCTAssertLessThan(theme.activeToolSurface.relativeLuminance, theme.editorSurface.relativeLuminance)
             XCTAssertGreaterThanOrEqual(theme.footerInk.contrastRatio(against: theme.editorSurface), 4.5)
@@ -268,13 +275,13 @@ final class WorkspaceThemeAndChromeTests: XCTestCase {
         let textView = try XCTUnwrap(findTextView(in: host))
         XCTAssertEqual(textView.palette, .claudeLight)
         XCTAssertEqual(textView.insertionPointColor, PurloryTheme.claudeLight.caret)
-        XCTAssertEqual(textView.insertionPointColor.hexValue, 0xC86442)
+        XCTAssertEqual(textView.insertionPointColor.hexValue, 0xA64726)
 
         host.rootView = makeEditorView(theme: .claudeDark)
         await layout()
         XCTAssertEqual(textView.palette, .claudeDark)
         XCTAssertEqual(textView.insertionPointColor, PurloryTheme.claudeDark.caret)
-        XCTAssertEqual(textView.insertionPointColor.hexValue, 0xD97757)
+        XCTAssertEqual(textView.insertionPointColor.hexValue, 0xE18464)
 
         host.rootView = makeEditorView(theme: .light)
         await layout()

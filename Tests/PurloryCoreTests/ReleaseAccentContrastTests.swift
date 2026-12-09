@@ -8,8 +8,9 @@ import XCTest
 @MainActor
 final class ReleaseAccentContrastTests: XCTestCase {
     func testWritingAndFictionCommandAccentsShareOneReadableFamily() {
-        XCTAssertEqual(PurloryTheme.light.blue.hexValue, 0x0F6E63)
-        XCTAssertEqual(PurloryTheme.dark.blue.hexValue, 0x4CC9BD)
+        XCTAssertEqual(PurloryTheme.light.blue.hexValue, 0x7D5318)
+        XCTAssertEqual(PurloryTheme.dark.blue.hexValue, 0xD4A15A)
+        XCTAssertNotEqual(PurloryTheme.dark.blue.hexValue, 0x4CC9BD)
         for scheme in [ColorScheme.light, .dark] {
             let theme = PurloryTheme.of(scheme)
             XCTAssertEqual(theme.blue, theme.novel,

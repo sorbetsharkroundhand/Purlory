@@ -476,7 +476,7 @@ import PurloryDocumentEngine
         let surface = NSView(frame: CGRect(x: 0, y: 0, width: width, height: 62)); surface.wantsLayer = true
         surface.layer?.cornerRadius = 10; surface.layer?.backgroundColor = editor.palette.pill.cgColor
         let icon = NSImageView(frame: .init(x: 12, y: 42, width: 12, height: 12))
-        icon.image = WorkspaceIcons.image("file-symlink", size: 12); icon.contentTintColor = editor.palette.ink2
+        icon.image = WorkspaceIcons.image(copying ? "doc.on.doc" : "doc.badge.arrow.up", size: 12); icon.contentTintColor = editor.palette.ink2
         meta.frame = .init(x: 30, y: 40, width: width - 42, height: 16)
         label.frame = CGRect(x: 12, y: 8, width: width - 24, height: 30)
         surface.addSubview(icon); surface.addSubview(meta); surface.addSubview(label)

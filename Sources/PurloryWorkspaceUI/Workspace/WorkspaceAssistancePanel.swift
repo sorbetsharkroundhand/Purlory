@@ -9,6 +9,8 @@ import PurloryDocumentEngine
     private let model: WorkspaceAssistance
     private let requests: ProjectEditorRequests
     private(set) var theme: PurloryTheme = .light
+    private var panelWidth: CGFloat = 460
+    private var hostingView: NSHostingView<AnyView>?
     private let backdrop = WorkspaceModalBackdrop()
     private var closing = false
     private var monitor: Any?
@@ -29,9 +31,12 @@ import PurloryDocumentEngine
         panel.theme = theme
         active = panel
         let width = min(460, max(300, parent.frame.width - 32))
+        panel.panelWidth = width
         panel.window?.title = mode.rawValue
-        panel.window?.appearance = NSAppearance(named: theme.isDark ? .darkAqua : .aqua)
-        panel.window?.contentView = NSHostingView(rootView: WorkspaceAssistanceView(model: model, theme: theme, close: { [weak panel] in panel?.close() }).frame(width: width))
+        let host = NSHostingView(rootView: AnyView(WorkspaceAssistanceView(model: model, theme: theme, close: { [weak panel] in panel?.close() }).frame(width: width)))
+        panel.hostingView = host
+        panel.window?.contentView = host
+        panel.applyTheme(theme)
         panel.window?.setContentSize(NSSize(width: width, height: mode == .coauthor ? 210 : (mode == .polish ? 230 : 150)))
         panel.backdrop.show(over: parent, opacity: 0.5)
         if let window = panel.window {
@@ -41,6 +46,32 @@ import PurloryDocumentEngine
         panel.fit()
         NotificationCenter.default.publisher(for: NSWindow.willCloseNotification, object: parent)
             .sink { [weak panel] _ in panel?.close() }.store(in: &panel.subscriptions)
+        let palette = PaletteSettings.shared
+        Publishers.CombineLatest4(palette.$preset, palette.$enabled, palette.$light, palette.$dark)
+            .dropFirst()
+            .sink { [weak panel] preset, enabled, light, dark in
+                guard let panel, !panel.closing else { return }
+                let resolved = enabled
+                    ? PurloryTheme.of(panel.theme.isDark ? .dark : .light, palette: panel.theme.isDark ? dark : light)
+                    : PurloryTheme.of(panel.theme.isDark ? .dark : .light, preset: preset)
+                panel.applyTheme(resolved)
+            }
+            .store(in: &panel.subscriptions)
+        NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification)
+            .sink { [weak panel] _ in
+                guard let panel, !panel.closing else { return }
+                panel.applyTheme(panel.theme)
+            }
+            .store(in: &panel.subscriptions)
+    }
+
+    private func applyTheme(_ next: PurloryTheme) {
+        theme = next
+        window?.appearance = NSAppearance(named: next.isDark ? .darkAqua : .aqua)
+        hostingView?.rootView = AnyView(
+            WorkspaceAssistanceView(model: model, theme: next, close: { [weak self] in self?.close() })
+                .frame(width: panelWidth)
+        )
     }
     static func dismissIfMatches(_ model: WorkspaceAssistance) {
         if active?.model === model { active?.close() }
@@ -91,6 +122,13 @@ struct WorkspaceAssistanceView: View {
     var prepareGeneration: (() -> Bool)?
     @FocusState private var promptFocused: Bool
     var body: some View {
+        let secondaryInkC = Color(nsColor: theme.panelSecondaryInk())
+        let proposalAccentC = Color(nsColor: theme.readableAccent(
+            over: PurloryTheme.composited(theme.novelBg, over: theme.editorSurface)
+        ))
+        let applyAccentC = Color(nsColor: theme.readableAccent(
+            over: PurloryTheme.composited(theme.chip, over: theme.statusbar.withAlphaComponent(1))
+        ))
         VStack(spacing: 0) {
             if !embedded { HStack(spacing: 8) {
                 WorkspaceIcon(name: "sparkles", size: 14).foregroundStyle(theme.novelC)
@@ -102,7 +140,7 @@ struct WorkspaceAssistanceView: View {
             VStack(alignment: .leading, spacing: 12) {
                 if model.mode == .coauthor {
                     ZStack(alignment: .topLeading) {
-                        if model.coauthorPrompt.isEmpty { Text("어떤 장면을 이어 쓸까요?").purloryUIFont(12).foregroundStyle(theme.workspaceMutedC).padding(.horizontal, 5).padding(.top, 8).allowsHitTesting(false) }
+                        if model.coauthorPrompt.isEmpty { Text("어떤 장면을 이어 쓸까요?").purloryUIFont(12).foregroundStyle(secondaryInkC).padding(.horizontal, 5).padding(.top, 8).allowsHitTesting(false) }
                         TextEditor(text: $model.coauthorPrompt).font(PurloryFonts.uiFont(12)).scrollContentBackground(.hidden)
                             .focused($promptFocused).accessibilityIdentifier("purlory.coauthor.prompt")
                     }.padding(7).frame(height: embedded ? 64 : 76).background(theme.chipC, in: RoundedRectangle(cornerRadius: 8))
@@ -111,7 +149,7 @@ struct WorkspaceAssistanceView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("선택한 원문")
                             .purloryUIFont(10.5, .semibold)
-                            .foregroundStyle(theme.ink3C)
+                            .foregroundStyle(secondaryInkC)
                         ScrollView {
                             Text(original)
                                 .font(PurloryFonts.serifUI(12))
@@ -132,7 +170,7 @@ struct WorkspaceAssistanceView: View {
                         if model.mode == .polish {
                             Text("다듬은 제안")
                                 .purloryUIFont(10.5, .semibold)
-                                .foregroundStyle(theme.novelC)
+                                .foregroundStyle(proposalAccentC)
                         }
                         Group {
                             if embedded { resultText }
@@ -156,7 +194,7 @@ struct WorkspaceAssistanceView: View {
                 Spacer()
                 if !model.generating && !model.result.isEmpty {
                     Button(model.mode == .margin ? "노트 추가" : (model.mode == .polish ? "다듬은 문장 적용" : "본문에 넣기")) { if model.insert() { close() } }
-                        .buttonStyle(.plain).purloryUIFont(12, .semibold).foregroundStyle(theme.novelC)
+                        .buttonStyle(.plain).purloryUIFont(12, .semibold).foregroundStyle(applyAccentC)
                         .padding(.horizontal, 12).padding(.vertical, 4).background(theme.chipC, in: RoundedRectangle(cornerRadius: 8))
                         .accessibilityIdentifier("purlory.coauthor.insert")
                         .disabled(!model.canInsertResult)
@@ -164,7 +202,7 @@ struct WorkspaceAssistanceView: View {
                 Button(model.generating ? "중단" : "생성") {
                     if model.generating { model.cancel() }
                     else if prepareGeneration?() ?? true { Task { await model.generate(prompt: model.coauthorPrompt) } }
-                }.buttonStyle(.plain).purloryUIFont(12, .semibold).foregroundStyle(.white)
+                }.buttonStyle(.plain).purloryUIFont(12, .semibold).foregroundStyle(theme.novelC.accessibleForegroundC)
                     .padding(.horizontal, 12).padding(.vertical, 4).background(theme.novelC, in: RoundedRectangle(cornerRadius: 8))
                     .disabled(!model.generating && (!canGenerate || (model.mode == .coauthor && model.coauthorPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)))
                     .accessibilityIdentifier("purlory.coauthor.generate")

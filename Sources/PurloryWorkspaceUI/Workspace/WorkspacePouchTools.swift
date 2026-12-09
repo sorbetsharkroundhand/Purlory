@@ -359,9 +359,20 @@ struct WorkspacePouchTools: View {
             .background(WorkspaceAccessibilityProbe(identifier: id, label: title, value: active ? "선택됨" : ""))
     }
     private var presetRow: some View {
-        HStack(spacing: 4) {
-            presetOption(.purlory, dotHex: 0x4CC9BD, id: "purlory.workspace.pouch.preset.purlory")
-            presetOption(.claude, dotHex: 0xD97757, id: "purlory.workspace.pouch.preset.claude")
+        LazyVGrid(
+            columns: [
+                GridItem(.flexible(), spacing: 4),
+                GridItem(.flexible(), spacing: 4),
+            ],
+            spacing: 4
+        ) {
+            ForEach(PurloryThemePreset.allCases) { preset in
+                presetOption(
+                    preset,
+                    dotColor: PurloryTheme.of(colorScheme, preset: preset).blueC,
+                    id: "purlory.workspace.pouch.preset.\(preset.rawValue)"
+                )
+            }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("purlory.workspace.pouch.preset")
@@ -372,15 +383,14 @@ struct WorkspacePouchTools: View {
             value: palette.enabled ? "custom" : palette.preset.rawValue,
             role: .group))
     }
-    private func presetOption(_ preset: PurloryThemePreset, dotHex: UInt32, id: String) -> some View {
+    private func presetOption(_ preset: PurloryThemePreset, dotColor: Color, id: String) -> some View {
         let active = !palette.enabled && palette.preset == preset
         return Button {
-            palette.preset = preset
-            palette.enabled = false
+            palette.selectPreset(preset)
         } label: {
             HStack(spacing: 5) {
                 Circle()
-                    .fill(Color(nsColor: NSColor(hex: dotHex)))
+                    .fill(dotColor)
                     .frame(width: 7, height: 7)
                 Text(preset.shortLabel)
                     .purloryUIFont(10.5, .medium)

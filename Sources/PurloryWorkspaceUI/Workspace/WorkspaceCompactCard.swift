@@ -95,8 +95,21 @@ private struct WorkspaceCardHeader: NSViewRepresentable {
                 let font = PurloryFonts.ui(10), width = min(bounds.width * 0.45, (role as NSString).size(withAttributes: [.font: PurloryFonts.ui(10)]).width)
                 text(role, font: font, color: theme.workspaceMuted, rect: .init(x: right - width, y: 2, width: width, height: 14)); right -= width + 8
             } else if role == nil {
-                let image = WorkspaceIcons.image(expanded ? "chevron.up" : "chevron.down", size: 12)
-                image?.draw(in: .init(x: right - 12, y: 2, width: 12, height: 12), from: .zero, operation: .sourceOver, fraction: 0.55, respectFlipped: true, hints: nil)
+                let tint = theme.panelSecondaryInk()
+                let symbolConfig = NSImage.SymbolConfiguration(pointSize: 11, weight: .medium)
+                    .applying(.init(paletteColors: [tint]))
+                let image = WorkspaceIcons.image(expanded ? "chevron.up" : "chevron.down", size: 11, weight: .medium)?
+                    .withSymbolConfiguration(symbolConfig)
+                if let image {
+                    let size = image.size
+                    let drawRect = CGRect(
+                        x: right - max(12, size.width),
+                        y: floor((18 - size.height) / 2),
+                        width: size.width,
+                        height: size.height
+                    )
+                    image.draw(in: drawRect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+                }
                 right -= 20
             }
             text(cardTitle, font: serif || initial != nil ? PurloryFonts.serif(11.5, weight: initial == nil ? .medium : .semibold) : PurloryFonts.ui(11.5, weight: .medium),

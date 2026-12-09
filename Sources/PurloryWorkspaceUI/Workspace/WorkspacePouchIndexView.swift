@@ -47,7 +47,7 @@ final class WorkspacePouchIndexView: NSView {
         setAccessibilityElement(true); setAccessibilityRole(.group)
         setAccessibilityIdentifier("purlory.workspace.pouch.index"); setAccessibilityLabel("주머니")
         grip.target = self; grip.action = #selector(toggle)
-        grip.image = WorkspaceIcons.image("grip-vertical", size: 16)
+        grip.image = WorkspaceIcons.image("line.3.horizontal", size: 15)
         grip.setAccessibilityIdentifier("purlory.writer-tools.compatibility")
         grip.setAccessibilityLabel("주머니 열기")
         grip.toolTip = "주머니 열기 · 드래그하여 펼치기"
