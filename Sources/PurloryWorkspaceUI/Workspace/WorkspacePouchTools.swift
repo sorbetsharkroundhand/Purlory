@@ -43,6 +43,7 @@ struct WorkspacePouchTools: View {
     var onMarkedTextSync: ((Bool) -> Void)? = nil
     @AppStorage(PurloryUserDefaultsKeys.appearance) private var appearance = ""
     @Environment(\.colorScheme) private var colorScheme
+    @ObservedObject private var palette = PaletteSettings.shared
     @State private var markedText = false
     @State private var quickNote = ""
     @State private var savingVersion = false
@@ -105,6 +106,7 @@ struct WorkspacePouchTools: View {
             divider
             VStack(spacing: 8) {
                 themeRow
+                presetRow
                 HStack(spacing: 6) {
                     focusButton("문단 집중", "viewfinder", value: $model.focusDimming, id: "purlory.workspace.pouch.focus")
                     focusButton("타자기 스크롤", "text.line.first.and.arrowtriangle.forward", value: $model.typewriter, id: "purlory.workspace.pouch.typewriter")
@@ -128,7 +130,16 @@ struct WorkspacePouchTools: View {
                 }
                 stepper("글자 크기", value: $settings.editorFontSize,
                     range: CompletionSettings.minFontSize...CompletionSettings.maxFontSize, id: "font-size")
-                stepper("줄 간격", value: $settings.lineSpacing, range: 0...20, id: "line-spacing")
+                stepper("줄 간격", value: $settings.lineHeightMultiple,
+                    range: CompletionSettings.minLineHeightMultiple...CompletionSettings.maxLineHeightMultiple,
+                    step: CompletionSettings.lineHeightMultipleStep,
+                    id: "line-spacing",
+                    formatted: { String(format: "%.2f×", locale: Locale(identifier: "en_US_POSIX"), $0) },
+                    onStep: { settings.adjustLineHeightMultiple(by: $0) },
+                    reset: (
+                        disabled: settings.isDefaultLineHeightMultiple,
+                        action: { settings.resetLineHeightMultiple() }
+                    ))
             }
             divider
             VStack(alignment: .leading, spacing: 8) {
@@ -347,6 +358,43 @@ struct WorkspacePouchTools: View {
             .accessibilityValue(active ? "선택됨" : "")
             .background(WorkspaceAccessibilityProbe(identifier: id, label: title, value: active ? "선택됨" : ""))
     }
+    private var presetRow: some View {
+        HStack(spacing: 4) {
+            presetOption(.purlory, dotHex: 0x4CC9BD, id: "purlory.workspace.pouch.preset.purlory")
+            presetOption(.claude, dotHex: 0xD97757, id: "purlory.workspace.pouch.preset.claude")
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("purlory.workspace.pouch.preset")
+        .accessibilityLabel("테마 프리셋")
+        .background(WorkspaceAccessibilityProbe(
+            identifier: "purlory.workspace.pouch.preset",
+            label: "테마 프리셋",
+            value: palette.enabled ? "custom" : palette.preset.rawValue,
+            role: .group))
+    }
+    private func presetOption(_ preset: PurloryThemePreset, dotHex: UInt32, id: String) -> some View {
+        let active = !palette.enabled && palette.preset == preset
+        return Button {
+            palette.preset = preset
+            palette.enabled = false
+        } label: {
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(Color(nsColor: NSColor(hex: dotHex)))
+                    .frame(width: 7, height: 7)
+                Text(preset.shortLabel)
+                    .purloryUIFont(10.5, .medium)
+            }
+            .frame(maxWidth: .infinity).frame(height: 26)
+            .foregroundStyle(active ? theme.novelC : theme.ink2C)
+            .background(active ? theme.activeBgC : theme.hoverC, in: Capsule())
+        }
+        .buttonStyle(PouchRowButtonStyle())
+        .accessibilityIdentifier(id)
+        .accessibilityLabel(preset.shortLabel)
+        .accessibilityValue(active ? "선택됨" : "")
+        .background(WorkspaceAccessibilityProbe(identifier: id, label: preset.shortLabel, value: active ? "선택됨" : ""))
+    }
     private func focusButton(_ title: String, _ symbol: String, value: Binding<Bool>, id: String) -> some View {
         Button { value.wrappedValue.toggle() } label: {
             Label(title, systemImage: symbol).purloryUIFont(10.5, .medium)
@@ -357,19 +405,55 @@ struct WorkspacePouchTools: View {
             .accessibilityValue(value.wrappedValue ? "켜짐" : "꺼짐")
             .background(WorkspaceAccessibilityProbe(identifier: id, label: title, value: value.wrappedValue ? "켜짐" : "꺼짐"))
     }
-    private func stepper(_ title: String, value: Binding<Double>, range: ClosedRange<Double>, id: String) -> some View {
+    private func stepper(
+        _ title: String,
+        value: Binding<Double>,
+        range: ClosedRange<Double>,
+        step: Double = 0.5,
+        id: String,
+        formatted: ((Double) -> String)? = nil,
+        onStep: ((Double) -> Void)? = nil,
+        reset: (disabled: Bool, action: () -> Void)? = nil
+    ) -> some View {
         let fullID = "purlory.workspace.pouch.\(id)"
+        let display = formatted?(value.wrappedValue)
+            ?? (value.wrappedValue.formatted(.number.precision(.fractionLength(0...1)).locale(Locale(identifier: "en_US_POSIX"))) + " pt")
         return HStack(spacing: 8) {
             Text(title).foregroundStyle(theme.ink2C)
             Spacer(minLength: 4)
-            Button { value.wrappedValue = max(range.lowerBound, value.wrappedValue - 0.5) } label: {
+            if let reset {
+                Button(action: reset.action) {
+                    Image(systemName: "arrow.counterclockwise")
+                        .font(.system(size: 10.5))
+                        .frame(width: 24, height: 28)
+                }
+                .disabled(reset.disabled)
+                .help("기본 줄 간격(1.62×)으로 복원")
+                .accessibilityLabel("기본 줄 간격으로 복원")
+                .accessibilityIdentifier("\(fullID).reset")
+            }
+            Button {
+                if let onStep {
+                    onStep(-step)
+                } else {
+                    let next = ((value.wrappedValue - step) * 100.0).rounded() / 100.0
+                    value.wrappedValue = min(range.upperBound, max(range.lowerBound, next))
+                }
+            } label: {
                 Image(systemName: "minus").frame(width: 28, height: 28)
-            }.disabled(value.wrappedValue <= range.lowerBound).accessibilityLabel(title + " 줄이기")
-            Text(value.wrappedValue.formatted(.number.precision(.fractionLength(0...1))) + " pt")
+            }.disabled(value.wrappedValue <= range.lowerBound + 0.0001).accessibilityLabel(title + " 줄이기")
+            Text(display)
                 .font(PurloryFonts.monoUI(11)).frame(width: 54)
-            Button { value.wrappedValue = min(range.upperBound, value.wrappedValue + 0.5) } label: {
+            Button {
+                if let onStep {
+                    onStep(step)
+                } else {
+                    let next = ((value.wrappedValue + step) * 100.0).rounded() / 100.0
+                    value.wrappedValue = min(range.upperBound, max(range.lowerBound, next))
+                }
+            } label: {
                 Image(systemName: "plus").frame(width: 28, height: 28)
-            }.disabled(value.wrappedValue >= range.upperBound).accessibilityLabel(title + " 늘리기")
+            }.disabled(value.wrappedValue >= range.upperBound - 0.0001).accessibilityLabel(title + " 늘리기")
         }.buttonStyle(PouchRowButtonStyle()).accessibilityIdentifier(fullID)
             .background(WorkspaceAccessibilityProbe(identifier: fullID, label: title, role: .group))
     }

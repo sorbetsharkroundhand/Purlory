@@ -200,7 +200,7 @@ import XCTest
 
     func testNarrowStripScrollsSelectedTabIntoViewAndMiddleClickClosesIt() throws {
         for theme in [PurloryTheme.light, .dark] {
-            let bar = SpatialManilaTabBarView(frame: CGRect(x: 0, y: 0, width: 320, height: 34))
+            let bar = SpatialManilaTabBarView(frame: CGRect(x: 0, y: 0, width: 320, height: SpatialManilaTabBarView.height))
             let documents = (1...8).map { WritingDocument(id: WritingDocumentID(), title: "\($0)화. 바람이 머무는 자리", body: "", kind: .manuscript) }
             var closed: WritingDocumentID?
             bar.configure(documents: documents, active: documents[7].id, theme: theme, quiet: false,

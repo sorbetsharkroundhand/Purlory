@@ -22,7 +22,13 @@ struct SpatialTileHeader: NSViewRepresentable {
     func makeNSView(context: Context) -> SpatialTileHeaderView { SpatialTileHeaderView() }
     func updateNSView(_ view: SpatialTileHeaderView, context: Context) {
         view.tile = tile; view.title.stringValue = title; view.theme = theme; view.active = active
-        view.title.textColor = tile.documentID == nil ? theme.ink2 : (active ? theme.ink : theme.workspaceMuted)
+        let increaseContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        if tile.documentID == nil {
+            let alpha: CGFloat = increaseContrast ? 1.0 : (active ? 0.95 : 0.72)
+            view.title.textColor = theme.workspaceMuted.withAlphaComponent(alpha)
+        } else {
+            view.title.textColor = active ? theme.ink : theme.workspaceMuted
+        }
         view.title.font = PurloryFonts.ui(11, weight: active ? .semibold : .medium)
         view.setAccessibilityIdentifier("purlory.tile.header.\(tile.id)")
         view.setAccessibilityLabel(title + " — 드래그하여 배치")
@@ -31,11 +37,12 @@ struct SpatialTileHeader: NSViewRepresentable {
 }
 
 final class SpatialTileHeaderView: NSView {
+    static let height: CGFloat = 32
     var tile: WorkspaceTileID = .navigator
     var theme: PurloryTheme = .light
     var active = false
     let title = PassthroughTitle(labelWithString: "")
-    private var buttons: [WorkspacePouchButton] = []
+    private var buttons: [TileHeaderActionButton] = []
     private let icon = PassthroughIcon()
     private var actions: [SpatialHeaderAction] = []
     override var isFlipped: Bool { true }
@@ -59,7 +66,7 @@ final class SpatialTileHeaderView: NSView {
         self.actions = actions
         while buttons.count > actions.count { buttons.removeLast().removeFromSuperview() }
         while buttons.count < actions.count {
-            let button = WorkspacePouchButton(frame: .zero)
+            let button = TileHeaderActionButton(frame: .zero)
             button.target = self; button.action = #selector(invoke(_:))
             buttons.append(button); addSubview(button)
         }
@@ -67,12 +74,10 @@ final class SpatialTileHeaderView: NSView {
             let button = buttons[index]
             button.refusesFirstResponder = false
             button.tag = index; button.title = action.title
-            button.draggable = false
             button.font = PurloryFonts.ui(10.5, weight: action.selected ? .semibold : .regular)
             button.image = action.symbol.isEmpty ? nil : WorkspaceIcons.image(action.symbol, size: action.title.isEmpty ? 12 : 10)
             button.toolTip = action.label; button.setAccessibilityLabel(action.label)
             button.setAccessibilityIdentifier(action.id)
-            button.contentTintColor = action.selected ? theme.blue : theme.workspaceMuted
             button.setAccessibilityValue(NSNumber(value: action.selected))
             button.isEnabled = action.enabled
             button.theme = theme; button.selected = action.selected; button.refresh()
@@ -84,6 +89,8 @@ final class SpatialTileHeaderView: NSView {
     }
     override func layout() {
         super.layout()
+        let h = bounds.height > 0 ? bounds.height : Self.height
+        let buttonY = floor((h - 28) / 2)
         let leading: CGFloat = tile.documentID == nil ? 30 : 26
         var x = bounds.width - (tile.documentID == nil ? 12 : 14)
         for button in buttons.reversed() {
@@ -93,19 +100,22 @@ final class SpatialTileHeaderView: NSView {
                 button.toolTip = label; button.setAccessibilityLabel(label)
             }
             let width: CGFloat = button.title.isEmpty ? 28 : ceil((button.title as NSString).size(withAttributes: [.font: button.font!]).width) + 12 + (button.image == nil ? 0 : 14)
-            x -= width; button.frame = CGRect(x: x, y: 2, width: width, height: 28); x -= tile.documentID == nil ? 2 : 4
+            x -= width; button.frame = CGRect(x: x, y: buttonY, width: width, height: 28); x -= tile.documentID == nil ? 2 : 4
         }
-        title.frame = CGRect(x: leading, y: 8, width: max(0, x - leading - 5), height: 18)
+        title.frame = CGRect(x: leading, y: floor((h - 16) / 2), width: max(0, x - leading - 5), height: 18)
         let symbol: String? = switch tile { case .navigator: "folder"; case .characters: "person.2"; case .narrative: "arrow.triangle.branch"; case .margin: "sparkles"; case .document: nil; default: "square.grid.2x2" }
         icon.isHidden = symbol == nil
         icon.image = symbol.flatMap { WorkspaceIcons.image($0, size: 12) }
-        icon.contentTintColor = theme.workspaceMuted; icon.frame = CGRect(x: 12, y: 10, width: 12, height: 12)
+        let increaseContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        let iconAlpha: CGFloat = increaseContrast ? 1.0 : (active ? 0.95 : 0.72)
+        icon.contentTintColor = theme.workspaceMuted.withAlphaComponent(iconAlpha)
+        icon.frame = CGRect(x: 12, y: floor((h - 12) / 2), width: 12, height: 12)
     }
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         if tile.documentID != nil {
             (active ? theme.ink.withAlphaComponent(0.75) : theme.workspaceMuted.withAlphaComponent(0.25)).setFill()
-            NSBezierPath(ovalIn: CGRect(x: 14, y: 13, width: 6, height: 6)).fill()
+            NSBezierPath(ovalIn: CGRect(x: 14, y: floor((bounds.height - 6) / 2), width: 6, height: 6)).fill()
         }
     }
     override func viewDidMoveToWindow() {
@@ -125,6 +135,24 @@ final class SpatialTileHeaderView: NSView {
     }
     final class PassthroughIcon: NSImageView {
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+    private final class TileHeaderActionButton: WorkspaceHTMLButton {
+        override var mouseDownCanMoveWindow: Bool { false }
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override func refresh() {
+            super.refresh()
+            let active = selected || isHighlighted
+            layer?.backgroundColor = (active ? theme.ink.withAlphaComponent(0.08) : (hovered ? theme.hover : .clear)).cgColor
+            contentTintColor = selected ? theme.blue : (isEnabled ? theme.ink : theme.ink2)
+            if !title.isEmpty {
+                attributedTitle = NSAttributedString(string: title, attributes: [
+                    .font: font ?? PurloryFonts.ui(10.5, weight: selected ? .semibold : .regular),
+                    .foregroundColor: selected ? theme.blue : (isEnabled ? theme.ink : theme.ink2)
+                ])
+            }
+            let increaseContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+            alphaValue = (selected || hovered || isHighlighted || increaseContrast) ? 1.0 : 0.55
+        }
     }
 }
 

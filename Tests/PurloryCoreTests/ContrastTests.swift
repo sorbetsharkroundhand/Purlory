@@ -1,4 +1,5 @@
 @testable import PurloryIntelligence
+import AppKit
 import XCTest
 
 @testable import PurloryCore
@@ -43,8 +44,36 @@ final class ContrastTests: XCTestCase {
         assertMeaningfulTextContrast(.dark)
     }
 
-    private func assertMeaningfulTextContrast(_ theme: PurloryTheme) {
-        for surface in [theme.editorSurface, theme.cardSurface, theme.workspaceSurface] {
+    func test클로드라이트테마_의미텍스트는45대1이상이다() {
+        let theme = PurloryTheme.claudeLight
+        assertMeaningfulTextContrast(theme)
+        assertMeaningfulTextContrast(
+            theme,
+            surfaces: [
+                theme.inactiveEditorSurface,
+                theme.activeToolSurface,
+                theme.inactiveToolSurface,
+            ])
+    }
+
+    func test클로드다크테마_의미텍스트는45대1이상이다() {
+        let theme = PurloryTheme.claudeDark
+        assertMeaningfulTextContrast(theme)
+        assertMeaningfulTextContrast(
+            theme,
+            surfaces: [
+                theme.inactiveEditorSurface,
+                theme.activeToolSurface,
+                theme.inactiveToolSurface,
+            ])
+    }
+
+    private func assertMeaningfulTextContrast(
+        _ theme: PurloryTheme,
+        surfaces: [NSColor]? = nil
+    ) {
+        let targets = surfaces ?? [theme.editorSurface, theme.cardSurface, theme.workspaceSurface]
+        for surface in targets {
             for (name, color) in [("ink", theme.ink), ("ink2", theme.ink2), ("ink3", theme.ink3)] {
                 XCTAssertGreaterThanOrEqual(ratio(color.hexValue, surface.hexValue), 4.5, name)
             }
@@ -57,5 +86,35 @@ final class ContrastTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(ratio(0xFF453A, darkSurface), 3.0)
         XCTAssertGreaterThanOrEqual(ratio(0xC77800, lightSurface), 3.0)
         XCTAssertGreaterThanOrEqual(ratio(0xFF9F0A, darkSurface), 3.0)
+    }
+
+    func test링크레이블과구문색은모든프리셋에서합성대비를충족한다() {
+        for theme in [PurloryTheme.light, .dark, .claudeLight, .claudeDark] {
+            let normalLabel = PurloryTheme.composited(
+                theme.linkLabelColor(increaseContrast: false),
+                over: theme.editorSurface
+            )
+            let normalSyntax = PurloryTheme.composited(
+                theme.linkSyntaxColor(increaseContrast: false),
+                over: theme.editorSurface
+            )
+            let highLabel = PurloryTheme.composited(
+                theme.linkLabelColor(increaseContrast: true),
+                over: theme.editorSurface
+            )
+            let highSyntax = PurloryTheme.composited(
+                theme.linkSyntaxColor(increaseContrast: true),
+                over: theme.editorSurface
+            )
+
+            XCTAssertGreaterThanOrEqual(normalLabel.contrastRatio(against: theme.editorSurface), 4.5)
+            XCTAssertGreaterThanOrEqual(normalSyntax.contrastRatio(against: theme.editorSurface), 4.5)
+            XCTAssertGreaterThanOrEqual(highLabel.contrastRatio(against: theme.editorSurface), 7.0)
+            XCTAssertGreaterThanOrEqual(highSyntax.contrastRatio(against: theme.editorSurface), 4.5)
+            XCTAssertGreaterThanOrEqual(
+                highSyntax.contrastRatio(against: theme.editorSurface),
+                normalSyntax.contrastRatio(against: theme.editorSurface)
+            )
+        }
     }
 }

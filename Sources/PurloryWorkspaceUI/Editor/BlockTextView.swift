@@ -62,7 +62,7 @@ final class BlockTextView: NSTextView {
         didSet {
             guard baseFontSize != oldValue else { return }
             bodyFont = PurloryFonts.serif(baseFontSize)
-            if window != nil { rerenderInlineAtoms() }
+            if window != nil && !isRestylingPresentation { rerenderInlineAtoms() }
         }
     }
 
@@ -72,6 +72,16 @@ final class BlockTextView: NSTextView {
 
     var lineSpacing: CGFloat = CGFloat(CompletionSettings.defaultLineSpacing)
     var proseLayout: EditorProseLayout = .spaced
+    var increaseContrast = false
+    var systemIncreaseContrast: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast }
+    var resolvedIncreaseContrast: Bool { increaseContrast || systemIncreaseContrast() }
+    var lastAppliedIncreaseContrast = false
+
+    func refreshContrastPresentationIfNeeded() {
+        let current = resolvedIncreaseContrast
+        guard current != lastAppliedIncreaseContrast else { return }
+        restyleAll()
+    }
 
     /// Current Ghost completion suggestion; nil/empty hides the overlay.
     var ghostText: String? {
@@ -101,6 +111,28 @@ final class BlockTextView: NSTextView {
     nonisolated static let mathBoxMargin: CGFloat = 10
 
     var nativeTextUpdateDepth = 0
+    /// Active count of AppKit `shouldChangeText` transactions awaiting `didChangeText()`.
+    /// Prevents selection notifications fired mid-paste/edit from starting re-entrant storage mutations.
+    var activeTextChangeDepth = 0
+    /// Active count of `readSelection(from:)` pasteboard reads (including multi-selection paste loops).
+    /// Defers inline-math collapsing until AppKit finishes replacing every pasted range.
+    var activePasteDepth = 0
+    /// Post-paste character ranges actually mutated during an active `readSelection(from:)` call.
+    var pastedEditRanges: [NSRange] = []
+    /// Caret offset where inline-marker conversion explicitly reset `typingAttributes` to plain paragraph style.
+    /// Prevents deferred selection notifications from re-inheriting bold/italic before the next edit or caret move.
+    var cleanTypingCaretLocation: Int?
+    /// Monotonic counter incremented on every `.editedCharacters` storage edit; lets post-redo
+    /// selection/caret restores detect when a later edit in the same undo group supersedes them.
+    var storageEditGeneration: UInt64 = 0
+    final class PostUndoObserverToken {
+        let token: NSObjectProtocol
+        init(_ token: NSObjectProtocol) { self.token = token }
+        deinit { NotificationCenter.default.removeObserver(token) }
+    }
+
+    var pendingPostUndoObserver: PostUndoObserverToken?
+    var pendingPostUndoActions: [@MainActor () -> Void] = []
     var writingDecorationLookupCount = 0
 
     var isEditingMath: Bool {

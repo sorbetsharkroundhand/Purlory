@@ -165,50 +165,101 @@ struct WorkspaceSearchPane: View {
     let theme: PurloryTheme
     let toggleTheme: () -> Void
     @StateObject private var search = WorkspaceSearchModel()
+    @State private var searchFieldFocused = false
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    private var increaseContrast: Bool {
+        colorSchemeContrast == .increased || NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+    }
     private var scopeTitle: String {
         guard search.scope == .document else { return "문서·인물·원문·도구" }
         return (search.documentID ?? session.selectedDocumentID).flatMap { session.document($0)?.title } ?? "현재 문서"
     }
 
     var body: some View {
-        VStack(spacing: 10) {
-            WorkspaceSearchField(query: $search.query, focusSequence: spatial.searchRequest.sequence,
-                activate: activate, move: { search.move($0) }, cancel: { requests.focusEditor() })
-                .frame(height: 28)
-            Picker("검색 범위", selection: $search.scope) {
-                ForEach(WorkspaceSearchScope.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-            }.pickerStyle(.segmented)
-            HStack {
-                Text(scopeTitle).lineLimit(1)
-                Spacer(minLength: 4)
-                if search.searching { ProgressView().controlSize(.mini) }
-                Text(search.results.isEmpty ? "0개" : "\(search.selection + 1) / \(search.results.count)")
-                Button { advance(-1) } label: { Image(systemName: "chevron.up") }.help("이전 결과")
-                Button { advance(1) } label: { Image(systemName: "chevron.down") }.help("다음 결과")
-            }.purloryUIFont(10).foregroundStyle(theme.ink2C).buttonStyle(.plain)
-            if let message = search.message { Text(message).purloryUIFont(11).foregroundStyle(theme.dangerC) }
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(spacing: 4) {
-                        ForEach(Array(search.results.enumerated()), id: \.element.id) { index, result in
-                            Button { search.selection = index; activate() } label: {
-                                VStack(alignment: .leading, spacing: 5) {
-                                    Text(result.title).purloryUIFont(12, .medium).foregroundStyle(theme.inkC).lineLimit(2)
-                                    Text(result.detail).purloryUIFont(10).foregroundStyle(theme.ink2C).lineLimit(2)
-                                }.frame(maxWidth: .infinity, alignment: .leading).padding(10)
-                                    .background(search.selection == index ? theme.activeBgC : .clear,
-                                        in: RoundedRectangle(cornerRadius: 9))
-                            }.buttonStyle(.plain).id(index)
+        VStack(spacing: 0) {
+            VStack(spacing: 10) {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(theme.workspaceMutedC)
+                    WorkspaceSearchField(
+                        query: $search.query,
+                        theme: theme,
+                        focusSequence: spatial.searchRequest.sequence,
+                        onFocusChange: { searchFieldFocused = $0 },
+                        activate: activate,
+                        move: { search.move($0) },
+                        cancel: { requests.focusEditor() }
+                    )
+                    if !search.query.isEmpty {
+                        Button {
+                            search.query = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 11))
+                                .foregroundStyle(theme.workspaceMutedC)
                         }
-                        if search.results.isEmpty && !search.searching {
-                            Text(search.query.isEmpty ? "검색어를 입력해 주세요" : "일치하는 결과가 없습니다")
-                                .purloryUIFont(12).foregroundStyle(theme.ink2C).padding(.vertical, 24)
-                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("검색어 지우기")
                     }
-                }.onChange(of: search.selection) { _, index in proxy.scrollTo(index) }
+                }
+                .padding(.horizontal, 8)
+                .frame(height: 28)
+                .background(theme.chipC, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .strokeBorder(
+                            searchFieldFocused ? theme.blueC.opacity(0.45) : theme.sepStrongC.opacity(0.75),
+                            lineWidth: searchFieldFocused ? 1 : 0.5
+                        )
+                )
+
+                WorkspaceSearchScopeControl(selection: $search.scope, theme: theme)
+
+                HStack {
+                    Text(scopeTitle).lineLimit(1)
+                    Spacer(minLength: 4)
+                    if search.searching { ProgressView().controlSize(.mini) }
+                    Text(search.results.isEmpty ? "0개" : "\(search.selection + 1) / \(search.results.count)")
+                    Button { advance(-1) } label: { Image(systemName: "chevron.up") }.help("이전 결과")
+                    Button { advance(1) } label: { Image(systemName: "chevron.down") }.help("다음 결과")
+                }.purloryUIFont(10).foregroundStyle(theme.ink2C).buttonStyle(.plain)
+                if let message = search.message { Text(message).purloryUIFont(11).foregroundStyle(theme.dangerC) }
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(spacing: 4) {
+                            ForEach(Array(search.results.enumerated()), id: \.element.id) { index, result in
+                                let selected = search.selection == index
+                                Button { search.selection = index; activate() } label: {
+                                    VStack(alignment: .leading, spacing: 5) {
+                                        Text(result.title).purloryUIFont(12, .medium).foregroundStyle(theme.inkC).lineLimit(2)
+                                        Text(result.detail).purloryUIFont(10)
+                                            .foregroundStyle(selected || increaseContrast ? theme.ink2C : theme.ink2C.opacity(0.80))
+                                            .lineLimit(2)
+                                    }.frame(maxWidth: .infinity, alignment: .leading).padding(10)
+                                        .background(selected ? theme.activeBgC : .clear,
+                                            in: RoundedRectangle(cornerRadius: 9))
+                                }.buttonStyle(.plain).id(index)
+                            }
+                            if search.results.isEmpty && !search.searching {
+                                Text(search.query.isEmpty ? "검색어를 입력해 주세요" : "일치하는 결과가 없습니다")
+                                    .purloryUIFont(12).foregroundStyle(theme.ink2C).padding(.vertical, 24)
+                            }
+                        }
+                    }.onChange(of: search.selection) { _, index in proxy.scrollTo(index) }
+                }
             }
-            Text("↑↓ 선택 · Enter 열기 · ⌘G 다음 찾기").purloryUIFont(9).foregroundStyle(theme.ink3C)
-        }.padding(12)
+            .padding(.horizontal, 12)
+            .padding(.top, 8)
+            .padding(.bottom, 4)
+
+            Text("↑↓ 선택 · Enter 열기 · ⌘G 다음 찾기")
+                .purloryUIFont(9.5)
+                .foregroundStyle(theme.workspaceMutedC.opacity(increaseContrast ? 1.0 : 0.62))
+                .frame(maxWidth: .infinity)
+                .frame(height: 30)
+                .padding(.horizontal, 14)
+        }
             .focusedValue(\.hasPurloryEditor, true)
             .accessibilityIdentifier("purlory.workspace.search")
             .onAppear { configure(); spatial.advanceSearch = { advance($0) } }
@@ -232,22 +283,105 @@ struct WorkspaceSearchPane: View {
     private func advance(_ delta: Int) { search.move(delta); activate() }
 }
 
+private struct WorkspaceSearchScopeControl: View {
+    @Binding var selection: WorkspaceSearchScope
+    let theme: PurloryTheme
+
+    var body: some View {
+        let trackFill = Color(nsColor: NSColor(hex: theme.isDark ? 0xF2EFE9 : 0x191816, alpha: 0.045))
+        let activeFill = theme.isDark
+            ? Color(nsColor: NSColor(hex: 0xF2EFE9, alpha: 0.12))
+            : Color.white.opacity(0.92)
+        let activeBorder = theme.isDark
+            ? Color(nsColor: NSColor(hex: 0xF2EFE9, alpha: 0.14))
+            : Color(nsColor: NSColor(hex: 0x191816, alpha: 0.10))
+
+        HStack(spacing: 2) {
+            ForEach(WorkspaceSearchScope.allCases, id: \.self) { scope in
+                let selected = selection == scope
+                Button {
+                    selection = scope
+                } label: {
+                    Text(scope.rawValue)
+                        .purloryUIFont(10.5, selected ? .semibold : .regular)
+                        .foregroundStyle(selected ? theme.inkC : theme.ink3C)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(
+                            RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                                .fill(selected ? activeFill : .clear)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                                .strokeBorder(selected ? activeBorder : .clear, lineWidth: 0.5)
+                        )
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("purlory.workspace.search.scope.\(scope.rawValue)")
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .padding(2)
+        .frame(maxWidth: .infinity)
+        .frame(height: 26)
+        .background(trackFill, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .strokeBorder(theme.sepC, lineWidth: 0.5)
+        )
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("검색 범위")
+    }
+}
+
+private final class PurlorySearchField: NSSearchField {
+    var onFocusChange: ((Bool) -> Void)?
+
+    override func becomeFirstResponder() -> Bool {
+        let accepted = super.becomeFirstResponder()
+        if accepted {
+            DispatchQueue.main.async { [weak self] in self?.onFocusChange?(true) }
+        }
+        return accepted
+    }
+
+    override func textDidEndEditing(_ notification: Notification) {
+        super.textDidEndEditing(notification)
+        DispatchQueue.main.async { [weak self] in self?.onFocusChange?(false) }
+    }
+}
+
 private struct WorkspaceSearchField: NSViewRepresentable {
     @Binding var query: String
+    let theme: PurloryTheme
     let focusSequence: Int
+    let onFocusChange: (Bool) -> Void
     let activate: () -> Void
     let move: (Int) -> Void
     let cancel: () -> Void
     func makeCoordinator() -> Coordinator { Coordinator(self) }
-    func makeNSView(context: Context) -> NSSearchField {
-        let field = NSSearchField(); field.delegate = context.coordinator
-        field.placeholderString = "문장, 문서, 인물 또는 도구 찾기"
-        field.sendsSearchStringImmediately = true; field.maximumRecents = 0
+    func makeNSView(context: Context) -> PurlorySearchField {
+        let field = PurlorySearchField()
+        field.delegate = context.coordinator
+        field.onFocusChange = onFocusChange
+        field.isBordered = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.font = PurloryFonts.ui(12)
+        (field.cell as? NSSearchFieldCell)?.searchButtonCell = nil
+        (field.cell as? NSSearchFieldCell)?.cancelButtonCell = nil
+        (field.cell as? NSTextFieldCell)?.usesSingleLineMode = true
+        field.sendsSearchStringImmediately = true
+        field.maximumRecents = 0
         field.setAccessibilityIdentifier("purlory.workspace.search.query")
+        applyTheme(field)
         return field
     }
-    func updateNSView(_ field: NSSearchField, context: Context) {
+    func updateNSView(_ field: PurlorySearchField, context: Context) {
         context.coordinator.parent = self
+        field.onFocusChange = onFocusChange
+        applyTheme(field)
         if (field.currentEditor() as? NSTextView)?.hasMarkedText() != true, field.stringValue != query {
             field.stringValue = query
         }
@@ -257,6 +391,17 @@ private struct WorkspaceSearchField: NSViewRepresentable {
                 guard let field else { return }; field.window?.makeFirstResponder(field)
             }
         }
+    }
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: PurlorySearchField, context: Context) -> CGSize? {
+        CGSize(width: proposal.width ?? nsView.intrinsicContentSize.width, height: nsView.intrinsicContentSize.height)
+    }
+    private func applyTheme(_ field: PurlorySearchField) {
+        field.appearance = NSAppearance(named: theme.isDark ? .darkAqua : .aqua)
+        field.textColor = theme.ink
+        field.placeholderAttributedString = NSAttributedString(
+            string: "문장, 문서, 인물 또는 도구 찾기",
+            attributes: [.font: PurloryFonts.ui(12), .foregroundColor: theme.workspaceMuted]
+        )
     }
     final class Coordinator: NSObject, NSSearchFieldDelegate {
         var parent: WorkspaceSearchField

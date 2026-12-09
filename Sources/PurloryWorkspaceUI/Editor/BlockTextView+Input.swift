@@ -10,10 +10,12 @@ extension BlockTextView {
     @objc func undo(_ sender: Any?) {
         guard isEditable, !hasMarkedText(), let manager = undoManager, manager.canUndo else { return }
         breakUndoCoalescing(); manager.undo()
+        if !isSourceMode { refreshRenderedBlocks(collapseInlineMath: false) }
     }
     @objc func redo(_ sender: Any?) {
         guard isEditable, !hasMarkedText(), let manager = undoManager, manager.canRedo else { return }
         breakUndoCoalescing(); manager.redo()
+        if !isSourceMode { refreshRenderedBlocks(collapseInlineMath: false) }
     }
     func historyCommandEnabled(_ action: Selector?) -> Bool? {
         if action == #selector(undo(_:)) { return isEditable && !hasMarkedText() && undoManager?.canUndo == true }
@@ -33,6 +35,8 @@ extension BlockTextView {
             overlayState.teardown()
             mediaState.cancelAsyncWork()
             workspaceInteraction?.detach()
+            pendingPostUndoObserver = nil
+            pendingPostUndoActions.removeAll()
             hideSelectionToolbar()
             hideImageToolbar()
             hideImageAltEditor()
@@ -126,15 +130,40 @@ extension BlockTextView {
         return super.shouldChangeText(in: affectedCharRange, replacementString: replacementString)
     }
 
+    override func shouldChangeText(
+        inRanges affectedRanges: [NSValue],
+        replacementStrings: [String]?
+    ) -> Bool {
+        let isOutermost = activeTextChangeDepth == 0
+        let priorCleanCaret = cleanTypingCaretLocation
+        let allowed = super.shouldChangeText(
+            inRanges: affectedRanges, replacementStrings: replacementStrings)
+        if allowed {
+            activeTextChangeDepth += 1
+            if isOutermost,
+               let priorCleanCaret,
+               replacementStrings != nil,
+               activePasteDepth == 0,
+               !isTransforming,
+               undoManager?.isUndoing != true,
+               undoManager?.isRedoing != true {
+                registerCleanTypingCaretUndo(restoring: priorCleanCaret, inverse: nil)
+            }
+        }
+        return allowed
+    }
+
     override func didChangeText() {
         super.didChangeText()
+        activeTextChangeDepth = max(0, activeTextChangeDepth - 1)
         guard !isTransforming else { return }
-        if !isSourceMode, !hasMarkedText() {
+        let isUndoingOrRedoing = undoManager?.isUndoing == true || undoManager?.isRedoing == true
+        if activePasteDepth == 0, !isSourceMode, !hasMarkedText(), !isUndoingOrRedoing {
             transformMarkerIfNeeded()
             transformInlineMarkerIfNeeded()
         }
         // IME 조합 중에도 갱신 — 문단 위치가 밀리면 렌더 range를 다시 잡아야 한다.
-        if !isSourceMode {
+        if activePasteDepth == 0, !isSourceMode, !isUndoingOrRedoing {
             refreshRenderedBlocks()
         }
         scheduleEditingOverlayRefresh(restartBlink: true)
@@ -165,42 +194,81 @@ extension BlockTextView {
     /// 커서 바로 앞에서 완성된 인라인 마커(`***…***` `**…**` `*…*` `~~…~~` `==…==` `` `…` ``)를
     /// 소비해 서식 속성으로 바꾼다 — transformMarkdown의 인라인 판.
     func transformInlineMarkerIfNeeded() {
-        guard !isSourceMode, let storage = textStorage else { return }
         let sel = selectedRange()
         guard sel.length == 0 else { return }
+        _ = transformInlineMarkerIfNeeded(at: sel.location)
+    }
+
+    /// Consumes a closing inline Markdown delimiter pair ending at `caretLocation` in place
+    /// (preserving embedded inline math atoms and nested attributes) and returns the post-edit
+    /// end offset of the converted inline span when an emphasis/code conversion occurred.
+    @discardableResult
+    func transformInlineMarkerIfNeeded(
+        at caretLocation: Int,
+        convertMath: Bool = true,
+        resetTypingAttributes: Bool = true,
+        registerCleanCaretUndo: Bool = true,
+        onReplace: ((NSRange, Int) -> Void)? = nil
+    ) -> Int? {
+        guard !isSourceMode, let storage = textStorage else { return nil }
         let ns = string as NSString
-        guard sel.location > 0, sel.location <= ns.length else { return }
-        let lastChar = ns.character(at: sel.location - 1)
+        guard caretLocation > 0, caretLocation <= ns.length else { return nil }
+        let lastChar = ns.character(at: caretLocation - 1)
         // 인라인 마커(`$`, `*`, `~`, `=`, `` ` ``)나 링크 닫기(`)`)로 끝나는 입력만 검사한다.
         guard lastChar == 0x24 || lastChar == 0x2A || lastChar == 0x7E
             || lastChar == 0x3D || lastChar == 0x60 || lastChar == 0x29
-        else { return }
-        let para = ns.paragraphRange(for: sel)
-        guard sel.location > para.location else { return }
+        else { return nil }
+        let para = ns.paragraphRange(for: NSRange(location: caretLocation, length: 0))
+        guard caretLocation > para.location else { return nil }
+        // Never consume Markdown/math delimiters inside an existing inline code span.
+        if storage.attribute(.purloryCode, at: caretLocation - 1, effectiveRange: nil) as? Bool == true {
+            return nil
+        }
         let info = blockInfo(in: para)
-        guard info.block.supportsInlineFormatting else { return }
+        guard info.block.supportsInlineFormatting else { return nil }
         let text = paragraphContent(para)
         let nsText = text as NSString
-        let caretInPara = sel.location - para.location
+        let caretInPara = caretLocation - para.location
+        guard caretInPara <= nsText.length else { return nil }
 
         // "$…$" 닫기 타이핑 — 인라인 수식 원자로 즉시 전환 (이슈 #20).
         // 코드 스팬·링크 목적지에 걸친 쌍은 변환하지 않는다.
-        if lastChar == 0x24 {
+        if convertMath, lastChar == 0x24 {
             if caretIsInsideUnclosedLinkDestination(in: para, content: text, caretInPara: caretInPara) {
-                return
+                return nil
             }
             let skips = inlineCodeSkips(in: para, content: text)
             if MathScanner.closingInline(in: text, atCaret: caretInPara, skipping: skips) != nil {
-                convertInlineMath(in: para)
-                return
+                _ = convertInlineMath(in: para, onReplace: onReplace)
+                return nil
             }
         }
 
         if lastChar != 0x29 && lastChar != 0x24 {
             if caretIsInsideUnclosedLinkDestination(in: para, content: text, caretInPara: caretInPara) {
-                return
+                return nil
             }
             let links = inlineLinks(in: para, content: text)
+            var codeAttrRanges: [NSRange] = []
+            storage.enumerateAttribute(.purloryCode, in: para, options: []) { value, run, _ in
+                if value as? Bool == true {
+                    codeAttrRanges.append(
+                        NSRange(location: run.location - para.location, length: run.length))
+                }
+            }
+            let rawCodeRanges = MarkdownInlineScanner.rawInlineCodeRanges(
+                in: text, links: links, protectedRanges: codeAttrRanges)
+            let rawMathRanges: [NSRange]
+            if nsText.range(of: "$", options: .literal).location != NSNotFound {
+                var skips = inlineCodeSkips(in: para, content: text)
+                if !rawCodeRanges.isEmpty { skips.append(contentsOf: rawCodeRanges) }
+                rawMathRanges = MathScanner.regions(in: text, skipping: skips).map(\.range)
+            } else {
+                rawMathRanges = []
+            }
+            var nonCodeProtected = codeAttrRanges
+            if !rawCodeRanges.isEmpty { nonCodeProtected.append(contentsOf: rawCodeRanges) }
+            if !rawMathRanges.isEmpty { nonCodeProtected.append(contentsOf: rawMathRanges) }
             for rule in InlineMarkdown.typingRules {
                 let isCode = rule.attrs[.purloryCode] as? Bool == true
                 guard let match = MarkdownInlineScanner.closingTypingMatch(
@@ -208,37 +276,69 @@ extension BlockTextView {
                     isCode: isCode,
                     in: text,
                     atCaret: caretInPara,
-                    links: links
+                    links: links,
+                    protectedRanges: isCode ? codeAttrRanges : nonCodeProtected
                 ) else { continue }
-                let inner = nsText.substring(with: match.body)
+                let openRange = NSRange(
+                    location: para.location + match.range.location,
+                    length: match.body.location - match.range.location)
+                let bodyRange = NSRange(
+                    location: para.location + match.body.location,
+                    length: match.body.length)
+                let closeRange = NSRange(
+                    location: para.location + match.body.upperBound,
+                    length: match.range.upperBound - match.body.upperBound)
                 let markerRange = NSRange(
                     location: para.location + match.range.location, length: match.range.length)
+                let expandedBody = isCode ? expandedInlineMathText(in: bodyRange) : nil
+                let expectedInner = expandedBody?.text ?? nsText.substring(with: match.body)
+                let priorCleanCaret = cleanTypingCaretLocation
                 isTransforming = true
-                if shouldChangeText(in: markerRange, replacementString: inner) {
-                    storage.replaceCharacters(in: markerRange, with: inner)
-                    storage.addAttributes(
-                        rule.attrs,
-                        range: NSRange(
-                            location: markerRange.location, length: (inner as NSString).length))
+                let changed = shouldChangeText(in: markerRange, replacementString: expectedInner)
+                var finalBodyLength = bodyRange.length
+                if changed {
+                    storage.beginEditing()
+                    if closeRange.length > 0 {
+                        storage.deleteCharacters(in: closeRange)
+                        onReplace?(closeRange, 0)
+                    }
+                    var styledBodyRange = bodyRange
+                    if isCode {
+                        let mathDelta = expandInlineMathAtomsInPlace(in: bodyRange, onReplace: onReplace)
+                        styledBodyRange = NSRange(
+                            location: bodyRange.location,
+                            length: bodyRange.length + mathDelta)
+                        finalBodyLength = styledBodyRange.length
+                        storage.removeAttribute(.purloryBold, range: styledBodyRange)
+                        storage.removeAttribute(.purloryItalic, range: styledBodyRange)
+                        storage.removeAttribute(.purloryStrikethrough, range: styledBodyRange)
+                        storage.removeAttribute(.purloryHighlight, range: styledBodyRange)
+                        storage.removeAttribute(.purloryColor, range: styledBodyRange)
+                    }
+                    storage.addAttributes(rule.attrs, range: styledBodyRange)
+                    if openRange.length > 0 {
+                        storage.deleteCharacters(in: openRange)
+                        onReplace?(openRange, 0)
+                    }
+                    storage.endEditing()
+                    let newPara = (string as NSString).paragraphRange(
+                        for: NSRange(location: para.location, length: 0))
+                    applyBlock(
+                        info.block, checked: info.checked, marker: info.marker,
+                        indent: info.indent, codeLang: info.codeLang,
+                        to: newPara, registerUndo: false)
                     didChangeText()
                 }
                 isTransforming = false
-                let newPara = (string as NSString).paragraphRange(
-                    for: NSRange(location: para.location, length: 0))
-                applyBlock(
-                    info.block, checked: info.checked, marker: info.marker,
-                    indent: info.indent, codeLang: info.codeLang,
-                    to: newPara, registerUndo: false)
-                // 변환 직후 이어지는 타이핑은 일반 글씨 — 서식이 계속 번지지 않게.
-                var typing = styleAttributes(for: info.block, checked: info.checked, indent: info.indent)
-                typing[.purloryBlock] = info.block.rawValue
-                if info.checked { typing[.purloryChecked] = true }
-                if let marker = info.marker { typing[.purloryMarker] = marker }
-                if info.indent > 0 { typing[.purloryIndent] = info.indent }
-                if let codeLang = info.codeLang { typing[.purloryCodeLang] = codeLang }
-                typingAttributes = typing
-                updateTailSnapshot()
-                return
+                guard changed else { return nil }
+                let finalBodyEnd = markerRange.location + finalBodyLength
+                if resetTypingAttributes {
+                    resetTypingAttributesToParagraphStyle(at: finalBodyEnd)
+                    if registerCleanCaretUndo {
+                        registerCleanTypingCaretUndo(restoring: priorCleanCaret, inverse: finalBodyEnd)
+                    }
+                }
+                return finalBodyEnd
             }
         }
 
@@ -246,6 +346,24 @@ extension BlockTextView {
         if caretInPara > 0, nsText.character(at: caretInPara - 1) == 41 {
             decorateInlineLinks(in: para)
         }
+        return nil
+    }
+
+    /// Resets `typingAttributes` to clean paragraph style without trailing inline emphasis.
+    func resetTypingAttributesToParagraphStyle(at location: Int) {
+        let ns = string as NSString
+        let clamped = min(max(0, location), ns.length)
+        let para = ns.paragraphRange(for: NSRange(location: clamped, length: 0))
+        let info = blockInfo(in: para)
+        var typing = styleAttributes(for: info.block, checked: info.checked, indent: info.indent)
+        typing[.purloryBlock] = info.block.rawValue
+        if info.checked { typing[.purloryChecked] = true }
+        if let marker = info.marker { typing[.purloryMarker] = marker }
+        if info.indent > 0 { typing[.purloryIndent] = info.indent }
+        if let codeLang = info.codeLang { typing[.purloryCodeLang] = codeLang }
+        typingAttributes = typing
+        cleanTypingCaretLocation = clamped
+        updateTailSnapshot()
     }
 
     func transformMarkerIfNeeded() {
@@ -814,11 +932,6 @@ extension BlockTextView {
         let ns = string as NSString
         let para = ns.paragraphRange(for: NSRange(location: min(sel.location, ns.length), length: 0))
         state.block = blockInfo(in: para).block
-        // 줄 간격은 문단 단위 — 선택 시작 문단의 저장값(없으면 전역 설정) 기준.
-        state.lineSpacing =
-            (para.location < storage.length
-                ? storage.attribute(.purloryLineSpacing, at: para.location, effectiveRange: nil)
-                    as? Double : nil) ?? Double(lineSpacing)
         let attrs = sel.location < storage.length
             ? storage.attributes(at: sel.location, effectiveRange: nil) : typingAttributes
         state.bold = attrs[.purloryBold] as? Bool == true
@@ -826,11 +939,6 @@ extension BlockTextView {
         state.strikethrough = attrs[.purloryStrikethrough] as? Bool == true
         state.highlight = attrs[.purloryHighlight] as? Bool == true
         state.code = attrs[.purloryCode] as? Bool == true
-        state.align = attrs[.purloryAlign] as? String
-        state.colorHex = attrs[.purloryColor] as? String
-        state.fontSize =
-            (attrs[.purloryFontSize] as? Double)
-            ?? Double((attrs[.font] as? NSFont ?? bodyFont).pointSize)
         return state
     }
 
@@ -843,10 +951,6 @@ extension BlockTextView {
         case .toggleHighlight: toggleInlineStyle(.purloryHighlight)
         case .toggleCode: toggleInlineStyle(.purloryCode)
         case .insertLink: insertMarkdownLinkAtSelection()
-        case .color(let hex): applyInlineColor(hex)
-        case .fontSize(let size): applyInlineFontSize(size)
-        case .lineSpacing(let v): applyLineSpacing(v)
-        case .align(let align): applyAlignment(align)
         case .block(let block): convertSelectionBlock(to: block)
         }
         overlayState.workspaceSelectionPanel?.makeFirstResponder(nil)
@@ -857,11 +961,6 @@ extension BlockTextView {
 
     /// 선택 범위를 `[선택](https://)` 마크다운 링크로 감싸고 URL 자리를 선택한다.
     public func insertMarkdownLinkAtSelection() {
-        guard !hasMarkedText(), let storage = textStorage else { return }
-        let sel = selectedRange()
-        let ns = storage.string as NSString
-        let label = sel.length > 0 ? ns.substring(with: sel) : "링크"
-        guard !label.contains("\n") else { return }
         let pasteboardURL: String? = {
             guard let raw = NSPasteboard.general.string(forType: .string)?
                 .trimmingCharacters(in: .whitespacesAndNewlines),
@@ -870,23 +969,79 @@ extension BlockTextView {
             else { return nil }
             return raw
         }()
-        let urlPart = pasteboardURL ?? "https://"
+        _ = wrapSelectionAsMarkdownLink(urlPart: pasteboardURL ?? "https://", selectURL: true)
+    }
+
+    /// Wraps the current single-paragraph selection in `[label](urlPart)` while preserving
+    /// existing inline formatting inside the label and expanding any inline math atoms to `$latex$`.
+    @discardableResult
+    func wrapSelectionAsMarkdownLink(urlPart: String, selectURL: Bool) -> Bool {
+        guard isEditable, !hasMarkedText(), let storage = textStorage else { return false }
+        let sel = selectedRange()
+        let ns = storage.string as NSString
+        let rawSelected = sel.length > 0 ? ns.substring(with: sel) : ""
+        guard !rawSelected.contains("\n") else { return false }
+
+        let para = ns.paragraphRange(for: NSRange(location: min(sel.location, ns.length), length: 0))
+        let info = blockInfo(in: para)
+        var baseAttrs = styleAttributes(for: info.block, checked: info.checked, indent: info.indent)
+        baseAttrs[.purloryBlock] = info.block.rawValue
+        if info.checked { baseAttrs[.purloryChecked] = true }
+        if let marker = info.marker { baseAttrs[.purloryMarker] = marker }
+        if info.indent > 0 { baseAttrs[.purloryIndent] = info.indent }
+        if info.block == .code, let codeLang = info.codeLang, !codeLang.isEmpty {
+            baseAttrs[.purloryCodeLang] = codeLang
+        }
+        if info.block == .math, para.length > 0, para.location < storage.length,
+           let mathDelim = storage.attribute(.purloryMathDelim, at: para.location, effectiveRange: nil) as? String,
+           !mathDelim.isEmpty {
+            baseAttrs[.purloryMathDelim] = mathDelim
+        }
+        if let align = alignValue(at: para) {
+            baseAttrs[.purloryAlign] = align
+        }
+
+        let label = sel.length > 0
+            ? (expandedInlineMathText(in: sel)?.text ?? rawSelected)
+            : "링크"
         let replacement = "[\(label)](\(urlPart))"
-        guard shouldChangeText(in: sel, replacementString: replacement) else { return }
+        guard shouldChangeText(in: sel, replacementString: replacement) else { return false }
+
         isTransforming = true
-        storage.replaceCharacters(in: sel, with: replacement)
-        let insertedRange = NSRange(location: sel.location, length: (replacement as NSString).length)
+        let insertedRange: NSRange
+        let urlStart: Int
+        let urlLen = (urlPart as NSString).length
+        storage.beginEditing()
+        if sel.length == 0 {
+            storage.replaceCharacters(in: sel, with: replacement)
+            insertedRange = NSRange(location: sel.location, length: (replacement as NSString).length)
+            storage.setAttributes(baseAttrs, range: insertedRange)
+            urlStart = sel.location + 1 + (label as NSString).length + 2
+        } else {
+            let suffix = "](\(urlPart))"
+            storage.insert(NSAttributedString(string: suffix, attributes: baseAttrs), at: sel.upperBound)
+            let mathDelta = expandInlineMathAtomsInPlace(in: sel)
+            storage.insert(NSAttributedString(string: "[", attributes: baseAttrs), at: sel.location)
+            let expandedLen = sel.length + mathDelta
+            insertedRange = NSRange(location: sel.location, length: 1 + expandedLen + (suffix as NSString).length)
+            urlStart = sel.location + 1 + expandedLen + 2
+        }
         redecorateParagraphs(in: insertedRange)
+        storage.endEditing()
         isTransforming = false
         didChangeText()
-        let urlStart = sel.location + 1 + (label as NSString).length + 2
-        let urlLen = (urlPart as NSString).length
-        setSelectedRange(NSRange(location: urlStart, length: urlLen))
+
+        if selectURL {
+            setSelectedRange(NSRange(location: urlStart, length: urlLen))
+        } else {
+            setSelectedRange(NSRange(location: insertedRange.upperBound, length: 0))
+        }
+        return true
     }
 
     /// 선택 범위의 인라인 속성 토글 — 전체가 켜져 있으면 끄고, 아니면 켠다.
     func toggleInlineStyle(_ key: NSAttributedString.Key) {
-        guard let storage = textStorage else { return }
+        guard isEditable, !hasMarkedText(), let storage = textStorage else { return }
         let sel = selectedRange()
         guard sel.length > 0 else { return }
         var allOn = true
@@ -896,10 +1051,24 @@ extension BlockTextView {
                 stop.pointee = true
             }
         }
-        guard shouldChangeText(in: sel, replacementString: nil) else { return }
+        let expandedMath = (!allOn && key == .purloryCode) ? expandedInlineMathText(in: sel) : nil
+        guard shouldChangeText(in: sel, replacementString: expandedMath?.text) else { return }
         isTransforming = true
+        var targetRange = sel
         if allOn {
             storage.removeAttribute(key, range: sel)
+        } else if key == .purloryCode, expandedMath != nil {
+            storage.beginEditing()
+            let delta = expandInlineMathAtomsInPlace(in: sel)
+            targetRange = NSRange(location: sel.location, length: sel.length + delta)
+            storage.addAttribute(key, value: true, range: targetRange)
+            // 인라인 코드는 배타 — 굵게·기울임·취소선·하이라이트·색과 겹치지 않는다.
+            storage.removeAttribute(.purloryBold, range: targetRange)
+            storage.removeAttribute(.purloryItalic, range: targetRange)
+            storage.removeAttribute(.purloryStrikethrough, range: targetRange)
+            storage.removeAttribute(.purloryHighlight, range: targetRange)
+            storage.removeAttribute(.purloryColor, range: targetRange)
+            storage.endEditing()
         } else {
             storage.addAttribute(key, value: true, range: sel)
             if key == .purloryCode {
@@ -911,127 +1080,211 @@ extension BlockTextView {
                 storage.removeAttribute(.purloryColor, range: sel)
             }
         }
-        redecorateParagraphs(in: sel)
-        isTransforming = false
-        didChangeText()
-    }
-
-    /// 선택 범위 글자색 적용 (nil = 기본 잉크색으로 복원).
-    func applyInlineColor(_ hex: String?) {
-        guard let storage = textStorage else { return }
-        let sel = selectedRange()
-        guard sel.length > 0 else { return }
-        guard shouldChangeText(in: sel, replacementString: nil) else { return }
-        isTransforming = true
-        if let hex {
-            storage.addAttribute(.purloryColor, value: hex, range: sel)
-        } else {
-            storage.removeAttribute(.purloryColor, range: sel)
+        redecorateParagraphs(in: targetRange)
+        if targetRange != sel {
+            setSelectedRange(targetRange)
+            registerSelectionUndo(restoring: sel, inverse: targetRange)
         }
-        redecorateParagraphs(in: sel)
         isTransforming = false
         didChangeText()
-    }
-
-    /// 선택 범위 글자 크기 적용 — 블록 기본 크기와 같아지면 속성을 제거한다
-    /// (저장 마크다운에 불필요한 `<font size>` 래퍼를 남기지 않는다).
-    func applyInlineFontSize(_ size: Double) {
-        guard let storage = textStorage else { return }
-        let sel = selectedRange()
-        guard sel.length > 0 else { return }
-        guard shouldChangeText(in: sel, replacementString: nil) else { return }
-        let ns = string as NSString
-        let para = ns.paragraphRange(for: NSRange(location: min(sel.location, ns.length), length: 0))
-        let info = blockInfo(in: para)
-        let baseSize =
-            (styleAttributes(
-                for: info.block, checked: info.checked,
-                indent: info.indent)[.font] as? NSFont)?
-            .pointSize ?? bodyFont.pointSize
-        isTransforming = true
-        if abs(CGFloat(size) - baseSize) < 0.5 {
-            storage.removeAttribute(.purloryFontSize, range: sel)
-        } else {
-            storage.addAttribute(.purloryFontSize, value: size, range: sel)
-        }
-        redecorateParagraphs(in: sel)
-        isTransforming = false
-        didChangeText()
-    }
-
-    /// 선택이 걸친 문단들의 정렬 지정 (nil = 왼쪽 기본).
-    /// 저장은 .p 문단만 지원 — 다른 블록에선 화면 정렬만 바뀐다.
-    func applyAlignment(_ align: String?) {
-        guard let storage = textStorage else { return }
-        let sel = selectedRange()
-        let ns = string as NSString
-        var location = sel.location
-        repeat {
-            let para = ns.paragraphRange(
-                for: NSRange(location: min(location, ns.length), length: 0))
-            if para.length > 0, para.location < storage.length {
-                _ = shouldChangeText(in: para, replacementString: nil)
-                isTransforming = true
-                if let align {
-                    storage.addAttribute(.purloryAlign, value: align, range: para)
-                } else {
-                    storage.removeAttribute(.purloryAlign, range: para)
-                }
-                let info = blockInfo(in: para)
-                applyBlock(
-                    info.block, checked: info.checked, marker: info.marker,
-                    indent: info.indent, codeLang: info.codeLang,
-                    to: para, registerUndo: false)
-                isTransforming = false
-                didChangeText()
-            }
-            location = para.upperBound
-        } while location < sel.upperBound
-    }
-
-    /// 선택이 걸친 문단들의 줄 간격(pt)을 지정한다 — 선택 줄에 한해 (요구 4).
-    /// 표시 전용 속성(.purloryLineSpacing)이라 마크다운엔 저장되지 않는다.
-    func applyLineSpacing(_ value: Double) {
-        guard let storage = textStorage else { return }
-        let sel = selectedRange()
-        let ns = string as NSString
-        var location = sel.location
-        repeat {
-            let para = ns.paragraphRange(
-                for: NSRange(location: min(location, ns.length), length: 0))
-            if para.length > 0, para.location < storage.length {
-                _ = shouldChangeText(in: para, replacementString: nil)
-                isTransforming = true
-                storage.addAttribute(.purloryLineSpacing, value: value, range: para)
-                let info = blockInfo(in: para)
-                applyBlock(
-                    info.block, checked: info.checked, marker: info.marker,
-                    indent: info.indent, codeLang: info.codeLang,
-                    to: para, registerUndo: false)
-                isTransforming = false
-                didChangeText()
-            }
-            location = para.upperBound
-        } while location < sel.upperBound
     }
 
     /// 선택이 걸친 문단들을 블록으로 전환 — 이미 그 블록이면 본문으로 토글.
     func convertSelectionBlock(to target: PurloryBlock) {
+        guard isEditable, !hasMarkedText(), let storage = textStorage else { return }
         let sel = selectedRange()
-        let ns = string as NSString
-        let firstPara = ns.paragraphRange(
-            for: NSRange(location: min(sel.location, ns.length), length: 0))
+        let initialNS = string as NSString
+        let firstPara = initialNS.paragraphRange(
+            for: NSRange(location: min(sel.location, initialNS.length), length: 0))
         let resolved: PurloryBlock = blockInfo(in: firstPara).block == target ? .p : target
-        var location = sel.location
-        repeat {
-            let para = ns.paragraphRange(
-                for: NSRange(location: min(location, ns.length), length: 0))
+        let affectedRange: NSRange = sel.length == 0
+            ? firstPara
+            : initialNS.paragraphRange(for: sel)
+
+        if affectedRange.length == 0 {
+            let keepIndent = [.bullet, .number, .todo, .quote].contains(resolved)
+                ? blockInfo(in: affectedRange).indent : 0
+            applyBlock(resolved, indent: keepIndent, to: affectedRange)
+            refreshRenderedBlocks()
+            return
+        }
+
+        let keepInline = resolved.supportsInlineFormatting
+        let expanded = keepInline ? nil : expandedInlineMathText(in: affectedRange)
+        let newSelection: NSRange
+        if let expanded {
+            var newLoc = sel.location
+            var newLen = sel.length
+            for item in expanded.deltas {
+                if sel.location > item.location {
+                    newLoc += item.delta
+                } else if sel.upperBound > item.location {
+                    newLen += item.delta
+                }
+            }
+            newSelection = NSRange(location: max(0, newLoc), length: max(0, newLen))
+        } else {
+            newSelection = sel
+        }
+
+        guard shouldChangeText(in: affectedRange, replacementString: expanded?.text) else {
+            return
+        }
+
+        let wasTransforming = isTransforming
+        isTransforming = true
+        // Use incremental paragraph-splice serialization rather than full cache invalidation.
+        serializationCache.notePendingEdit(tracked: false, removedNewlines: 0)
+        storage.beginEditing()
+        let totalDelta = expanded != nil ? expandInlineMathAtomsInPlace(in: affectedRange) : 0
+        let targetRange = NSRange(location: affectedRange.location, length: affectedRange.length + totalDelta)
+        var location = targetRange.location
+        while location < targetRange.upperBound {
+            let currentNS = storage.string as NSString
+            let para = currentNS.paragraphRange(for: NSRange(location: location, length: 0))
+            guard para.length > 0 else { break }
             let current = blockInfo(in: para)
             let keepIndent = [.bullet, .number, .todo, .quote].contains(resolved) ? current.indent : 0
-            applyBlock(resolved, indent: keepIndent, to: para)
+            applyBlock(
+                resolved, indent: keepIndent, to: para,
+                registerUndo: false, invalidateCache: false, notifyOverlays: false)
             location = para.upperBound
-        } while location < sel.upperBound
+        }
+        storage.endEditing()
+
+        let finalLength = (string as NSString).length
+        let clampedLoc = min(max(0, newSelection.location), finalLength)
+        let clampedLen = min(max(0, newSelection.length), finalLength - clampedLoc)
+        let clampedSelection = NSRange(location: clampedLoc, length: clampedLen)
+        setSelectedRange(clampedSelection)
+        registerSelectionUndo(restoring: sel, inverse: clampedSelection)
+        didChangeText()
+        isTransforming = wasTransforming
+        syncTypingAttributes()
+        needsDisplay = true
+        scheduleEditingOverlayRefresh()
         refreshRenderedBlocks()
+    }
+
+    private func registerSelectionUndo(restoring targetSelection: NSRange, inverse: NSRange) {
+        registerSelectionStateUndo(
+            restoring: [targetSelection],
+            cleanCaret: nil,
+            inverseSelections: [inverse],
+            inverseCleanCaret: nil
+        )
+    }
+
+    func registerSelectionStateUndo(
+        restoring targetSelections: [NSRange],
+        cleanCaret targetCleanCaret: Int?,
+        inverseSelections: [NSRange],
+        inverseCleanCaret: Int?
+    ) {
+        guard let undoManager else { return }
+        undoManager.registerUndo(withTarget: self) { view in
+            view.restoreSelectionStateWithUndo(
+                to: targetSelections,
+                cleanCaret: targetCleanCaret,
+                inverseSelections: inverseSelections,
+                inverseCleanCaret: inverseCleanCaret
+            )
+        }
+    }
+
+    private func restoreSelectionStateWithUndo(
+        to selections: [NSRange],
+        cleanCaret: Int?,
+        inverseSelections: [NSRange],
+        inverseCleanCaret: Int?
+    ) {
+        registerSelectionStateUndo(
+            restoring: inverseSelections,
+            cleanCaret: inverseCleanCaret,
+            inverseSelections: selections,
+            inverseCleanCaret: cleanCaret
+        )
+        let isRedoing = undoManager?.isRedoing == true
+        let generationAtInvocation = storageEditGeneration
+        schedulePostUndoAction { [weak self] in
+            guard let self else { return }
+            if isRedoing && self.storageEditGeneration != generationAtInvocation {
+                return
+            }
+            self.applyClampedSelections(selections)
+            self.applyRestoredCleanTypingCaret(cleanCaret)
+        }
+    }
+
+    func registerCleanTypingCaretUndo(restoring targetCleanCaret: Int?, inverse inverseCleanCaret: Int?) {
+        guard let undoManager else { return }
+        undoManager.registerUndo(withTarget: self) { view in
+            view.restoreCleanTypingCaretWithUndo(to: targetCleanCaret, inverse: inverseCleanCaret)
+        }
+    }
+
+    private func restoreCleanTypingCaretWithUndo(to cleanCaret: Int?, inverse: Int?) {
+        registerCleanTypingCaretUndo(restoring: inverse, inverse: cleanCaret)
+        let isRedoing = undoManager?.isRedoing == true
+        let generationAtInvocation = storageEditGeneration
+        schedulePostUndoAction { [weak self] in
+            guard let self else { return }
+            if isRedoing && self.storageEditGeneration != generationAtInvocation {
+                return
+            }
+            self.applyRestoredCleanTypingCaret(cleanCaret)
+        }
+    }
+
+    private func applyRestoredCleanTypingCaret(_ cleanCaret: Int?) {
+        if let cleanCaret {
+            let sel = selectedRange()
+            if sel.length == 0, sel.location == cleanCaret {
+                resetTypingAttributesToParagraphStyle(at: cleanCaret)
+                return
+            }
+        }
+        cleanTypingCaretLocation = nil
+        syncTypingAttributes()
+    }
+
+    private func schedulePostUndoAction(_ action: @escaping @MainActor () -> Void) {
+        guard let undoManager else {
+            action()
+            return
+        }
+        pendingPostUndoActions.append(action)
+        guard pendingPostUndoObserver == nil else { return }
+        let notificationName: Notification.Name = undoManager.isRedoing
+            ? .NSUndoManagerDidRedoChange
+            : .NSUndoManagerDidUndoChange
+        let observer = NotificationCenter.default.addObserver(
+            forName: notificationName,
+            object: undoManager,
+            queue: nil
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.pendingPostUndoObserver = nil
+                let actions = self.pendingPostUndoActions
+                self.pendingPostUndoActions.removeAll()
+                for pending in actions {
+                    pending()
+                }
+            }
+        }
+        pendingPostUndoObserver = PostUndoObserverToken(observer)
+    }
+
+    private func applyClampedSelections(_ selections: [NSRange]) {
+        guard !selections.isEmpty else { return }
+        let length = (string as NSString).length
+        let clamped = selections.map { selection -> NSValue in
+            let clampedLoc = min(max(0, selection.location), length)
+            let clampedLen = min(max(0, selection.length), length - clampedLoc)
+            return NSValue(range: NSRange(location: clampedLoc, length: clampedLen))
+        }
+        setSelectedRanges(clamped, affinity: selectionAffinity, stillSelecting: false)
     }
 
     /// 범위에 걸친 문단들을 다시 장식 (블록 기본 + 인라인 조립, undo 미등록).
@@ -1084,7 +1337,7 @@ extension BlockTextView {
 
     // MARK: 메뉴 명령 (리스폰더 체인 — PurloryCommands가 NSApp.sendAction으로 호출)
     //
-    // 선택이 있으면 선택에, 없으면 커서 문단에 적용된다(convert/align은 문단 단위,
+    // 선택이 있으면 선택에, 없으면 커서 문단에 적용된다(convert는 문단 단위,
     // toggleInlineStyle은 선택이 있어야 동작). 에디터가 first responder일 때만 도달한다.
 
     @objc func purloryFormatBold(_ sender: Any?) { toggleInlineStyle(.purloryBold) }
@@ -1104,9 +1357,6 @@ extension BlockTextView {
     @objc func purloryNumberedList(_ sender: Any?) { convertSelectionBlock(to: .number) }
     @objc func purloryQuoteBlock(_ sender: Any?) { convertSelectionBlock(to: .quote) }
     @objc func purloryCodeBlock(_ sender: Any?) { convertSelectionBlock(to: .code) }
-    @objc func purloryAlignLeft(_ sender: Any?) { applyAlignment(nil) }
-    @objc func purloryAlignCenter(_ sender: Any?) { applyAlignment("center") }
-    @objc func purloryAlignRight(_ sender: Any?) { applyAlignment("right") }
     @objc func purloryMoveParagraphUp(_ sender: Any?) { moveCurrentParagraph(direction: -1) }
     @objc func purloryMoveParagraphDown(_ sender: Any?) { moveCurrentParagraph(direction: 1) }
     @objc func purloryToggleSourceMode(_ sender: Any?) { setSourceMode(!isSourceMode) }
@@ -1185,6 +1435,9 @@ extension BlockTextView {
         )
         isSourceMode = sourceMode
         lastTypingKeyTimestamp = nil
+        activeTextChangeDepth = 0
+        activePasteDepth = 0
+        pastedEditRanges.removeAll()
         invalidateMediaIndex()
         isTransforming = true
         storage.setAttributedString(snapshot)
@@ -1458,7 +1711,16 @@ extension BlockTextView: @preconcurrency NSTextStorageDelegate {
         }
         writingProjectionCapture.storageChanged(mask: editedMask, range: editedRange, delta: delta, storage: textStorage)
         if editedMask.contains(.editedCharacters) {
+            storageEditGeneration &+= 1
+            cleanTypingCaretLocation = nil
             writingDecorations.rebase(editedRange: editedRange, delta: delta, storageLength: textStorage.length)
+            if activePasteDepth > 0 {
+                let replacedOld = NSRange(location: editedRange.location, length: max(0, editedRange.length - delta))
+                pastedEditRanges = pastedEditRanges.map {
+                    rebaseMediaRange($0, replacing: replacedOld, withLength: editedRange.length)
+                }
+                pastedEditRanges.append(editedRange)
+            }
         }
         updateMediaRenderIndex(mask: editedMask, range: editedRange, delta: delta)
         // 직렬화 증분 캐시 판정 — 모든 편집에 대해 먼저(마커 조기 반환에 가리지 않게).

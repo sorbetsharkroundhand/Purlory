@@ -66,7 +66,7 @@ import XCTest
         layout.toggle(.characters)
         let multiple = SpatialWorkspaceGeometry(layout: layout, viewport: size)
         XCTAssertEqual(try XCTUnwrap(multiple.tiles[.document(id)]).minX, 8)
-        XCTAssertEqual(try XCTUnwrap(multiple.tiles[.document(id)]).minY, 8)
+        XCTAssertEqual(try XCTUnwrap(multiple.tiles[.document(id)]).minY, SpatialWorkspaceGeometry.topInset)
     }
 
     func testTypographySeparatesParagraphsWithoutChangingManuscriptText() throws {
@@ -83,6 +83,7 @@ import XCTest
         let spaced = try XCTUnwrap(editor.styleAttributes(for: .p, checked: false)[.paragraphStyle] as? NSParagraphStyle)
         XCTAssertEqual(spaced.firstLineHeadIndent, 0)
         XCTAssertEqual(spaced.paragraphSpacing, 12)
+        XCTAssertEqual(CompletionSettings.defaultLineHeightMultiple, 1.62)
         XCTAssertEqual(CompletionSettings.defaultLineSpacing, 11.5)
     }
 

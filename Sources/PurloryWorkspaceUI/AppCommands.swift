@@ -8,7 +8,7 @@ import PurloryIntelligence
 
 /// 메뉴 막대 명령 (에디터 v3 — 상용 v1.0).
 ///
-/// 단일 `Window` 씬에서 ⌘N은 활성 프로젝트의 새 문서를 만든다. 서식·정렬·목록 명령은
+/// 단일 `Window` 씬에서 ⌘N은 활성 프로젝트의 새 문서를 만든다. 서식·목록 명령은
 /// 리스폰더 체인(NSApp.sendAction)으로 포커스된 `BlockTextView`에 도달한다 —
 /// 단축키의 단일 소스라 에디터의 performKeyEquivalent과 이중 처리되지 않는다.
 /// 에디터(BlockTextView 서브트리)에 포커스가 있는가 — 서식·찾기 명령의
@@ -56,6 +56,7 @@ public struct PurloryCommands: Commands {
     private let startup: ProjectStartupCoordinator
     @ObservedObject private var editorRequests: ProjectEditorRequests
     private let projectStore: ProjectStore
+    @ObservedObject private var palette: PaletteSettings
     /// 에디터 포커스 여부 — 없으면 서식·찾기 명령을 비활성화해 "눌러도 무반응"을
     /// 없앤다 (이슈 #26).
     @FocusedValue(\.hasPurloryEditor) private var hasPurloryEditor
@@ -69,10 +70,31 @@ public struct PurloryCommands: Commands {
         projectStore: ProjectStore,
         editorRequests: ProjectEditorRequests
     ) {
+        self.init(
+            session: session,
+            startup: startup,
+            projectStore: projectStore,
+            editorRequests: editorRequests,
+            palette: .shared
+        )
+    }
+
+    init(
+        session: ProjectSession,
+        startup: ProjectStartupCoordinator,
+        projectStore: ProjectStore,
+        editorRequests: ProjectEditorRequests,
+        palette: PaletteSettings
+    ) {
         self._session = Bindable(wrappedValue: session)
         self.startup = startup
         self.projectStore = projectStore
         self._editorRequests = ObservedObject(wrappedValue: editorRequests)
+        self._palette = ObservedObject(wrappedValue: palette)
+    }
+
+    static func resolvedTheme(palette: PaletteSettings, effectiveDark: Bool) -> PurloryTheme {
+        palette.theme(for: effectiveDark ? .dark : .light)
     }
 
     public var body: some Commands {
@@ -200,12 +222,6 @@ public struct PurloryCommands: Commands {
 
             Divider()
 
-            Button("왼쪽 정렬") { send(#selector(BlockTextView.purloryAlignLeft(_:))) }
-            Button("가운데 정렬") { send(#selector(BlockTextView.purloryAlignCenter(_:))) }
-            Button("오른쪽 정렬") { send(#selector(BlockTextView.purloryAlignRight(_:))) }
-
-            Divider()
-
             Button("이미지 삽입…") { send(#selector(BlockTextView.insertImageFromMenu(_:))) }
                 .keyboardShortcut("i", modifiers: [.command, .shift])
             Button("원본 마크다운 소스 보기 전환") { send(#selector(BlockTextView.purloryToggleSourceMode(_:))) }
@@ -222,7 +238,7 @@ public struct PurloryCommands: Commands {
                 _ = WorkspaceQuickCommandPanel.present(
                     session: session,
                     requests: editorRequests,
-                    theme: effectiveDark ? .dark : .light,
+                    theme: Self.resolvedTheme(palette: palette, effectiveDark: effectiveDark),
                     toggleTheme: { appearance = effectiveDark ? "light" : "dark" }
                 )
             }

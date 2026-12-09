@@ -801,12 +801,28 @@ extension BlockTextView {
            glyphIndex == glyphRange.location,
            ns.lineRange(for: NSRange(location: caret, length: 0)).location < caret {
             glyphIndex = layoutManager.glyphIndexForCharacter(at: caret - 1)
-            fragment = layoutManager.lineFragmentRect(forGlyphAt: glyphIndex, effectiveRange: nil)
+            fragment = layoutManager.lineFragmentRect(forGlyphAt: glyphIndex, effectiveRange: &glyphRange)
         }
         guard fragment.height > 0 else { return nil }
+        let lineChars = layoutManager.characterRange(forGlyphRange: glyphRange, actualGlyphRange: nil)
+        let isEmptyBreakLine = lineChars.length > 0 && (lineChars.location..<min(lineChars.upperBound, ns.length)).allSatisfy {
+            [0x0A, 0x0D, 0x2028, 0x2029].contains(Int(ns.character(at: $0)))
+        }
+        let baselineOffset: CGFloat
+        if isEmptyBreakLine {
+            // TextKit 1 places a break-only line's glyph location at the bottom of its line box
+            // (including lineSpacing); use the line's font baseline so empty lines match typed lines.
+            let lineFont = (textStorage?.attribute(.font, at: lineChars.location, effectiveRange: nil) as? NSFont) ?? caretLineFont()
+            let spacingBefore: CGFloat = (lineChars.location > 0 && lineChars.location == caretPara.location)
+                ? ((textStorage?.attribute(.paragraphStyle, at: lineChars.location, effectiveRange: nil) as? NSParagraphStyle)?.paragraphSpacingBefore ?? 0)
+                : 0
+            baselineOffset = spacingBefore + layoutManager.defaultBaselineOffset(for: lineFont)
+        } else {
+            baselineOffset = layoutManager.location(forGlyphAt: glyphIndex).y
+        }
         return CaretLineGeometry(
             fragment: fragment.offsetBy(dx: origin.x, dy: origin.y),
-            baselineY: origin.y + fragment.minY + layoutManager.location(forGlyphAt: glyphIndex).y)
+            baselineY: origin.y + fragment.minY + baselineOffset)
     }
 
     func caretLineFragmentRectInView() -> NSRect? { caretLineGeometry()?.fragment }

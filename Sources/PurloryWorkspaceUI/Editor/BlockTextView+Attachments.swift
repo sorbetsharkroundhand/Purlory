@@ -292,7 +292,7 @@ extension BlockTextView {
         guard isEditable else { return false }
         if insertImages(from: pasteboard) { return true }
         // 텍스트가 선택된 상태에서 URL을 붙여넣으면 `[선택 텍스트](URL)` 링크로 자동 감싼다.
-        if !isSourceMode, selectedRange().length > 0,
+        if !isSourceMode, selectedRanges.count == 1, selectedRange().length > 0,
            let raw = pasteboard.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines),
            (raw.hasPrefix("https://") || raw.hasPrefix("http://") || raw.hasPrefix("mailto:")),
            !raw.contains(where: \.isWhitespace) {
@@ -301,14 +301,232 @@ extension BlockTextView {
             let para = ns.paragraphRange(for: sel)
             if blockInfo(in: para).block.supportsInlineFormatting,
                sel.upperBound <= para.upperBound - (ns.substring(with: para).hasSuffix("\n") ? 1 : 0) {
-                let selectedText = ns.substring(with: sel)
-                let replacement = "[\(selectedText)](\(raw))"
-                insertText(replacement, replacementRange: sel)
-                decorateInlineLinks(in: (string as NSString).paragraphRange(for: NSRange(location: sel.location, length: 0)))
-                return true
+                return wrapSelectionAsMarkdownLink(urlPart: raw, selectURL: false)
             }
         }
-        return super.readSelection(from: pasteboard)
+        let isOutermostPaste = activePasteDepth == 0
+        let wasMultiSelectionPaste = selectedRanges.count > 1
+        let prePasteSelections = selectedRanges.map(\.rangeValue)
+        let prePasteCleanCaret = cleanTypingCaretLocation
+        let prePasteTypingAttributes = typingAttributes
+        let isPlainStringOnlyPaste = !wasMultiSelectionPaste
+            && pasteboard.string(forType: .string) != nil
+            && pasteboard.data(forType: .rtf) == nil
+            && pasteboard.data(forType: .rtfd) == nil
+            && pasteboard.data(forType: .html) == nil
+        if isOutermostPaste { pastedEditRanges.removeAll() }
+        activePasteDepth += 1
+        let ok = super.readSelection(from: pasteboard)
+        activePasteDepth = max(0, activePasteDepth - 1)
+        let recordedPasteRanges = isOutermostPaste ? pastedEditRanges : []
+        if isOutermostPaste { pastedEditRanges.removeAll() }
+        if ok, activePasteDepth == 0, !isSourceMode, !hasMarkedText(),
+           undoManager?.isUndoing != true, undoManager?.isRedoing != true {
+            // When pasting plain text at a clean inline-marker boundary (`**가**|`),
+            // NSMutableAttributedString inherits emphasis from the preceding bold/italic glyph.
+            // Re-apply the clean pre-paste typingAttributes onto the pasted range so pasted text
+            // matches live typing at that boundary.
+            if isPlainStringOnlyPaste,
+               let prePasteCleanCaret,
+               prePasteSelections == [NSRange(location: prePasteCleanCaret, length: 0)],
+               let storage = textStorage {
+                for pastedRange in recordedPasteRanges where pastedRange.length > 0 && pastedRange.upperBound <= storage.length {
+                    if shouldChangeText(in: pastedRange, replacementString: nil) {
+                        isTransforming = true
+                        storage.setAttributes(prePasteTypingAttributes, range: pastedRange)
+                        didChangeText()
+                        isTransforming = false
+                    }
+                }
+            }
+            let beforeMarkerLen = (string as NSString).length
+            let beforeMarkerPara = (string as NSString).paragraphRange(
+                for: NSRange(location: min(selectedRange().location, beforeMarkerLen), length: 0)
+            )
+            transformMarkerIfNeeded()
+            let afterMarkerLen = (string as NSString).length
+            var adjustedPasteRanges = recordedPasteRanges
+            if afterMarkerLen != beforeMarkerLen {
+                let delta = afterMarkerLen - beforeMarkerLen
+                let markerEdit = NSRange(location: beforeMarkerPara.location, length: max(0, -delta))
+                let insertedLen = max(0, delta)
+                adjustedPasteRanges = adjustedPasteRanges.map {
+                    rebaseMediaRange($0, replacing: markerEdit, withLength: insertedLen)
+                }
+            }
+            if wasMultiSelectionPaste {
+                var targetRanges = adjustedPasteRanges.isEmpty
+                    ? selectedRanges.map(\.rangeValue)
+                    : adjustedPasteRanges
+                var updatedRanges = selectedRanges.map(\.rangeValue)
+                var transformedChunkEnds: [Int] = []
+                var didMutateDuringPostPaste = false
+
+                let applyEditRebase: (NSRange, Int) -> Void = { replacedRange, replacementLength in
+                    didMutateDuringPostPaste = true
+                    let total = (self.string as NSString).length
+                    updatedRanges = updatedRanges.map {
+                        Self.rebaseSelectionRange(
+                            $0,
+                            replacing: replacedRange,
+                            withLength: replacementLength,
+                            totalLength: total
+                        )
+                    }
+                    targetRanges = targetRanges.map {
+                        self.rebaseMediaRange(
+                            $0,
+                            replacing: replacedRange,
+                            withLength: replacementLength
+                        )
+                    }
+                    transformedChunkEnds = transformedChunkEnds.map { end in
+                        Self.rebaseSelectionRange(
+                            NSRange(location: end, length: 0),
+                            replacing: replacedRange,
+                            withLength: replacementLength,
+                            totalLength: total
+                        ).location
+                    }
+                }
+
+                // Pass 1: Inline Markdown markers (bold/italic/strike/highlight/code/link)
+                // at the end of each pasted chunk, in reverse document order.
+                let chunkOrder = targetRanges.indices.sorted {
+                    targetRanges[$0].upperBound > targetRanges[$1].upperBound
+                }
+                var seenInlineEnds = Set<Int>()
+                for idx in chunkOrder {
+                    let range = targetRanges[idx]
+                    guard range.length > 0 else { continue }
+                    let caretEnd = min(range.upperBound, (string as NSString).length)
+                    guard seenInlineEnds.insert(caretEnd).inserted else { continue }
+                    if let transformedEnd = transformInlineMarkerIfNeeded(
+                        at: caretEnd,
+                        convertMath: false,
+                        resetTypingAttributes: false,
+                        registerCleanCaretUndo: false,
+                        onReplace: applyEditRebase
+                    ) {
+                        transformedChunkEnds.append(transformedEnd)
+                    }
+                }
+
+                // Pass 2: Inline math (`$...$`) in every paragraph touched by the pasted chunks,
+                // rebasing selections per exact math span replacement.
+                if mediaState.mayHaveInlineMath {
+                    let ns = string as NSString
+                    var paras: [NSRange] = []
+                    var seen = Set<Int>()
+                    for range in targetRanges {
+                        let start = min(max(0, range.location), ns.length)
+                        let end = min(max(start, range.upperBound), ns.length)
+                        var loc = start
+                        repeat {
+                            let para = ns.paragraphRange(for: NSRange(location: min(loc, ns.length), length: 0))
+                            if seen.insert(para.location).inserted { paras.append(para) }
+                            guard para.upperBound > loc else { break }
+                            loc = para.upperBound
+                        } while loc < end
+                    }
+                    for para in paras.sorted(by: { $0.location > $1.location }) {
+                        _ = convertInlineMath(in: para) { replacedRange, replacementLength in
+                            applyEditRebase(replacedRange, replacementLength)
+                        }
+                    }
+                }
+
+                if didMutateDuringPostPaste {
+                    let finalLen = (string as NSString).length
+                    let clampedRanges = updatedRanges.map { r -> NSRange in
+                        let loc = min(max(0, r.location), finalLen)
+                        let len = min(max(0, r.length), finalLen - loc)
+                        return NSRange(location: loc, length: len)
+                    }
+                    if !clampedRanges.isEmpty {
+                        setSelectedRanges(
+                            clampedRanges.map(NSValue.init(range:)),
+                            affinity: selectionAffinity,
+                            stillSelecting: false
+                        )
+                    }
+                    let finalSel = selectedRange()
+                    if finalSel.length == 0, transformedChunkEnds.contains(finalSel.location) {
+                        resetTypingAttributesToParagraphStyle(at: finalSel.location)
+                    } else {
+                        syncTypingAttributes()
+                    }
+                    registerSelectionStateUndo(
+                        restoring: prePasteSelections,
+                        cleanCaret: prePasteCleanCaret,
+                        inverseSelections: clampedRanges.isEmpty ? selectedRanges.map(\.rangeValue) : clampedRanges,
+                        inverseCleanCaret: cleanTypingCaretLocation
+                    )
+                } else if cleanTypingCaretLocation != prePasteCleanCaret {
+                    registerCleanTypingCaretUndo(
+                        restoring: prePasteCleanCaret,
+                        inverse: cleanTypingCaretLocation
+                    )
+                }
+            } else {
+                let sel = selectedRange()
+                if sel.length == 0 {
+                    _ = transformInlineMarkerIfNeeded(
+                        at: sel.location,
+                        registerCleanCaretUndo: false
+                    )
+                }
+                if cleanTypingCaretLocation != prePasteCleanCaret {
+                    registerCleanTypingCaretUndo(
+                        restoring: prePasteCleanCaret,
+                        inverse: cleanTypingCaretLocation
+                    )
+                }
+            }
+            refreshRenderedBlocks()
+        }
+        return ok
+    }
+
+    /// Rebase a caret or selection range across an exact character replacement (`edit` -> `replacementLength`).
+    nonisolated static func rebaseSelectionRange(
+        _ range: NSRange,
+        replacing edit: NSRange,
+        withLength replacementLength: Int,
+        totalLength: Int
+    ) -> NSRange {
+        let delta = replacementLength - edit.length
+        if range.length == 0 {
+            let loc = range.location
+            let next: Int
+            if loc <= edit.location {
+                next = loc
+            } else if loc >= edit.upperBound {
+                next = loc + delta
+            } else {
+                next = edit.location + replacementLength
+            }
+            return NSRange(location: min(max(0, next), totalLength), length: 0)
+        }
+        let start: Int
+        if range.location <= edit.location {
+            start = range.location
+        } else if range.location >= edit.upperBound {
+            start = range.location + delta
+        } else {
+            start = edit.location
+        }
+        let end: Int
+        if range.upperBound <= edit.location {
+            end = range.upperBound
+        } else if range.upperBound >= edit.upperBound {
+            end = range.upperBound + delta
+        } else {
+            end = edit.location + replacementLength
+        }
+        let clampedStart = min(max(0, start), totalLength)
+        let clampedEnd = min(max(clampedStart, end), totalLength)
+        return NSRange(location: clampedStart, length: clampedEnd - clampedStart)
     }
 
     /// 툴바 버튼용 — 리스폰더 체인(NSApp.sendAction)으로 도달한다.
@@ -621,6 +839,90 @@ extension BlockTextView {
             return
         }
         super.cancelOperation(sender)
+    }
+
+    /// Returns plain text for `range`, expanding every `MathAtomAttachment` (`U+FFFC`) back to `$latex$`.
+    /// Returns `nil` when `range` contains no `MathAtomAttachment` so fast paths avoid extra allocations.
+    func expandedInlineMathText(in range: NSRange) -> (text: String, deltas: [(location: Int, delta: Int)])? {
+        guard let storage = textStorage, range.length > 0, range.upperBound <= storage.length else {
+            return nil
+        }
+        var atoms: [(range: NSRange, source: String)] = []
+        storage.enumerateAttribute(.attachment, in: range, options: []) { value, run, _ in
+            guard let atom = value as? MathAtomAttachment else { return }
+            atoms.append((run, "$\(atom.latex)$"))
+        }
+        guard !atoms.isEmpty else { return nil }
+        let ns = storage.string as NSString
+        var output = ""
+        output.reserveCapacity(range.length + atoms.count * 8)
+        var cursor = range.location
+        var deltas: [(location: Int, delta: Int)] = []
+        for item in atoms {
+            if item.range.location > cursor {
+                output += ns.substring(with: NSRange(location: cursor, length: item.range.location - cursor))
+            }
+            output += item.source
+            deltas.append((item.range.location, (item.source as NSString).length - item.range.length))
+            cursor = item.range.upperBound
+        }
+        if cursor < range.upperBound {
+            output += ns.substring(with: NSRange(location: cursor, length: range.upperBound - cursor))
+        }
+        return (output, deltas)
+    }
+
+    /// Replaces every `MathAtomAttachment` in `range` in place (reverse order) with `$latex$`
+    /// while preserving all surrounding paragraph/inline attributes. Caller must hold `storage.beginEditing()`.
+    func expandInlineMathAtomsInPlace(
+        in range: NSRange,
+        onReplace: ((NSRange, Int) -> Void)? = nil
+    ) -> Int {
+        guard let storage = textStorage, range.length > 0, range.upperBound <= storage.length else {
+            return 0
+        }
+        var atoms: [(range: NSRange, source: String)] = []
+        storage.enumerateAttribute(.attachment, in: range, options: []) { value, run, _ in
+            guard let atom = value as? MathAtomAttachment else { return }
+            atoms.append((run, "$\(atom.latex)$"))
+        }
+        var totalDelta = 0
+        for item in atoms.reversed() {
+            let sourceLen = (item.source as NSString).length
+            storage.replaceCharacters(in: item.range, with: item.source)
+            let inserted = NSRange(location: item.range.location, length: sourceLen)
+            storage.removeAttribute(.attachment, range: inserted)
+            storage.removeAttribute(.purloryMath, range: inserted)
+            totalDelta += sourceLen - item.range.length
+            onReplace?(item.range, sourceLen)
+        }
+        return totalDelta
+    }
+
+    private func expandedInlineMathSelectionString() -> String? {
+        let ranges = selectedRanges.map(\.rangeValue).filter { $0.length > 0 }
+        guard !ranges.isEmpty, let storage = textStorage else { return nil }
+        let ns = storage.string as NSString
+        var hasInlineMath = false
+        var segments: [String] = []
+        segments.reserveCapacity(ranges.count)
+        for range in ranges {
+            if let expanded = expandedInlineMathText(in: range) {
+                hasInlineMath = true
+                segments.append(expanded.text)
+            } else if range.upperBound <= ns.length {
+                segments.append(ns.substring(with: range))
+            }
+        }
+        return hasInlineMath ? segments.joined(separator: "\n") : nil
+    }
+
+    override func writeSelection(to pboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
+        if (type == .string || type.rawValue == "NSStringPboardType"),
+           let expanded = expandedInlineMathSelectionString() {
+            return pboard.setString(expanded, forType: type)
+        }
+        return super.writeSelection(to: pboard, type: type)
     }
 
     /// 이미지 객체 선택 중 ⌘C/⌘X — 이미지 비트맵을 클립보드로 (그림 블럭 완성도).
@@ -1325,7 +1627,11 @@ extension BlockTextView {
     /// 산문 문단의 `$…$` 스팬을 렌더 원자(attachment 한 글자)로 바꾼다.
     /// 변환한 스팬 수를 돌려준다. 코드 블록·수식/이미지/구분선 블록은 처음부터 건너뛴다.
     @discardableResult
-    func convertInlineMath(in paragraph: NSRange, registersUndo: Bool = true) -> Int {
+    func convertInlineMath(
+        in paragraph: NSRange,
+        registersUndo: Bool = true,
+        onReplace: ((NSRange, Int) -> Void)? = nil
+    ) -> Int {
         guard let storage = textStorage,
             blockInfo(in: paragraph).block.supportsInlineFormatting
         else { return 0 }
@@ -1340,6 +1646,7 @@ extension BlockTextView {
 
         if registersUndo { isTransforming = true }
         defer { if registersUndo { isTransforming = false } }
+        var converted = 0
         for region in regions.reversed() {
             let span = NSRange(
                 location: paragraph.location + region.range.location,
@@ -1353,9 +1660,10 @@ extension BlockTextView {
             atom.render(fontSize: size, color: palette.ink)
 
             if registersUndo {
-                guard shouldChangeText(in: span, replacementString: "") else { continue }
+                guard shouldChangeText(in: span, replacementString: Self.attachmentCharacter) else { continue }
             }
             // 주의: String(unichar)은 십진수 "65532"를 만든다 — 유니코드 스칼라로.
+            storage.beginEditing()
             storage.replaceCharacters(
                 in: span, with: Self.attachmentCharacter)
             var atomAttrs = baseAttrs
@@ -1365,12 +1673,15 @@ extension BlockTextView {
             // 바꿔 담당한다 (이슈 #22).
             storage.setAttributes(
                 atomAttrs, range: NSRange(location: span.location, length: 1))
+            storage.endEditing()
             if registersUndo {
                 nameCurrentUndo("수식 원자 전환")
                 didChangeText()
             }
+            converted += 1
+            onReplace?(span, 1)
         }
-        return regions.count
+        return converted
     }
 
     /// 로드 직후 전 문서 1회 전환 — 로드는 undo 대상이 아니므로 storage를 곧장 고친다.
@@ -1403,8 +1714,9 @@ extension BlockTextView {
         for paragraph in paragraphs.sorted(by: { $0.range.location > $1.range.location }) {
             let para = paragraph.range
             guard seen.insert(para.location).inserted else { continue }
+            let contentEnd = para.location + (paragraphContent(para) as NSString).length
             let caretInside = NSIntersectionRange(sel, para).length > 0
-                || (sel.location >= para.location && sel.location <= para.upperBound)
+                || (sel.location >= para.location && sel.location <= contentEnd)
             if !caretInside, convertInlineMath(in: para) > 0 { needsDisplay = true }
         }
         // Keep the flag conservative until load/global restyle. A scoped pass cannot
@@ -1441,12 +1753,19 @@ extension BlockTextView {
     func rerenderInlineAtoms() {
         guard let storage = textStorage else { return }
         let full = NSRange(location: 0, length: storage.length)
-        storage.enumerateAttribute(.purloryMath, in: full, options: []) { value, range, _ in
-            guard value as? Bool == true, range.length == 1 else { return }
+        var updatedRanges: [NSRange] = []
+        storage.enumerateAttribute(.attachment, in: full, options: []) { value, range, _ in
+            guard let atom = value as? MathAtomAttachment else { return }
             let attrs = storage.attributes(at: range.location, effectiveRange: nil)
-            guard let atom = attrs[.attachment] as? MathAtomAttachment else { return }
             let size = (attrs[.purloryFontSize] as? Double).map { CGFloat($0) } ?? baseFontSize
             atom.render(fontSize: size, color: palette.ink)
+            updatedRanges.append(range)
+        }
+        if let layoutManager {
+            for range in updatedRanges {
+                layoutManager.invalidateLayout(forCharacterRange: range, actualCharacterRange: nil)
+                layoutManager.invalidateDisplay(forCharacterRange: range)
+            }
         }
         needsDisplay = true
     }
@@ -1454,7 +1773,7 @@ extension BlockTextView {
     /// 더블클릭한 원자를 `$latex$` 소스로 펼쳐 내용을 선택한다 — 편집 후 커서가
     /// 문단을 떠나면 다시 원자로 접힌다(collapseRawInlineMath).
     func revealInlineMathSource(at point: NSPoint) -> Bool {
-        guard let layoutManager, let textContainer, let storage = textStorage else {
+        guard isEditable, let layoutManager, let textContainer, let storage = textStorage else {
             return false
         }
         let containerPoint = NSPoint(
@@ -1471,16 +1790,20 @@ extension BlockTextView {
         // 원자는 한 글자다 — 소스 텍스트로 갈아끼운다.
         let source = "$\(atom.latex)$"
         let span = NSRange(location: index, length: 1)
-        // 문단 속성은 교체 전에 채집 — 교체가 위치를 밀기 때문.
-        let paraAttrs = storage.attributes(at: span.location, effectiveRange: nil)
+        // Strip attachment/math atom keys so the expanded `$latex$` edits and serializes as plain text.
+        var cleanAttrs = attrs
+        cleanAttrs.removeValue(forKey: .attachment)
+        cleanAttrs.removeValue(forKey: .purloryMath)
         guard shouldChangeText(in: span, replacementString: source) else { return false }
         isTransforming = true
+        storage.beginEditing()
         storage.replaceCharacters(in: span, with: source)
         storage.setAttributes(
-            paraAttrs, range: NSRange(location: index, length: (source as NSString).length))
-        isTransforming = false
+            cleanAttrs, range: NSRange(location: index, length: (source as NSString).length))
+        storage.endEditing()
         nameCurrentUndo("수식 편집")
         didChangeText()
+        isTransforming = false
         setSelectedRange(
             NSRange(location: index + 1, length: (atom.latex as NSString).length))
         mediaState.mayHaveInlineMath = true
@@ -1657,7 +1980,9 @@ extension BlockTextView {
     }
 
     func refreshRenderedBlocks(
-        forceRender: Bool = false, limitToVisible: Bool = false
+        forceRender: Bool = false,
+        limitToVisible: Bool = false,
+        collapseInlineMath: Bool = true
     ) {
         let recorder = inputTraceRecorder
         let traceToken = recorder?.beginPhase(.renderRefresh)
@@ -1695,7 +2020,9 @@ extension BlockTextView {
                 return
             }
         }
-        if !limitToVisible {
+        if !limitToVisible, collapseInlineMath, activeTextChangeDepth == 0, activePasteDepth == 0,
+            undoManager?.isUndoing != true, undoManager?.isRedoing != true
+        {
             collapseRawInlineMath(awayFrom: selectedRange(), in: mediaRenderWorkRanges(full: fullRefresh))
         }
         let scanRanges = mediaRenderWorkRanges(full: fullRefresh)
@@ -2165,10 +2492,6 @@ extension BlockTextView {
         if raw == nil {
             if let align = storage.attribute(.purloryAlign, at: paragraph.location, effectiveRange: nil) as? String {
                 ps.alignment = align == "right" ? .right : .center
-            }
-            if let spacing = storage.attribute(.purloryLineSpacing, at: paragraph.location, effectiveRange: nil) as? Double {
-                ps.minimumLineHeight = 0; ps.maximumLineHeight = 0
-                ps.lineSpacing = CGFloat(spacing)
             }
         }
         let current =

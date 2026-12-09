@@ -9,8 +9,20 @@ import PurloryIntelligence
 // Markdown round-trip, source coordinates and serialization cache.
 extension BlockTextView {
 
+    /// True only when the caret sits (with empty selection) on an actual empty trailing paragraph.
+    var isCaretOnEmptyTrailingParagraph: Bool {
+        let ns = string as NSString
+        let sel = selectedRange()
+        guard sel.location == ns.length, sel.length == 0 else { return false }
+        return ns.length == 0 || ns.character(at: ns.length - 1) == 0x0A
+    }
+
     /// typingAttributes 변경 후 호출해 스냅샷을 갱신한다.
     func updateTailSnapshot() {
+        guard isCaretOnEmptyTrailingParagraph else {
+            tailBlockInfo = (nil, false, nil, 0, nil)
+            return
+        }
         tailBlockInfo = (
             typingAttributes[.purloryBlock] as? String,
             typingAttributes[.purloryChecked] as? Bool ?? false,
@@ -101,6 +113,10 @@ extension BlockTextView {
         guard let storage = textStorage else { return }
         isSourceMode = sourceMode
         lastTypingKeyTimestamp = nil
+        activeTextChangeDepth = 0
+        activePasteDepth = 0
+        pastedEditRanges.removeAll()
+        cleanTypingCaretLocation = nil
         invalidateMediaIndex()
         isTransforming = true
         let result = NSMutableAttributedString()
@@ -244,6 +260,7 @@ extension BlockTextView {
             applyBlock(.p, to: NSRange(location: 0, length: 0), registerUndo: false)
         }
         syncTypingAttributes()
+        lastAppliedIncreaseContrast = resolvedIncreaseContrast
         isTransforming = false
         mediaState.selectedImageLocation = nil
         hideImageToolbar()
@@ -454,23 +471,22 @@ extension BlockTextView {
             info.block.supportsInlineFormatting else {
             return baseSourceOffset + blockPrefix + length
         }
-        var prefixLength = InlineMarkdown.serialize(storage,
-            in: NSRange(location: para.location, length: length)).utf16.count
-        if length > 0 {
-            var run = NSRange()
-            let attrs = storage.attributes(at: para.location + length - 1, effectiveRange: &run)
-            if NSMaxRange(run) > para.location + length,
-                !(attrs[.attachment] is MathAtomAttachment) {
-                if attrs[.purloryCode] as? Bool == true { prefixLength -= 1 }
-                else {
-                    prefixLength -= (attrs[.purloryBold] as? Bool == true ? 2 : 0)
-                        + (attrs[.purloryItalic] as? Bool == true ? 1 : 0)
-                        + (attrs[.purloryStrikethrough] as? Bool == true ? 2 : 0)
-                        + (attrs[.purloryHighlight] as? Bool == true ? 2 : 0)
-                }
-                if attrs[.purloryColor] != nil || attrs[.purloryFontSize] != nil { prefixLength -= 7 }
+        guard length > 0 else { return baseSourceOffset + blockPrefix }
+        let contentRange = NSRange(location: para.location, length: plain.utf16.count)
+        let targetNative = para.location + length
+        var resolvedPrefixLength: Int?
+        _ = InlineMarkdown.serialize(storage, in: contentRange) { span in
+            guard resolvedPrefixLength == nil,
+                  targetNative > span.native.location,
+                  targetNative <= span.native.upperBound else { return }
+            if targetNative < span.native.upperBound, let body = span.body {
+                resolvedPrefixLength = body.location + (targetNative - span.native.location)
+            } else {
+                resolvedPrefixLength = span.source.upperBound
             }
         }
+        let prefixLength = resolvedPrefixLength
+            ?? InlineMarkdown.serialize(storage, in: NSRange(location: para.location, length: length)).utf16.count
         return baseSourceOffset + blockPrefix + max(0, prefixLength)
     }
 
@@ -938,15 +954,17 @@ extension BlockTextView {
         )
     }
 
-    /// 문단의 블록 정보. 빈 마지막 문단은 typingAttributes에서 읽는다 (편집 규칙용).
+    /// 문단의 블록 정보. 빈 마지막 문단에 커서가 있을 때만 typingAttributes에서 읽는다 (편집 규칙용).
     func blockInfo(in paragraph: NSRange)
         -> (block: PurloryBlock, checked: Bool, marker: String?, indent: Int, codeLang: String?)
     {
         let attrs: [NSAttributedString.Key: Any]
         if let storage = textStorage, paragraph.location < storage.length {
             attrs = storage.attributes(at: paragraph.location, effectiveRange: nil)
-        } else {
+        } else if isCaretOnEmptyTrailingParagraph {
             attrs = typingAttributes
+        } else {
+            return (.p, false, nil, 0, nil)
         }
         let block = (attrs[.purloryBlock] as? String).flatMap(PurloryBlock.init(rawValue:)) ?? .p
         return (

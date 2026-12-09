@@ -13,8 +13,22 @@ public final class CompletionSettings: ObservableObject {    /// 입력이 멈�
     /// 소설의 컨텍스트 창 상한 (Smart/Story, PLAN §10) — KV 재사용(PLAN §12)이
     /// 있어야 부담 없는 크기라 M5에서 함께 도입한다.
     nonisolated public static let defaultNovelContextCharacters = 4_000
-    /// 본문 줄 간격(pt) 기본값 — 줄 사이에 더해지는 여백. 0이면 폰트 기본 높이만.
-    public static let defaultLineSpacing = 11.5
+    /// 본문 줄 간격 배율 기본값 — 글자 크기에 비례한 줄 간격(18.5pt 기준 11.5pt).
+    public static let defaultLineHeightMultiple: Double = 1.62
+    public static let minLineHeightMultiple: Double = 1.25
+    public static let maxLineHeightMultiple: Double = 2.10
+    public static let lineHeightMultipleStep: Double = 0.05
+    /// 본문 기본 글자 크기 및 기본 배율 기준 줄 간격(pt).
+    public static var defaultLineSpacing: Double {
+        resolvedLineSpacing(fontSize: defaultFontSize, multiple: defaultLineHeightMultiple)
+    }
+    /// 글자 크기와 줄 간격 배율로 TextKit `lineSpacing`(pt)을 계산한다 (0.5pt 단위).
+    public static func resolvedLineSpacing(fontSize: Double, multiple: Double) -> Double {
+        let clampedFont = min(maxFontSize, max(minFontSize, fontSize.isFinite ? fontSize : defaultFontSize))
+        let clampedMultiple = normalizeLineHeightMultiple(multiple)
+        let raw = max(0, clampedFont * (clampedMultiple - 1.0))
+        return (raw * 2.0).rounded() / 2.0
+    }
     /// 본문 기본 글자 크기(pt) 기본값 — 디자인 기준. 모든 블록이 이 값에 비례한다.
     public static let defaultFontSize = 18.5
     /// 글자 크기 허용 범위 — ⌘+/⌘−·Settings 공용.
@@ -37,6 +51,7 @@ public final class CompletionSettings: ObservableObject {    /// 입력이 멈�
         static let novelContextCharacters = "completion.novelContextCharacters"
         static let kvCache = "completion.kvCache"
         static let lineSpacing = "editor.lineSpacing"
+        static let lineHeightMultiple = "editor.lineHeightMultiple"
         static let fontSize = "editor.fontSize"
         static let showsWritingDiagnosticsInEditor = PurloryUserDefaultsKeys.showsWritingDiagnosticsInEditor
         /// 저자 이름은 예측 동작이 아니라 **작품 메타데이터**라 `completion.*`이
@@ -88,9 +103,49 @@ public final class CompletionSettings: ObservableObject {    /// 입력이 멈�
     @Published public var kvCacheEnabled: Bool {
         didSet { defaults.set(kvCacheEnabled, forKey: Keys.kvCache) }
     }
-    /// 본문 줄 간격(pt) — 에디터 표시용(추론과 무관). 낮추면 줄이 촘촘해진다.
-    @Published public var lineSpacing: Double {
-        didSet { defaults.set(lineSpacing, forKey: Keys.lineSpacing) }
+    /// 본문 줄 간격 배율(예: 1.62×) — 글자 크기에 비례해 실제 줄 간격(pt)을 계산한다.
+    @Published public var lineHeightMultiple: Double {
+        didSet {
+            let normalized = Self.normalizeLineHeightMultiple(lineHeightMultiple)
+            if normalized != lineHeightMultiple { lineHeightMultiple = normalized; return }
+            defaults.set(lineHeightMultiple, forKey: Keys.lineHeightMultiple)
+        }
+    }
+    /// 현재 글자 크기와 줄 간격 배율에서 파생된 실제 TextKit `lineSpacing`(pt).
+    public var effectiveLineSpacing: Double {
+        Self.resolvedLineSpacing(fontSize: editorFontSize, multiple: lineHeightMultiple)
+    }
+    public static func stepLineHeightMultiple(_ current: Double, delta: Double) -> Double {
+        normalizeLineHeightMultiple(current + delta)
+    }
+    public func adjustLineHeightMultiple(by delta: Double) {
+        let next = Self.stepLineHeightMultiple(lineHeightMultiple, delta: delta)
+        guard next != lineHeightMultiple else { return }
+        lineHeightMultiple = next
+    }
+    public func resetLineHeightMultiple() {
+        guard !isDefaultLineHeightMultiple else { return }
+        lineHeightMultiple = Self.defaultLineHeightMultiple
+    }
+    public var isDefaultLineHeightMultiple: Bool {
+        abs(lineHeightMultiple - Self.defaultLineHeightMultiple) < 0.0001
+    }
+    public var canIncreaseLineHeightMultiple: Bool {
+        lineHeightMultiple < Self.maxLineHeightMultiple - 0.0001
+    }
+    public var canDecreaseLineHeightMultiple: Bool {
+        lineHeightMultiple > Self.minLineHeightMultiple + 0.0001
+    }
+    private static func finiteNumericDouble(from raw: Any) -> Double? {
+        if CFGetTypeID(raw as CFTypeRef) == CFBooleanGetTypeID() { return nil }
+        guard let number = raw as? NSNumber else { return nil }
+        let value = number.doubleValue
+        return value.isFinite ? value : nil
+    }
+    private static func normalizeLineHeightMultiple(_ value: Double) -> Double {
+        guard value.isFinite else { return defaultLineHeightMultiple }
+        let clamped = min(maxLineHeightMultiple, max(minLineHeightMultiple, value))
+        return (clamped * 100.0).rounded() / 100.0
     }
     /// 저자 이름(필명) — EPUB 내보내기의 `<dc:creator>`에 실린다. 비워 두면
     /// 저자 정보를 아예 넣지 않는다(빈 저자명보다 없는 편이 낫다).
@@ -152,12 +207,35 @@ public final class CompletionSettings: ObservableObject {    /// 입력이 멈�
             ?? Self.defaultNovelContextCharacters
         self.kvCacheEnabled =
             defaults.object(forKey: Keys.kvCache) as? Bool ?? base.kvCacheEnabled
-        self.lineSpacing =
-            defaults.object(forKey: Keys.lineSpacing) as? Double
-            ?? Self.defaultLineSpacing
-        self.editorFontSize =
-            defaults.object(forKey: Keys.fontSize) as? Double
-            ?? Self.defaultFontSize
+        let rawFontSize = defaults.object(forKey: Keys.fontSize) as? Double ?? Self.defaultFontSize
+        let loadedFontSize = min(Self.maxFontSize, max(Self.minFontSize, rawFontSize.isFinite ? rawFontSize : Self.defaultFontSize))
+        self.editorFontSize = loadedFontSize
+        // Users who only customized editor.fontSize without editor.lineSpacing deliberately adopt
+        // the proportional defaultLineHeightMultiple (1.62x) so large/small fonts keep optical rhythm.
+        if let storedRaw = defaults.object(forKey: Keys.lineHeightMultiple) {
+            if let storedMultiple = Self.finiteNumericDouble(from: storedRaw) {
+                let normalized = Self.normalizeLineHeightMultiple(storedMultiple)
+                self.lineHeightMultiple = normalized
+                if normalized != storedMultiple {
+                    defaults.set(normalized, forKey: Keys.lineHeightMultiple)
+                }
+            } else {
+                self.lineHeightMultiple = Self.defaultLineHeightMultiple
+                defaults.set(Self.defaultLineHeightMultiple, forKey: Keys.lineHeightMultiple)
+            }
+        } else if let legacyRaw = defaults.object(forKey: Keys.lineSpacing) {
+            if let legacyPt = Self.finiteNumericDouble(from: legacyRaw) {
+                let safePt = max(0, legacyPt)
+                let migrated = Self.normalizeLineHeightMultiple((loadedFontSize + safePt) / max(1, loadedFontSize))
+                self.lineHeightMultiple = migrated
+                defaults.set(migrated, forKey: Keys.lineHeightMultiple)
+            } else {
+                self.lineHeightMultiple = Self.defaultLineHeightMultiple
+                defaults.set(Self.defaultLineHeightMultiple, forKey: Keys.lineHeightMultiple)
+            }
+        } else {
+            self.lineHeightMultiple = Self.defaultLineHeightMultiple
+        }
         self.showsWritingDiagnosticsInEditor =
             defaults.object(forKey: Keys.showsWritingDiagnosticsInEditor) as? Bool
             ?? true

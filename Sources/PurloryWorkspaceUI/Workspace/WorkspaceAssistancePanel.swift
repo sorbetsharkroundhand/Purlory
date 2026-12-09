@@ -4,9 +4,11 @@ import SwiftUI
 import PurloryDocumentEngine
 
 @MainActor final class WorkspaceAssistancePanel: NSWindowController, NSWindowDelegate {
-    private static var active: WorkspaceAssistancePanel?
+    private(set) static var active: WorkspaceAssistancePanel?
+    static var activeTheme: PurloryTheme? { active?.theme }
     private let model: WorkspaceAssistance
     private let requests: ProjectEditorRequests
+    private(set) var theme: PurloryTheme = .light
     private let backdrop = WorkspaceModalBackdrop()
     private var closing = false
     private var monitor: Any?
@@ -24,6 +26,7 @@ import PurloryDocumentEngine
         guard let targetEditor = editor ?? requests.nativeEditor, let parent = targetEditor.window else { return }
         active?.close()
         let panel = WorkspaceAssistancePanel(model: model, requests: requests)
+        panel.theme = theme
         active = panel
         let width = min(460, max(300, parent.frame.width - 32))
         panel.window?.title = mode.rawValue

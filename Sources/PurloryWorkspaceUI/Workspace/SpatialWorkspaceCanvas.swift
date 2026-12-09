@@ -149,7 +149,7 @@ final class SpatialWorkspaceCanvasView: NSView {
             else {
                 host = NSHostingView(rootView: content(tile))
                 host.sizingOptions = []
-                host.wantsLayer = true; host.layer?.masksToBounds = true; host.layer?.cornerRadius = 13
+                host.wantsLayer = true; host.layer?.masksToBounds = true; host.layer?.cornerRadius = 13; host.layer?.cornerCurve = .continuous
                 host.setAccessibilityIdentifier("purlory.tile.\(tile.id)")
                 hosts[tile] = host; addSubview(host)
                 newTiles.insert(tile)
@@ -905,12 +905,20 @@ struct SpatialDocumentTile: View {
 
     private var quietChrome: Bool { model.whisperTyping || chromeHidden }
 
+    private var isActiveTile: Bool {
+        model.selectedTile == nil ? session.selectedDocumentID == documentID : model.selectedTile == .document(documentID)
+    }
+
     var body: some View {
+        let active = isActiveTile
+        let paperSurface = active ? theme.editorSurface : theme.inactiveEditorSurface
+        let canvasSurface = active ? theme.editorSurfaceC : theme.inactiveEditorSurfaceC
         VStack(spacing: 0) {
             documentHeader.opacity(chromeHidden ? 0 : 1).allowsHitTesting(!chromeHidden)
             EditorPane(projectSession: session, editorRequests: requests, completion: completion,
                 settings: completion.settings, theme: theme, editorBridge: editorBridge,
-                positionStore: positionStore, documentID: documentID, showsChrome: false)
+                positionStore: positionStore, documentID: documentID, showsChrome: false,
+                canvasSurface: canvasSurface)
             SpatialDocumentFooterBar(
                 session: session,
                 requests: requests,
@@ -921,8 +929,10 @@ struct SpatialDocumentTile: View {
                 longParagraphOpen: $longParagraphOpen
             )
         }
-        .background(WorkspacePaperSurface(theme: theme, surface: theme.editorSurface,
+        .background(WorkspacePaperSurface(theme: theme, surface: paperSurface,
             cornerRadius: model.layout.isSingleManuscript ? 0 : PurloryRadius.lg))
+        .overlay(WorkspaceTileRimOverlay(theme: theme, cornerRadius: model.layout.isSingleManuscript ? 0 : PurloryRadius.lg, active: active))
+        .animation(WorkspaceHTMLStyle.animation(0.16), value: active)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("purlory.document-tile.\(documentID.rawValue.uuidString)")
     }
@@ -940,8 +950,12 @@ private struct SpatialDocumentFooterBar: View {
     let theme: PurloryTheme
     let quietChrome: Bool
     @Binding var longParagraphOpen: Bool
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @State private var hoveringStats = false
     @State private var statsRevision = 0
+    private var increaseContrast: Bool {
+        colorSchemeContrast == .increased || NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+    }
 
     var body: some View {
         let isActive = session.selectedDocumentID == documentID
@@ -995,15 +1009,16 @@ private struct SpatialDocumentFooterBar: View {
             }
             Spacer(minLength: 8)
             if hoveringStats { Text(stats.detail).font(PurloryFonts.monoUI(9)).fixedSize() }
-            Circle().stroke(theme.sepC, lineWidth: 1.5).overlay {
-                Circle().trim(from: 0, to: stats.progress).stroke(theme.blueC, style: StrokeStyle(lineWidth: 1.5, lineCap: .round)).rotationEffect(.degrees(-90))
+            Circle().stroke(stats.progress > 0 ? theme.sepC : theme.sepStrongC, lineWidth: stats.progress > 0 ? 1.5 : 1).overlay {
+                Circle().trim(from: 0, to: stats.progress).stroke(theme.novelC, style: StrokeStyle(lineWidth: 1.5, lineCap: .round)).rotationEffect(.degrees(-90))
             }.frame(width: 11, height: 11).accessibilityLabel("집필 목표 \(Int(stats.progress * 100))퍼센트")
             Text("\(stats.characters.formatted())자").font(PurloryFonts.monoUI(10)).fixedSize()
         }
-        .foregroundStyle(theme.workspaceMutedC)
+        .foregroundStyle(hoveringStats ? theme.footerInkHoverC : (increaseContrast ? theme.footerInkC : theme.workspaceMutedC))
         .padding(.horizontal, 14)
-        .frame(height: 26)
-        .opacity(quietChrome ? 0 : (hoveringStats ? 1 : 0.65))
+        .frame(height: 30)
+        .contentShape(Rectangle())
+        .opacity(quietChrome ? 0 : (hoveringStats || increaseContrast ? 1.0 : 0.62))
         .allowsHitTesting(!quietChrome)
         .onHover { hoveringStats = $0 }
         .help(stats.detail)

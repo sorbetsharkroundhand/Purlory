@@ -77,6 +77,7 @@ public struct PurloryBlockEditor: NSViewRepresentable {
     private let isEditable: Bool
     private var isActiveEditor: Bool
     private let onEditorActivation: ((NSTextView) -> Void)?
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
     public init(
         text: Binding<String> = .constant(""),
@@ -160,8 +161,8 @@ public struct PurloryBlockEditor: NSViewRepresentable {
         // Keep the first sentence clear of window chrome without changing the text origin logic.
         textView.textContainerInset = textView.editorialWorkspaceStyle
             ? NSSize(width: 48, height: 60) : NSSize(width: 56, height: 60)
-        // 커서는 잉크색(라이트=검정/다크=하양) — 높이는 커서 위치의 글자 크기를 따른다.
-        textView.insertionPointColor = theme.ink
+        // Caret color follows the active theme (ink on default themes, accent on Claude).
+        textView.insertionPointColor = theme.caret
         // 시스템 사각 선택 하이라이트는 끈다 — 선택 영역은 우리가 draw()에서
         // 라운드 사각형(테마 selection 틴트)으로 직접 그린다 (우리식 드래그 표시).
         textView.selectedTextAttributes = [.backgroundColor: NSColor.clear]
@@ -177,10 +178,13 @@ public struct PurloryBlockEditor: NSViewRepresentable {
         textView.isAutomaticTextReplacementEnabled = false
         textView.isAutomaticSpellingCorrectionEnabled = false
 
+        textView.isRestylingPresentation = true
         textView.palette = theme
         textView.lineSpacing = lineSpacing
         textView.baseFontSize = baseFontSize
         textView.proseLayout = proseLayout
+        textView.increaseContrast = colorSchemeContrast == .increased
+        textView.isRestylingPresentation = false
         textView.editorWindowDidChange = onEditorWindowChange
         configureActivation(textView, coordinator: context.coordinator)
         configureAssets(textView)
@@ -222,11 +226,23 @@ public struct PurloryBlockEditor: NSViewRepresentable {
                 textView.scheduleVisibleRefresh()
             }
         }
+        context.coordinator.contrastObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+            object: nil, queue: .main
+        ) { [weak textView, weak coordinator = context.coordinator] _ in
+            MainActor.assumeIsolated {
+                guard let textView else { return }
+                if let coordinator {
+                    textView.increaseContrast = coordinator.parent.colorSchemeContrast == .increased
+                }
+                textView.refreshContrastPresentationIfNeeded()
+            }
+        }
         return scrollView
     }
 
     public static func dismantleNSView(_ nsView: NSScrollView, coordinator: Coordinator) {
-        coordinator.detachScrollObserver()
+        coordinator.detachObservers()
     }
 
     public func updateNSView(_ scrollView: NSScrollView, context: Context) {
@@ -264,6 +280,8 @@ public struct PurloryBlockEditor: NSViewRepresentable {
 
         // Coalesce presentation changes into a single restyle pass, skipped when a document
         // transition is about to reload the whole text storage below.
+        let wasRestyling = textView.isRestylingPresentation
+        textView.isRestylingPresentation = true
         var needsRestyle = false
         if textView.proseLayout != proseLayout {
             textView.proseLayout = proseLayout
@@ -271,7 +289,7 @@ public struct PurloryBlockEditor: NSViewRepresentable {
         }
         if textView.palette != theme {
             textView.palette = theme
-            textView.insertionPointColor = theme.ink
+            textView.insertionPointColor = theme.caret
             needsRestyle = true
         }
         if textView.lineSpacing != lineSpacing {
@@ -282,6 +300,14 @@ public struct PurloryBlockEditor: NSViewRepresentable {
             textView.baseFontSize = baseFontSize
             needsRestyle = true
         }
+        let envIncreaseContrast = colorSchemeContrast == .increased
+        if textView.increaseContrast != envIncreaseContrast {
+            textView.increaseContrast = envIncreaseContrast
+        }
+        if textView.resolvedIncreaseContrast != textView.lastAppliedIncreaseContrast {
+            needsRestyle = true
+        }
+        textView.isRestylingPresentation = wasRestyling
         if needsRestyle && !documentChanged {
             textView.restyleAll()
         }
@@ -410,6 +436,7 @@ public struct PurloryBlockEditor: NSViewRepresentable {
         var parent: PurloryBlockEditor
         /// 스크롤 경계 관찰자 소유 (#18 2단계) — 뷰 수명과 함께 해제.
         var scrollObserver: NSObjectProtocol?
+        var contrastObserver: NSObjectProtocol?
         weak var lastNotifiedWindow: NSWindow?
 
         /// 마지막으로 바인딩과 동기화된 마크다운 — updateNSView의 reload 기준.
@@ -433,10 +460,15 @@ public struct PurloryBlockEditor: NSViewRepresentable {
             self.parent = parent
         }
 
-        func detachScrollObserver() {
-            guard let observer = scrollObserver else { return }
-            NotificationCenter.default.removeObserver(observer)
-            scrollObserver = nil
+        func detachObservers() {
+            if let observer = scrollObserver {
+                NotificationCenter.default.removeObserver(observer)
+                scrollObserver = nil
+            }
+            if let observer = contrastObserver {
+                NSWorkspace.shared.notificationCenter.removeObserver(observer)
+                contrastObserver = nil
+            }
         }
 
         func applyWorkspaceSource(_ body: String, to editor: BlockTextView) {
@@ -599,30 +631,43 @@ public struct PurloryBlockEditor: NSViewRepresentable {
         }
 
         private var selectionRefreshPending = false
+        private var deferredSelectionFromUndoRedo = false
 
         public func textViewDidChangeSelection(_ notification: Notification) {
             guard !isDocumentTransitioning,
                 let textView = notification.object as? BlockTextView
             else { return }
+            let isUndoingOrRedoing = textView.undoManager?.isUndoing == true
+                || textView.undoManager?.isRedoing == true
             // AppKit can announce selection from inside layout invalidation (including
-            // undo). Collapsing math here would recursively change storage before the
-            // layout manager has applied the original character delta.
-            if (textView.layoutManager as? PurloryLayoutManager)?.processingStorageEdit == true {
+            // undo) or mid-paste before didChangeText(). Collapsing math here would
+            // recursively mutate storage before layout/undo ranges catch up.
+            if (textView.layoutManager as? PurloryLayoutManager)?.processingStorageEdit == true
+                || textView.activeTextChangeDepth > 0
+                || textView.activePasteDepth > 0
+                || isUndoingOrRedoing
+            {
+                if isUndoingOrRedoing { deferredSelectionFromUndoRedo = true }
                 guard !selectionRefreshPending else { return }
                 selectionRefreshPending = true
                 DispatchQueue.main.async { [weak self, weak textView] in
                     guard let self else { return }
                     self.selectionRefreshPending = false
-                    guard let textView, textView.window != nil else { return }
+                    guard let textView, textView.window != nil else {
+                        self.deferredSelectionFromUndoRedo = false
+                        return
+                    }
                     self.textViewDidChangeSelection(Notification(name: NSTextView.didChangeSelectionNotification, object: textView))
                 }
                 return
             }
+            let suppressInlineMathCollapse = deferredSelectionFromUndoRedo
+            deferredSelectionFromUndoRedo = false
             textView.syncTypingAttributes()
             // 커서가 선택된 이미지 밖으로 나가면 객체 선택을 푼다 (렌더 유지 조건 갱신 전에).
             textView.syncImageSelection()
             // 커서가 수식 문단에 들어오면 소스, 나가면 렌더로 전환.
-            textView.refreshRenderedBlocks()
+            textView.refreshRenderedBlocks(collapseInlineMath: !suppressInlineMathCollapse)
             // Selection notifications can arrive inside TextKit undo invalidation.
             // Measure only after its layout ranges have caught up with storage.
             textView.scheduleEditingOverlayRefresh()

@@ -216,7 +216,9 @@ final class WritingEditorProjectionCapture {
                 }
                 guard let span = located.row.spans.first(where: { NSLocationInRange(relative, $0.native) }) else { matches = false; break }
                 if let opaque = span.opaqueID {
-                    guard let atom = attributes[.attachment] as? MathAtomAttachment, ObjectIdentifier(atom) == opaque else { matches = false; break }
+                    guard let atom = attributes[.attachment] as? MathAtomAttachment,
+                          ObjectIdentifier(atom) == opaque,
+                          authorStyle(attributes) == span.style else { matches = false; break }
                 } else if authorStyle(attributes) != span.style { matches = false; break }
                 cursor = min(run.upperBound, located.nativeRange.location + span.native.upperBound)
             }

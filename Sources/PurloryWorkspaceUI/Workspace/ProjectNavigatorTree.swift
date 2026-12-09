@@ -20,7 +20,9 @@ struct ProjectNavigatorView: View {
     @State private var editingEpoch: UInt64 = 0
     @State private var draftTitle = ""
     @State private var hovered: ProjectNavigationNode?
+    @State private var hoveringFooter = false
     @State private var showingTrash = false
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @AppStorage(PurloryUserDefaultsKeys.navigatorSortMode) private var sortModeRaw = NavigatorSortMode.titleAscending.rawValue
     private var sortMode: NavigatorSortMode {
         get { NavigatorSortMode(rawValue: sortModeRaw) ?? .titleAscending }
@@ -30,6 +32,10 @@ struct ProjectNavigatorView: View {
     @FocusState private var searchFocused: Bool
     @FocusState private var renameFocused: Bool
     private var isSearching: Bool { !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var increaseContrast: Bool {
+        colorSchemeContrast == .increased || NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+    }
+    private var isActiveNavigator: Bool { spatial?.selectedTile == .navigator }
     private var organization: ProjectNavigation { navigator.organization }
     private var trashCount: Int { (session.projectPresentation?.trashedDocumentIDs.count ?? 0) + organization.trashBundles.count }
 
@@ -70,6 +76,12 @@ struct ProjectNavigatorView: View {
             footer
         }
         .background(theme.cardSurfaceC)
+        .overlay {
+            if spatial != nil {
+                WorkspaceTileRimOverlay(theme: theme, cornerRadius: PurloryRadius.lg, active: isActiveNavigator)
+            }
+        }
+        .animation(WorkspaceHTMLStyle.animation(0.16), value: isActiveNavigator)
         .accessibilityElement(children: .contain).accessibilityIdentifier("purlory.navigator").accessibilityLabel("문서 탐색기")
         .onAppear(perform: configure)
         .onChange(of: session.projectPresentation?.userData[ProjectNavigation.key]) { _, _ in configure() }
@@ -100,12 +112,12 @@ struct ProjectNavigatorView: View {
         DispatchQueue.main.async { searchFocused = true }
     }
     private var header: some View {
-        SpatialTileHeader(tile: .navigator, title: "문서", theme: theme, actions: [
+        SpatialTileHeader(tile: .navigator, title: "문서", theme: theme, active: isActiveNavigator, actions: [
             SpatialHeaderAction(id: "purlory.navigator.new", label: "새 원고·메모·폴더", symbol: "plus", perform: creationMenu),
             SpatialHeaderAction(id: "purlory.navigator.sort", label: "정렬: \(sortMode.shortLabel)", symbol: "arrow.up.arrow.down", perform: sortMenu),
             SpatialHeaderAction(id: "purlory.navigator.search-toggle", label: "문서 검색", symbol: "magnifyingglass", perform: showSearch),
             SpatialHeaderAction(id: "purlory.navigator.close", label: "파일 목록 숨기기", symbol: "xmark", perform: onClose)
-        ]).frame(height: 32)
+        ]).frame(height: SpatialTileHeaderView.height)
     }
     private var footer: some View {
         HStack(spacing: 6) {
@@ -116,14 +128,36 @@ struct ProjectNavigatorView: View {
                     }
                 }
             } label: {
-                Text(session.projectPresentation?.title ?? "프로젝트").lineLimit(1).truncationMode(.middle).purloryUIFont(10.5)
-            }.menuStyle(.borderlessButton).accessibilityLabel("최근 프로젝트")
+                HStack(spacing: 4) {
+                    Text(session.projectPresentation?.title ?? "프로젝트")
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .purloryUIFont(10.5)
+                        .foregroundStyle(theme.ink2C)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 8, weight: .medium))
+                        .foregroundStyle(theme.footerInkC)
+                }
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .tint(theme.ink2C)
+            .accessibilityLabel("최근 프로젝트")
             Spacer(minLength: 2)
             Button { showingTrash = true } label: {
-                Image(systemName: "trash").frame(width: 26, height: 26)
+                Image(systemName: "trash")
+                    .foregroundStyle(theme.footerInkC)
+                    .frame(width: 26, height: 26)
             }.buttonStyle(.plain).help("휴지통 · \(trashCount)개").accessibilityLabel("휴지통")
                 .accessibilityIdentifier("purlory.navigator.trash")
-        }.foregroundStyle(theme.ink2C).padding(.horizontal, 10).padding(.bottom, 5)
+        }
+        .padding(.horizontal, 14)
+        .frame(height: 30)
+        .contentShape(Rectangle())
+        .opacity(hoveringFooter || increaseContrast ? 0.95 : 0.58)
+        .onHover { hoveringFooter = $0 }
+        .animation(WorkspaceHTMLStyle.animation(0.24), value: hoveringFooter)
     }
     private var searchField: some View {
         HStack(spacing: 6) {
@@ -165,7 +199,8 @@ struct ProjectNavigatorView: View {
                     .opacity(hovered == node ? 1 : 0).allowsHitTesting(hovered == node)
             }
         }
-        .foregroundStyle(theme.ink2C).padding(.leading, CGFloat(depth) * 14 + 8).padding(.trailing, 5).frame(height: 34)
+        .foregroundStyle(theme.ink2C.opacity(increaseContrast ? 1.0 : (hovered == node ? 0.96 : 0.78)))
+        .padding(.leading, CGFloat(depth) * 14 + 8).padding(.trailing, 5).frame(height: 34)
         .background(rowBackground(node, selected: false))
         .overlay(alignment: .leading) { folderGuide(depth: depth) }
         .overlay { dropDecoration(node) }
@@ -216,7 +251,9 @@ struct ProjectNavigatorView: View {
             if editing == node { renameField("문서 이름") }
             else {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(document.title).purloryUIFont(11.5, selected ? .medium : .regular).foregroundStyle(selected ? theme.inkC : theme.ink2C).lineLimit(1)
+                    Text(document.title).purloryUIFont(11.5, selected ? .medium : .regular)
+                        .foregroundStyle(selected ? theme.inkC : theme.ink2C.opacity(increaseContrast ? 1.0 : (hovered == node ? 0.96 : 0.78)))
+                        .lineLimit(1)
                     if hovered == node, let date = organization.createdDates[document.id] {
                         Text(date.formatted(date: .abbreviated, time: .omitted)).purloryUIFont(9).foregroundStyle(theme.workspaceMutedC).lineLimit(1)
                     }
