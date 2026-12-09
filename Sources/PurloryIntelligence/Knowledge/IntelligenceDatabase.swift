@@ -64,17 +64,71 @@ final class IntelligenceDatabase {
             try execute("PRAGMA trusted_schema=OFF")
             var version: Int64 = 0
             try query("PRAGMA user_version") { version = sqlite3_column_int64($0, 0) }
-            guard version == 0 || version == 1 else { throw Failure(code: SQLITE_SCHEMA, message: "Unsupported intelligence schema") }
+            guard version == 0 || version == 1 || version == 2 else {
+                throw Failure(code: SQLITE_SCHEMA, message: "Unsupported intelligence schema")
+            }
             if version == 0 {
                 try transaction {
                     try execute("CREATE TABLE sidecars(scope TEXT PRIMARY KEY, metadata BLOB NOT NULL)")
                     try execute("CREATE TABLE scene_records(scope TEXT NOT NULL, hash TEXT NOT NULL, digest TEXT NOT NULL, payload BLOB NOT NULL, PRIMARY KEY(scope,hash))")
-                    try execute("CREATE TABLE sources(id INTEGER PRIMARY KEY, scope TEXT NOT NULL UNIQUE, document_id TEXT NOT NULL, digest TEXT NOT NULL, body TEXT NOT NULL, literal_fallback INTEGER NOT NULL)")
-                    try execute("CREATE VIRTUAL TABLE source_fts USING fts5(body, content='sources', content_rowid='id', tokenize='trigram')")
-                    try execute("PRAGMA user_version=1")
+                    try createSourceSearchTablesV2()
+                    try execute("PRAGMA user_version=2")
+                }
+            } else if version == 1 {
+                // Upgrade derived search index schema from v1 (single trigram table) to v2 (dual trigram + Kiwi lemma FTS5)
+                // while preserving sidecars and scene_records intact.
+                try transaction {
+                    try execute("DROP TABLE IF EXISTS source_fts")
+                    try execute("DROP TABLE IF EXISTS source_lemma_fts")
+                    try execute("DROP TABLE IF EXISTS sources")
+                    try createSourceSearchTablesV2()
+                    try execute("PRAGMA user_version=2")
                 }
             }
         } catch { close(); throw error }
+    }
+
+    private func createSourceSearchTablesV2() throws {
+        try execute("""
+            CREATE TABLE sources(
+                id INTEGER PRIMARY KEY,
+                scope TEXT NOT NULL UNIQUE,
+                document_id TEXT NOT NULL,
+                digest TEXT NOT NULL,
+                title TEXT NOT NULL,
+                headings TEXT NOT NULL,
+                body TEXT NOT NULL,
+                notes TEXT NOT NULL,
+                tags TEXT NOT NULL,
+                title_lemmas TEXT NOT NULL,
+                headings_lemmas TEXT NOT NULL,
+                body_lemmas TEXT NOT NULL,
+                notes_lemmas TEXT NOT NULL,
+                literal_fallback INTEGER NOT NULL
+            )
+            """)
+        try execute("""
+            CREATE VIRTUAL TABLE source_fts USING fts5(
+                title,
+                headings,
+                body,
+                notes,
+                content='sources',
+                content_rowid='id',
+                tokenize='trigram'
+            )
+            """)
+        try execute("""
+            CREATE VIRTUAL TABLE source_lemma_fts USING fts5(
+                title_lemmas,
+                headings_lemmas,
+                body_lemmas,
+                notes_lemmas,
+                content='sources',
+                content_rowid='id',
+                tokenize='unicode61 remove_diacritics 2'
+            )
+            """)
     }
 
     deinit { close() }
@@ -130,6 +184,9 @@ final class IntelligenceDatabase {
     static func data(_ statement: OpaquePointer, _ column: Int32) -> Data {
         guard let pointer = sqlite3_column_blob(statement, column) else { return Data() }
         return Data(bytes: pointer, count: Int(sqlite3_column_bytes(statement, column)))
+    }
+    static func double(_ statement: OpaquePointer, _ column: Int32) -> Double {
+        sqlite3_column_double(statement, column)
     }
     static func scopeKey(_ scope: StoryMemoryScope) -> String {
         switch scope {

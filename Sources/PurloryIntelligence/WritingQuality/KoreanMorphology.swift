@@ -122,6 +122,240 @@ package actor KoreanMorphology {
         }
         return (tokens, sentences, candidates)
     }
+
+    /// Streams arbitrary-length text through Kiwi in word-aligned chunks (<= 768 UTF-16),
+    /// returning normalized search lemmas paired with exact original UTF-16 surface ranges.
+    package func lemmatizeForSearch(_ text: String) async throws -> [KoreanLemmaToken] {
+        try Task.checkCancellation()
+        guard !text.isEmpty else { return [] }
+        let ns = text as NSString
+        var output: [KoreanLemmaToken] = []
+        var seen: Set<KoreanLemmaToken> = []
+
+        for chunk in Self.searchChunkRanges(in: text, maximumUTF16: 768) {
+            try Task.checkCancellation()
+            guard chunk.length > 0, chunk.length <= KoreanNativeWorker.maximumInputUTF16 else { continue }
+            let rawChunk = ns.substring(with: chunk)
+            guard !rawChunk.utf16.contains(0) else { continue }
+            let input = KoreanNormalizedInput(rawChunk)
+            guard input.lookup.utf16.count <= KoreanNativeWorker.maximumInputUTF16 else { continue }
+            let native = try await worker.analyze(input.lookup)
+            try Task.checkCancellation()
+            let mapped = Self.mapSearchTokens(native.tokens, in: rawChunk, chunkOffset: chunk.location, normalization: input)
+            let lemmas = Self.extractSearchLemmas(from: mapped, in: ns)
+            for item in lemmas where seen.insert(item).inserted {
+                output.append(item)
+            }
+            await Task.yield()
+        }
+        return output
+    }
+
+    private static func searchChunkRanges(in text: String, maximumUTF16: Int) -> [NSRange] {
+        var ranges: [NSRange] = []
+        var start = text.startIndex
+        var startOffset = 0
+
+        while start < text.endIndex {
+            var cursor = start
+            var length = 0
+            var lastBreakIndex: String.Index?
+            var lastBreakLength = 0
+
+            while cursor < text.endIndex {
+                let next = text.index(after: cursor)
+                let size = text[cursor..<next].utf16.count
+                if length + size > maximumUTF16 { break }
+                length += size
+                if text[cursor].isWhitespace {
+                    lastBreakIndex = next
+                    lastBreakLength = length
+                }
+                cursor = next
+            }
+
+            if cursor == start {
+                let next = text.index(after: start)
+                let size = text[start..<next].utf16.count
+                ranges.append(NSRange(location: startOffset, length: size))
+                start = next
+                startOffset += size
+                continue
+            }
+
+            if cursor < text.endIndex, let breakIndex = lastBreakIndex, lastBreakLength > 0 {
+                ranges.append(NSRange(location: startOffset, length: lastBreakLength))
+                start = breakIndex
+                startOffset += lastBreakLength
+            } else {
+                ranges.append(NSRange(location: startOffset, length: length))
+                start = cursor
+                startOffset += length
+            }
+        }
+        return ranges
+    }
+
+    private static func mapSearchTokens(
+        _ nativeTokens: [KoreanNativeToken],
+        in rawChunk: String,
+        chunkOffset: Int,
+        normalization: KoreanNormalizedInput
+    ) -> [KoreanToken] {
+        let lookupLength = normalization.lookup.utf16.count
+        var result: [KoreanToken] = []
+        result.reserveCapacity(nativeTokens.count)
+        for token in nativeTokens {
+            let r = token.range
+            guard r.location >= 0, r.length >= 0, r.location <= lookupLength, r.length <= lookupLength - r.location,
+                  let original = normalization.originalRange(for: r) else { continue }
+            result.append(KoreanToken(
+                form: token.form,
+                tag: token.tag,
+                range: WritingDiagnosticRange(location: chunkOffset + original.location, length: original.length)
+            ))
+        }
+        return result
+    }
+
+    package static func extractSearchLemmas(from tokens: [KoreanToken], in source: NSString) -> [KoreanLemmaToken] {
+        guard !tokens.isEmpty else { return [] }
+        let endingTags: Set<String> = ["EP", "EF", "EC", "ETN", "ETM"]
+        let predicateDerivers: Set<String> = ["XSV", "XSA"]
+        let nounTags: Set<String> = ["NNG", "NNP", "NNB", "NP", "NR"]
+        let predicateTags: Set<String> = ["VV", "VA"]
+        let modifierTags: Set<String> = ["MAG", "MAJ", "MM", "IC"]
+        let foreignOrNumberTags: Set<String> = ["SL", "SH", "SN"]
+
+        func baseTag(_ tag: String) -> String {
+            String(tag.prefix { $0 != "-" })
+        }
+
+        func contiguousPredicateSpan(startingAt index: Int, initialRange: NSRange) -> NSRange {
+            var span = initialRange
+            var cursor = index + 1
+            while cursor < tokens.count {
+                let next = tokens[cursor]
+                let nextTag = baseTag(next.tag)
+                guard endingTags.contains(nextTag) || predicateDerivers.contains(nextTag) else { break }
+                let nextRange = next.range.nsRange
+                guard nextRange.location <= span.upperBound + 1 else { break }
+                if nextRange.location > span.upperBound {
+                    let gap = NSRange(location: span.upperBound, length: nextRange.location - span.upperBound)
+                    let gapText = source.substring(with: gap)
+                    if gapText.contains(where: \.isWhitespace) { break }
+                }
+                if nextRange.length > 0 {
+                    span = NSUnionRange(span, nextRange)
+                }
+                cursor += 1
+            }
+            return span
+        }
+
+        func safeSurface(_ range: NSRange) -> (NSRange, String)? {
+            guard range.location >= 0, range.length > 0, range.location <= source.length,
+                  range.length <= source.length - range.location else { return nil }
+            let aligned = source.rangeOfComposedCharacterSequences(for: range)
+            guard aligned.length > 0, NSMaxRange(aligned) <= source.length else { return nil }
+            return (aligned, source.substring(with: aligned))
+        }
+
+        var output: [KoreanLemmaToken] = []
+        output.reserveCapacity(tokens.count)
+
+        for index in tokens.indices {
+            let token = tokens[index]
+            let tag = baseTag(token.tag)
+            let form = token.form.precomposedStringWithCanonicalMapping
+            guard !form.isEmpty else { continue }
+            let range = token.range.nsRange
+
+            if nounTags.contains(tag) || tag == "XR" {
+                if let (aligned, surface) = safeSurface(range) {
+                    output.append(KoreanLemmaToken(
+                        lemma: form.lowercased(),
+                        surface: surface,
+                        baseTag: tag,
+                        range: WritingDiagnosticRange(aligned)
+                    ))
+                }
+                // Fuse adjacent NNG/XR + XSV/XSA into predicate citation form (e.g. 공부 + 하 -> 공부하다)
+                if index + 1 < tokens.count {
+                    let next = tokens[index + 1]
+                    let nextTag = baseTag(next.tag)
+                    if predicateDerivers.contains(nextTag) {
+                        let nextRange = next.range.nsRange
+                        if nextRange.location <= range.upperBound + 1 {
+                            let baseSpan = nextRange.length > 0 ? NSUnionRange(range, nextRange) : range
+                            let fullSpan = contiguousPredicateSpan(startingAt: index + 1, initialRange: baseSpan)
+                            let deriver = next.form.precomposedStringWithCanonicalMapping
+                            if let (aligned, surface) = safeSurface(fullSpan), !deriver.isEmpty {
+                                output.append(KoreanLemmaToken(
+                                    lemma: (form + deriver + "다").lowercased(),
+                                    surface: surface,
+                                    baseTag: nextTag == "XSA" ? "VA" : "VV",
+                                    range: WritingDiagnosticRange(aligned),
+                                    isCompoundPredicate: true
+                                ))
+                            }
+                        }
+                    }
+                }
+            } else if predicateTags.contains(tag) {
+                let fullSpan = contiguousPredicateSpan(startingAt: index, initialRange: range)
+                if let (aligned, surface) = safeSurface(fullSpan) {
+                    output.append(KoreanLemmaToken(
+                        lemma: (form + "다").lowercased(),
+                        surface: surface,
+                        baseTag: tag,
+                        range: WritingDiagnosticRange(aligned)
+                    ))
+                }
+            } else if modifierTags.contains(tag) {
+                if let (aligned, surface) = safeSurface(range) {
+                    output.append(KoreanLemmaToken(
+                        lemma: form.lowercased(),
+                        surface: surface,
+                        baseTag: tag,
+                        range: WritingDiagnosticRange(aligned)
+                    ))
+                }
+            } else if foreignOrNumberTags.contains(tag) {
+                if let (aligned, surface) = safeSurface(range) {
+                    output.append(KoreanLemmaToken(
+                        lemma: form.lowercased(),
+                        surface: surface,
+                        baseTag: tag,
+                        range: WritingDiagnosticRange(aligned)
+                    ))
+                }
+            }
+        }
+        return output
+    }
+}
+
+package struct KoreanLemmaToken: Hashable, Sendable {
+    package let lemma: String
+    package let surface: String
+    package let baseTag: String
+    package let range: WritingDiagnosticRange
+    package let isCompoundPredicate: Bool
+
+    package init(
+        lemma: String,
+        surface: String,
+        baseTag: String,
+        range: WritingDiagnosticRange,
+        isCompoundPredicate: Bool = false
+    ) {
+        self.lemma = lemma
+        self.surface = surface
+        self.baseTag = baseTag
+        self.range = range
+        self.isCompoundPredicate = isCompoundPredicate
+    }
 }
 
 /// NFC is a lookup view only; exact original offsets remain the manuscript authority.
