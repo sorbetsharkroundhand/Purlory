@@ -2,10 +2,17 @@ import Foundation
 
 package enum ProjectPaths {
     package static func validateRelative(_ path: String) throws {
-        guard !path.isEmpty, !path.hasPrefix("/"), !path.contains("\\"), !path.contains("\0"),
+        guard !path.isEmpty,
+            !path.hasPrefix("/"),
+            !path.contains("\\"),
+            !containsControlCharacter(path),
             path.split(separator: "/", omittingEmptySubsequences: false)
                 .allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." })
         else { throw ProjectStoreError.unsafePath(path) }
+    }
+
+    package static func containsControlCharacter(_ text: String) -> Bool {
+        text.unicodeScalars.contains { $0.value <= 0x1F || $0.value == 0x7F }
     }
 
     package static func checked(_ relative: String, under root: URL) throws -> URL {
