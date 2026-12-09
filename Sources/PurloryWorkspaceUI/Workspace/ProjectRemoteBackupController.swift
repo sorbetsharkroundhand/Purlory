@@ -1,0 +1,240 @@
+import Foundation
+import Observation
+import PurloryFoundation
+import PurloryStorage
+
+/// Coordinates project-scoped remote Git backup status, one-click backup,
+/// actionable divergence conflicts, and optional background auto-backup.
+@Observable
+@MainActor
+final class ProjectRemoteBackupController {
+    struct DivergedConflict: Equatable, Sendable {
+        let branch: String
+        let remoteSHA: String
+        let webURL: URL?
+        let suggestedBackupBranch: String
+    }
+
+    private(set) var config: ProjectGitRemoteConfig?
+    private(set) var hasStoredToken = false
+    private(set) var isSyncing = false
+    private(set) var lastStatusMessage: String?
+    private(set) var lastErrorMessage: String?
+    private(set) var divergedConflict: DivergedConflict?
+
+    @ObservationIgnored private var observedProjectID: WritingProjectID?
+    @ObservationIgnored private var autoBackupTask: Task<Void, Never>?
+    @ObservationIgnored private var tokenCheckTask: Task<Void, Never>?
+    @ObservationIgnored private weak var boundSession: ProjectSession?
+    @ObservationIgnored private weak var boundRequests: ProjectEditorRequests?
+
+    var isConfigured: Bool {
+        config != nil && hasStoredToken
+    }
+
+    var shortRepositoryName: String {
+        config?.shortRepositoryName ?? "원격 저장소"
+    }
+
+    var displayRepositoryName: String {
+        config?.displayRepositoryName ?? ""
+    }
+
+    func bind(session: ProjectSession, requests: ProjectEditorRequests) {
+        boundSession = session
+        boundRequests = requests
+        refresh(session: session)
+    }
+
+    func refresh(session: ProjectSession) {
+        guard let project = session.projectPresentation else {
+            observedProjectID = nil
+            config = nil
+            hasStoredToken = false
+            divergedConflict = nil
+            stopAutoBackup()
+            return
+        }
+        let projectChanged = observedProjectID != project.id
+        observedProjectID = project.id
+        let loaded = ManuscriptVersionActions.loadRemoteConfig(in: project.userData)
+        config = loaded
+        if projectChanged {
+            divergedConflict = nil
+            lastStatusMessage = nil
+            lastErrorMessage = nil
+        }
+
+        let projectID = project.id
+        tokenCheckTask?.cancel()
+        tokenCheckTask = Task { @MainActor [weak self] in
+            let stored = await ManuscriptVersionActions.hasRemoteToken(for: projectID)
+            guard !Task.isCancelled, let self, self.observedProjectID == projectID else { return }
+            self.hasStoredToken = stored
+            self.rescheduleAutoBackup()
+        }
+    }
+
+    func stopAutoBackup() {
+        autoBackupTask?.cancel()
+        autoBackupTask = nil
+    }
+
+    func clearTransientFeedback() {
+        lastErrorMessage = nil
+    }
+
+    func clearConflict() {
+        divergedConflict = nil
+    }
+
+    func connectAndSave(
+        remoteURL: String,
+        branch: String,
+        token: String?,
+        autoBackupPolicy: ProjectGitAutoBackupPolicy,
+        session: ProjectSession
+    ) async throws -> ProjectGitRemoteConnectionStatus {
+        let draft = ProjectGitRemoteConfig(
+            remoteURL: remoteURL,
+            branch: branch,
+            autoBackupPolicy: autoBackupPolicy
+        )
+        isSyncing = true
+        lastErrorMessage = nil
+        lastStatusMessage = nil
+        defer { isSyncing = false }
+
+        let status = try await ManuscriptVersionActions.testRemoteConnection(
+            config: draft,
+            token: token,
+            session: session
+        )
+        let saved = try await ManuscriptVersionActions.saveRemoteConfig(
+            draft,
+            token: token,
+            session: session
+        )
+        config = saved
+        divergedConflict = nil
+        if let projectID = session.activeProject?.id {
+            hasStoredToken = await ManuscriptVersionActions.hasRemoteToken(for: projectID)
+        }
+        lastStatusMessage = status.isEmptyRepository
+            ? "원격 저장소에 연결되었습니다."
+            : "원격 저장소에 연결되었습니다 (\(status.branch))."
+        rescheduleAutoBackup()
+        return status
+    }
+
+    func updateAutoBackupPolicy(
+        _ policy: ProjectGitAutoBackupPolicy,
+        session: ProjectSession
+    ) async {
+        guard var current = config else { return }
+        current.autoBackupPolicy = policy
+        do {
+            let saved = try await ManuscriptVersionActions.saveRemoteConfig(current, token: nil, session: session)
+            config = saved
+            rescheduleAutoBackup()
+        } catch {
+            lastErrorMessage = error.localizedDescription
+        }
+    }
+
+    func disconnect(session: ProjectSession) async {
+        stopAutoBackup()
+        isSyncing = true
+        defer { isSyncing = false }
+        do {
+            try await ManuscriptVersionActions.disconnectRemote(session: session)
+            config = nil
+            hasStoredToken = false
+            divergedConflict = nil
+            lastStatusMessage = "원격 저장소 연결을 해제했습니다."
+            lastErrorMessage = nil
+        } catch {
+            lastErrorMessage = error.localizedDescription
+        }
+    }
+
+    @discardableResult
+    func backupNow(
+        message: String = "",
+        conflictPolicy: ProjectGitPushConflictPolicy = .failIfDiverged,
+        session: ProjectSession,
+        requests: ProjectEditorRequests,
+        onToast: ((String) -> Void)? = nil
+    ) async -> ProjectGitPushResult? {
+        guard !isSyncing else { return nil }
+        isSyncing = true
+        lastErrorMessage = nil
+        defer { isSyncing = false }
+
+        do {
+            let result = try await ManuscriptVersionActions.pushToRemote(
+                message: message,
+                conflictPolicy: conflictPolicy,
+                session: session,
+                requests: requests
+            )
+            divergedConflict = nil
+            refresh(session: session)
+            switch result {
+            case .pushed(let sha, let count, let branch):
+                let summary = "원고 \(count)편을 ‘\(branch)’에 백업했습니다 (\(sha.prefix(7)))"
+                lastStatusMessage = summary
+                onToast?(summary)
+            case .alreadyUpToDate(let sha, _):
+                let summary = "이미 최신 상태로 백업되어 있습니다 (\(sha.prefix(7)))"
+                lastStatusMessage = summary
+                onToast?(summary)
+            }
+            return result
+        } catch let error as ProjectGitRemoteError {
+            if case .remoteDiverged(let branch, let remoteSHA) = error {
+                divergedConflict = DivergedConflict(
+                    branch: branch,
+                    remoteSHA: remoteSHA,
+                    webURL: config?.webURL,
+                    suggestedBackupBranch: ProjectGitRemoteConfig.suggestedBackupBranchName()
+                )
+                lastErrorMessage = nil
+                onToast?("원격 ‘\(branch)’ 브랜치에 다른 기록이 있어 확인이 필요합니다")
+            } else {
+                lastErrorMessage = error.localizedDescription
+                onToast?(error.localizedDescription)
+            }
+            return nil
+        } catch {
+            lastErrorMessage = error.localizedDescription
+            onToast?(error.localizedDescription)
+            return nil
+        }
+    }
+
+    private func rescheduleAutoBackup() {
+        stopAutoBackup()
+        guard isConfigured,
+              let interval = config?.autoBackupPolicy.intervalSeconds,
+              let projectID = observedProjectID
+        else { return }
+
+        autoBackupTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(interval))
+                guard !Task.isCancelled, let self else { break }
+                guard self.observedProjectID == projectID,
+                      self.isConfigured,
+                      !self.isSyncing,
+                      self.divergedConflict == nil,
+                      let session = self.boundSession,
+                      let requests = self.boundRequests,
+                      session.isEditorEditable,
+                      requests.nativeEditor?.hasMarkedText() != true
+                else { continue }
+                _ = await self.backupNow(session: session, requests: requests)
+            }
+        }
+    }
+}
