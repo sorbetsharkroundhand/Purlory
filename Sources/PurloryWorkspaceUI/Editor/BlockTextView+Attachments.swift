@@ -339,6 +339,10 @@ extension BlockTextView {
                     }
                 }
             }
+            let pasteTargets = recordedPasteRanges.isEmpty ? [selectedRange()] : recordedPasteRanges
+            for pastedRange in pasteTargets where pastedRange.location <= (string as NSString).length {
+                reconcileMultilineMath(around: pastedRange, allowPromotingPlainPairs: true)
+            }
             let beforeMarkerLen = (string as NSString).length
             let beforeMarkerPara = (string as NSString).paragraphRange(
                 for: NSRange(location: min(selectedRange().location, beforeMarkerLen), length: 0)
@@ -2530,9 +2534,11 @@ extension BlockTextView {
                 let p = ns.paragraphRange(for: NSRange(location: scanLoc, length: 0))
                 scanLoc = p.upperBound
                 guard blockInfo(in: p).block == .math else { continue }
+                let delim = storageMathDelim(in: p)
                 var line = paragraphContent(p)
-                if line == "$$" { continue }  // 열기/닫기 구분자 줄
-                if line.hasSuffix("$$") { line.removeLast(2) }  // 닫기가 붙어 있는 줄
+                if line.trimmingCharacters(in: .whitespaces) == "$$" { continue }  // 열기/닫기 구분자 줄
+                if delim == "open", line.hasPrefix("$$") { line.removeFirst(2) }
+                if delim == "close", line.hasSuffix("$$") { line.removeLast(2) }  // 닫기가 붙어 있는 줄
                 lines.append(line)
             }
             return lines.joined(separator: "\n")

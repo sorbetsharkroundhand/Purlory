@@ -19,6 +19,7 @@ extension BlockTextView {
     func applyBlock(
         _ block: PurloryBlock, checked: Bool = false, marker: String? = nil,
         indent: Int = 0, codeLang: String? = nil, mathDelim: String? = nil,
+        clearMathDelim: Bool = false,
         to paragraph: NSRange, registerUndo: Bool = true,
         invalidateCache: Bool = true, notifyOverlays: Bool = true
     ) {
@@ -35,7 +36,7 @@ extension BlockTextView {
         if block == .code, let codeLang, !codeLang.isEmpty {
             attrs[.purloryCodeLang] = codeLang
         }
-        if block == .math {
+        if block == .math, !clearMathDelim {
             let existingDelim: String? = (paragraph.length > 0 && paragraph.location < storage.length)
                 ? (storage.attribute(.purloryMathDelim, at: paragraph.location, effectiveRange: nil) as? String)
                 : nil
@@ -100,7 +101,12 @@ extension BlockTextView {
         }
         // 커서가 이 문단 안에 있을 때만 typingAttributes를 덮는다.
         let caret = selectedRange().location
-        if caret >= targetParagraph.location, caret <= targetParagraph.upperBound {
+        let endsWithNewline = targetParagraph.length > 0
+            && targetParagraph.upperBound <= storage.length
+            && (storage.string as NSString).character(at: targetParagraph.upperBound - 1) == 0x0A
+        let caretInParagraph = caret >= targetParagraph.location
+            && (endsWithNewline ? caret < targetParagraph.upperBound : caret <= targetParagraph.upperBound)
+        if caretInParagraph {
             typingAttributes = attrs
             updateTailSnapshot()
         }
