@@ -170,8 +170,7 @@ extension BlockTextView {
                     codeLang = currentCodeLang
                 } else if inMathGroup {
                     block = .math
-                    let trimmed = line.trimmingCharacters(in: .whitespaces)
-                    if trimmed == "$$" || trimmed.hasSuffix("$$"), trimmed.count >= 2 {
+                    if Self.isMultilineMathCloserLine(line) {
                         // 닫는 줄. 텍스트는 **원문 그대로** 둔다 — 빈 문단은 storage에서
                         // 존재하지 않아(마지막 줄이면 특히) 속성째 사라진다. 구분자를
                         // 벗기는 일은 렌더·직렬화가 역할 속성으로 처리한다 (이슈 #20).
@@ -201,10 +200,9 @@ extension BlockTextView {
                     marker = listMatch.marker; indent = listMatch.indent; line = listMatch.body
                 } else if line.hasPrefix("---"), line.range(of: #"^---+\s*$"#, options: .regularExpression) != nil {
                     block = .divider; line = ""
-                } else if line.hasPrefix("$$"), line.hasSuffix("$$"), line.count >= 4 {
+                } else if Self.isSingleLineDisplayMathLine(line) {
                     block = .math; line = String(line.dropFirst(2).dropLast(2))
-                } else if line.trimmingCharacters(in: .whitespaces) == "$$"
-                    || (line.hasPrefix("$$") && !line.dropFirst(2).hasPrefix("$")) {
+                } else if Self.isMultilineMathOpenerLine(line) {
                     // "$$" 단독 또는 "$$내용…" — 여러 줄 display의 열기 (이슈 #20).
                     // 텍스트는 원문 그대로 — 벗기는 일은 렌더·직렬화가 한다.
                     block = .math
@@ -934,6 +932,77 @@ extension BlockTextView {
         } else {
             serializationCache.dirtyRange = clamped
         }
+    }
+
+    /// Single-line display math (`$$...$$`, length >= 4), shared by load and live reconciliation.
+    nonisolated static func isSingleLineDisplayMathLine(_ line: String) -> Bool {
+        line.hasPrefix("$$") && line.hasSuffix("$$") && line.count >= 4
+    }
+
+    /// Opening line of a multiline display math group (`$$` or `$$<latex>` without closing `$$`).
+    nonisolated static func isMultilineMathOpenerLine(_ line: String) -> Bool {
+        guard !isSingleLineDisplayMathLine(line) else { return false }
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        return trimmed == "$$" || (line.hasPrefix("$$") && !line.dropFirst(2).hasPrefix("$"))
+    }
+
+    /// Closing line of a multiline display math group (`$$` or `<latex>$$`).
+    nonisolated static func isMultilineMathCloserLine(_ line: String) -> Bool {
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        return trimmed == "$$" || (trimmed.hasSuffix("$$") && trimmed.count >= 2)
+    }
+
+    /// Storage-backed `.purloryMathDelim` role (`"open"`, `"mid"`, `"close"`, or `nil`).
+    func storageMathDelim(in paragraph: NSRange) -> String? {
+        guard let storage = textStorage, paragraph.location < storage.length else { return nil }
+        return storage.attribute(.purloryMathDelim, at: paragraph.location, effectiveRange: nil) as? String
+    }
+
+    /// Effective `.purloryMathDelim` role, falling back to `typingAttributes` on an empty trailing paragraph.
+    func mathDelim(in paragraph: NSRange) -> String? {
+        if let storage = textStorage, paragraph.location < storage.length {
+            return storage.attribute(.purloryMathDelim, at: paragraph.location, effectiveRange: nil) as? String
+        }
+        if isCaretOnEmptyTrailingParagraph {
+            return typingAttributes[.purloryMathDelim] as? String
+        }
+        return nil
+    }
+
+    /// Returns `true` if any attribute run inside `paragraph` carries `.purloryMathDelim`.
+    func paragraphHasAnyMathDelim(in paragraph: NSRange) -> Bool {
+        guard let storage = textStorage, paragraph.length > 0, paragraph.upperBound <= storage.length else {
+            return false
+        }
+        var found = false
+        storage.enumerateAttribute(.purloryMathDelim, in: paragraph, options: []) { value, _, stop in
+            if let delim = value as? String, !delim.isEmpty {
+                found = true
+                stop.pointee = true
+            }
+        }
+        return found
+    }
+
+    /// Returns `true` if every character in `paragraph` has the exact `.purloryBlock` and `.purloryMathDelim`.
+    func paragraphHasUniformMathMetadata(
+        in paragraph: NSRange,
+        block: PurloryBlock,
+        delim: String?
+    ) -> Bool {
+        guard let storage = textStorage, paragraph.length > 0, paragraph.upperBound <= storage.length else {
+            return true
+        }
+        var uniform = true
+        storage.enumerateAttributes(in: paragraph, options: []) { attrs, _, stop in
+            let currentBlock = (attrs[.purloryBlock] as? String).flatMap(PurloryBlock.init(rawValue:)) ?? .p
+            let currentDelim = attrs[.purloryMathDelim] as? String
+            if currentBlock != block || currentDelim != delim {
+                uniform = false
+                stop.pointee = true
+            }
+        }
+        return uniform
     }
 
     /// storage 속성만으로 읽는 블록 정보 — 직렬화 전용 (문자 없는 문단은 항상 p).
