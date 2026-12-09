@@ -24,12 +24,34 @@ public final class VaultV2ExternalWatcher: @unchecked Sendable {
         let raw: FSEventStreamRef
     }
 
+    private enum Lifecycle: Equatable, Sendable {
+        case idle
+        case starting(epoch: UInt64)
+        case running(epoch: UInt64)
+        case stopped
+    }
+
     private struct State: Sendable {
-        var isRunning = false
+        var lifecycle: Lifecycle = .idle
+        var epoch: UInt64 = 0
         var stream: StreamHandle?
         var pendingDebounceTask: Task<Void, Never>?
         var activeReconcileTask: Task<Void, Never>?
         var needsFollowUpReconcile = false
+
+        var isRunning: Bool {
+            if case .running = lifecycle { return true }
+            return false
+        }
+    }
+
+    package var isActiveForTesting: Bool {
+        stateLock.withLock { state in
+            state.stream != nil || state.isRunning || {
+                if case .starting = state.lifecycle { return true }
+                return false
+            }()
+        }
     }
 
     public init(
@@ -63,8 +85,21 @@ public final class VaultV2ExternalWatcher: @unchecked Sendable {
     public func start() throws {
         try VaultV2PathSafety.rejectSymlink(store.vaultRoot)
 
-        let alreadyRunning = stateLock.withLock { $0.isRunning }
-        guard !alreadyRunning else { return }
+        let startEpoch: UInt64? = stateLock.withLock { state in
+            guard case .idle = state.lifecycle else { return nil }
+            state.epoch &+= 1
+            state.lifecycle = .starting(epoch: state.epoch)
+            return state.epoch
+        }
+        guard let startEpoch else { return }
+
+        let resetIfStillStarting: () -> Void = { [stateLock] in
+            stateLock.withLock { state in
+                if state.lifecycle == .starting(epoch: startEpoch) {
+                    state.lifecycle = .idle
+                }
+            }
+        }
 
         let box = CallbackBox(watcher: self)
         var context = FSEventStreamContext(
@@ -101,6 +136,7 @@ public final class VaultV2ExternalWatcher: @unchecked Sendable {
             if let info = context.info {
                 Unmanaged<CallbackBox>.fromOpaque(info).release()
             }
+            resetIfStillStarting()
             throw ProjectStoreError.unsafePath(store.vaultRoot.path)
         }
 
@@ -113,13 +149,25 @@ public final class VaultV2ExternalWatcher: @unchecked Sendable {
         guard FSEventStreamStart(stream) else {
             FSEventStreamInvalidate(stream)
             FSEventStreamRelease(stream)
+            resetIfStillStarting()
             throw ProjectStoreError.unsafePath(store.vaultRoot.path)
         }
 
         let handle = StreamHandle(raw: stream)
-        stateLock.withLock { state in
+        let shouldTearDown: Bool = stateLock.withLock { state in
+            guard state.lifecycle == .starting(epoch: startEpoch) else {
+                // stop() intervened before start() completed; tear down immediately to prevent leaks.
+                return true
+            }
             state.stream = handle
-            state.isRunning = true
+            state.lifecycle = .running(epoch: startEpoch)
+            return false
+        }
+
+        if shouldTearDown {
+            FSEventStreamStop(handle.raw)
+            FSEventStreamInvalidate(handle.raw)
+            FSEventStreamRelease(handle.raw)
         }
     }
 
@@ -128,7 +176,7 @@ public final class VaultV2ExternalWatcher: @unchecked Sendable {
             let s = state.stream
             let p = state.pendingDebounceTask
             let t = state.activeReconcileTask
-            state.isRunning = false
+            state.lifecycle = .stopped
             state.stream = nil
             state.pendingDebounceTask = nil
             state.activeReconcileTask = nil

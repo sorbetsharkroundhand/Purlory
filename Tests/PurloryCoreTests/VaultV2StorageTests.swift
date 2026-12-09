@@ -724,6 +724,10 @@ final class VaultV2StorageTests: XCTestCase {
         XCTAssertTrue(session.activeProject?.documents.contains { $0.body == "Conflicting disk text\n" } == true)
 
         // Also exercise .acceptExternal and .keepLocal conflict resolutions
+        try Data("Accepted external B\n".utf8).write(
+            to: v2Store.vaultRoot.appendingPathComponent("Doc.md"),
+            options: .atomic
+        )
         let acceptConflict = VaultV2Conflict(
             projectID: project.id,
             generation: currentGeneration,
@@ -767,6 +771,264 @@ final class VaultV2StorageTests: XCTestCase {
         XCTAssertEqual(session.document(docID)?.body, "Kept local C\n")
         let afterKeep = try await v2Store.loadStrict()
         XCTAssertEqual(afterKeep.documents.first { $0.id == docID }?.body, "Kept local C\n")
+    }
+
+    // MARK: - 7. Audit Regressions: Symlinked Vault Root, Dirty Protection, External Delete & Concurrency
+
+    func testSymlinkedVaultRootIsStrictlyRejectedByStoreAndWatcher() async throws {
+        let workspace = try makeTemporaryDirectory(prefix: "purlory-vault-symlink-root-")
+        let realOutside = try makeTemporaryDirectory(prefix: "purlory-vault-real-outside-")
+        defer {
+            try? FileManager.default.removeItem(at: workspace)
+            try? FileManager.default.removeItem(at: realOutside)
+        }
+
+        let symlinkRoot = workspace.appendingPathComponent("linked-vault", isDirectory: true)
+        try FileManager.default.createSymbolicLink(at: symlinkRoot, withDestinationURL: realOutside)
+
+        let store = VaultV2Store(vaultRoot: symlinkRoot)
+        let project = WritingProject(
+            id: WritingProjectID(),
+            title: "Should Never Escape",
+            mode: .general,
+            documents: [WritingDocument(id: WritingDocumentID(), title: "Doc", body: "Body\n", kind: .manuscript)]
+        )
+
+        do {
+            _ = try await store.save(project)
+            XCTFail("Symlinked vaultRoot should have been rejected on save")
+        } catch ProjectStoreError.unsafePath {
+        }
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: realOutside.path).isEmpty)
+
+        XCTAssertThrowsError(try VaultV2ExternalWatcher(store: store, projectID: project.id, generation: 1)) { error in
+            guard case ProjectStoreError.unsafePath = error else {
+                XCTFail("Expected unsafePath for symlinked vaultRoot watcher, got \(error)")
+                return
+            }
+        }
+    }
+
+    @MainActor
+    func testDirtyNonSelectedDocumentTriggersConflictWithSyncedBaseHashInsteadOfOverwrite() async throws {
+        let workspace = try makeTemporaryDirectory(prefix: "purlory-vault-dirty-nonselected-")
+        defer { try? FileManager.default.removeItem(at: workspace) }
+
+        let v1Store = ProjectStore(root: workspace.appendingPathComponent("v1"))
+        let v2Store = VaultV2Store(vaultRoot: workspace.appendingPathComponent("v2"))
+        let docAID = WritingDocumentID()
+        let docBID = WritingDocumentID()
+        let project = WritingProject(
+            id: WritingProjectID(),
+            title: "Two Docs",
+            mode: .general,
+            documents: [
+                WritingDocument(id: docAID, title: "Doc A", body: "Synced A\n", kind: .manuscript),
+                WritingDocument(id: docBID, title: "Doc B", body: "Synced B\n", kind: .manuscript),
+            ]
+        )
+        try await v1Store.save(project)
+        let manifest = try await v2Store.save(project)
+        let syncedHashA = try XCTUnwrap(manifest.documents.first { $0.id == docAID }?.contentHash)
+
+        let session = ProjectSession(
+            store: v1Store,
+            defaults: UserDefaults(suiteName: "test-\(UUID())")!,
+            autosaveDelay: .seconds(60)
+        )
+        try await session.activateProject(id: project.id)
+        let generation = try XCTUnwrap(session.runtimeIdentity?.generation)
+
+        let coordinator = VaultExternalChangeCoordinator()
+        coordinator.bind(projectID: project.id, generation: generation)
+        coordinator.recordSyncedHashes(from: manifest)
+
+        // Writer edits Doc A, then switches to Doc B BEFORE autosave flushes
+        session.selectDocument(docAID)
+        session.updateSelectedDocumentBody("Unsaved edits to Doc A\n")
+        session.selectDocument(docBID)
+        XCTAssertEqual(session.savePhase, .dirty)
+        XCTAssertEqual(session.selectedDocumentID, docBID)
+
+        // External editor modifies Doc A on disk
+        let docAURL = v2Store.vaultRoot.appendingPathComponent("Doc A.md")
+        try Data("External edit to Doc A\n".utf8).write(to: docAURL, options: .atomic)
+
+        let bufferStates = coordinator.captureBufferStates(for: session)
+        guard case .dirty(let unsavedBody, let baseHash) = bufferStates[docAID] else {
+            XCTFail("Expected non-selected Doc A to be reported as .dirty, got: \(String(describing: bufferStates[docAID]))")
+            return
+        }
+        XCTAssertEqual(unsavedBody, "Unsaved edits to Doc A\n")
+        XCTAssertEqual(baseHash, syncedHashA)
+
+        let reconciled = try await v2Store.reconcileExternalChanges(
+            generation: generation,
+            editorBuffers: bufferStates
+        )
+        XCTAssertTrue(reconciled.events.contains { event in
+            if case .conflict(let conflict) = event {
+                return conflict.documentID == docAID
+                    && conflict.localUnsavedBody == "Unsaved edits to Doc A\n"
+                    && conflict.externalDiskBody == "External edit to Doc A\n"
+                    && conflict.baseContentHash == syncedHashA
+            }
+            return false
+        })
+
+        for event in reconciled.events {
+            coordinator.handle(event, session: session)
+        }
+        XCTAssertEqual(session.document(docAID)?.body, "Unsaved edits to Doc A\n")
+        XCTAssertEqual(coordinator.pendingConflicts.count, 1)
+    }
+
+    func testExternalDeleteWhileDirtyPreservesManifestAndEmitsNonDestructiveConflict() async throws {
+        let root = try makeTemporaryDirectory(prefix: "purlory-vault-dirty-delete-")
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let store = VaultV2Store(vaultRoot: root)
+        let docID = WritingDocumentID()
+        let project = WritingProject(
+            id: WritingProjectID(),
+            title: "Delete Conflict",
+            mode: .general,
+            documents: [WritingDocument(id: docID, title: "Draft", body: "Original synced\n", kind: .manuscript)]
+        )
+        let manifest = try await store.save(project)
+        let baseHash = try XCTUnwrap(manifest.documents.first?.contentHash)
+
+        // External process deletes Draft.md while editor has unsaved changes
+        let docURL = root.appendingPathComponent("Draft.md")
+        try FileManager.default.removeItem(at: docURL)
+
+        let reconciled = try await store.reconcileExternalChanges(
+            generation: 1,
+            editorBuffers: [docID: .dirty(unsavedBody: "Unsaved precious prose\n", baseContentHash: baseHash)]
+        )
+
+        // Manifest entry MUST be preserved and conflict MUST be emitted (not .documentDeleted)
+        let currentManifest = try await store.manifest()
+        XCTAssertTrue(currentManifest.documents.contains { $0.id == docID })
+        XCTAssertFalse(reconciled.events.contains { event in
+            if case .documentDeleted(let deleted) = event { return deleted.documentID == docID }
+            return false
+        })
+        guard let conflict = reconciled.events.compactMap({ event -> VaultV2Conflict? in
+            if case .conflict(let c) = event { return c }
+            return nil
+        }).first else {
+            XCTFail("Expected .conflict when externally deleting a dirty document, got: \(reconciled.events)")
+            return
+        }
+        XCTAssertEqual(conflict.documentID, docID)
+        XCTAssertEqual(conflict.localUnsavedBody, "Unsaved precious prose\n")
+        XCTAssertEqual(conflict.externalDiskBody, "")
+        XCTAssertEqual(conflict.baseContentHash, baseHash)
+        XCTAssertEqual(conflict.externalContentHash, ProjectDigest.hash(Data()))
+
+        // Writer chooses .keepLocal -> recreates file on disk cleanly without failing on missing disk file
+        let restored = try await store.updateDocument(id: docID, body: "Unsaved precious prose\n")
+        XCTAssertEqual(restored.id, docID)
+        XCTAssertEqual(try String(contentsOf: docURL, encoding: .utf8), "Unsaved precious prose\n")
+    }
+
+    @MainActor
+    func testAcceptExternalRejectsStaleConflictWhenDiskChangedAgainWithoutOverwritingNewerEdit() async throws {
+        let workspace = try makeTemporaryDirectory(prefix: "purlory-vault-accept-race-")
+        defer { try? FileManager.default.removeItem(at: workspace) }
+
+        let v1Store = ProjectStore(root: workspace.appendingPathComponent("v1"))
+        let v2Store = VaultV2Store(vaultRoot: workspace.appendingPathComponent("v2"))
+        let docID = WritingDocumentID()
+        let project = WritingProject(
+            id: WritingProjectID(),
+            title: "Race Project",
+            mode: .general,
+            documents: [WritingDocument(id: docID, title: "Scene", body: "Base\n", kind: .manuscript)]
+        )
+        try await v1Store.save(project)
+        let manifest = try await v2Store.save(project)
+        let baseHash = try XCTUnwrap(manifest.documents.first?.contentHash)
+
+        let session = ProjectSession(
+            store: v1Store,
+            defaults: UserDefaults(suiteName: "test-\(UUID())")!,
+            autosaveDelay: .seconds(60)
+        )
+        try await session.activateProject(id: project.id)
+        let generation = try XCTUnwrap(session.runtimeIdentity?.generation)
+        session.updateSelectedDocumentBody("Local unsaved\n")
+
+        let docURL = v2Store.vaultRoot.appendingPathComponent("Scene.md")
+        let externalV1 = "External edit V1\n"
+        try Data(externalV1.utf8).write(to: docURL, options: .atomic)
+
+        let coordinator = VaultExternalChangeCoordinator()
+        coordinator.bind(projectID: project.id, generation: generation)
+        let conflict = VaultV2Conflict(
+            projectID: project.id,
+            generation: generation,
+            documentID: docID,
+            relativePath: "Scene.md",
+            localUnsavedBody: "Local unsaved\n",
+            externalDiskBody: externalV1,
+            baseContentHash: baseHash,
+            externalContentHash: ProjectDigest.hash(Data(externalV1.utf8))
+        )
+        coordinator.handle(.conflict(conflict), session: session)
+
+        // While conflict dialog is open, external editor writes an even newer V2 to disk!
+        let externalV2 = "External edit V2 (newer!)\n"
+        try Data(externalV2.utf8).write(to: docURL, options: .atomic)
+
+        do {
+            try await coordinator.resolveConflict(
+                conflict.id,
+                resolution: .acceptExternal,
+                vaultStore: v2Store,
+                session: session
+            )
+            XCTFail("Expected stale .acceptExternal to fail with externalEditConflict")
+        } catch ProjectStoreError.externalEditConflict(let conflictDocID) {
+            XCTAssertEqual(conflictDocID, docID)
+        }
+
+        // Newer disk edit V2 MUST NOT be overwritten with stale V1, and conflict remains pending
+        XCTAssertEqual(try String(contentsOf: docURL, encoding: .utf8), externalV2)
+        XCTAssertEqual(session.document(docID)?.body, "Local unsaved\n")
+        XCTAssertEqual(coordinator.pendingConflicts.count, 1)
+    }
+
+    func testWatcherConcurrentStartAndInterleavedStopNeverLeakOrCrash() async throws {
+        let root = try makeTemporaryDirectory(prefix: "purlory-vault-watcher-race-")
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let store = VaultV2Store(vaultRoot: root)
+        let project = WritingProject(
+            id: WritingProjectID(),
+            title: "Concurrency Test",
+            mode: .general,
+            documents: [WritingDocument(id: WritingDocumentID(), title: "Doc", body: "Text\n", kind: .manuscript)]
+        )
+        _ = try await store.save(project)
+
+        for iteration in 0..<8 {
+            let watcher = try VaultV2ExternalWatcher(
+                store: store,
+                projectID: project.id,
+                generation: UInt64(iteration),
+                debounceInterval: .milliseconds(20)
+            )
+            await withTaskGroup(of: Void.self) { group in
+                group.addTask { try? watcher.start() }
+                group.addTask { try? watcher.start() }
+                group.addTask { watcher.stop() }
+                group.addTask { watcher.stop() }
+            }
+            watcher.stop()
+            XCTAssertFalse(watcher.isActiveForTesting)
+        }
     }
 
     // MARK: - Helpers

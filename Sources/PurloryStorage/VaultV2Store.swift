@@ -23,7 +23,13 @@ public actor VaultV2Store {
     private let selfWriteTTL: Duration = .seconds(10)
 
     public init(vaultRoot: URL, fileSystem: any ProjectFileSystem = LocalProjectFileSystem()) {
-        self.vaultRoot = vaultRoot.standardizedFileURL.resolvingSymlinksInPath()
+        let standardized = vaultRoot.standardizedFileURL
+        if standardized.path == "/" {
+            self.vaultRoot = standardized
+        } else {
+            let canonicalParent = standardized.deletingLastPathComponent().resolvingSymlinksInPath()
+            self.vaultRoot = canonicalParent.appendingPathComponent(standardized.lastPathComponent, isDirectory: true)
+        }
         self.files = fileSystem
     }
 
@@ -113,7 +119,12 @@ public actor VaultV2Store {
     ) throws -> VaultV2DocumentEntry {
         try withVaultLock {
             let currentManifest = try readManifestUnlocked()
-            var project = try materializeUnlocked(currentManifest, verifyDocumentHashes: false)
+            let fallbacks: [WritingDocumentID: String] = body.map { [id: $0] } ?? [:]
+            var project = try materializeUnlocked(
+                currentManifest,
+                verifyDocumentHashes: false,
+                missingBodyFallbacks: fallbacks
+            )
             guard let index = project.documents.firstIndex(where: { $0.id == id }) else {
                 throw ProjectStoreError.invalidManifest
             }
@@ -128,6 +139,47 @@ public actor VaultV2Store {
                 throw ProjectStoreError.invalidManifest
             }
             return entry
+        }
+    }
+
+    /// Accepts an external on-disk revision (or confirmed external deletion) without rewriting `.md` bytes.
+    /// Throws `ProjectStoreError.externalEditConflict(id)` if disk changed again since `expectedContentHash`.
+    @discardableResult
+    public func acceptExternalVersion(
+        id: WritingDocumentID,
+        expectedContentHash: String
+    ) throws -> VaultV2DocumentEntry? {
+        try withVaultLock {
+            var manifest = try readManifestUnlocked()
+            guard let index = manifest.documents.firstIndex(where: { $0.id == id }) else {
+                throw ProjectStoreError.invalidManifest
+            }
+            let entry = manifest.documents[index]
+            let url = try vaultURL(entry.relativePath)
+
+            if files.fileExists(at: url) {
+                let bytes = try files.read(url)
+                guard String(data: bytes, encoding: .utf8) != nil else {
+                    throw ProjectStoreError.damagedFile(entry.relativePath)
+                }
+                let actualHash = ProjectDigest.hash(bytes)
+                guard actualHash == expectedContentHash else {
+                    throw ProjectStoreError.externalEditConflict(id)
+                }
+                manifest.documents[index].contentHash = actualHash
+                manifest.documents[index].fileIdentity = try? VaultV2FileIdentity.capture(at: url)
+                try commitManifestUnlocked(manifest)
+                return manifest.documents[index]
+            } else {
+                let emptyHash = ProjectDigest.hash(Data())
+                guard expectedContentHash == emptyHash else {
+                    throw ProjectStoreError.externalEditConflict(id)
+                }
+                manifest.documents.remove(at: index)
+                manifest.trashedDocumentIDs.remove(id)
+                try commitManifestUnlocked(manifest)
+                return nil
+            }
         }
     }
 
@@ -407,15 +459,33 @@ public actor VaultV2Store {
                 }
             }
 
-            // Pass 3: Remaining missing entries were deleted externally
+            // Pass 3: Remaining missing entries were deleted externally.
+            // If an editor buffer has unsaved edits for a deleted document, preserve its manifest entry
+            // and emit a non-destructive conflict so unsaved work is NEVER discarded silently.
+            var deletedDirtyBodies: [WritingDocumentID: String] = [:]
             for deleted in remainingMissing {
-                events.append(.documentDeleted(VaultV2DeletedDocument(
-                    projectID: projectID,
-                    generation: generation,
-                    documentID: deleted.id,
-                    relativePath: deleted.relativePath,
-                    title: deleted.title
-                )))
+                if case .dirty(let unsavedBody, let baseHash) = editorBuffers[deleted.id] {
+                    updatedEntriesByID[deleted.id] = deleted
+                    deletedDirtyBodies[deleted.id] = unsavedBody
+                    events.append(.conflict(VaultV2Conflict(
+                        projectID: projectID,
+                        generation: generation,
+                        documentID: deleted.id,
+                        relativePath: deleted.relativePath,
+                        localUnsavedBody: unsavedBody,
+                        externalDiskBody: "",
+                        baseContentHash: baseHash,
+                        externalContentHash: ProjectDigest.hash(Data())
+                    )))
+                } else {
+                    events.append(.documentDeleted(VaultV2DeletedDocument(
+                        projectID: projectID,
+                        generation: generation,
+                        documentID: deleted.id,
+                        relativePath: deleted.relativePath,
+                        title: deleted.title
+                    )))
+                }
             }
 
             // Pass 4: Remaining unmatched disk files are newly created external documents
@@ -478,7 +548,11 @@ public actor VaultV2Store {
                 manifest = updatedManifest
             }
 
-            let project = try materializeUnlocked(manifest, verifyDocumentHashes: false)
+            let project = try materializeUnlocked(
+                manifest,
+                verifyDocumentHashes: false,
+                missingBodyFallbacks: deletedDirtyBodies
+            )
             return VaultV2ReconcileResult(project: project, manifest: manifest, events: events)
         }
     }
@@ -941,7 +1015,8 @@ public actor VaultV2Store {
 
     private func materializeUnlocked(
         _ manifest: VaultV2Manifest,
-        verifyDocumentHashes: Bool
+        verifyDocumentHashes: Bool,
+        missingBodyFallbacks: [WritingDocumentID: String] = [:]
     ) throws -> WritingProject {
         var documents: [WritingDocument] = []
         documents.reserveCapacity(manifest.documents.count)
@@ -949,6 +1024,10 @@ public actor VaultV2Store {
         for entry in manifest.documents {
             try Task.checkCancellation()
             let url = try vaultURL(entry.relativePath)
+            if !verifyDocumentHashes, !files.fileExists(at: url), let fallbackBody = missingBodyFallbacks[entry.id] {
+                documents.append(WritingDocument(id: entry.id, title: entry.title, body: fallbackBody, kind: entry.kind))
+                continue
+            }
             let data = try files.read(url)
             if verifyDocumentHashes {
                 guard ProjectDigest.hash(data) == entry.contentHash else {
