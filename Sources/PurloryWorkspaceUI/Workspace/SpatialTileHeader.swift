@@ -116,6 +116,10 @@ final class SpatialTileHeaderView: NSView {
         if tile.documentID != nil {
             (active ? theme.ink.withAlphaComponent(0.75) : theme.workspaceMuted.withAlphaComponent(0.25)).setFill()
             NSBezierPath(ovalIn: CGRect(x: 14, y: floor((bounds.height - 6) / 2), width: 6, height: 6)).fill()
+        } else {
+            let increaseContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+            (increaseContrast ? theme.sepStrong : theme.borderHairline).setFill()
+            CGRect(x: 0, y: bounds.maxY - 1, width: bounds.width, height: 1).fill()
         }
     }
     override func viewDidMoveToWindow() {

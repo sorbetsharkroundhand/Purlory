@@ -65,8 +65,9 @@ import XCTest
         XCTAssertEqual(single.contentSize, size)
         layout.toggle(.characters)
         let multiple = SpatialWorkspaceGeometry(layout: layout, viewport: size)
-        XCTAssertEqual(try XCTUnwrap(multiple.tiles[.document(id)]).minX, 8)
+        XCTAssertEqual(try XCTUnwrap(multiple.tiles[.document(id)]).minX, 0)
         XCTAssertEqual(try XCTUnwrap(multiple.tiles[.document(id)]).minY, SpatialWorkspaceGeometry.topInset)
+        XCTAssertEqual(try XCTUnwrap(multiple.tiles[.document(id)]).maxX, try XCTUnwrap(multiple.tiles[.characters]).minX)
     }
 
     func testTypographySeparatesParagraphsWithoutChangingManuscriptText() throws {
