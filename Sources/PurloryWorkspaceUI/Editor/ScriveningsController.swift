@@ -82,6 +82,9 @@ public final class ScriveningsController {
 
     @ObservationIgnored private var cachedFrames: [WritingDocumentID: CGRect] = [:]
     @ObservationIgnored private var cachedTotalHeight: CGFloat = 0
+    @ObservationIgnored private var cachedSources: [WritingDocumentID: DocumentSource] = [:]
+    /// Monotonic counter of SHA-256 content-hash computations for hot-path regression verification.
+    @ObservationIgnored public private(set) var digestComputationCount: Int = 0
 
     public init(prefetchSceneCount: Int = 2) {
         self.prefetchSceneCount = max(0, prefetchSceneCount)
@@ -152,7 +155,11 @@ public final class ScriveningsController {
         navigation: ProjectNavigation?,
         availableWidth: CGFloat? = nil
     ) {
+        var widthChanged = false
         if let availableWidth, availableWidth.isFinite, availableWidth > 0 {
+            if abs(self.availableWidth - availableWidth) > 0.5 {
+                widthChanged = true
+            }
             self.availableWidth = availableWidth
         }
         let projectChanged = projectID != project.id
@@ -160,8 +167,16 @@ public final class ScriveningsController {
             ? [WritingDocumentID: SceneSlot]()
             : Dictionary(uniqueKeysWithValues: slots.map { ($0.id, $0) })
 
-        self.scope = scope
-        self.projectID = project.id
+        if projectChanged {
+            cachedSources.removeAll()
+        }
+
+        if self.scope != scope {
+            self.scope = scope
+        }
+        if self.projectID != project.id {
+            self.projectID = project.id
+        }
 
         let orderedIDs = Self.orderedDocumentIDs(for: scope, in: project, navigation: navigation)
         let docsByID = Dictionary(uniqueKeysWithValues: project.documents.map { ($0.id, $0) })
@@ -171,11 +186,36 @@ public final class ScriveningsController {
 
         for id in orderedIDs {
             guard let doc = docsByID[id] else { continue }
+            let previous = previousByID[id]
+            // O(1) fast path: skip UTF-8 byte access, newline scans, and SHA-256 when DocumentSource is unchanged.
+            if !projectChanged,
+               let previous,
+               let cachedSource = cachedSources[id],
+               cachedSource.isSameVersion(as: doc.source) {
+                var reused = previous
+                reused.title = doc.title
+                reused.kind = doc.kind
+                if widthChanged {
+                    reused.estimatedHeight = Self.estimateSceneHeight(
+                        utf16Length: reused.utf16Length,
+                        newlineCount: reused.newlineCount,
+                        availableWidth: self.availableWidth,
+                        baseFontSize: baseFontSize,
+                        lineSpacing: lineSpacing
+                    )
+                    reused.measuredHeight = nil
+                }
+                nextSlots.append(reused)
+                continue
+            }
+
             let bodyUTF16 = doc.body.utf16.count
             let newlines = doc.body.utf8.reduce(into: 0) { count, byte in
                 if byte == 0x0A { count += 1 }
             }
-            let contentHash = ProjectDigest.hash(Data(doc.body.utf8))
+            let contentHash = computeDigest(for: doc.body)
+            cachedSources[id] = doc.source
+
             let estimated = Self.estimateSceneHeight(
                 utf16Length: bodyUTF16,
                 newlineCount: newlines,
@@ -183,8 +223,9 @@ public final class ScriveningsController {
                 baseFontSize: baseFontSize,
                 lineSpacing: lineSpacing
             )
-            let previous = previousByID[id]
-            let preservedMeasured = previous?.contentHash == contentHash ? previous?.measuredHeight : nil
+            let preservedMeasured = (!widthChanged && previous?.contentHash == contentHash)
+                ? previous?.measuredHeight
+                : nil
             nextSlots.append(SceneSlot(
                 id: id,
                 title: doc.title,
@@ -200,6 +241,8 @@ public final class ScriveningsController {
         }
 
         let validIDs = Set(nextSlots.map(\.id))
+        cachedSources = cachedSources.filter { validIDs.contains($0.key) }
+
         if projectChanged {
             materializedSceneIDs.removeAll()
             composingSceneIDs.removeAll()
@@ -216,8 +259,10 @@ public final class ScriveningsController {
             }
         }
 
-        slots = nextSlots
-        recomputeLayoutFrames()
+        if slots != nextSlots || widthChanged || projectChanged {
+            slots = nextSlots
+            recomputeLayoutFrames()
+        }
     }
 
     public func slot(for id: WritingDocumentID) -> SceneSlot? {
@@ -412,10 +457,14 @@ public final class ScriveningsController {
         session: ProjectSession?
     ) {
         guard let idx = slots.firstIndex(where: { $0.id == sceneID }) else { return }
+        if let cached = cachedSources[sceneID], cached.isSameVersion(as: source) {
+            return
+        }
         let body = source.string
-        let newHash = ProjectDigest.hash(Data(body.utf8))
+        let newHash = computeDigest(for: body)
         let newLength = body.utf16.count
 
+        cachedSources[sceneID] = source
         slots[idx].contentHash = newHash
         slots[idx].utf16Length = newLength
         slots[idx].newlineCount = body.utf8.reduce(into: 0) { count, byte in
@@ -427,6 +476,25 @@ public final class ScriveningsController {
         if let session, let projectID = session.activeProject?.id {
             let key = ProjectDocumentKey(projectID: projectID, documentID: sceneID)
             session.updateDocumentSource(source, for: key, activationEpoch: session.activationEpoch)
+        }
+    }
+
+    /// Marks specific scenes clean after persistence completes, allowing off-screen dehydration.
+    public func markClean(_ ids: some Sequence<WritingDocumentID>) {
+        let targetIDs = Set(ids)
+        guard !targetIDs.isEmpty else { return }
+        dirtySceneIDs.subtract(targetIDs)
+        for idx in slots.indices where targetIDs.contains(slots[idx].id) && slots[idx].isDirty {
+            slots[idx].isDirty = false
+        }
+    }
+
+    /// Marks all currently dirty scenes clean after `ProjectSession` autosave completes.
+    public func markAllClean() {
+        guard !dirtySceneIDs.isEmpty else { return }
+        dirtySceneIDs.removeAll()
+        for idx in slots.indices where slots[idx].isDirty {
+            slots[idx].isDirty = false
         }
     }
 
@@ -553,6 +621,11 @@ public final class ScriveningsController {
     }
 
     // MARK: - Private Layout & String Helpers
+
+    private func computeDigest(for body: String) -> String {
+        digestComputationCount += 1
+        return ProjectDigest.hash(Data(body.utf8))
+    }
 
     private func recomputeLayoutFrames() {
         var frames: [WritingDocumentID: CGRect] = [:]

@@ -234,6 +234,15 @@ public final class ScriveningsScrollView: NSScrollView {
         }
     }
 
+    /// Releases dirty scene pins once `ProjectSession` autosave finishes (`savePhase == .saved`)
+    /// so edited off-screen scenes can dehydrate cleanly. VaultV2-backed streams retain dirty pins
+    /// until `saveDirtyScenes(to:)` confirms per-scene disk persistence.
+    public func syncSessionSavePhase(_ savePhase: ProjectSavePhase) {
+        guard vaultStore == nil, savePhase == .saved, !controller.dirtySceneIDs.isEmpty else { return }
+        controller.markAllClean()
+        reconcileVisibleHosts()
+    }
+
     /// Reconciles materialized `BlockTextView` hosts against the current visible viewport + prefetch window.
     public func reconcileVisibleHosts() {
         guard !isReconciling else { return }
@@ -712,6 +721,7 @@ struct ScriveningsEditorSurface: NSViewRepresentable {
 
     func updateNSView(_ scrollView: ScriveningsScrollView, context: Context) {
         let externalRevision = projectSession.externalSourceRevision
+        let savePhase = projectSession.savePhase
         let previousIDs = controller.slots.map(\.id)
         configure(scrollView)
         let nextIDs = controller.slots.map(\.id)
@@ -720,6 +730,7 @@ struct ScriveningsEditorSurface: NSViewRepresentable {
         } else if externalRevision != context.coordinator.lastExternalRevision {
             scrollView.syncExternalBodiesIfNeeded()
         }
+        scrollView.syncSessionSavePhase(savePhase)
         context.coordinator.lastExternalRevision = externalRevision
     }
 

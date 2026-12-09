@@ -664,6 +664,157 @@ final class ScriveningsTests: XCTestCase {
         XCTAssertEqual(controller.focusedSceneID, scene2.id)
     }
 
+    // MARK: - 9. O(1) DocumentSource Version Caching & Post-Autosave Dehydration
+
+    func testLoadUsesO1DocumentSourceVersionCacheAndAvoidsRehashingUnchangedScenes() async throws {
+        let documents = (0..<40).map { index in
+            WritingDocument(
+                id: WritingDocumentID(),
+                title: "Scene \(index + 1)",
+                body: "Scene \(index) prose body for O(1) reload digest check.",
+                kind: .manuscript
+            )
+        }
+        var project = WritingProject(
+            id: WritingProjectID(),
+            title: "Performance Novel",
+            mode: .fiction,
+            documents: documents
+        )
+
+        let storeRoot = try makeTemporaryVaultDirectory(prefix: "purlory-scrivenings-perf-")
+        defer { try? FileManager.default.removeItem(at: storeRoot) }
+        let session = ProjectSession(
+            store: ProjectStore(root: storeRoot),
+            defaults: UserDefaults(suiteName: "test.scrivenings.perf.\(UUID().uuidString)")!
+        )
+        try await session.saveAndActivate(project)
+
+        let scope = ScriveningsScope(kind: .allManuscripts, title: "Performance Novel")
+        let controller = ScriveningsController()
+        let activeProject = try XCTUnwrap(session.activeProject)
+        controller.load(scope: scope, project: activeProject, navigation: nil, availableWidth: 760)
+        XCTAssertEqual(controller.digestComputationCount, 40, "Initial load hashes each scene once")
+
+        // Reloading with identical DocumentSource versions must perform zero SHA-256 computations.
+        controller.load(scope: scope, project: activeProject, navigation: nil, availableWidth: 760)
+        XCTAssertEqual(controller.digestComputationCount, 40, "Unchanged reload must skip SHA-256 in O(1)")
+
+        // Typing into scene 5 via noteSceneEdited hashes only scene 5; the immediate SwiftUI load cycle hashes zero scenes.
+        let scene5ID = documents[5].id
+        let editedSource = DocumentSource("Scene 5 typed revision.")
+        controller.noteSceneEdited(sceneID: scene5ID, source: editedSource, session: session)
+        XCTAssertEqual(controller.digestComputationCount, 41, "Single-scene edit must hash only the edited scene")
+
+        let updatedProject = try XCTUnwrap(session.activeProject)
+        controller.load(scope: scope, project: updatedProject, navigation: nil, availableWidth: 760)
+        XCTAssertEqual(
+            controller.digestComputationCount,
+            41,
+            "Immediate load after noteSceneEdited must reuse cached DocumentSource version with zero re-hashing"
+        )
+
+        // External edit to a single scene in project hashes ONLY that 1 changed scene, never the other 39.
+        project = updatedProject
+        project.documents[12].body = "Scene 12 external revision."
+        controller.load(scope: scope, project: project, navigation: nil, availableWidth: 760)
+        XCTAssertEqual(controller.digestComputationCount, 42, "External edit to 1 scene must rehash only that 1 scene")
+    }
+
+    func testDirtyEditedSceneStaysPinnedUntilAutosaveCleanThenDehydratesOffScreen() async throws {
+        let documents = (0..<30).map { index in
+            WritingDocument(
+                id: WritingDocumentID(),
+                title: "Scene \(index + 1)",
+                body: String(repeating: "Scene \(index) narrative line.\n", count: 8),
+                kind: .manuscript
+            )
+        }
+        let project = WritingProject(
+            id: WritingProjectID(),
+            title: "Autosave Dehydration Novel",
+            mode: .fiction,
+            documents: documents
+        )
+
+        let storeRoot = try makeTemporaryVaultDirectory(prefix: "purlory-scrivenings-autosave-")
+        defer { try? FileManager.default.removeItem(at: storeRoot) }
+        let session = ProjectSession(
+            store: ProjectStore(root: storeRoot),
+            defaults: UserDefaults(suiteName: "test.scrivenings.autosave.\(UUID().uuidString)")!,
+            autosaveDelay: .seconds(30)
+        )
+        try await session.saveAndActivate(project)
+
+        let controller = ScriveningsController(prefetchSceneCount: 1)
+        let activeProject = try XCTUnwrap(session.activeProject)
+        controller.load(
+            scope: ScriveningsScope(kind: .allManuscripts, title: "Autosave Dehydration Novel"),
+            project: activeProject,
+            navigation: nil,
+            availableWidth: 720
+        )
+
+        let streamView = ScriveningsScrollView(controller: controller)
+        streamView.frame = NSRect(x: 0, y: 0, width: 720, height: 500)
+        streamView.projectSession = session
+        streamView.bodyProvider = { id in session.document(id)?.body ?? "" }
+        streamView.reloadStream()
+
+        // Edit scene 0 -> marks scene 0 dirty and session savePhase == .dirty.
+        let scene0ID = documents[0].id
+        let scene25ID = documents[25].id
+        XCTAssertNotNil(streamView.materializedHosts[scene0ID])
+        controller.noteSceneEdited(
+            sceneID: scene0ID,
+            source: DocumentSource("Scene 0 unsaved draft.\n"),
+            session: session
+        )
+        XCTAssertTrue(controller.dirtySceneIDs.contains(scene0ID))
+        XCTAssertEqual(session.savePhase, .dirty)
+
+        // Move focus away to scene 25 and scroll far away from scene 0.
+        controller.setFocusedScene(scene25ID)
+        let scene25Frame = try XCTUnwrap(controller.slotFrame(for: scene25ID))
+        streamView.scrollToOffset(scene25Frame.minY)
+        streamView.syncSessionSavePhase(session.savePhase)
+        streamView.reconcileVisibleHosts()
+
+        // While session has not saved yet, scene 0 MUST stay pinned (materialized).
+        XCTAssertNotNil(streamView.materializedHosts[scene0ID], "Unsaved dirty scene must remain pinned while savePhase is dirty")
+        XCTAssertNotNil(streamView.materializedHosts[scene25ID])
+
+        // Flush ProjectSession autosave -> savePhase becomes .saved -> syncSessionSavePhase clears dirtySceneIDs and dehydrates scene 0.
+        try await session.flush()
+        XCTAssertEqual(session.savePhase, .saved)
+        streamView.syncSessionSavePhase(session.savePhase)
+
+        XCTAssertTrue(controller.dirtySceneIDs.isEmpty, "Completed ProjectSession save must clear dirtySceneIDs")
+        XCTAssertEqual(controller.slot(for: scene0ID)?.isDirty, false)
+        XCTAssertNil(
+            streamView.materializedHosts[scene0ID],
+            "Off-screen edited scene must dehydrate cleanly once autosave completes"
+        )
+        XCTAssertNotNil(streamView.materializedHosts[scene25ID], "Focused visible scene must remain materialized")
+
+        // When backed by VaultV2Store directly, ProjectSession .saved must NOT prematurely clear dirtySceneIDs.
+        let vaultRoot = try makeTemporaryVaultDirectory(prefix: "purlory-scrivenings-vaultpin-")
+        defer { try? FileManager.default.removeItem(at: vaultRoot) }
+        streamView.vaultStore = VaultV2Store(vaultRoot: vaultRoot)
+        controller.noteSceneEdited(
+            sceneID: scene25ID,
+            source: DocumentSource("Scene 25 vault dirty.\n"),
+            session: nil
+        )
+        streamView.syncSessionSavePhase(.saved)
+        XCTAssertTrue(
+            controller.dirtySceneIDs.contains(scene25ID),
+            "VaultV2-backed streams must retain dirtySceneIDs until saveDirtyScenes(to:) persists them"
+        )
+        controller.markClean([scene25ID])
+        XCTAssertTrue(controller.dirtySceneIDs.isEmpty)
+    }
+
     // MARK: - Helpers
 
     private func makeTemporaryVaultDirectory(prefix: String) throws -> URL {
