@@ -160,6 +160,7 @@ extension BlockTextView {
         let isUndoingOrRedoing = undoManager?.isUndoing == true || undoManager?.isRedoing == true
         if activePasteDepth == 0, !isSourceMode, !hasMarkedText(), !isUndoingOrRedoing {
             transformMarkerIfNeeded()
+            reconcileMultilineMathAfterTyping()
             transformInlineMarkerIfNeeded()
         }
         // IME 조합 중에도 갱신 — 문단 위치가 밀리면 렌더 range를 다시 잡아야 한다.
@@ -570,6 +571,26 @@ extension BlockTextView {
         let para = ns.paragraphRange(for: sel)
         let info = blockInfo(in: para)
 
+        // Typing `$$` + Enter (or `$$<latex>` + Enter) on a prose paragraph opens a canonical
+        // multiline `.math` block (`open` / `mid` / `close`) atomically.
+        if sel.length == 0, info.block == .p {
+            let content = paragraphContent(para)
+            let contentLen = (content as NSString).length
+            let caretInPara = min(max(0, sel.location - para.location), contentLen)
+            let beforeCaret = (content as NSString).substring(to: caretInPara)
+            if Self.isMultilineMathOpenerLine(beforeCaret) {
+                openMultilineMathBlock(in: para, caretInPara: caretInPara)
+                return
+            }
+        }
+
+        // Multiline `.math` Enter lifecycle: keep interior lines inside the group and provide
+        // clean exits on closing `$$` + Enter or trailing empty-line Enter.
+        if info.block == .math, let delim = mathDelim(in: para) {
+            handleMultilineMathNewline(sender, para: para, selection: sel, delim: delim)
+            return
+        }
+
         // 빈 목록/코드 블록에서 Enter → 들여쓰기가 있으면 한 단계 내리고, 0이면 본문으로 해제.
         if sel.length == 0, paragraphContent(para).isEmpty,
             [.bullet, .number, .todo, .code].contains(info.block) {
@@ -626,12 +647,21 @@ extension BlockTextView {
             let info = blockInfo(in: para)
             // 블록 문단 맨 앞에서 Backspace → 들여쓰기가 있으면 먼저 내리고, 0이면 블록 해제.
             if sel.location == para.location, info.block != .p {
+                if info.block == .math, let delim = mathDelim(in: para), delim != "open" {
+                    // Inside a multiline `.math` group (`mid` / `close`), Backspace at line start
+                    // merges with the preceding line instead of splitting the group into `.p`.
+                    super.deleteBackward(sender)
+                    return
+                }
                 if info.indent > 0 {
                     applyBlock(
                         info.block, checked: info.checked, marker: info.marker,
                         indent: info.indent - 1, to: para)
                 } else {
                     applyBlock(.p, to: para)
+                    if info.block == .math {
+                        reconcileMultilineMath(around: para)
+                    }
                 }
                 return
             }
@@ -682,19 +712,26 @@ extension BlockTextView {
         }
     }
 
-    /// 수식 소스 모드에서의 객체 조작 키 — 이동(⌥↑↓)과 문단 삭제(⌘⌦)만 가로채고
-    /// 나머지 입력은 LaTeX 편집으로 그대로 흘려보낸다 (이슈 #22).
+    /// 수식 소스 모드에서의 객체 조작 키 — 이동(⌥↑↓)·문단 삭제(⌘⌦)·블록 탈출(⌘Enter)만 가로채고
+    /// 나머지 입력은 LaTeX 편집으로 그대로 흘려보낸다 (이슈 #22, #321).
     func handleMathEditingKey(_ event: NSEvent) -> Bool {
-        guard window?.firstResponder === self, !isTransforming else { return false }
+        guard window?.firstResponder === self, !isTransforming, !isSourceMode, !hasMarkedText() else {
+            return false
+        }
         let ns = string as NSString
         let sel = selectedRange()
         let para = ns.paragraphRange(
             for: NSRange(location: min(sel.location, ns.length), length: 0))
         guard blockInfo(in: para).block == .math,
               NSIntersectionRange(sel, para).length > 0 || NSLocationInRange(sel.location, para)
+                || sel.location == para.location
         else { return false }
         let raw = event.charactersIgnoringModifiers ?? ""
-        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let flags = event.modifierFlags.intersection([.shift, .control, .option, .command])
+        if flags == .command, (event.keyCode == 36 || event.keyCode == 76 || raw == "\r" || raw == "\n") {
+            exitMathBlockToParagraph()
+            return true
+        }
         let upArrow = String(UnicodeScalar(NSEvent.SpecialKey.upArrow.rawValue)!)
         let downArrow = String(UnicodeScalar(NSEvent.SpecialKey.downArrow.rawValue)!)
         let deleteForward = String(UnicodeScalar(NSEvent.SpecialKey.deleteForward.rawValue)!)
@@ -709,6 +746,638 @@ extension BlockTextView {
             return false
         }
         return true
+    }
+
+    // MARK: Multiline display math lifecycle (#321)
+
+    private func mathLineAttributes(delim: String?) -> [NSAttributedString.Key: Any] {
+        var attrs = styleAttributes(for: .math, checked: false, indent: 0)
+        attrs[.purloryBlock] = PurloryBlock.math.rawValue
+        if let delim, !delim.isEmpty {
+            attrs[.purloryMathDelim] = delim
+        }
+        return attrs
+    }
+
+    private func proseLineAttributes() -> [NSAttributedString.Key: Any] {
+        var attrs = styleAttributes(for: .p, checked: false, indent: 0)
+        attrs[.purloryBlock] = PurloryBlock.p.rawValue
+        return attrs
+    }
+
+    /// Replaces `range` with `replacement` as a single undoable edit, restoring selection and
+    /// empty-trailing-paragraph `.p` typing attributes symmetrically across Undo/Redo.
+    @discardableResult
+    private func replaceMathRangeAtomically(
+        _ range: NSRange,
+        with replacement: NSAttributedString,
+        caretAfter newCaret: NSRange,
+        forceProseAtEmptyTail: Bool,
+        markHasMarkers: Bool = false
+    ) -> Bool {
+        guard let storage = textStorage else { return false }
+        let prevSelection = selectedRange()
+        isTransforming = true
+        let changed = shouldChangeText(in: range, replacementString: replacement.string)
+        if changed {
+            storage.beginEditing()
+            storage.replaceCharacters(in: range, with: replacement)
+            storage.endEditing()
+            setSelectedRange(newCaret)
+            if forceProseAtEmptyTail {
+                typingAttributes = proseLineAttributes()
+                updateTailSnapshot()
+            } else {
+                syncTypingAttributes()
+            }
+            registerSelectionStateUndo(
+                restoring: [prevSelection],
+                cleanCaret: nil,
+                inverseSelections: [newCaret],
+                inverseCleanCaret: nil,
+                inverseForceProseAtEmptyTail: forceProseAtEmptyTail
+            )
+            didChangeText()
+        }
+        isTransforming = false
+        guard changed else { return false }
+        if markHasMarkers { mediaState.mayHaveMarkers = true }
+        refreshRenderedBlocks()
+        scheduleEditingOverlayRefresh(restartBlink: true)
+        return true
+    }
+
+    /// Opens a canonical `open` / `mid` / `close` multiline `.math` block in one atomic undoable edit.
+    private func openMultilineMathBlock(in para: NSRange, caretInPara: Int) {
+        let content = paragraphContent(para)
+        let nsContent = content as NSString
+        let hasTrailingNewline = para.length > nsContent.length
+        let clampedCaret = min(max(0, caretInPara), nsContent.length)
+        let beforeCaret = nsContent.substring(to: clampedCaret)
+        let afterCaret = nsContent.substring(from: clampedCaret)
+
+        let line0 = beforeCaret + "\n"
+        let line1 = afterCaret + "\n"
+        let line2 = "$$" + (hasTrailingNewline ? "\n" : "")
+
+        let built = NSMutableAttributedString()
+        built.append(NSAttributedString(string: line0, attributes: mathLineAttributes(delim: "open")))
+        built.append(NSAttributedString(string: line1, attributes: mathLineAttributes(delim: "mid")))
+        built.append(NSAttributedString(string: line2, attributes: mathLineAttributes(delim: "close")))
+
+        let newCaret = NSRange(location: para.location + (line0 as NSString).length, length: 0)
+        replaceMathRangeAtomically(
+            para,
+            with: built,
+            caretAfter: newCaret,
+            forceProseAtEmptyTail: false,
+            markHasMarkers: true
+        )
+    }
+
+    /// Handles `Enter` inside a multiline `.math` block (`open` / `mid` / `close`).
+    private func handleMultilineMathNewline(
+        _ sender: Any?,
+        para: NSRange,
+        selection sel: NSRange,
+        delim: String
+    ) {
+        let ns = string as NSString
+        if sel.length == 0 {
+            let content = paragraphContent(para)
+            let contentLen = (content as NSString).length
+
+            // Trailing empty `mid` line exit: consistent with `.code` empty-line exit.
+            if delim == "mid", content.isEmpty {
+                if para.upperBound < ns.length {
+                    let nextPara = ns.paragraphRange(for: NSRange(location: para.upperBound, length: 0))
+                    if storageBlockInfo(in: nextPara).block == .math,
+                       storageMathDelim(in: nextPara) == "close",
+                       paragraphContent(nextPara).trimmingCharacters(in: .whitespaces) == "$$" {
+                        exitTrailingEmptyMidLineBeforeClose(emptyMidPara: para, closePara: nextPara)
+                        return
+                    }
+                    if storageBlockInfo(in: nextPara).block != .math {
+                        exitUnclosedEmptyMidLine(emptyMidPara: para)
+                        return
+                    }
+                } else {
+                    exitUnclosedEmptyMidLine(emptyMidPara: para)
+                    return
+                }
+            }
+
+            // Caret at start of opening `$$` line (`|$$`) -> insert a plain `.p` line above the group.
+            if delim == "open", sel.location == para.location {
+                let insertedStart = para.location
+                super.insertNewline(sender)
+                let insertedPara = (string as NSString).paragraphRange(
+                    for: NSRange(location: insertedStart, length: 0)
+                )
+                applyBlock(.p, to: insertedPara)
+                reconcileMultilineMath(around: insertedPara)
+                refreshRenderedBlocks()
+                return
+            }
+
+            // Caret at end of closing `$$` line -> cleanly exit to a new `.p` paragraph below.
+            if delim == "close", sel.location == para.location + contentLen {
+                let prevSelection = sel
+                super.insertNewline(sender)
+                let newCaret = selectedRange()
+                let caretPara = (string as NSString).paragraphRange(
+                    for: NSRange(location: newCaret.location, length: 0)
+                )
+                applyBlock(.p, to: caretPara)
+                registerSelectionStateUndo(
+                    restoring: [prevSelection],
+                    cleanCaret: nil,
+                    inverseSelections: [newCaret],
+                    inverseCleanCaret: nil,
+                    inverseForceProseAtEmptyTail: isCaretOnEmptyTrailingParagraph
+                )
+                refreshRenderedBlocks()
+                return
+            }
+
+            // Caret before closing `$$` -> split inside the math group and reconcile delimiters.
+            if delim == "close" {
+                let originLocation = min(para.location, ns.length)
+                super.insertNewline(sender)
+                let caretPara = (string as NSString).paragraphRange(
+                    for: NSRange(location: selectedRange().location, length: 0)
+                )
+                let span = NSRange(
+                    location: originLocation,
+                    length: max(0, caretPara.upperBound - originLocation)
+                )
+                reconcileMultilineMath(around: span)
+                refreshRenderedBlocks()
+                return
+            }
+        }
+
+        let originLocation = min(para.location, ns.length)
+        super.insertNewline(sender)
+        let caretPara = (string as NSString).paragraphRange(
+            for: NSRange(location: selectedRange().location, length: 0)
+        )
+        applyBlock(.math, mathDelim: "mid", to: caretPara)
+        let span = NSRange(
+            location: originLocation,
+            length: max(0, caretPara.upperBound - originLocation)
+        )
+        reconcileMultilineMath(around: span)
+        refreshRenderedBlocks()
+    }
+
+    /// Removes the trailing empty `mid` line immediately before a standalone `$$` closing line
+    /// and places the caret on a fresh `.p` paragraph below `$$` in one atomic undoable edit.
+    private func exitTrailingEmptyMidLineBeforeClose(emptyMidPara: NSRange, closePara: NSRange) {
+        let combinedRange = NSRange(
+            location: emptyMidPara.location,
+            length: closePara.upperBound - emptyMidPara.location
+        )
+        let closeContent = paragraphContent(closePara)
+        let closeHasTrailingNewline = closePara.length > (closeContent as NSString).length
+
+        let lineClose = closeContent + "\n"
+        let built = NSMutableAttributedString()
+        built.append(NSAttributedString(string: lineClose, attributes: mathLineAttributes(delim: "close")))
+        if closeHasTrailingNewline {
+            built.append(NSAttributedString(string: "\n", attributes: proseLineAttributes()))
+        }
+
+        let newCaret = NSRange(location: combinedRange.location + (lineClose as NSString).length, length: 0)
+        replaceMathRangeAtomically(
+            combinedRange,
+            with: built,
+            caretAfter: newCaret,
+            forceProseAtEmptyTail: !closeHasTrailingNewline
+        )
+    }
+
+    /// Closes an unclosed multiline `.math` group at its trailing empty `mid` line by inserting
+    /// `$$` (`close`) and placing the caret on a new `.p` line below it.
+    private func exitUnclosedEmptyMidLine(emptyMidPara: NSRange) {
+        let hasTrailingNewline = emptyMidPara.length > 0
+        let lineClose = "$$\n"
+        let built = NSMutableAttributedString()
+        built.append(NSAttributedString(string: lineClose, attributes: mathLineAttributes(delim: "close")))
+        if hasTrailingNewline {
+            built.append(NSAttributedString(string: "\n", attributes: proseLineAttributes()))
+        }
+
+        let newCaret = NSRange(location: emptyMidPara.location + (lineClose as NSString).length, length: 0)
+        replaceMathRangeAtomically(
+            emptyMidPara,
+            with: built,
+            caretAfter: newCaret,
+            forceProseAtEmptyTail: !hasTrailingNewline
+        )
+    }
+
+    /// Cleanly exits the active `.math` block (multiline group or standalone single-line) to a new `.p`
+    /// paragraph immediately below it (`⌘Enter`).
+    func exitMathBlockToParagraph() {
+        guard !isSourceMode, !hasMarkedText(), let storage = textStorage else { return }
+        let ns = storage.string as NSString
+        let sel = selectedRange()
+        let para = ns.paragraphRange(for: NSRange(location: min(sel.location, ns.length), length: 0))
+        guard blockInfo(in: para).block == .math else { return }
+
+        guard let delim = mathDelim(in: para) else {
+            // Standalone single-line `.math` (`delim == nil`): jump to end of line and create `.p`.
+            let contentLen = (paragraphContent(para) as NSString).length
+            setSelectedRange(NSRange(location: para.location + contentLen, length: 0))
+            insertNewline(nil)
+            return
+        }
+
+        // Locate the last paragraph of this multiline `.math` group.
+        var lastPara = para
+        if lastPara.length == 0, lastPara.location > 0 {
+            let prev = ns.paragraphRange(for: NSRange(location: lastPara.location - 1, length: 0))
+            if storageBlockInfo(in: prev).block == .math {
+                lastPara = prev
+            }
+        }
+        if storageMathDelim(in: lastPara) != "close" {
+            while lastPara.upperBound < ns.length {
+                let next = ns.paragraphRange(for: NSRange(location: lastPara.upperBound, length: 0))
+                guard storageBlockInfo(in: next).block == .math else { break }
+                let nextDelim = storageMathDelim(in: next)
+                if nextDelim == "open" || nextDelim == nil { break }
+                lastPara = next
+                if nextDelim == "close" { break }
+            }
+        }
+
+        let lastContent = paragraphContent(lastPara)
+        let lastDelim = storageMathDelim(in: lastPara) ?? delim
+        let isClosed = lastDelim == "close" && Self.isMultilineMathCloserLine(lastContent)
+        let hasTrailingNewline = lastPara.length > (lastContent as NSString).length
+
+        let built = NSMutableAttributedString()
+        let newCaretOffset: Int
+        if isClosed {
+            let lineClose = lastContent + "\n"
+            built.append(NSAttributedString(string: lineClose, attributes: mathLineAttributes(delim: "close")))
+            if hasTrailingNewline {
+                built.append(NSAttributedString(string: "\n", attributes: proseLineAttributes()))
+            }
+            newCaretOffset = (lineClose as NSString).length
+        } else {
+            let lineLast = lastContent + "\n"
+            let lineClose = "$$\n"
+            built.append(NSAttributedString(string: lineLast, attributes: mathLineAttributes(delim: lastDelim)))
+            built.append(NSAttributedString(string: lineClose, attributes: mathLineAttributes(delim: "close")))
+            if hasTrailingNewline {
+                built.append(NSAttributedString(string: "\n", attributes: proseLineAttributes()))
+            }
+            newCaretOffset = (lineLast as NSString).length + (lineClose as NSString).length
+        }
+
+        let newCaret = NSRange(location: lastPara.location + newCaretOffset, length: 0)
+        breakUndoCoalescing()
+        if replaceMathRangeAtomically(
+            lastPara,
+            with: built,
+            caretAfter: newCaret,
+            forceProseAtEmptyTail: !hasTrailingNewline
+        ) {
+            breakUndoCoalescing()
+        }
+    }
+
+    /// Incremental O(local) multiline `.math` delimiter reconciliation after live typing/deletion.
+    /// Returns in O(1) for ordinary prose keystrokes untouched by math blocks or `$$` delimiters.
+    func reconcileMultilineMathAfterTyping() {
+        guard !isSourceMode, !hasMarkedText(), let storage = textStorage, storage.length > 0 else {
+            return
+        }
+        let ns = storage.string as NSString
+        let sel = selectedRange()
+        let anchor = min(sel.location, max(0, ns.length - 1))
+        let para = ns.paragraphRange(for: NSRange(location: anchor, length: 0))
+        let info = storageBlockInfo(in: para)
+        let delim = storageMathDelim(in: para)
+
+        // Muscle-memory closing: typing `$$` on a `mid` line immediately before an auto-closed
+        // standalone `$$` closing line absorbs the duplicate closing line cleanly.
+        if sel.length == 0,
+           info.block == .math,
+           delim == "mid",
+           paragraphContent(para).trimmingCharacters(in: .whitespaces) == "$$",
+           para.upperBound < ns.length {
+            let nextPara = ns.paragraphRange(for: NSRange(location: para.upperBound, length: 0))
+            if storageBlockInfo(in: nextPara).block == .math,
+               storageMathDelim(in: nextPara) == "close",
+               paragraphContent(nextPara).trimmingCharacters(in: .whitespaces) == "$$" {
+                let nextEndsWithNewline = nextPara.length > 0
+                    && ns.character(at: nextPara.upperBound - 1) == 0x0A
+                let deleteRange: NSRange
+                if nextEndsWithNewline {
+                    deleteRange = nextPara
+                } else {
+                    let start = max(para.location, para.upperBound - 1)
+                    deleteRange = NSRange(location: start, length: nextPara.upperBound - start)
+                }
+                isTransforming = true
+                if shouldChangeText(in: deleteRange, replacementString: "") {
+                    storage.deleteCharacters(in: deleteRange)
+                    didChangeText()
+                }
+                isTransforming = false
+                let updatedNS = storage.string as NSString
+                let clamped = min(para.location, max(0, updatedNS.length - 1))
+                reconcileMultilineMath(around: NSRange(location: clamped, length: 0))
+                return
+            }
+        }
+
+        // Fast O(1) gate: check only the active paragraph and its immediate neighbors.
+        let paraInMath = info.block == .math || paragraphHasAnyMathDelim(in: para)
+        var neighborInMath = false
+        if !paraInMath {
+            if para.location > 0 {
+                let prev = ns.paragraphRange(for: NSRange(location: para.location - 1, length: 0))
+                if storageBlockInfo(in: prev).block == .math || paragraphHasAnyMathDelim(in: prev) {
+                    neighborInMath = true
+                }
+            }
+            if !neighborInMath, para.upperBound < ns.length {
+                let next = ns.paragraphRange(for: NSRange(location: para.upperBound, length: 0))
+                if storageBlockInfo(in: next).block == .math || paragraphHasAnyMathDelim(in: next) {
+                    neighborInMath = true
+                }
+            }
+        }
+
+        if paraInMath || neighborInMath {
+            reconcileMultilineMath(around: para)
+            return
+        }
+
+        // Plain `.p` line where user just finished typing `$$` (re-pairing a dissolved block).
+        guard info.block == .p else { return }
+        let content = paragraphContent(para)
+        guard content.contains("$$") else { return }
+        tryPairPlainMultilineMath(around: para)
+    }
+
+    /// Bounded local scan (at most 64 paragraphs) to re-pair plain `.p` lines when the user
+    /// restores an opening or closing `$$` delimiter.
+    private func tryPairPlainMultilineMath(around para: NSRange) {
+        guard let storage = textStorage else { return }
+        let ns = storage.string as NSString
+        let content = paragraphContent(para)
+        let maxScan = 64
+
+        if Self.isMultilineMathOpenerLine(content) {
+            var cursor = para.upperBound
+            var steps = 0
+            while cursor < ns.length, steps < maxScan {
+                let next = ns.paragraphRange(for: NSRange(location: cursor, length: 0))
+                let nextBlock = storageBlockInfo(in: next).block
+                guard nextBlock == .p else { break }
+                if Self.isMultilineMathCloserLine(paragraphContent(next)) {
+                    let span = NSRange(location: para.location, length: next.upperBound - para.location)
+                    reconcileMultilineMath(around: span, allowPromotingPlainPairs: true)
+                    return
+                }
+                cursor = next.upperBound
+                steps += 1
+            }
+        }
+
+        if Self.isMultilineMathCloserLine(content) {
+            var cursor = para.location
+            var steps = 0
+            while cursor > 0, steps < maxScan {
+                let prev = ns.paragraphRange(for: NSRange(location: cursor - 1, length: 0))
+                let prevBlock = storageBlockInfo(in: prev).block
+                guard prevBlock == .p else { break }
+                let prevContent = paragraphContent(prev)
+                if Self.isMultilineMathOpenerLine(prevContent) {
+                    let span = NSRange(location: prev.location, length: para.upperBound - prev.location)
+                    reconcileMultilineMath(around: span, allowPromotingPlainPairs: true)
+                    return
+                }
+                if Self.isMultilineMathCloserLine(prevContent) { break }
+                cursor = prev.location
+                steps += 1
+            }
+        }
+    }
+
+    /// Reconciles `.purloryBlock` and `.purloryMathDelim` (`open` / `mid` / `close` / `nil`)
+    /// locally across the contiguous math region surrounding `range`.
+    /// Never performs a full-document scan and never emits orphaned delimiters or `$$$$$$`.
+    func reconcileMultilineMath(around range: NSRange, allowPromotingPlainPairs: Bool = false) {
+        guard !isSourceMode, let storage = textStorage, storage.length > 0 else { return }
+        let ns = storage.string as NSString
+        let startAnchor = min(max(0, range.location), ns.length - 1)
+        let endAnchor = min(max(startAnchor, range.length > 0 ? range.upperBound - 1 : startAnchor), ns.length - 1)
+
+        var firstPara = ns.paragraphRange(for: NSRange(location: startAnchor, length: 0))
+        var lastPara = ns.paragraphRange(for: NSRange(location: endAnchor, length: 0))
+
+        func belongsToMathRegion(_ para: NSRange) -> Bool {
+            storageBlockInfo(in: para).block == .math || paragraphHasAnyMathDelim(in: para)
+        }
+
+        // Expand upward across contiguous `.math` / math-delim paragraphs (including one adjacent
+        // `.math` paragraph above if the anchor itself dissolved or merged).
+        while firstPara.location > 0 {
+            let prev = ns.paragraphRange(for: NSRange(location: firstPara.location - 1, length: 0))
+            guard prev.location < firstPara.location, belongsToMathRegion(prev) else { break }
+            firstPara = prev
+        }
+        // Expand downward across contiguous `.math` / math-delim paragraphs.
+        while lastPara.upperBound < ns.length {
+            let next = ns.paragraphRange(for: NSRange(location: lastPara.upperBound, length: 0))
+            guard next.location >= lastPara.upperBound, next.location < ns.length, belongsToMathRegion(next) else {
+                break
+            }
+            lastPara = next
+        }
+
+        // Collect all paragraphs in the local contiguous region.
+        var paras: [NSRange] = []
+        var loc = firstPara.location
+        while loc < lastPara.upperBound {
+            let p = ns.paragraphRange(for: NSRange(location: loc, length: 0))
+            guard p.upperBound > loc else { break }
+            paras.append(p)
+            loc = p.upperBound
+        }
+        guard !paras.isEmpty else { return }
+
+        struct Target {
+            let para: NSRange
+            let block: PurloryBlock
+            let delim: String?
+        }
+
+        var changes: [Target] = []
+        var inGroup = false
+
+        for idx in paras.indices {
+            let p = paras[idx]
+            let info = storageBlockInfo(in: p)
+            let existingDelim = storageMathDelim(in: p)
+            let hasAnyDelim = paragraphHasAnyMathDelim(in: p)
+            let content = paragraphContent(p)
+
+            let targetBlock: PurloryBlock
+            let targetDelim: String?
+
+            if !inGroup {
+                if info.block == .code {
+                    targetBlock = info.block
+                    targetDelim = nil
+                } else if info.block == .math, existingDelim == nil, !hasAnyDelim {
+                    // Standalone single-line display math (`$$x^2$$`) — leave untouched.
+                    targetBlock = .math
+                    targetDelim = nil
+                } else if Self.isMultilineMathOpenerLine(content) {
+                    if info.block == .math, existingDelim == "open" {
+                        targetBlock = .math
+                        targetDelim = "open"
+                        inGroup = true
+                    } else if info.block == .math, existingDelim == "close" {
+                        // Orphaned closing `$$` after opener deletion — dissolve to `.p`.
+                        targetBlock = .p
+                        targetDelim = nil
+                    } else if allowPromotingPlainPairs, info.block == .p {
+                        var hasCloserAhead = false
+                        var j = idx + 1
+                        while j < paras.count {
+                            let cand = paras[j]
+                            let candBlock = storageBlockInfo(in: cand).block
+                            let candDelim = storageMathDelim(in: cand)
+                            if candBlock == .code || (candBlock == .math && candDelim == nil && !paragraphHasAnyMathDelim(in: cand)) {
+                                break
+                            }
+                            if Self.isMultilineMathCloserLine(paragraphContent(cand)) {
+                                hasCloserAhead = true
+                                break
+                            }
+                            j += 1
+                        }
+                        if hasCloserAhead {
+                            targetBlock = .math
+                            targetDelim = "open"
+                            inGroup = true
+                        } else {
+                            targetBlock = .p
+                            targetDelim = nil
+                        }
+                    } else if info.block == .math || hasAnyDelim {
+                        targetBlock = .p
+                        targetDelim = nil
+                    } else {
+                        targetBlock = info.block
+                        targetDelim = nil
+                    }
+                } else if info.block == .math || hasAnyDelim {
+                    // Former multiline math member with no active opener — dissolve cleanly to `.p`.
+                    targetBlock = .p
+                    targetDelim = nil
+                } else {
+                    targetBlock = info.block
+                    targetDelim = nil
+                }
+            } else {
+                if info.block == .code {
+                    inGroup = false
+                    targetBlock = info.block
+                    targetDelim = nil
+                } else if info.block == .math, existingDelim == nil, !hasAnyDelim {
+                    // Do not swallow an adjacent standalone single-line `.math` block.
+                    inGroup = false
+                    targetBlock = .math
+                    targetDelim = nil
+                } else if Self.isMultilineMathCloserLine(content) {
+                    targetBlock = .math
+                    targetDelim = "close"
+                    inGroup = false
+                } else {
+                    targetBlock = .math
+                    targetDelim = "mid"
+                }
+            }
+
+            let needsUpdate: Bool
+            if targetBlock != info.block || targetDelim != existingDelim {
+                needsUpdate = true
+            } else if targetDelim == nil && hasAnyDelim {
+                needsUpdate = true
+            } else if targetBlock == .math, let targetDelim,
+                      !paragraphHasUniformMathMetadata(in: p, block: .math, delim: targetDelim) {
+                needsUpdate = true
+            } else {
+                needsUpdate = false
+            }
+
+            if needsUpdate {
+                changes.append(Target(para: p, block: targetBlock, delim: targetDelim))
+            }
+        }
+
+        guard !changes.isEmpty else { return }
+
+        let hasInlineMathToExpand = changes.contains { change in
+            change.block == .math && expandedInlineMathText(in: change.para) != nil
+        }
+
+        if hasInlineMathToExpand {
+            for change in changes.reversed() {
+                applyBlock(
+                    change.block,
+                    mathDelim: change.delim,
+                    clearMathDelim: change.delim == nil,
+                    to: change.para,
+                    registerUndo: true,
+                    invalidateCache: false,
+                    notifyOverlays: false
+                )
+            }
+            syncTypingAttributes()
+            needsDisplay = true
+            scheduleEditingOverlayRefresh()
+            return
+        }
+
+        let span = NSRange(
+            location: changes.first!.para.location,
+            length: changes.last!.para.upperBound - changes.first!.para.location
+        )
+        let wasTransforming = isTransforming
+        isTransforming = true
+        let allowed = shouldChangeText(in: span, replacementString: nil)
+        if allowed {
+            storage.beginEditing()
+            for change in changes {
+                applyBlock(
+                    change.block,
+                    mathDelim: change.delim,
+                    clearMathDelim: change.delim == nil,
+                    to: change.para,
+                    registerUndo: false,
+                    invalidateCache: false,
+                    notifyOverlays: false
+                )
+            }
+            storage.endEditing()
+            didChangeText()
+        }
+        isTransforming = wasTransforming
+        guard allowed else { return }
+        syncTypingAttributes()
+        needsDisplay = true
+        scheduleEditingOverlayRefresh()
     }
 
     func widthOfSelectedImage() -> Int {
@@ -1179,7 +1848,9 @@ extension BlockTextView {
         restoring targetSelections: [NSRange],
         cleanCaret targetCleanCaret: Int?,
         inverseSelections: [NSRange],
-        inverseCleanCaret: Int?
+        inverseCleanCaret: Int?,
+        forceProseAtEmptyTail: Bool = false,
+        inverseForceProseAtEmptyTail: Bool = false
     ) {
         guard let undoManager else { return }
         undoManager.registerUndo(withTarget: self) { view in
@@ -1187,7 +1858,9 @@ extension BlockTextView {
                 to: targetSelections,
                 cleanCaret: targetCleanCaret,
                 inverseSelections: inverseSelections,
-                inverseCleanCaret: inverseCleanCaret
+                inverseCleanCaret: inverseCleanCaret,
+                forceProseAtEmptyTail: forceProseAtEmptyTail,
+                inverseForceProseAtEmptyTail: inverseForceProseAtEmptyTail
             )
         }
     }
@@ -1196,13 +1869,17 @@ extension BlockTextView {
         to selections: [NSRange],
         cleanCaret: Int?,
         inverseSelections: [NSRange],
-        inverseCleanCaret: Int?
+        inverseCleanCaret: Int?,
+        forceProseAtEmptyTail: Bool = false,
+        inverseForceProseAtEmptyTail: Bool = false
     ) {
         registerSelectionStateUndo(
             restoring: inverseSelections,
             cleanCaret: inverseCleanCaret,
             inverseSelections: selections,
-            inverseCleanCaret: cleanCaret
+            inverseCleanCaret: cleanCaret,
+            forceProseAtEmptyTail: inverseForceProseAtEmptyTail,
+            inverseForceProseAtEmptyTail: forceProseAtEmptyTail
         )
         let isRedoing = undoManager?.isRedoing == true
         let generationAtInvocation = storageEditGeneration
@@ -1213,6 +1890,10 @@ extension BlockTextView {
             }
             self.applyClampedSelections(selections)
             self.applyRestoredCleanTypingCaret(cleanCaret)
+            if forceProseAtEmptyTail, self.isCaretOnEmptyTrailingParagraph {
+                self.typingAttributes = self.proseLineAttributes()
+                self.updateTailSnapshot()
+            }
         }
     }
 

@@ -15,6 +15,7 @@ final class SourceSearchPanel: NSWindowController, NSWindowDelegate, NSSearchFie
     let statusLabel = NSTextField(labelWithString: "")
     let model: SourceSearchController
     let askButton = NSButton(title: "이 결과로 질문", target: nil, action: nil)
+    let loadMoreButton = NSButton(title: "더 보기", target: nil, action: nil)
     private(set) var questionView: AskQuestionView?
     private var searchStack: NSStackView?
     private var subscriptions: Set<AnyCancellable> = []
@@ -71,7 +72,7 @@ final class SourceSearchPanel: NSWindowController, NSWindowDelegate, NSSearchFie
     required init?(coder: NSCoder) { nil }
 
     private func configure() {
-        searchField.placeholderString = "단어 또는 이름"
+        searchField.placeholderString = "단어, \"구문\", -제외, scene:, tag:"
         searchField.maximumRecents = 0; searchField.sendsSearchStringImmediately = true
         searchField.delegate = self
         searchField.setAccessibilityLabel("원고 검색")
@@ -98,11 +99,14 @@ final class SourceSearchPanel: NSWindowController, NSWindowDelegate, NSSearchFie
         statusLabel.setAccessibilityIdentifier("purlory.source-search.status")
         let cancel = NSButton(title: "닫기", target: self, action: #selector(closeSearch))
         cancel.setAccessibilityIdentifier("purlory.source-search.close")
+        loadMoreButton.target = self; loadMoreButton.action = #selector(loadMoreResults)
+        loadMoreButton.setAccessibilityIdentifier("purlory.source-search.load-more")
+        loadMoreButton.isHidden = true
         openButton.title = "원문 열기"; openButton.target = self; openButton.action = #selector(openSelected)
         openButton.keyEquivalent = "\r"; openButton.setAccessibilityIdentifier("purlory.source-search.open")
         askButton.target = self; askButton.action = #selector(openQuestion)
         askButton.setAccessibilityIdentifier("purlory.ask.open")
-        let buttons = NSStackView(views: [cancel, askButton, openButton]); buttons.orientation = .horizontal
+        let buttons = NSStackView(views: [cancel, loadMoreButton, askButton, openButton]); buttons.orientation = .horizontal
         let teaching = NSTextField(labelWithString: "↑↓ 선택 · Return 원문 열기 · Esc 닫기")
         teaching.font = .systemFont(ofSize: 11); teaching.textColor = .secondaryLabelColor
         let stack = NSStackView(views: [header, scroll, statusLabel, teaching, buttons])
@@ -126,11 +130,21 @@ final class SourceSearchPanel: NSWindowController, NSWindowDelegate, NSSearchFie
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         guard model.hits.indices.contains(row) else { return nil }
         let hit = model.hits[row]
-        let title = NSTextField(labelWithString: String(hit.title.prefix(120)))
+        let titleText = hit.sceneHeading.map { "\(String(hit.title.prefix(80))) · \(String($0.prefix(40)))" }
+            ?? String(hit.title.prefix(120))
+        let title = NSTextField(labelWithString: titleText)
         title.font = .systemFont(ofSize: 12, weight: .medium); title.maximumNumberOfLines = 1
-        let quote = NSTextField(wrappingLabelWithString: String(hit.evidence.quote.prefix(200)).replacingOccurrences(of: "\n", with: " "))
-        quote.font = .systemFont(ofSize: 12); quote.maximumNumberOfLines = 2
-        let reason = NSTextField(labelWithString: hit.reason == .literal ? "단어 일치" : "저장된 이름·별칭")
+        let quote = NSTextField(wrappingLabelWithString: "")
+        quote.attributedStringValue = highlightedSnippet(for: hit)
+        quote.maximumNumberOfLines = 2
+        let reasonLabel: String
+        switch hit.reason {
+        case .literal: reasonLabel = "단어 일치"
+        case .lemma: reasonLabel = "활용형 일치"
+        case .title: reasonLabel = "제목 일치"
+        case .confirmedName: reasonLabel = "저장된 이름·별칭"
+        }
+        let reason = NSTextField(labelWithString: reasonLabel)
         reason.font = .systemFont(ofSize: 10); reason.textColor = .secondaryLabelColor
         let cell = NSTableCellView(), stack = NSStackView(views: [title, quote, reason])
         stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 2
@@ -141,11 +155,33 @@ final class SourceSearchPanel: NSWindowController, NSWindowDelegate, NSSearchFie
         return cell
     }
 
+    private func highlightedSnippet(for hit: SourceSearchHit) -> NSAttributedString {
+        let baseText = hit.snippet.isEmpty
+            ? String(hit.evidence.quote.prefix(200)).replacingOccurrences(of: "\n", with: " ")
+            : hit.snippet
+        let attributed = NSMutableAttributedString(
+            string: baseText,
+            attributes: [
+                .font: NSFont.systemFont(ofSize: 12),
+                .foregroundColor: NSColor.labelColor,
+            ]
+        )
+        let length = (baseText as NSString).length
+        for range in hit.highlightRanges where range.location >= 0 && NSMaxRange(range) <= length {
+            attributed.addAttributes([
+                .font: NSFont.systemFont(ofSize: 12, weight: .semibold),
+                .backgroundColor: NSColor.selectedTextBackgroundColor.withAlphaComponent(0.35),
+            ], range: range)
+        }
+        return attributed
+    }
+
     func controlTextDidChange(_ obj: Notification) {
         guard (searchField.currentEditor() as? NSTextView)?.hasMarkedText() != true else { return }
         updateSearch()
     }
     @objc private func scopeChanged() { updateSearch() }
+    @objc private func loadMoreResults() { model.loadMore() }
     private func updateSearch() {
         let scope = SourceSearchScope.allCases[max(0, min(2, scopePicker.indexOfSelectedItem))]
         model.search(query: searchField.stringValue, scope: scope)
@@ -160,7 +196,11 @@ final class SourceSearchPanel: NSWindowController, NSWindowDelegate, NSSearchFie
             let delta = command == #selector(NSResponder.moveDown(_:)) ? 1 : -1
             let row = max(0, min(model.hits.count - 1, resultTable.selectedRow + delta))
             resultTable.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
-            resultTable.scrollRowToVisible(row); return true
+            resultTable.scrollRowToVisible(row)
+            if delta > 0 && row >= model.hits.count - 1 && model.hasMore {
+                model.loadMore()
+            }
+            return true
         default: return false
         }
     }
@@ -171,14 +211,39 @@ final class SourceSearchPanel: NSWindowController, NSWindowDelegate, NSSearchFie
         else { statusLabel.stringValue = requests.sourceNavigationError ?? "다시 검색하세요." }
     }
     private func reload() {
+        let previousSelection = resultTable.selectedRow
         resultTable.reloadData()
         openButton.isEnabled = !model.hits.isEmpty && !model.isInvalidated
         askButton.isEnabled = requests.askSupport?.available == true && model.preparedInput != nil && !model.hits.isEmpty && !model.isInvalidated
         askButton.toolTip = requests.askSupport?.available == true ? "검색 원문에서 직접 질문해요." : "AI가 켜지고 선택한 로컬 모델이 준비되면 질문할 수 있어요. 원문 검색은 계속 사용할 수 있어요."
-        if !model.hits.isEmpty { resultTable.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false) }
-        statusLabel.stringValue = model.errorMessage ?? (model.isSearching ? "검색 중…" :
-            searchField.stringValue.isEmpty ? "단어나 이름으로 원문을 찾아보세요." : "\(model.hits.count)개 결과")
+        loadMoreButton.isHidden = !model.hasMore
+        loadMoreButton.isEnabled = model.hasMore && !model.isLoadingMore && !model.isInvalidated
+        loadMoreButton.title = model.isLoadingMore ? "불러오는 중…" : "더 보기"
+        if !model.hits.isEmpty {
+            let targetRow = (previousSelection >= 0 && previousSelection < model.hits.count) ? previousSelection : 0
+            resultTable.selectRowIndexes(IndexSet(integer: targetRow), byExtendingSelection: false)
+        }
+        statusLabel.stringValue = statusSummary()
     }
+
+    private func statusSummary() -> String {
+        if let error = model.errorMessage { return error }
+        if model.isSearching { return "검색 중…" }
+        if searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return "단어, \"구문\", -제외, scene:, tag:로 원문을 찾아보세요."
+        }
+        var parts: [String] = []
+        if model.hasMore && model.totalHitCount > model.hits.count {
+            parts.append("\(model.totalHitCount)개 중 \(model.hits.count)개 표시")
+        } else {
+            parts.append("\(model.hits.count)개 결과")
+        }
+        if let warning = model.parsedQuery?.warnings.first {
+            parts.append(warning)
+        }
+        return parts.joined(separator: " · ")
+    }
+
     @objc private func closeSearch() { close() }
     @objc private func openQuestion() {
         guard questionView == nil, let support = requests.askSupport, support.available,

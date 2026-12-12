@@ -472,7 +472,7 @@ package enum ProjectGitRepository {
         }
     }
 
-    private static func parseAllTreeEntrySHAs(in treeData: Data) -> [String]? {
+    package static func parseAllTreeEntrySHAs(in treeData: Data) -> [String]? {
         var index = treeData.startIndex
         var shas: [String] = []
         while index < treeData.endIndex {
@@ -518,13 +518,13 @@ package enum ProjectGitRepository {
         return text
     }
 
-    private static func isValidSHA(_ sha: String) -> Bool {
+    package static func isValidSHA(_ sha: String) -> Bool {
         sha.utf8.count == 40 && sha.utf8.allSatisfy {
             (48...57).contains($0) || (97...102).contains($0)
         }
     }
 
-    private static func writeObject(
+    package static func writeObject(
         type: String,
         body: Data,
         at projectRoot: URL,
@@ -546,7 +546,7 @@ package enum ProjectGitRepository {
         return (hex, bytes)
     }
 
-    private static func readObject(
+    package static func readObject(
         sha: String,
         at projectRoot: URL,
         files: any ProjectFileSystem
@@ -568,7 +568,7 @@ package enum ProjectGitRepository {
         return (String(parts[0]), body)
     }
 
-    private static func parseTreeEntrySHA(named targetName: String, in treeData: Data) -> String? {
+    package static func parseTreeEntrySHA(named targetName: String, in treeData: Data) -> String? {
         var index = treeData.startIndex
         while index < treeData.endIndex {
             guard let nul = treeData[index...].firstIndex(of: 0) else { return nil }

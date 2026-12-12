@@ -23,25 +23,65 @@ struct WorkspaceSearchResult: Identifiable, Sendable {
     let id: String
     let title: String
     let detail: String
+    let highlightRanges: [NSRange]
     let action: Action
+
+    init(
+        id: String,
+        title: String,
+        detail: String,
+        highlightRanges: [NSRange] = [],
+        action: Action
+    ) {
+        self.id = id
+        self.title = title
+        self.detail = detail
+        self.highlightRanges = highlightRanges
+        self.action = action
+    }
 }
 
-/// One persistent, explicit search surface with local source indexing and no inference.
+/// One persistent, explicit search surface with Dual FTS5 local source indexing,
+/// Kiwi lemmatization, BM25 ranking, query syntax feedback, and pagination.
 @MainActor final class WorkspaceSearchModel: ObservableObject {
+    static let pageSize = 50
+
     @Published var query = ""
     @Published var scope: WorkspaceSearchScope = .project
     @Published private(set) var results: [WorkspaceSearchResult] = []
     @Published var selection = 0
     @Published private(set) var searching = false
+    @Published private(set) var loadingMore = false
+    @Published private(set) var hasMore = false
+    @Published private(set) var totalSourceCount = 0
+    @Published private(set) var loadedSourceCount = 0
+    @Published private(set) var parsedQuery: ParsedSearchQuery?
     @Published private(set) var message: String?
     var documentID: WritingDocumentID?
     private var task: Task<Void, Never>?
+    private var loadMoreTask: Task<Void, Never>?
     private var ticket = 0
+    private var activeIdentity: ProjectRuntimeIdentity?
+    private var activeQuery = ""
+    private var activeOrigin: WritingDocumentID?
 
-    func cancel() { ticket += 1; task?.cancel(); task = nil; searching = false }
+    func cancel() {
+        ticket += 1
+        task?.cancel(); task = nil
+        loadMoreTask?.cancel(); loadMoreTask = nil
+        searching = false
+        loadingMore = false
+    }
 
     func update(session: ProjectSession, requests: ProjectEditorRequests, spatial: SpatialWorkspaceController) {
-        cancel(); results = []; selection = 0; message = nil
+        cancel()
+        results = []
+        selection = 0
+        hasMore = false
+        totalSourceCount = 0
+        loadedSourceCount = 0
+        parsedQuery = nil
+        message = nil
         guard let project = session.activeProject, let identity = session.runtimeIdentity else { return }
         let origin = documentID.flatMap { session.document($0) != nil ? $0 : nil } ?? identity.key.documentID
         documentID = origin
@@ -49,6 +89,11 @@ struct WorkspaceSearchResult: Identifiable, Sendable {
         let native = requests.editor(for: key)?.string
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines), scope = scope
         guard query.utf16.count <= 500 else { message = "검색어를 조금 줄여 주세요."; return }
+        let parsed = SearchQueryParser.parse(query)
+        parsedQuery = query.isEmpty ? nil : parsed
+        activeIdentity = identity
+        activeQuery = query
+        activeOrigin = origin
         let typewriter = spatial.typewriter, focus = spatial.focusDimming, current = ticket
         let sourceIndex = session.sourceSearchIndex
         searching = true
@@ -56,17 +101,31 @@ struct WorkspaceSearchResult: Identifiable, Sendable {
             do {
                 try await Task.sleep(for: .milliseconds(140))
                 let worker = Task.detached(priority: .userInitiated) {
-                    try await Self.build(project: project, origin: origin, native: native, query: query,
-                        scope: scope, typewriter: typewriter, focus: focus, sourceIndex: sourceIndex)
+                    try await Self.buildFirstPage(
+                        project: project,
+                        origin: origin,
+                        native: native,
+                        query: query,
+                        scope: scope,
+                        typewriter: typewriter,
+                        focus: focus,
+                        sourceIndex: sourceIndex
+                    )
                 }
-                let found = try await withTaskCancellationHandler { try await worker.value }
+                let built = try await withTaskCancellationHandler { try await worker.value }
                     onCancel: { worker.cancel() }
                 try Task.checkCancellation()
                 guard let self, self.ticket == current else { return }
                 guard session.runtimeIdentity == identity, session.activeProject?.id == project.id else {
                     self.searching = false; self.task = nil; return
                 }
-                self.results = found; self.searching = false; self.task = nil
+                self.results = built.results
+                self.hasMore = built.hasMore
+                self.totalSourceCount = built.totalSourceCount
+                self.loadedSourceCount = built.loadedSourceCount
+                self.parsedQuery = built.parsedQuery
+                self.searching = false
+                self.task = nil
             } catch {
                 guard let self, self.ticket == current else { return }
                 self.searching = false; self.task = nil
@@ -75,11 +134,94 @@ struct WorkspaceSearchResult: Identifiable, Sendable {
         }
     }
 
-    nonisolated private static func build(project: WritingProject, origin: WritingDocumentID, native: String?,
-        query: String, scope: WorkspaceSearchScope, typewriter: Bool, focus: Bool, sourceIndex: ProjectSourceIndex) async throws -> [WorkspaceSearchResult] {
+    func loadMore(session: ProjectSession) {
+        guard scope == .project,
+              !searching,
+              !loadingMore,
+              hasMore,
+              !activeQuery.isEmpty,
+              let origin = activeOrigin,
+              let identity = activeIdentity,
+              session.runtimeIdentity == identity,
+              let project = session.activeProject else { return }
+        let current = ticket
+        let offset = loadedSourceCount
+        let query = activeQuery
+        let sourceIndex = session.sourceSearchIndex
+        loadingMore = true
+        loadMoreTask?.cancel()
+        loadMoreTask = Task { [weak self] in
+            do {
+                try Task.checkCancellation()
+                let worker = Task.detached(priority: .userInitiated) {
+                    try await SourceSearch.search(
+                        query: query,
+                        in: project,
+                        origin: origin,
+                        cursor: 0,
+                        options: SourceSearchOptions(
+                            scope: .project,
+                            purpose: .inspection,
+                            offset: offset,
+                            limit: Self.pageSize,
+                            enableLemmatization: true,
+                            enableRanking: true
+                        ),
+                        index: sourceIndex
+                    )
+                }
+                let page = try await withTaskCancellationHandler { try await worker.value }
+                    onCancel: { worker.cancel() }
+                try Task.checkCancellation()
+                guard let self, self.ticket == current,
+                      session.runtimeIdentity == identity,
+                      session.activeProject?.id == project.id else { return }
+                var seen = Set(self.results.map(\.id))
+                var merged = self.results
+                for hit in page.hits {
+                    let mapped = Self.makeResult(from: hit, projectID: project.id)
+                    if seen.insert(mapped.id).inserted {
+                        merged.append(mapped)
+                    }
+                }
+                self.results = merged
+                self.loadedSourceCount = offset + page.hits.count
+                self.totalSourceCount = page.totalCount
+                self.hasMore = page.hasMore
+                self.loadingMore = false
+                self.loadMoreTask = nil
+            } catch {
+                guard let self, self.ticket == current else { return }
+                self.loadingMore = false
+                self.loadMoreTask = nil
+                if !(error is CancellationError) { self.message = "추가 결과를 불러올 수 없어요." }
+            }
+        }
+    }
+
+    private struct BuiltSearchPage: Sendable {
+        let results: [WorkspaceSearchResult]
+        let hasMore: Bool
+        let totalSourceCount: Int
+        let loadedSourceCount: Int
+        let parsedQuery: ParsedSearchQuery?
+    }
+
+    nonisolated private static func buildFirstPage(
+        project: WritingProject,
+        origin: WritingDocumentID,
+        native: String?,
+        query: String,
+        scope: WorkspaceSearchScope,
+        typewriter: Bool,
+        focus: Bool,
+        sourceIndex: ProjectSourceIndex
+    ) async throws -> BuiltSearchPage {
         try Task.checkCancellation()
         if scope == .document {
-            guard !query.isEmpty, let native else { return [] }
+            guard !query.isEmpty, let native else {
+                return BuiltSearchPage(results: [], hasMore: false, totalSourceCount: 0, loadedSourceCount: 0, parsedQuery: nil)
+            }
             let text = native as NSString, revision = DocumentOutline.stableHash(native)
             var offset = 0, matches: [WorkspaceSearchResult] = []
             while offset < text.length {
@@ -90,29 +232,84 @@ struct WorkspaceSearchResult: Identifiable, Sendable {
                 offset = range.upperBound
                 let start = max(0, range.location - 24), end = min(text.length, range.upperBound + 48)
                 let context = text.rangeOfComposedCharacterSequences(for: NSRange(location: start, length: end - start))
+                let snippet = text.substring(with: context).replacingOccurrences(of: "\n", with: " ")
+                let highlight = NSRange(location: range.location - context.location, length: range.length)
                 matches.append(.init(id: "native.\(range.location)",
-                    title: text.substring(with: context).replacingOccurrences(of: "\n", with: " "),
+                    title: snippet,
                     detail: "본문 · \(matches.count + 1)번째 일치",
+                    highlightRanges: [highlight],
                     action: .native(.init(projectID: project.id, documentID: origin), range, revision)))
             }
-            return matches
+            return BuiltSearchPage(results: matches, hasMore: false, totalSourceCount: matches.count, loadedSourceCount: matches.count, parsedQuery: nil)
         }
-        var results = WorkspaceCommandSearch.items(in: project, query: query, typewriter: typewriter,
-            focus: focus, includeSources: false, limit: 100)
-            .filter { scope != .commands || $0.kind == .command }
-            .map { WorkspaceSearchResult(id: $0.id, title: $0.title,
-                detail: "\($0.kind.rawValue) · \($0.detail)", action: .command($0.action)) }
+
+        let parsed = query.isEmpty ? nil : SearchQueryParser.parse(query)
+        let commandQuery = parsed?.hasStructuredSyntax == true
+            ? (parsed?.positiveTerms.first?.text ?? "")
+            : query
+
+        var results: [WorkspaceSearchResult] = []
+        if scope == .commands || !(parsed?.hasStructuredSyntax ?? false) {
+            results = WorkspaceCommandSearch.items(in: project, query: commandQuery, typewriter: typewriter,
+                focus: focus, includeSources: false, limit: 100)
+                .filter { scope != .commands || $0.kind == .command }
+                .map { WorkspaceSearchResult(id: $0.id, title: $0.title,
+                    detail: "\($0.kind.rawValue) · \($0.detail)", action: .command($0.action)) }
+        }
+
         if scope == .project, !query.isEmpty {
-            for hit in try await SourceSearch.results(query: query, in: project, origin: origin, cursor: 0, scope: .project, index: sourceIndex) {
-                let reference = OriginalSourceReference(key: .init(projectID: project.id, documentID: hit.documentID),
-                    revision: hit.revision,
-                    evidence: .init(documentID: hit.documentID, quote: hit.matchedText, utf16Hint: hit.matchedRange.location),
-                    selection: .passage)
-                results.append(.init(id: hit.id, title: hit.evidence.quote.replacingOccurrences(of: "\n", with: " "),
-                    detail: "원문 · \(hit.title)", action: .command(.source(reference))))
+            let page = try await SourceSearch.search(
+                query: query,
+                in: project,
+                origin: origin,
+                cursor: 0,
+                options: SourceSearchOptions(
+                    scope: .project,
+                    purpose: .inspection,
+                    offset: 0,
+                    limit: Self.pageSize,
+                    enableLemmatization: true,
+                    enableRanking: true
+                ),
+                index: sourceIndex
+            )
+            for hit in page.hits {
+                results.append(makeResult(from: hit, projectID: project.id))
             }
+            return BuiltSearchPage(
+                results: results,
+                hasMore: page.hasMore,
+                totalSourceCount: page.totalCount,
+                loadedSourceCount: page.hits.count,
+                parsedQuery: page.query
+            )
         }
-        return results
+        return BuiltSearchPage(results: results, hasMore: false, totalSourceCount: 0, loadedSourceCount: 0, parsedQuery: parsed)
+    }
+
+    nonisolated private static func makeResult(from hit: SourceSearchHit, projectID: WritingProjectID) -> WorkspaceSearchResult {
+        let reference = OriginalSourceReference(
+            key: .init(projectID: projectID, documentID: hit.documentID),
+            revision: hit.revision,
+            evidence: .init(documentID: hit.documentID, quote: hit.matchedText, utf16Hint: hit.matchedRange.location),
+            selection: .passage
+        )
+        let kindLabel: String
+        switch hit.reason {
+        case .literal: kindLabel = "원문"
+        case .lemma: kindLabel = "활용형"
+        case .title: kindLabel = "제목"
+        case .confirmedName: kindLabel = "이름·별칭"
+        }
+        let detail = hit.sceneHeading.map { "\(kindLabel) · \(hit.title) › \($0)" } ?? "\(kindLabel) · \(hit.title)"
+        let title = hit.snippet.isEmpty ? hit.evidence.quote.replacingOccurrences(of: "\n", with: " ") : hit.snippet
+        return WorkspaceSearchResult(
+            id: hit.id,
+            title: title,
+            detail: detail,
+            highlightRanges: hit.highlightRanges,
+            action: .command(.source(reference))
+        )
     }
 
     func move(_ delta: Int) {
@@ -174,6 +371,13 @@ struct WorkspaceSearchPane: View {
         guard search.scope == .document else { return "문서·인물·원문·도구" }
         return (search.documentID ?? session.selectedDocumentID).flatMap { session.document($0)?.title } ?? "현재 문서"
     }
+    private var resultCountText: String {
+        if search.results.isEmpty { return "0개" }
+        if search.hasMore && search.totalSourceCount > search.loadedSourceCount {
+            return "\(search.selection + 1) / \(search.results.count) (원문 \(search.totalSourceCount)개)"
+        }
+        return "\(search.selection + 1) / \(search.results.count)"
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -216,11 +420,15 @@ struct WorkspaceSearchPane: View {
 
                 WorkspaceSearchScopeControl(selection: $search.scope, theme: theme)
 
+                if let parsed = search.parsedQuery, parsed.hasStructuredSyntax || !parsed.warnings.isEmpty {
+                    queryOperatorFeedback(parsed)
+                }
+
                 HStack {
                     Text(scopeTitle).lineLimit(1)
                     Spacer(minLength: 4)
-                    if search.searching { ProgressView().controlSize(.mini) }
-                    Text(search.results.isEmpty ? "0개" : "\(search.selection + 1) / \(search.results.count)")
+                    if search.searching || search.loadingMore { ProgressView().controlSize(.mini) }
+                    Text(resultCountText)
                     Button { advance(-1) } label: { Image(systemName: "chevron.up") }.help("이전 결과")
                     Button { advance(1) } label: { Image(systemName: "chevron.down") }.help("다음 결과")
                 }.purloryUIFont(10).foregroundStyle(theme.ink2C).buttonStyle(.plain)
@@ -232,7 +440,10 @@ struct WorkspaceSearchPane: View {
                                 let selected = search.selection == index
                                 Button { search.selection = index; activate() } label: {
                                     VStack(alignment: .leading, spacing: 5) {
-                                        Text(result.title).purloryUIFont(12, .medium).foregroundStyle(theme.inkC).lineLimit(2)
+                                        Text(highlightedTitle(for: result))
+                                            .purloryUIFont(12, .medium)
+                                            .foregroundStyle(theme.inkC)
+                                            .lineLimit(2)
                                         Text(result.detail).purloryUIFont(10)
                                             .foregroundStyle(selected || increaseContrast ? theme.ink2C : theme.ink2C.opacity(0.80))
                                             .lineLimit(2)
@@ -240,6 +451,28 @@ struct WorkspaceSearchPane: View {
                                         .background(selected ? theme.activeBgC : .clear,
                                             in: RoundedRectangle(cornerRadius: 9))
                                 }.buttonStyle(.plain).id(index)
+                            }
+                            if search.hasMore {
+                                let remaining = max(0, search.totalSourceCount - search.loadedSourceCount)
+                                Button {
+                                    search.loadMore(session: session)
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        if search.loadingMore {
+                                            ProgressView().controlSize(.mini)
+                                        }
+                                        Text(search.loadingMore ? "불러오는 중…" : "결과 더 보기 (\(remaining)개 남음)")
+                                            .purloryUIFont(11, .medium)
+                                    }
+                                    .foregroundStyle(theme.blueC)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 8)
+                                    .background(theme.chipC, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(search.loadingMore)
+                                .accessibilityIdentifier("purlory.workspace.search.load-more")
+                                .padding(.top, 4)
                             }
                             if search.results.isEmpty && !search.searching {
                                 Text(search.query.isEmpty ? "검색어를 입력해 주세요" : "일치하는 결과가 없습니다")
@@ -272,6 +505,65 @@ struct WorkspaceSearchPane: View {
             .onChange(of: spatial.typewriter) { _, _ in update() }
             .onChange(of: spatial.focusDimming) { _, _ in update() }
     }
+
+    @ViewBuilder
+    private func queryOperatorFeedback(_ parsed: ParsedSearchQuery) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            let badges = operatorLabels(for: parsed)
+            if !badges.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 4) {
+                        ForEach(badges, id: \.self) { label in
+                            Text(label)
+                                .purloryUIFont(9.5, .medium)
+                                .foregroundStyle(theme.ink2C)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(theme.chipC, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                        }
+                    }
+                }
+            }
+            if let warning = parsed.warnings.first {
+                Text(warning)
+                    .purloryUIFont(10)
+                    .foregroundStyle(theme.dangerC)
+                    .lineLimit(2)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func operatorLabels(for parsed: ParsedSearchQuery) -> [String] {
+        var labels: [String] = []
+        for term in parsed.positiveTerms where term.isPhrase {
+            labels.append("구문 \"\(term.text)\"")
+        }
+        for term in parsed.negatedTerms {
+            labels.append("제외 \(term.text)")
+        }
+        for filter in parsed.filters {
+            let prefix = filter.isNegated ? "-" : ""
+            labels.append("\(prefix)\(filter.field.rawValue):\(filter.value)")
+        }
+        return labels
+    }
+
+    private func highlightedTitle(for result: WorkspaceSearchResult) -> AttributedString {
+        var attributed = AttributedString(result.title)
+        guard !result.highlightRanges.isEmpty else { return attributed }
+        let ns = result.title as NSString
+        for range in result.highlightRanges {
+            guard range.location >= 0, NSMaxRange(range) <= ns.length,
+                  let swiftRange = Range(range, in: result.title),
+                  let lower = AttributedString.Index(swiftRange.lowerBound, within: attributed),
+                  let upper = AttributedString.Index(swiftRange.upperBound, within: attributed) else { continue }
+            attributed[lower..<upper].backgroundColor = theme.blueC.opacity(0.18)
+            attributed[lower..<upper].foregroundColor = theme.inkC
+        }
+        return attributed
+    }
+
     private func configure() {
         search.scope = spatial.searchRequest.scope
         search.documentID = spatial.searchRequest.documentID ?? session.selectedDocumentID
@@ -399,7 +691,7 @@ private struct WorkspaceSearchField: NSViewRepresentable {
         field.appearance = NSAppearance(named: theme.isDark ? .darkAqua : .aqua)
         field.textColor = theme.ink
         field.placeholderAttributedString = NSAttributedString(
-            string: "문장, 문서, 인물 또는 도구 찾기",
+            string: "문장, \"구문\", -제외, scene:, tag:",
             attributes: [.font: PurloryFonts.ui(12), .foregroundColor: theme.workspaceMuted]
         )
     }

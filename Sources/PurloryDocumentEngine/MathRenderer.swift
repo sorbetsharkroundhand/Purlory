@@ -46,7 +46,11 @@ package enum MathRenderer {
         latex: String, color: NSColor, fontSize: CGFloat, labelMode: MTMathUILabelMode = .display
     ) -> (NSError?, NSImage?) {
         let renderer = MTMathImage(
-            latex: renderingSource(latex), fontSize: fontSize, textColor: color, labelMode: labelMode)
+            latex: renderingSource(latex, labelMode: labelMode),
+            fontSize: fontSize,
+            textColor: color,
+            labelMode: labelMode
+        )
         if labelMode == .display {
             // Leave room for antialiased glyph overhangs at the image boundary.
             // Inline atoms keep their existing metrics and baseline alignment.
@@ -64,7 +68,7 @@ package enum MathRenderer {
     package nonisolated static func parsedMathList(
         latex: String, labelMode: MTMathUILabelMode = .display
     ) -> MTMathList? {
-        let adapted = renderingSource(latex)
+        let adapted = renderingSource(latex, labelMode: labelMode)
         guard !adapted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         var error: NSError?
         guard let list = MTMathListBuilder.build(fromString: adapted, error: &error),
@@ -76,11 +80,26 @@ package enum MathRenderer {
         return list
     }
 
-    /// TeX treats an escaped physical newline as a control space. SwiftMath's command
-    /// reader accepts `\ ` but not a newline, so adapt only that token for display.
-    /// Paired backslashes remain row breaks, including consecutive breaks in tables.
-    /// The editor, clipboard, cache key and exports retain the original source.
-    nonisolated private static func renderingSource(_ latex: String) -> String {
+    /// Adapts display/inline LaTeX for SwiftMath rendering without mutating the user's source.
+    ///
+    /// 1. TeX treats an escaped physical newline (`\` + newline) as a control space. SwiftMath's
+    ///    command reader accepts `\ ` but not a physical newline, so adapt only that token.
+    /// 2. For display blocks (`labelMode == .display`), plain multi-line equations without an
+    ///    explicit LaTeX environment (`\begin{...}`) or explicit row breaks (`\\`, `\cr`, `\newline`)
+    ///    are wrapped in `\begin{gather}...\end{gather}` (or joined with `\\` when `&` is present)
+    ///    so lines stack vertically instead of silently collapsing into a single horizontal run.
+    ///    Explicit environments, explicit `\\`, and multi-line single expressions with braces
+    ///    spanning lines (such as `\frac{\n...\n}{\n...\n}`) are preserved verbatim.
+    package nonisolated static func renderingSource(
+        _ latex: String,
+        labelMode: MTMathUILabelMode = .display
+    ) -> String {
+        let escapedNewlinesAdapted = adaptEscapedPhysicalNewlines(latex)
+        guard labelMode == .display else { return escapedNewlinesAdapted }
+        return normalizePlainMultilineDisplaySource(escapedNewlinesAdapted)
+    }
+
+    nonisolated private static func adaptEscapedPhysicalNewlines(_ latex: String) -> String {
         var result = "", backslashes = 0
         for character in latex {
             if character == "\\" { backslashes += 1; continue }
@@ -93,6 +112,113 @@ package enum MathRenderer {
         }
         result += String(repeating: "\\", count: backslashes)
         return result
+    }
+
+    nonisolated private static func normalizePlainMultilineDisplaySource(_ latex: String) -> String {
+        let lines = latex
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+            .split(separator: "\n", omittingEmptySubsequences: false)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        guard lines.count >= 2 else { return latex }
+
+        // Preserve any explicit LaTeX environment (`\begin{aligned}`, `gather`, `cases`, `matrix`, etc.).
+        if latex.contains("\\begin{") || latex.contains("\\end{") {
+            return latex
+        }
+        // Preserve explicit TeX row breaks (`\\`, `\cr`, `\newline`).
+        if containsExplicitRowBreak(latex) {
+            return latex
+        }
+
+        // Preserve single expressions formatted across multiple lines with unbalanced per-line
+        // braces or trailing script/argument starters (e.g. `\frac{\n a\n}{\n b\n}`).
+        for (index, line) in lines.enumerated() {
+            guard hasBalancedBracesPerLine(line) else { return latex }
+            if index < lines.count - 1, line.hasSuffix("^") || line.hasSuffix("_") {
+                return latex
+            }
+            if index > 0, line.hasPrefix("{") || line.hasPrefix("[") {
+                return latex
+            }
+        }
+
+        let joined = lines.joined(separator: " \\\\ ")
+        if lines.contains(where: containsUnescapedAmpersand) {
+            // SwiftMath's `gather` requires 1 column; default table via `\\` handles alignment tabs.
+            return joined
+        }
+        return "\\begin{gather}\(joined)\\end{gather}"
+    }
+
+    nonisolated private static func containsExplicitRowBreak(_ latex: String) -> Bool {
+        let chars = Array(latex)
+        var i = 0
+        while i < chars.count {
+            if chars[i] == "\\" {
+                var slashCount = 0
+                while i < chars.count, chars[i] == "\\" {
+                    slashCount += 1
+                    i += 1
+                }
+                if slashCount >= 2 {
+                    return true
+                }
+                // Check for `\cr` or `\newline` command token.
+                let cmdStart = i
+                while i < chars.count, chars[i].isASCII && chars[i].isLetter {
+                    i += 1
+                }
+                if i > cmdStart {
+                    let cmd = String(chars[cmdStart..<i])
+                    if cmd == "cr" || cmd == "newline" {
+                        return true
+                    }
+                }
+            } else {
+                i += 1
+            }
+        }
+        return false
+    }
+
+    nonisolated private static func hasBalancedBracesPerLine(_ line: String) -> Bool {
+        var depth = 0
+        var escaped = false
+        for ch in line {
+            if escaped {
+                escaped = false
+                continue
+            }
+            if ch == "\\" {
+                escaped = true
+                continue
+            }
+            if ch == "{" {
+                depth += 1
+            } else if ch == "}" {
+                depth -= 1
+                if depth < 0 { return false }
+            }
+        }
+        return depth == 0
+    }
+
+    nonisolated private static func containsUnescapedAmpersand(_ line: String) -> Bool {
+        var escaped = false
+        for ch in line {
+            if escaped {
+                escaped = false
+                continue
+            }
+            if ch == "\\" {
+                escaped = true
+                continue
+            }
+            if ch == "&" { return true }
+        }
+        return false
     }
 
     /// Draws the error and original LaTeX with a dashed red outline distinct from valid math (#22).

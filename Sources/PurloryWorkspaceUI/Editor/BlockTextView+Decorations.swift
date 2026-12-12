@@ -10,6 +10,14 @@ import PurloryIntelligence
 extension BlockTextView {
     /// Horizontal step per nested quote level, shared between paragraph indent and bar drawing.
     nonisolated static let quoteIndentStep: CGFloat = 14
+    /// Outer top/bottom spacing around a display math block or multiline math group.
+    nonisolated static let mathOuterParagraphSpacing: CGFloat = 8
+    /// Compact line spacing for source lines inside an active display math block.
+    nonisolated static let mathEditLineSpacing: CGFloat = 3
+    /// Vertical padding applied around source lines when drawing the unified rounded math box.
+    nonisolated static let mathBoxVerticalInset: CGFloat = 6
+    /// Vertical gap between the bottom of the unified math source box and the live preview slot.
+    nonisolated static let mathPreviewGap: CGFloat = 8
 
     /// Inline formatting and object attributes that must survive `storage.setAttributes` during restyle/block decoration.
     private static let preservedInlineKeys: Set<NSAttributedString.Key> =
@@ -19,6 +27,7 @@ extension BlockTextView {
     func applyBlock(
         _ block: PurloryBlock, checked: Bool = false, marker: String? = nil,
         indent: Int = 0, codeLang: String? = nil, mathDelim: String? = nil,
+        clearMathDelim: Bool = false,
         to paragraph: NSRange, registerUndo: Bool = true,
         invalidateCache: Bool = true, notifyOverlays: Bool = true
     ) {
@@ -27,7 +36,21 @@ extension BlockTextView {
         isTransforming = true
         let clampedIndent = [.bullet, .number, .todo, .quote].contains(block)
             ? min(6, max(0, indent)) : 0
-        var attrs = styleAttributes(for: block, checked: checked, indent: clampedIndent)
+        let resolvedMathDelim: String?
+        if block == .math, !clearMathDelim {
+            let existingDelim: String? = (paragraph.length > 0 && paragraph.location < storage.length)
+                ? (storage.attribute(.purloryMathDelim, at: paragraph.location, effectiveRange: nil) as? String)
+                : nil
+            if let delim = mathDelim ?? existingDelim, !delim.isEmpty {
+                resolvedMathDelim = delim
+            } else {
+                resolvedMathDelim = nil
+            }
+        } else {
+            resolvedMathDelim = nil
+        }
+        var attrs = styleAttributes(
+            for: block, checked: checked, indent: clampedIndent, mathDelim: resolvedMathDelim)
         attrs[.purloryBlock] = block.rawValue
         if checked { attrs[.purloryChecked] = true }
         if let marker { attrs[.purloryMarker] = marker }
@@ -35,13 +58,8 @@ extension BlockTextView {
         if block == .code, let codeLang, !codeLang.isEmpty {
             attrs[.purloryCodeLang] = codeLang
         }
-        if block == .math {
-            let existingDelim: String? = (paragraph.length > 0 && paragraph.location < storage.length)
-                ? (storage.attribute(.purloryMathDelim, at: paragraph.location, effectiveRange: nil) as? String)
-                : nil
-            if let resolvedDelim = mathDelim ?? existingDelim, !resolvedDelim.isEmpty {
-                attrs[.purloryMathDelim] = resolvedDelim
-            }
+        if let resolvedMathDelim {
+            attrs[.purloryMathDelim] = resolvedMathDelim
         }
         var targetParagraph = paragraph
         if paragraph.length > 0 {
@@ -100,7 +118,12 @@ extension BlockTextView {
         }
         // 커서가 이 문단 안에 있을 때만 typingAttributes를 덮는다.
         let caret = selectedRange().location
-        if caret >= targetParagraph.location, caret <= targetParagraph.upperBound {
+        let endsWithNewline = targetParagraph.length > 0
+            && targetParagraph.upperBound <= storage.length
+            && (storage.string as NSString).character(at: targetParagraph.upperBound - 1) == 0x0A
+        let caretInParagraph = caret >= targetParagraph.location
+            && (endsWithNewline ? caret < targetParagraph.upperBound : caret <= targetParagraph.upperBound)
+        if caretInParagraph {
             typingAttributes = attrs
             updateTailSnapshot()
         }
@@ -333,7 +356,7 @@ extension BlockTextView {
     // MARK: 스타일 (디자인 CSS와 1:1)
 
     func styleAttributes(
-        for block: PurloryBlock, checked: Bool, indent: Int = 0
+        for block: PurloryBlock, checked: Bool, indent: Int = 0, mathDelim: String? = nil
     ) -> [NSAttributedString.Key: Any] {
         let t = palette
         var font = bodyFont
@@ -403,8 +426,21 @@ extension BlockTextView {
         case .math:
             font = NSFontManager.shared.convert(bodyFont, toHaveTrait: .italicFontMask)
             ps.alignment = .center
-            ps.paragraphSpacingBefore = 10
-            ps.paragraphSpacing = 10
+            ps.lineSpacing = Self.mathEditLineSpacing
+            switch mathDelim {
+            case "open":
+                ps.paragraphSpacingBefore = Self.mathOuterParagraphSpacing
+                ps.paragraphSpacing = 0
+            case "mid":
+                ps.paragraphSpacingBefore = 0
+                ps.paragraphSpacing = 0
+            case "close":
+                ps.paragraphSpacingBefore = 0
+                ps.paragraphSpacing = Self.mathOuterParagraphSpacing
+            default:
+                ps.paragraphSpacingBefore = Self.mathOuterParagraphSpacing
+                ps.paragraphSpacing = Self.mathOuterParagraphSpacing
+            }
             ps.firstLineHeadIndent = 20
             ps.headIndent = 20
             ps.tailIndent = -48
@@ -468,10 +504,16 @@ final class PurloryLayoutManager: NSLayoutManager {
         firstTextView as? BlockTextView
     }
 
+    struct MathVisualGroup: Equatable {
+        let range: NSRange
+        let badgeParagraphLocation: Int
+        let isMultilineGroup: Bool
+    }
+
     /// Paragraph block metadata read from text storage, falling back to `tailBlockInfo` for an empty trailing line.
     private func blockInfo(
         _ storage: NSTextStorage, in paragraph: NSRange, view: BlockTextView
-    ) -> (block: PurloryBlock, checked: Bool, marker: String?, indent: Int, codeLang: String?) {
+    ) -> (block: PurloryBlock, checked: Bool, marker: String?, indent: Int, codeLang: String?, mathDelim: String?) {
         if paragraph.location < storage.length {
             let attrs = storage.attributes(at: paragraph.location, effectiveRange: nil)
             let block = (attrs[.purloryBlock] as? String).flatMap(PurloryBlock.init(rawValue:)) ?? .p
@@ -480,18 +522,95 @@ final class PurloryLayoutManager: NSLayoutManager {
                 attrs[.purloryChecked] as? Bool ?? false,
                 attrs[.purloryMarker] as? String,
                 attrs[.purloryIndent] as? Int ?? 0,
-                attrs[.purloryCodeLang] as? String
+                attrs[.purloryCodeLang] as? String,
+                attrs[.purloryMathDelim] as? String
             )
         }
         let snapshot: (block: String?, checked: Bool, marker: String?, indent: Int, codeLang: String?)? =
             MainActor.assumeIsolated {
                 view.isCaretOnEmptyTrailingParagraph ? view.tailBlockInfo : nil
             }
-        guard let snapshot else { return (.p, false, nil, 0, nil) }
+        guard let snapshot else { return (.p, false, nil, 0, nil, nil) }
         return (
             snapshot.block.flatMap(PurloryBlock.init(rawValue:)) ?? .p,
-            snapshot.checked, snapshot.marker, snapshot.indent, snapshot.codeLang
+            snapshot.checked, snapshot.marker, snapshot.indent, snapshot.codeLang, nil
         )
+    }
+
+    /// Resolves visual `.math` background and badge groups covering `scanRange`.
+    /// Contiguous `open`..`mid`..`close` multiline blocks collapse into one visual group with a
+    /// single badge on the opening paragraph; adjacent groups and standalone single-line `.math`
+    /// (`mathDelim == nil`) remain distinct.
+    func mathVisualGroups(
+        in scanRange: NSRange,
+        storage: NSTextStorage,
+        view: BlockTextView
+    ) -> [MathVisualGroup] {
+        let ns = storage.string as NSString
+        guard ns.length > 0 else { return [] }
+        let startAnchor = min(max(0, scanRange.location), ns.length - 1)
+        let endAnchor = min(
+            max(startAnchor, scanRange.length > 0 ? scanRange.upperBound - 1 : startAnchor),
+            ns.length - 1
+        )
+        var start = ns.paragraphRange(for: NSRange(location: startAnchor, length: 0)).location
+        while start > 0 {
+            let prev = ns.paragraphRange(for: NSRange(location: start - 1, length: 0))
+            guard prev.location < start,
+                  blockInfo(storage, in: prev, view: view).block == .math else { break }
+            start = prev.location
+        }
+        var end = ns.paragraphRange(for: NSRange(location: endAnchor, length: 0)).upperBound
+        while end < ns.length {
+            let next = ns.paragraphRange(for: NSRange(location: end, length: 0))
+            guard next.location >= end, next.location < ns.length,
+                  blockInfo(storage, in: next, view: view).block == .math else { break }
+            end = next.upperBound
+        }
+
+        var groups: [MathVisualGroup] = []
+        var location = start
+        while location < end {
+            let para = ns.paragraphRange(for: NSRange(location: location, length: 0))
+            guard para.upperBound > location else { break }
+            let info = blockInfo(storage, in: para, view: view)
+            if info.block == .math {
+                if info.mathDelim == "open" {
+                    var lastPara = para
+                    var lastDelim: String? = "open"
+                    while lastPara.upperBound < end, lastDelim != "close" {
+                        let nextPara = ns.paragraphRange(for: NSRange(location: lastPara.upperBound, length: 0))
+                        guard nextPara.upperBound > lastPara.upperBound else { break }
+                        let nextInfo = blockInfo(storage, in: nextPara, view: view)
+                        guard nextInfo.block == .math,
+                              nextInfo.mathDelim == "mid" || nextInfo.mathDelim == "close"
+                        else { break }
+                        lastPara = nextPara
+                        lastDelim = nextInfo.mathDelim
+                    }
+                    groups.append(
+                        MathVisualGroup(
+                            range: NSRange(location: para.location, length: lastPara.upperBound - para.location),
+                            badgeParagraphLocation: para.location,
+                            isMultilineGroup: true
+                        )
+                    )
+                    location = lastPara.upperBound
+                } else {
+                    groups.append(
+                        MathVisualGroup(
+                            range: para,
+                            badgeParagraphLocation: para.location,
+                            isMultilineGroup: false
+                        )
+                    )
+                    location = para.upperBound
+                }
+            } else {
+                location = para.upperBound
+            }
+        }
+        return groups
     }
 
     override func drawBackground(forGlyphRange glyphsToShow: NSRange, at origin: NSPoint) {
@@ -508,20 +627,27 @@ final class PurloryLayoutManager: NSLayoutManager {
             for: NSRange(location: min(shown.upperBound, ns.length - 1), length: 0))
 
         var start = firstPara.location
-        while start > 0 {
-            let prev = ns.paragraphRange(for: NSRange(location: start - 1, length: 0))
-            guard blockInfo(storage, in: prev, view: view).block == .code else { break }
-            start = prev.location
+        let firstBlock = blockInfo(storage, in: firstPara, view: view).block
+        if firstBlock == .code || firstBlock == .math {
+            while start > 0 {
+                let prev = ns.paragraphRange(for: NSRange(location: start - 1, length: 0))
+                guard blockInfo(storage, in: prev, view: view).block == firstBlock else { break }
+                start = prev.location
+            }
         }
         var end = lastPara.upperBound
-        while end < ns.length {
-            let next = ns.paragraphRange(for: NSRange(location: end, length: 0))
-            guard blockInfo(storage, in: next, view: view).block == .code else { break }
-            end = next.upperBound
+        let lastBlock = blockInfo(storage, in: lastPara, view: view).block
+        if lastBlock == .code || lastBlock == .math {
+            while end < ns.length {
+                let next = ns.paragraphRange(for: NSRange(location: end, length: 0))
+                guard blockInfo(storage, in: next, view: view).block == lastBlock else { break }
+                end = next.upperBound
+            }
         }
 
         var location = start
         var codeStart: Int? = nil
+        var sawMath = false
         while location < end {
             let para = ns.paragraphRange(for: NSRange(location: location, length: 0))
             let block = blockInfo(storage, in: para, view: view).block
@@ -535,14 +661,7 @@ final class PurloryLayoutManager: NSLayoutManager {
                     codeStart = nil
                 }
                 if block == .math {
-                    let paraLocation = para.location
-                    let rendered = MainActor.assumeIsolated {
-                        view.mediaState.mathRenders.contains { NSLocationInRange(paraLocation, $0.range) }
-                    }
-                    if !rendered {
-                        drawGroupBackground(
-                            charRange: para, origin: origin, color: theme.codeBg)
-                    }
+                    sawMath = true
                 }
             }
             location = para.upperBound
@@ -551,6 +670,25 @@ final class PurloryLayoutManager: NSLayoutManager {
             drawGroupBackground(
                 charRange: NSRange(location: runStart, length: end - runStart),
                 origin: origin, color: theme.codeBg)
+        }
+        if sawMath {
+            let groups = mathVisualGroups(
+                in: NSRange(location: start, length: end - start),
+                storage: storage,
+                view: view
+            )
+            for group in groups {
+                let rendered = MainActor.assumeIsolated {
+                    view.mediaState.mathRenders.contains { NSIntersectionRange(group.range, $0.range).length > 0 }
+                }
+                if !rendered {
+                    drawMathGroupBackground(
+                        charRange: group.range,
+                        origin: origin,
+                        color: theme.codeBg
+                    )
+                }
+            }
         }
     }
 
@@ -563,6 +701,7 @@ final class PurloryLayoutManager: NSLayoutManager {
         let ns = storage.string as NSString
         let shownChars = characterRange(forGlyphRange: glyphsToShow, actualGlyphRange: nil)
         drawWritingDiagnostics(forGlyphRange: glyphsToShow, at: origin, view: view)
+        var cachedMathBadgeLocations: Set<Int>?
 
         var location = shownChars.location
         while location < min(shownChars.upperBound + 1, ns.length + 1) {
@@ -628,7 +767,9 @@ final class PurloryLayoutManager: NSLayoutManager {
                 }
                 if let mathRange {
                     if paraLocation == mathRange.location {
-                        let unionRect = paragraphRect(charRange: mathRange, origin: origin) ?? rect
+                        let unionRect = mathContentRect(charRange: mathRange, origin: origin)
+                            ?? paragraphRect(charRange: mathRange, origin: origin)
+                            ?? rect
                         MainActor.assumeIsolated {
                             if let render = view.mediaState.mathRenders.first(where: { $0.range == mathRange }) {
                                 Self.drawMath(render.image, in: unionRect, theme: theme)
@@ -636,13 +777,27 @@ final class PurloryLayoutManager: NSLayoutManager {
                         }
                     }
                 } else {
-                    let tag = NSAttributedString(
-                        string: "수식",
-                        attributes: [
-                            .font: PurloryFonts.ui(10), .foregroundColor: theme.workspaceMuted,
-                            .kern: 0.6,
-                        ])
-                    tag.draw(at: NSPoint(x: rect.maxX - tag.size().width - 12, y: rect.minY + 6))
+                    let badgeLocations: Set<Int>
+                    if let cached = cachedMathBadgeLocations {
+                        badgeLocations = cached
+                    } else {
+                        let resolved = Set(
+                            mathVisualGroups(in: shownChars, storage: storage, view: view)
+                                .map(\.badgeParagraphLocation)
+                        )
+                        cachedMathBadgeLocations = resolved
+                        badgeLocations = resolved
+                    }
+                    if badgeLocations.contains(para.location) {
+                        let contentRect = mathContentRect(charRange: para, origin: origin) ?? firstLine
+                        let tag = NSAttributedString(
+                            string: "수식",
+                            attributes: [
+                                .font: PurloryFonts.ui(10), .foregroundColor: theme.workspaceMuted,
+                                .kern: 0.6,
+                            ])
+                        tag.draw(at: NSPoint(x: rect.maxX - tag.size().width - 12, y: contentRect.minY + 2))
+                    }
                 }
             case .image:
                 let paraLocation = para.location
@@ -803,6 +958,47 @@ final class PurloryLayoutManager: NSLayoutManager {
             theme.ink3.setStroke()
             path.stroke()
         }
+    }
+
+    /// Returns the column-wide vertical bounds of the math source or rendered lines in `charRange`,
+    /// using TextKit's `lineFragmentUsedRect` so outer `paragraphSpacingBefore` and trailing
+    /// `paragraphSpacing` (including any reserved live-preview footer slot) are excluded cleanly.
+    func mathContentRect(charRange: NSRange, origin: NSPoint) -> NSRect? {
+        guard let container = textContainers.first, let storage = textStorage, charRange.length > 0 else {
+            return nil
+        }
+        let clamped = NSIntersectionRange(charRange, NSRange(location: 0, length: storage.length))
+        guard clamped.length > 0 else { return nil }
+        let glyphs = glyphRange(forCharacterRange: clamped, actualCharacterRange: nil)
+        guard glyphs.length > 0 else { return nil }
+
+        var minY = CGFloat.greatestFiniteMagnitude
+        var maxY = -CGFloat.greatestFiniteMagnitude
+        enumerateLineFragments(forGlyphRange: glyphs) { _, used, _, _, _ in
+            guard used.height > 0 else { return }
+            minY = min(minY, used.minY)
+            maxY = max(maxY, used.maxY)
+        }
+        guard minY < maxY else { return nil }
+        return NSRect(
+            x: origin.x + container.lineFragmentPadding,
+            y: origin.y + minY,
+            width: container.size.width - container.lineFragmentPadding * 2,
+            height: maxY - minY
+        )
+    }
+
+    private func drawMathGroupBackground(
+        charRange: NSRange,
+        origin: NSPoint,
+        color: NSColor
+    ) {
+        guard var rect = mathContentRect(charRange: charRange, origin: origin) else {
+            return
+        }
+        rect = rect.insetBy(dx: 0, dy: -BlockTextView.mathBoxVerticalInset)
+        color.setFill()
+        NSBezierPath(roundedRect: rect, xRadius: 12, yRadius: 12).fill()
     }
 
     private func drawGroupBackground(charRange: NSRange, origin: NSPoint, color: NSColor) {

@@ -1,11 +1,24 @@
 import AppKit
 import Foundation
 import PurloryFoundation
+import PurloryStorage
 import PurloryDocumentEngine
 import PurloryIntelligence
 
 @MainActor enum ManuscriptVersionActions {
     private static var inFlightDocuments: Set<ProjectDocumentKey> = []
+    private static var inFlightRemoteProjects: Set<WritingProjectID> = []
+
+    private static func withRemoteLock<T>(
+        _ projectID: WritingProjectID,
+        operation: () async throws -> T
+    ) async throws -> T {
+        guard inFlightRemoteProjects.insert(projectID).inserted else {
+            throw ProjectSessionError.transitionInProgress
+        }
+        defer { inFlightRemoteProjects.remove(projectID) }
+        return try await operation()
+    }
 
     private static func withDocumentLock<T>(
         _ key: ProjectDocumentKey,
@@ -421,6 +434,196 @@ import PurloryIntelligence
             ManuscriptBranchState.userDataKey(for: key.documentID): encodedBranchState
         ], projectID: key.projectID)
         return version
+    }
+
+    static func loadRemoteConfig(in userData: [String: Data]) -> ProjectGitRemoteConfig? {
+        guard let data = userData[ProjectGitRemoteConfig.userDataKey], !data.isEmpty else { return nil }
+        guard let config = try? JSONDecoder().decode(ProjectGitRemoteConfig.self, from: data),
+              !config.remoteURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return nil
+        }
+        return config
+    }
+
+    @discardableResult static func saveRemoteConfig(
+        _ config: ProjectGitRemoteConfig,
+        token: String? = nil,
+        session: ProjectSession,
+        credentialStore: any ProjectGitCredentialStore = KeychainGitCredentialStore()
+    ) async throws -> ProjectGitRemoteConfig {
+        guard let project = session.activeProject else {
+            throw ProjectSessionError.staleRuntime
+        }
+        let validated = try config.validated()
+        let existing = loadRemoteConfig(in: project.userData)
+        let normalizedConfig = ProjectGitRemoteConfig(
+            remoteURL: validated.normalizedURLString,
+            branch: validated.branch,
+            username: validated.username,
+            autoBackupPolicy: config.autoBackupPolicy,
+            lastPushedCommitSHA: existing?.remoteURL == validated.normalizedURLString && existing?.branch == validated.branch
+                ? existing?.lastPushedCommitSHA : nil,
+            lastPushedAt: existing?.remoteURL == validated.normalizedURLString && existing?.branch == validated.branch
+                ? existing?.lastPushedAt : nil
+        )
+
+        if let token {
+            let trimmedToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedToken.isEmpty {
+                try await credentialStore.saveCredentials(
+                    ProjectGitRemoteCredentials(username: validated.username, token: trimmedToken),
+                    for: project.id
+                )
+            }
+        }
+
+        let encoded = try JSONEncoder().encode(normalizedConfig)
+        try session.updateProjectUserData([
+            ProjectGitRemoteConfig.userDataKey: encoded
+        ], projectID: project.id)
+        try await session.saveNow()
+        return normalizedConfig
+    }
+
+    static func hasRemoteToken(
+        for projectID: WritingProjectID,
+        credentialStore: any ProjectGitCredentialStore = KeychainGitCredentialStore()
+    ) async -> Bool {
+        guard let creds = try? await credentialStore.loadCredentials(for: projectID) else {
+            return false
+        }
+        return !creds.token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    static func deleteRemoteToken(
+        for projectID: WritingProjectID,
+        credentialStore: any ProjectGitCredentialStore = KeychainGitCredentialStore()
+    ) async throws {
+        try await credentialStore.deleteCredentials(for: projectID)
+    }
+
+    static func disconnectRemote(
+        session: ProjectSession,
+        credentialStore: any ProjectGitCredentialStore = KeychainGitCredentialStore()
+    ) async throws {
+        guard let project = session.activeProject else {
+            throw ProjectSessionError.staleRuntime
+        }
+        try await credentialStore.deleteCredentials(for: project.id)
+        if let identity = session.runtimeIdentity {
+            try session.updateUserData(nil, for: ProjectGitRemoteConfig.userDataKey, identity: identity)
+        } else {
+            try session.updateProjectUserData([
+                ProjectGitRemoteConfig.userDataKey: Data()
+            ], projectID: project.id)
+        }
+        try await session.saveNow()
+    }
+
+    static func testRemoteConnection(
+        config: ProjectGitRemoteConfig,
+        token: String? = nil,
+        session: ProjectSession,
+        credentialStore: any ProjectGitCredentialStore = KeychainGitCredentialStore(),
+        transport: any ProjectGitHTTPTransport = URLSessionGitHTTPTransport()
+    ) async throws -> ProjectGitRemoteConnectionStatus {
+        guard let project = session.activeProject else {
+            throw ProjectSessionError.staleRuntime
+        }
+        let validated = try config.validated()
+        let resolvedCredentials: ProjectGitRemoteCredentials
+        if let token, !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            resolvedCredentials = ProjectGitRemoteCredentials(
+                username: validated.username,
+                token: token.trimmingCharacters(in: .whitespacesAndNewlines)
+            )
+        } else if let stored = try await credentialStore.loadCredentials(for: project.id),
+                  !stored.token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            resolvedCredentials = stored
+        } else {
+            throw ProjectGitRemoteError.missingCredentials
+        }
+        return try await session.store.testGitRemoteConnection(
+            config: config,
+            credentials: resolvedCredentials,
+            transport: transport
+        )
+    }
+
+    /// Flushes active manuscript edits and pushes all non-trashed project manuscripts to the configured HTTPS Git remote.
+    @discardableResult static func pushToRemote(
+        message: String = "",
+        conflictPolicy: ProjectGitPushConflictPolicy = .failIfDiverged,
+        session: ProjectSession,
+        requests: ProjectEditorRequests,
+        credentialStore: any ProjectGitCredentialStore = KeychainGitCredentialStore(),
+        transport: any ProjectGitHTTPTransport = URLSessionGitHTTPTransport()
+    ) async throws -> ProjectGitPushResult {
+        guard session.isEditorEditable,
+              let project = session.activeProject,
+              let selectedDocID = session.selectedDocumentID
+        else { throw ProjectSessionError.staleRuntime }
+        let selectedKey = ProjectDocumentKey(projectID: project.id, documentID: selectedDocID)
+        if let editor = requests.editor(for: selectedKey) {
+            guard !editor.hasMarkedText() else {
+                throw ProjectSessionError.staleRuntime
+            }
+            if let snapshot = session.selectedDocumentSnapshot,
+               !editor.serialize().utf16.elementsEqual(snapshot.body.utf16) {
+                throw ProjectSessionError.staleRuntime
+            }
+        }
+
+        return try await withRemoteLock(project.id) {
+            let expectedEpoch = session.activationEpoch
+            let projectID = project.id
+            guard let config = loadRemoteConfig(in: project.userData) else {
+                throw ProjectGitRemoteError.invalidRemoteURL
+            }
+            _ = try config.validated()
+            guard let credentials = try await credentialStore.loadCredentials(for: projectID),
+                  !credentials.token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            else {
+                throw ProjectGitRemoteError.missingCredentials
+            }
+
+            try await session.saveNow()
+            guard session.activationEpoch == expectedEpoch,
+                  session.activeProject?.id == projectID,
+                  requests.editor(for: selectedKey)?.hasMarkedText() != true
+            else { throw ProjectSessionError.staleRuntime }
+
+            let result = try await session.store.pushProjectManuscriptsToGitRemote(
+                projectID: projectID,
+                config: config,
+                credentials: credentials,
+                message: message,
+                conflictPolicy: conflictPolicy,
+                transport: transport
+            )
+
+            if session.activationEpoch == expectedEpoch,
+               let currentProject = session.activeProject,
+               currentProject.id == projectID {
+                var updatedConfig = loadRemoteConfig(in: currentProject.userData) ?? config
+                switch result {
+                case .pushed(let sha, _, let pushedBranch):
+                    updatedConfig.branch = pushedBranch
+                    updatedConfig.lastPushedCommitSHA = sha
+                    updatedConfig.lastPushedAt = .now
+                case .alreadyUpToDate(let sha, let pushedBranch):
+                    updatedConfig.branch = pushedBranch
+                    updatedConfig.lastPushedCommitSHA = sha
+                }
+                if let encoded = try? JSONEncoder().encode(updatedConfig) {
+                    try? session.updateProjectUserData([
+                        ProjectGitRemoteConfig.userDataKey: encoded
+                    ], projectID: projectID)
+                    try? await session.saveNow()
+                }
+            }
+            return result
+        }
     }
 }
 
