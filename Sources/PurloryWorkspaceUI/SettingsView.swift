@@ -12,6 +12,11 @@ public struct SettingsView: View {
     private let completion: CompletionController?
     private let projectSession: ProjectSession?
     private let writingDiagnostics: WritingDiagnosticsRuntime?
+    private let editorRequests: ProjectEditorRequests?
+    private let vaultRuntime: VaultWorkspaceRuntime?
+    @State private var fallbackVaultRuntime = VaultWorkspaceRuntime()
+    @State private var externalConflictSheetVisible = false
+    @State private var cloudKitConflictSheetVisible = false
     /// 실사용 품질 지표 집계 (M7) — .task에서 백그라운드 로드.
     @State private var metrics = AcceptanceMetrics.Summary()
     /// 외형(다크 모드) — 상단바 스위치에서 옮겨 왔다. 키는 그대로 둬서 기존
@@ -34,11 +39,21 @@ public struct SettingsView: View {
     public init(
         settings: CompletionSettings = .shared,
         completion: CompletionController? = nil,
-        projectSession: ProjectSession? = nil, writingDiagnostics: WritingDiagnosticsRuntime? = nil
+        projectSession: ProjectSession? = nil,
+        writingDiagnostics: WritingDiagnosticsRuntime? = nil,
+        editorRequests: ProjectEditorRequests? = nil,
+        vaultRuntime: VaultWorkspaceRuntime? = nil
     ) {
         self._settings = ObservedObject(wrappedValue: settings)
         self.completion = completion
-        self.projectSession = projectSession; self.writingDiagnostics = writingDiagnostics
+        self.projectSession = projectSession
+        self.writingDiagnostics = writingDiagnostics
+        self.editorRequests = editorRequests
+        self.vaultRuntime = vaultRuntime
+    }
+
+    private var activeVaultRuntime: VaultWorkspaceRuntime {
+        vaultRuntime ?? fallbackVaultRuntime
     }
 
     public var body: some View {
@@ -49,6 +64,8 @@ public struct SettingsView: View {
                 .tabItem { Label("모양", systemImage: "paintpalette") }
             predictionTab
                 .tabItem { Label("자동완성", systemImage: "sparkles") }
+            vaultAndBackupTab
+                .tabItem { Label("보관함·백업", systemImage: "icloud.and.arrow.up") }
             helpTab
                 .tabItem { Label("사용 방법", systemImage: "questionmark.circle") }
             advancedTab
@@ -410,6 +427,73 @@ public struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+    }
+
+    // MARK: - Vault v2 & Sync / Remote Backup
+
+    private var vaultAndBackupTab: some View {
+        let activeTheme = palette.theme(for: colorScheme)
+        let runtime = activeVaultRuntime
+        return Form {
+            if let projectSession {
+                VaultAndSyncSettingsSections(
+                    session: projectSession,
+                    runtime: runtime,
+                    theme: activeTheme,
+                    onOpenExternalConflicts: { externalConflictSheetVisible = true },
+                    onOpenCloudKitConflicts: { cloudKitConflictSheetVisible = true }
+                )
+
+                Section("GitHub 원격 백업 (Git v2)") {
+                    RemoteBackupContentView(
+                        session: projectSession,
+                        requests: editorRequests,
+                        controller: runtime.remoteBackup,
+                        theme: activeTheme
+                    )
+                    .padding(.vertical, 4)
+                }
+            } else {
+                Section("보관함 · 동기화 · 원격 백업") {
+                    caption("프로젝트를 열면 평문 보관함(Vault v2), 다기기 동기화, GitHub 원격 백업을 설정할 수 있어요.")
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .onAppear {
+            if let projectSession {
+                runtime.reconcileActiveProject(session: projectSession)
+                if let editorRequests {
+                    runtime.remoteBackup.bind(session: projectSession, requests: editorRequests)
+                } else {
+                    runtime.remoteBackup.refresh(session: projectSession)
+                }
+            }
+        }
+        .sheet(isPresented: $externalConflictSheetVisible) {
+            if let projectSession {
+                VaultExternalConflictSheet(
+                    runtime: runtime,
+                    session: projectSession,
+                    theme: activeTheme,
+                    close: { externalConflictSheetVisible = false }
+                )
+            }
+        }
+        .sheet(isPresented: $cloudKitConflictSheetVisible) {
+            if let coordinator = runtime.syncCoordinator {
+                VaultCloudKitConflictSheet(
+                    coordinator: coordinator,
+                    theme: activeTheme,
+                    close: { cloudKitConflictSheetVisible = false },
+                    onResolved: {
+                        if let projectSession {
+                            await runtime.reloadFromAttachedVault(session: projectSession)
+                        }
+                    }
+                )
+            }
+        }
     }
 
     // MARK: - 사용 방법 (단축키·마크다운)

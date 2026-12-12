@@ -157,18 +157,28 @@ struct WorkspaceSurface: View {
     var editorBridge: ProjectEditorBridge? = nil
     var positionStore: WritingPositionStore = .shared
     var writingDiagnostics: WritingDiagnosticsRuntime? = nil
+    var vaultRuntime: VaultWorkspaceRuntime? = nil
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.openSettings) private var openSettings
     @StateObject private var palette = PaletteSettings.shared
     @StateObject private var outlineBox = DocumentOutlineHolder()
     private var outline: DocumentOutlineController { outlineBox.controller }
     @State private var spatial = SpatialWorkspaceController()
+    @State private var fallbackVaultRuntime = VaultWorkspaceRuntime()
     @State private var seededSpatialProject: WritingProjectID?
     @State private var assistance: WorkspaceAssistance?
     @State private var entities: WorkspaceEntityController?
     @State private var diagnosticsVisible = false
     @State private var versionsVisible = false
+    @State private var remoteBackupVisible = false
+    @State private var vaultPanelVisible = false
+    @State private var externalConflictVisible = false
+    @State private var cloudKitConflictVisible = false
     @State private var writerSection: SidebarSection?
+
+    private var activeVaultRuntime: VaultWorkspaceRuntime {
+        vaultRuntime ?? fallbackVaultRuntime
+    }
     @AppStorage(PurloryUserDefaultsKeys.appearance) private var appearance = ""
     @AppStorage(PurloryUserDefaultsKeys.sidebarVisible) private var sidebarVisible = true
     @AppStorage(PurloryUserDefaultsKeys.sidebarSection) private var section = SidebarSection.files.rawValue
@@ -177,6 +187,12 @@ struct WorkspaceSurface: View {
         let theme = palette.theme(for: colorScheme)
         VStack(spacing: 0) {
             WorkspaceSpatialChrome(session: projectSession, model: spatial, theme: theme)
+            VaultConflictBannerView(
+                runtime: activeVaultRuntime,
+                theme: theme,
+                openExternalConflicts: { externalConflictVisible = true },
+                openCloudKitConflicts: { cloudKitConflictVisible = true }
+            )
             spatialWorkspace(theme: theme)
         }
         .background {
@@ -211,6 +227,7 @@ struct WorkspaceSurface: View {
         )
         .onAppear {
             configureSpatial()
+            activeVaultRuntime.reconcileActiveProject(session: projectSession)
             let outlineController = outline
             completion.observeForegroundCompletion(owner: outlineController) { [weak outlineController] busy in
                 outlineController?.setForegroundBusy(busy)
@@ -239,11 +256,72 @@ struct WorkspaceSurface: View {
             }
         }
         .sheet(isPresented: $versionsVisible, onDismiss: { editorRequests.focusEditor() }) {
-            ManuscriptVersionsView(session: projectSession, requests: editorRequests, theme: theme,
-                close: { versionsVisible = false })
+            ManuscriptVersionsView(
+                session: projectSession,
+                requests: editorRequests,
+                theme: theme,
+                close: { versionsVisible = false },
+                remoteBackup: activeVaultRuntime.remoteBackup,
+                openRemoteBackup: {
+                    versionsVisible = false
+                    remoteBackupVisible = true
+                }
+            )
+        }
+        .sheet(isPresented: $remoteBackupVisible, onDismiss: { editorRequests.focusEditor() }) {
+            RemoteBackupSheet(
+                session: projectSession,
+                requests: editorRequests,
+                controller: activeVaultRuntime.remoteBackup,
+                theme: theme,
+                close: { remoteBackupVisible = false },
+                onToast: { spatial.showToast($0) }
+            )
+        }
+        .sheet(isPresented: $vaultPanelVisible, onDismiss: { editorRequests.focusEditor() }) {
+            VaultManagementSheet(
+                session: projectSession,
+                requests: editorRequests,
+                runtime: activeVaultRuntime,
+                theme: theme,
+                close: { vaultPanelVisible = false },
+                openRemoteBackup: { remoteBackupVisible = true },
+                openExternalConflicts: { externalConflictVisible = true },
+                openCloudKitConflicts: { cloudKitConflictVisible = true },
+                onToast: { spatial.showToast($0) }
+            )
+        }
+        .sheet(isPresented: $externalConflictVisible, onDismiss: { editorRequests.focusEditor() }) {
+            VaultExternalConflictSheet(
+                runtime: activeVaultRuntime,
+                session: projectSession,
+                theme: theme,
+                close: { externalConflictVisible = false }
+            )
+        }
+        .sheet(isPresented: $cloudKitConflictVisible, onDismiss: { editorRequests.focusEditor() }) {
+            if let coordinator = activeVaultRuntime.syncCoordinator {
+                VaultCloudKitConflictSheet(
+                    coordinator: coordinator,
+                    theme: theme,
+                    close: { cloudKitConflictVisible = false },
+                    onResolved: {
+                        await activeVaultRuntime.reloadFromAttachedVault(session: projectSession)
+                    }
+                )
+            }
         }
         .onChange(of: projectSession.selectedDocumentID) { _, _ in configureSpatial() }
-        .onChange(of: projectSession.projectPresentation?.id) { _, _ in configureSpatial() }
+        .onChange(of: projectSession.projectPresentation?.id) { _, _ in
+            configureSpatial()
+            activeVaultRuntime.reconcileActiveProject(session: projectSession)
+        }
+        .onChange(of: projectSession.savePhase) { _, phase in
+            guard phase == .saved, activeVaultRuntime.activeVaultStore != nil else { return }
+            Task { @MainActor in
+                await activeVaultRuntime.mirrorSavedProjectIfAttached(session: projectSession)
+            }
+        }
         .onChange(of: projectSession.projectPresentation?.trashedDocumentIDs) { _, _ in configureSpatial() }
         .onChange(of: section) { _, value in
             let tile: WorkspaceTileID?
@@ -340,7 +418,8 @@ struct WorkspaceSurface: View {
                     editorBridge: editorBridge, positionStore: positionStore))
             case .scrivenings:
                 return AnyView(SpatialScriveningsTile(session: projectSession, requests: editorRequests,
-                    completion: completion, model: spatial, theme: theme))
+                    completion: completion, model: spatial, theme: theme,
+                    vaultStore: activeVaultRuntime.activeVaultStore))
             case .navigator:
                 return AnyView(SpatialNavigatorPane(session: projectSession, requests: editorRequests, model: spatial,
                     completion: completion, theme: theme, onClose: { spatial.toggle(.navigator); sidebarVisible = false; editorRequests.focusEditor() }))
@@ -437,6 +516,16 @@ struct WorkspaceSurface: View {
                     completion.setAutocompleteEnabled(!completion.settings.autocompleteEnabled)
                 },
                 WorkspacePouchAction(id: "purlory.workspace.diagnostics", label: "문장 진단 상태", symbol: "text.magnifyingglass") { diagnosticsVisible = true },
+                WorkspacePouchAction(id: "purlory.workspace.remote-backup", label: "원격 백업 (GitHub)", symbol: "icloud.and.arrow.up",
+                    enabled: { projectSession.isEditorEditable }) {
+                    editorRequests.pouch?.dismissTools()
+                    remoteBackupVisible = true
+                },
+                WorkspacePouchAction(id: "purlory.workspace.vault-v2", label: "평문 보관함 (Vault v2) · 동기화", symbol: "folder.badge.gearshape",
+                    enabled: { !projectSession.isTransitioning }) {
+                    editorRequests.pouch?.dismissTools()
+                    vaultPanelVisible = true
+                },
                 WorkspacePouchAction(id: "purlory.workspace.settings", label: "설정", symbol: "gearshape") { openSettings() },
                 pouchTool(.context, id: "purlory.workspace.context", label: "제안에 쓰인 내용", symbol: "text.alignleft"),
                 WorkspacePouchAction(id: "purlory.workspace.source-search", label: "원문 검색", symbol: "doc.text.magnifyingglass") {

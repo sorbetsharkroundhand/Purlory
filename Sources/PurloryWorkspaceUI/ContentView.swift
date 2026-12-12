@@ -33,6 +33,7 @@ public struct ContentView: View {
     private let firstRunFlow: FirstRunFlow
     private let positionStore: WritingPositionStore
     private let writingDiagnostics: WritingDiagnosticsRuntime?
+    private let vaultRuntime: VaultWorkspaceRuntime?
     @State private var projectEditorBridge = ProjectEditorBridge()
     /// ""=시스템 따름 / "light" / "dark" — 설정에서 전환.
     @AppStorage(PurloryUserDefaultsKeys.appearance) private var appearance = ""
@@ -45,7 +46,8 @@ public struct ContentView: View {
         livingMargin: LivingMarginModel,
         firstRunFlow: FirstRunFlow,
         positionStore: WritingPositionStore = .shared,
-        writingDiagnostics: WritingDiagnosticsRuntime? = nil
+        writingDiagnostics: WritingDiagnosticsRuntime? = nil,
+        vaultRuntime: VaultWorkspaceRuntime? = nil
     ) {
         self.projectSession = projectSession
         self.startup = startup
@@ -54,7 +56,9 @@ public struct ContentView: View {
         self.indexer = indexer
         self.livingMargin = livingMargin
         self.firstRunFlow = firstRunFlow
-        self.positionStore = positionStore; self.writingDiagnostics = writingDiagnostics
+        self.positionStore = positionStore
+        self.writingDiagnostics = writingDiagnostics
+        self.vaultRuntime = vaultRuntime
     }
 
     public var body: some View {
@@ -81,7 +85,9 @@ public struct ContentView: View {
                     livingMargin: livingMargin,
                     indexer: indexer,
                     editorBridge: projectEditorBridge,
-                    positionStore: positionStore, writingDiagnostics: writingDiagnostics)
+                    positionStore: positionStore,
+                    writingDiagnostics: writingDiagnostics,
+                    vaultRuntime: vaultRuntime)
             case .error:
                 VStack(spacing: 12) {
                     Text("프로젝트를 열지 못했습니다")

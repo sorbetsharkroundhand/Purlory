@@ -56,6 +56,7 @@ public struct PurloryCommands: Commands {
     private let startup: ProjectStartupCoordinator
     @ObservedObject private var editorRequests: ProjectEditorRequests
     private let projectStore: ProjectStore
+    private let vaultRuntime: VaultWorkspaceRuntime?
     @ObservedObject private var palette: PaletteSettings
     /// 에디터 포커스 여부 — 없으면 서식·찾기 명령을 비활성화해 "눌러도 무반응"을
     /// 없앤다 (이슈 #26).
@@ -68,14 +69,16 @@ public struct PurloryCommands: Commands {
         session: ProjectSession,
         startup: ProjectStartupCoordinator,
         projectStore: ProjectStore,
-        editorRequests: ProjectEditorRequests
+        editorRequests: ProjectEditorRequests,
+        vaultRuntime: VaultWorkspaceRuntime? = nil
     ) {
         self.init(
             session: session,
             startup: startup,
             projectStore: projectStore,
             editorRequests: editorRequests,
-            palette: .shared
+            palette: .shared,
+            vaultRuntime: vaultRuntime
         )
     }
 
@@ -84,13 +87,15 @@ public struct PurloryCommands: Commands {
         startup: ProjectStartupCoordinator,
         projectStore: ProjectStore,
         editorRequests: ProjectEditorRequests,
-        palette: PaletteSettings
+        palette: PaletteSettings,
+        vaultRuntime: VaultWorkspaceRuntime? = nil
     ) {
         self._session = Bindable(wrappedValue: session)
         self.startup = startup
         self.projectStore = projectStore
         self._editorRequests = ObservedObject(wrappedValue: editorRequests)
         self._palette = ObservedObject(wrappedValue: palette)
+        self.vaultRuntime = vaultRuntime
     }
 
     static func resolvedTheme(palette: PaletteSettings, effectiveDark: Bool) -> PurloryTheme {
@@ -117,6 +122,10 @@ public struct PurloryCommands: Commands {
                 .disabled(session.isTransitioning || session.phase == .loading)
             Button("프로젝트 가져오기…") { presentFolderImport() }
                 .disabled(session.isTransitioning || session.phase == .loading)
+            Button("평문 보관함(Vault v2) 열기…") { presentVaultV2Open() }
+                .disabled(session.isTransitioning || session.phase == .loading)
+            Button("평문 보관함(Vault v2)으로 복사 이관…") { presentVaultV2Migration() }
+                .disabled(!hasWorkspace || session.isTransitioning || session.phase == .loading)
             Button("이전 저장본에서 복구…") {
                 Task {
                     if await ProjectRecoveryPanel.present(session: session) { editorRequests.focusEditor() }
@@ -369,6 +378,36 @@ public struct PurloryCommands: Commands {
                 editorRequests.focusEditor()
             } catch {
                 presentError(title: "가져오지 못했습니다", error: error)
+            }
+        }
+    }
+
+    private func presentVaultV2Open() {
+        guard let vaultURL = VaultV2FilePanels.selectExistingVaultFolder() else { return }
+        let runtime = vaultRuntime ?? VaultWorkspaceRuntime()
+        Task { @MainActor in
+            do {
+                try await runtime.openVaultV2(at: vaultURL, session: session, keepSecurityScope: true)
+                editorRequests.focusEditor()
+            } catch {
+                presentError(title: "평문 보관함(Vault v2)을 열지 못했습니다", error: error)
+            }
+        }
+    }
+
+    private func presentVaultV2Migration() {
+        guard let project = session.activeProject else { return }
+        let runtime = vaultRuntime ?? VaultWorkspaceRuntime()
+        guard let destination = VaultV2FilePanels.selectMigrationDestination(
+            projectTitle: project.title,
+            storageLocation: runtime.storageLocation
+        ) else { return }
+        Task { @MainActor in
+            do {
+                _ = try await runtime.migrateActiveProjectToVaultV2(session: session, destinationURL: destination)
+                editorRequests.focusEditor()
+            } catch {
+                presentError(title: "평문 보관함(Vault v2)으로 복사하지 못했습니다", error: error)
             }
         }
     }

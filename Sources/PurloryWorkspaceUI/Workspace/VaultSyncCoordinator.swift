@@ -250,6 +250,7 @@ struct VaultCloudKitConflictSheet: View {
     @Bindable var coordinator: VaultSyncCoordinator
     let theme: PurloryTheme
     let close: () -> Void
+    var onResolved: (() async -> Void)? = nil
 
     @State private var resolvingID: UUID?
     @State private var errorMessage: String?
@@ -378,6 +379,7 @@ struct VaultCloudKitConflictSheet: View {
             defer { resolvingID = nil }
             do {
                 try await coordinator.resolveCloudKitConflict(id: conflict.id, resolution: resolution)
+                await onResolved?()
             } catch {
                 errorMessage = error.localizedDescription
             }

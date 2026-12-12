@@ -67,6 +67,11 @@ final class ProjectRemoteBackupController {
 
         let projectID = project.id
         tokenCheckTask?.cancel()
+        guard loaded != nil else {
+            hasStoredToken = false
+            stopAutoBackup()
+            return
+        }
         tokenCheckTask = Task { @MainActor [weak self] in
             let stored = await ManuscriptVersionActions.hasRemoteToken(for: projectID)
             guard !Task.isCancelled, let self, self.observedProjectID == projectID else { return }
