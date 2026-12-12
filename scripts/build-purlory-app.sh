@@ -74,6 +74,9 @@ PURLORY_SOURCE_DIRTY=false
 [ -z "$(git status --porcelain --untracked-files=normal)" ] || PURLORY_SOURCE_DIRTY=true
 plutil -insert PurlorySourceRevision -string "$PURLORY_SOURCE_REVISION" "$APP/Contents/Info.plist"
 plutil -insert PurlorySourceDirty -bool "$PURLORY_SOURCE_DIRTY" "$APP/Contents/Info.plist"
+if [ -n "${PURLORY_GITHUB_OAUTH_CLIENT_ID:-}" ]; then
+    plutil -insert PurloryGitHubOAuthClientID -string "$PURLORY_GITHUB_OAUTH_CLIENT_ID" "$APP/Contents/Info.plist"
+fi
 
 # 로컬 실행용 애드혹 서명 — `open` 실행과 TCC 권한 대화의 엉킴을 줄인다.
 # --deep 필요: Contents/MacOS/mlx.metallib은 무서명 코드 객체라 번들 단독

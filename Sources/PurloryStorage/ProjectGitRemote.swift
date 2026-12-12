@@ -34,6 +34,11 @@ public struct ProjectGitRemoteConnectionStatus: Equatable, Sendable {
     public let isEmptyRepository: Bool
 }
 
+public enum ProjectGitAuthMethod: String, Codable, Equatable, Sendable {
+    case oauth
+    case personalAccessToken
+}
+
 /// Non-sensitive remote repository configuration persisted in `project.userData`.
 /// Access tokens are never stored here; they live exclusively in `ProjectGitCredentialStore` (Keychain).
 public struct ProjectGitRemoteConfig: Codable, Equatable, Sendable {
@@ -45,6 +50,7 @@ public struct ProjectGitRemoteConfig: Codable, Equatable, Sendable {
     public var autoBackupPolicy: ProjectGitAutoBackupPolicy
     public var lastPushedCommitSHA: String?
     public var lastPushedAt: Date?
+    public var authMethod: ProjectGitAuthMethod
 
     public init(
         remoteURL: String,
@@ -52,7 +58,8 @@ public struct ProjectGitRemoteConfig: Codable, Equatable, Sendable {
         username: String = "x-access-token",
         autoBackupPolicy: ProjectGitAutoBackupPolicy = .manual,
         lastPushedCommitSHA: String? = nil,
-        lastPushedAt: Date? = nil
+        lastPushedAt: Date? = nil,
+        authMethod: ProjectGitAuthMethod = .personalAccessToken
     ) {
         self.remoteURL = remoteURL
         self.branch = branch
@@ -60,10 +67,11 @@ public struct ProjectGitRemoteConfig: Codable, Equatable, Sendable {
         self.autoBackupPolicy = autoBackupPolicy
         self.lastPushedCommitSHA = lastPushedCommitSHA
         self.lastPushedAt = lastPushedAt
+        self.authMethod = authMethod
     }
 
     private enum CodingKeys: String, CodingKey {
-        case remoteURL, branch, username, autoBackupPolicy, lastPushedCommitSHA, lastPushedAt
+        case remoteURL, branch, username, autoBackupPolicy, lastPushedCommitSHA, lastPushedAt, authMethod
     }
 
     public init(from decoder: any Decoder) throws {
@@ -74,6 +82,7 @@ public struct ProjectGitRemoteConfig: Codable, Equatable, Sendable {
         autoBackupPolicy = try container.decodeIfPresent(ProjectGitAutoBackupPolicy.self, forKey: .autoBackupPolicy) ?? .manual
         lastPushedCommitSHA = try container.decodeIfPresent(String.self, forKey: .lastPushedCommitSHA)
         lastPushedAt = try container.decodeIfPresent(Date.self, forKey: .lastPushedAt)
+        authMethod = try container.decodeIfPresent(ProjectGitAuthMethod.self, forKey: .authMethod) ?? .personalAccessToken
     }
 
     public var displayRepositoryName: String {
@@ -279,6 +288,120 @@ public struct KeychainGitCredentialStore: ProjectGitCredentialStore {
             kSecClass: kSecClassGenericPassword,
             kSecAttrService: Self.service,
             kSecAttrAccount: accountKey(for: projectID)
+        ]
+        let status = SecItemDelete(query as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else {
+            throw ProjectGitRemoteError.keychainError(status)
+        }
+    }
+}
+
+/// Authenticated GitHub OAuth account session persisted exclusively in Keychain.
+public struct GitHubAccountSession: Codable, Equatable, Sendable {
+    public let login: String
+    public let displayName: String?
+    public let accessToken: String
+    public let refreshToken: String?
+    public let expiresAt: Date?
+    public let clientID: String
+    public let authenticatedAt: Date
+
+    public init(
+        login: String,
+        displayName: String? = nil,
+        accessToken: String,
+        refreshToken: String? = nil,
+        expiresAt: Date? = nil,
+        clientID: String,
+        authenticatedAt: Date = .now
+    ) {
+        self.login = login
+        self.displayName = displayName
+        self.accessToken = accessToken
+        self.refreshToken = refreshToken
+        self.expiresAt = expiresAt
+        self.clientID = clientID
+        self.authenticatedAt = authenticatedAt
+    }
+}
+
+public protocol GitHubAccountStore: Sendable {
+    func loadAccount() async throws -> GitHubAccountSession?
+    func saveAccount(_ session: GitHubAccountSession) async throws
+    func deleteAccount() async throws
+}
+
+/// macOS Keychain-backed store for the signed-in GitHub OAuth account.
+/// Never stores tokens in plaintext files or UserDefaults.
+public struct KeychainGitHubAccountStore: GitHubAccountStore {
+    private static let service = "app.purlory.github-oauth"
+    private static let account = "github-account"
+
+    public init() {}
+
+    public func loadAccount() async throws -> GitHubAccountSession? {
+        let query: [CFString: Any] = [
+            kSecClass: kSecClassGenericPassword,
+            kSecAttrService: Self.service,
+            kSecAttrAccount: Self.account,
+            kSecReturnData: true,
+            kSecMatchLimit: kSecMatchLimitOne
+        ]
+        var result: AnyObject?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        if status == errSecItemNotFound {
+            return nil
+        }
+        guard status == errSecSuccess, let data = result as? Data else {
+            throw ProjectGitRemoteError.keychainError(status)
+        }
+        return try JSONDecoder().decode(GitHubAccountSession.self, from: data)
+    }
+
+    public func saveAccount(_ session: GitHubAccountSession) async throws {
+        let trimmedToken = session.accessToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedLogin = session.login.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedToken.isEmpty, !trimmedLogin.isEmpty else {
+            throw ProjectGitRemoteError.missingCredentials
+        }
+        let sanitized = GitHubAccountSession(
+            login: trimmedLogin,
+            displayName: session.displayName,
+            accessToken: trimmedToken,
+            refreshToken: session.refreshToken,
+            expiresAt: session.expiresAt,
+            clientID: session.clientID.trimmingCharacters(in: .whitespacesAndNewlines),
+            authenticatedAt: session.authenticatedAt
+        )
+        let encoded = try JSONEncoder().encode(sanitized)
+        let baseQuery: [CFString: Any] = [
+            kSecClass: kSecClassGenericPassword,
+            kSecAttrService: Self.service,
+            kSecAttrAccount: Self.account
+        ]
+        let attributes: [CFString: Any] = [
+            kSecValueData: encoded,
+            kSecAttrAccessible: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        ]
+        var addQuery = baseQuery
+        for (k, v) in attributes { addQuery[k] = v }
+
+        let addStatus = SecItemAdd(addQuery as CFDictionary, nil)
+        if addStatus == errSecDuplicateItem {
+            let updateStatus = SecItemUpdate(baseQuery as CFDictionary, attributes as CFDictionary)
+            guard updateStatus == errSecSuccess else {
+                throw ProjectGitRemoteError.keychainError(updateStatus)
+            }
+        } else if addStatus != errSecSuccess {
+            throw ProjectGitRemoteError.keychainError(addStatus)
+        }
+    }
+
+    public func deleteAccount() async throws {
+        let query: [CFString: Any] = [
+            kSecClass: kSecClassGenericPassword,
+            kSecAttrService: Self.service,
+            kSecAttrAccount: Self.account
         ]
         let status = SecItemDelete(query as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else {
