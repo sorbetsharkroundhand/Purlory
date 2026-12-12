@@ -1028,4 +1028,279 @@ final class GitHubOAuthDeviceFlowTests: XCTestCase {
         let loads = await accountStore.loadCallCount
         XCTAssertEqual(loads, 0)
     }
+
+    @MainActor
+    func testSaveRemoteConfigDirectlyPreservesAuthMethod() async throws {
+        let (defaults, suite) = makeIsolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let root = try makeTemporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let store = ProjectStore(root: root)
+        let session = ProjectSession(store: store, defaults: defaults, autosaveDelay: .seconds(3600))
+        let doc = WritingDocument(id: WritingDocumentID(), title: "1장", body: "본문\n", kind: .manuscript)
+        let project = WritingProject(id: WritingProjectID(), title: "AuthMethod Save Test", mode: .fiction, documents: [doc])
+        try await session.saveAndActivate(project)
+
+        let credStore = InMemoryProjectCredentialStore()
+        let draft = ProjectGitRemoteConfig(
+            remoteURL: "https://github.com/author7/direct-save.git",
+            branch: "main",
+            username: "author7",
+            autoBackupPolicy: .every10Minutes,
+            authMethod: .oauth
+        )
+        let saved = try await ManuscriptVersionActions.saveRemoteConfig(
+            draft,
+            token: "gho_direct_token",
+            session: session,
+            credentialStore: credStore
+        )
+        XCTAssertEqual(saved.authMethod, .oauth)
+        let reloaded = ManuscriptVersionActions.loadRemoteConfig(in: session.activeProject?.userData ?? [:])
+        XCTAssertEqual(reloaded?.authMethod, .oauth)
+
+        // connectAndSave without a new token preserves existing `.oauth` authMethod and username
+        let smartHTTPTransport = MockHTTPTransport { request, _ in
+            var payload = Data()
+            let header = "# service=git-receive-pack\n"
+            payload.append(Data(String(format: "%04x", header.utf8.count + 4).utf8))
+            payload.append(Data(header.utf8))
+            payload.append(Data("0000".utf8))
+            let caps = "0000000000000000000000000000000000000000 capabilities^{}\0report-status side-band-64k\n"
+            payload.append(Data(String(format: "%04x", caps.utf8.count + 4).utf8))
+            payload.append(Data(caps.utf8))
+            payload.append(Data("0000".utf8))
+            return (
+                payload,
+                HTTPURLResponse(
+                    url: request.url!,
+                    statusCode: 200,
+                    httpVersion: "HTTP/1.1",
+                    headerFields: ["Content-Type": "application/x-git-receive-pack-advertisement"]
+                )!
+            )
+        }
+        let oauthController = GitHubOAuthController(
+            client: GitHubOAuthClient(transport: smartHTTPTransport),
+            accountStore: InMemoryGitHubAccountStore(),
+            defaults: defaults,
+            bundle: Bundle(for: Self.self),
+            environment: [:]
+        )
+        let backupController = ProjectRemoteBackupController(githubOAuth: oauthController)
+        let repo = GitHubRepositorySummary(
+            id: 77,
+            name: "direct-save",
+            fullName: "author7/direct-save",
+            cloneURL: "https://github.com/author7/direct-save.git",
+            defaultBranch: "main",
+            isPrivate: true,
+            canPush: true
+        )
+        _ = try await backupController.connectWithGitHubOAuth(
+            repository: repo,
+            branch: "main",
+            accessToken: "gho_direct_token",
+            username: "author7",
+            autoBackupPolicy: .every10Minutes,
+            session: session,
+            verifyConnection: false,
+            credentialStore: credStore
+        )
+
+        _ = try await backupController.connectAndSave(
+            remoteURL: "https://github.com/author7/direct-save.git",
+            branch: "drafts",
+            token: nil,
+            autoBackupPolicy: .every10Minutes,
+            session: session,
+            credentialStore: credStore,
+            transport: smartHTTPTransport
+        )
+        XCTAssertEqual(backupController.config?.branch, "drafts")
+        XCTAssertEqual(backupController.config?.authMethod, .oauth)
+        XCTAssertEqual(backupController.config?.username, "author7")
+
+        // Replacing with an explicit PAT switches authMethod to `.personalAccessToken`
+        _ = try await backupController.connectAndSave(
+            remoteURL: "https://github.com/author7/direct-save.git",
+            branch: "drafts",
+            token: "ghp_manual_replacement_token",
+            autoBackupPolicy: .every10Minutes,
+            session: session,
+            credentialStore: credStore,
+            transport: smartHTTPTransport
+        )
+        XCTAssertEqual(backupController.config?.authMethod, .personalAccessToken)
+        XCTAssertEqual(backupController.config?.username, "x-access-token")
+    }
+
+    @MainActor
+    func testRestartingAuthorizationWhilePendingDoesNotClobberNewFlow() async throws {
+        let (defaults, suite) = makeIsolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        final class FlowState: @unchecked Sendable {
+            private let lock = NSLock()
+            var deviceRequests = 0
+            var sleepCalls = 0
+            var firstRelease: CheckedContinuation<Void, Never>?
+            var secondRelease: CheckedContinuation<Void, Never>?
+
+            func nextDeviceRequest() -> Int {
+                lock.withLock {
+                    deviceRequests += 1
+                    return deviceRequests
+                }
+            }
+
+            func nextSleepCall() -> Int {
+                lock.withLock {
+                    sleepCalls += 1
+                    return sleepCalls
+                }
+            }
+        }
+
+        let state = FlowState()
+        let firstSuspended = XCTestExpectation(description: "first authorization suspended in poll sleep")
+        let secondSuspended = XCTestExpectation(description: "second authorization suspended in poll sleep")
+
+        let transport = MockHTTPTransport { request, _ in
+            let url = request.url!
+            switch url.path {
+            case "/login/device/code":
+                let n = state.nextDeviceRequest()
+                let code = n == 1 ? "FIRST-1111" : "SECOND-2222"
+                let deviceCode = n == 1 ? "dev_first" : "dev_second"
+                return Self.jsonResponse(url: url, body: """
+                {
+                  "device_code": "\(deviceCode)",
+                  "user_code": "\(code)",
+                  "verification_uri": "https://github.com/login/device",
+                  "expires_in": 900,
+                  "interval": 5
+                }
+                """)
+            case "/login/oauth/access_token":
+                let body = request.httpBody.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+                if body.contains("dev_second") && state.nextSleepCall() >= 2 {
+                    return Self.jsonResponse(url: url, body: """
+                    {"access_token":"gho_second_wins","token_type":"bearer","scope":"repo"}
+                    """)
+                }
+                return Self.jsonResponse(url: url, body: #"{"error":"authorization_pending"}"#)
+            case "/user":
+                return Self.jsonResponse(url: url, body: #"{"id": 88, "login": "secondAuthor"}"#)
+            case "/user/repos":
+                return Self.jsonResponse(url: url, body: "[]")
+            default:
+                return Self.jsonResponse(url: url, statusCode: 404, body: "{}")
+            }
+        }
+
+        final class SleepCounter: @unchecked Sendable {
+            private let lock = NSLock()
+            private var n = 0
+            func next() -> Int { lock.withLock { n += 1; return n } }
+        }
+        let sleepCounter = SleepCounter()
+
+        let oauthController = GitHubOAuthController(
+            client: GitHubOAuthClient(transport: transport),
+            accountStore: InMemoryGitHubAccountStore(),
+            defaults: defaults,
+            bundle: Bundle(for: Self.self),
+            environment: [GitHubOAuthConfiguration.environmentClientIDKey: "Ov23liRaceTest"],
+            sleep: { _ in
+                let idx = sleepCounter.next()
+                if idx == 1 {
+                    firstSuspended.fulfill()
+                    // Stay suspended until cancelled by second startBrowserAuthorization()
+                    try await Task.sleep(for: .seconds(30))
+                } else {
+                    secondSuspended.fulfill()
+                    // Keep second flow alive while first task's cancellation catch runs
+                    try await Task.sleep(for: .milliseconds(120))
+                }
+            }
+        )
+
+        let firstTask = oauthController.startBrowserAuthorization(openURL: { _ in }, copyToClipboard: { _ in })
+        await fulfillment(of: [firstSuspended], timeout: 2.0)
+
+        // Restart authorization while first flow is pending.
+        let secondTask = oauthController.startBrowserAuthorization(openURL: { _ in }, copyToClipboard: { _ in })
+        await fulfillment(of: [secondSuspended], timeout: 2.0)
+
+        // Wait for cancelled first task to finish its cleanup/catch path while second flow is active!
+        await firstTask.value
+
+        // Cancelled first task MUST NOT clobber second flow's state to `.signedOut`.
+        if case .awaitingAuthorization(let activeCode) = oauthController.state {
+            XCTAssertEqual(activeCode.userCode, "SECOND-2222")
+        } else {
+            XCTFail("Cancelled stale flow clobbered active flow state: \(oauthController.state)")
+        }
+
+        await secondTask.value
+        guard case .signedIn(let user, _) = oauthController.state else {
+            return XCTFail("Expected second flow to reach signedIn, got \(oauthController.state)")
+        }
+        XCTAssertEqual(user.login, "secondAuthor")
+        XCTAssertNil(oauthController.lastErrorMessage)
+    }
+
+    @MainActor
+    func testBrowserAuthorizationPrefersVerificationURICompleteWhenProvided() async {
+        let (defaults, suite) = makeIsolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let completeURL = "https://github.com/login/device?user_code=COMP-5678"
+        let transport = MockHTTPTransport { request, _ in
+            let url = request.url!
+            switch url.path {
+            case "/login/device/code":
+                return Self.jsonResponse(url: url, body: """
+                {
+                  "device_code": "dev_complete_1",
+                  "user_code": "COMP-5678",
+                  "verification_uri": "https://github.com/login/device",
+                  "verification_uri_complete": "\(completeURL)",
+                  "expires_in": 900,
+                  "interval": 5
+                }
+                """)
+            case "/login/oauth/access_token":
+                return Self.jsonResponse(url: url, body: """
+                {"access_token":"gho_complete_tok","token_type":"bearer","scope":"repo"}
+                """)
+            case "/user":
+                return Self.jsonResponse(url: url, body: #"{"id": 12, "login": "completeUser"}"#)
+            case "/user/repos":
+                return Self.jsonResponse(url: url, body: "[]")
+            default:
+                return Self.jsonResponse(url: url, statusCode: 404, body: "{}")
+            }
+        }
+
+        let oauthController = GitHubOAuthController(
+            client: GitHubOAuthClient(transport: transport),
+            accountStore: InMemoryGitHubAccountStore(),
+            defaults: defaults,
+            bundle: Bundle(for: Self.self),
+            environment: [GitHubOAuthConfiguration.environmentClientIDKey: "Ov23liComplete"],
+            sleep: { _ in }
+        )
+
+        var openedURLs: [URL] = []
+        let task = oauthController.startBrowserAuthorization(
+            openURL: { openedURLs.append($0) },
+            copyToClipboard: { _ in }
+        )
+        await task.value
+
+        XCTAssertEqual(openedURLs.map(\.absoluteString), [completeURL])
+    }
 }

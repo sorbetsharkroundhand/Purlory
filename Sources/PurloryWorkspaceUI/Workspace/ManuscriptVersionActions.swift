@@ -464,7 +464,8 @@ import PurloryIntelligence
             lastPushedCommitSHA: existing?.remoteURL == validated.normalizedURLString && existing?.branch == validated.branch
                 ? existing?.lastPushedCommitSHA : nil,
             lastPushedAt: existing?.remoteURL == validated.normalizedURLString && existing?.branch == validated.branch
-                ? existing?.lastPushedAt : nil
+                ? existing?.lastPushedAt : nil,
+            authMethod: config.authMethod
         )
 
         if let token {

@@ -31,6 +31,7 @@ final class GitHubOAuthController {
     @ObservationIgnored private let sleep: @Sendable (Duration) async throws -> Void
     @ObservationIgnored private let now: @Sendable () -> Date
     @ObservationIgnored private var authorizationTask: Task<Void, Never>?
+    @ObservationIgnored private var authGeneration: UInt64 = 0
     @ObservationIgnored private var didAttemptRestore = false
 
     init(
@@ -100,27 +101,39 @@ final class GitHubOAuthController {
         guard state == .signedOut, !didAttemptRestore else { return }
         guard defaults.bool(forKey: Self.signedInMarkerDefaultsKey) else { return }
         didAttemptRestore = true
+        let generation = authGeneration
 
         guard let saved = try? await accountStore.loadAccount(),
               !saved.accessToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            guard authGeneration == generation else { return }
             defaults.set(false, forKey: Self.signedInMarkerDefaultsKey)
             return
         }
+        guard authGeneration == generation else { return }
 
         isLoadingRepositories = true
         lastErrorMessage = nil
-        defer { isLoadingRepositories = false }
+        defer {
+            if authGeneration == generation {
+                isLoadingRepositories = false
+            }
+        }
 
         do {
             let user = try await client.fetchAuthenticatedUser(accessToken: saved.accessToken)
+            guard authGeneration == generation else { return }
             let repos = try await client.listWritableRepositories(accessToken: saved.accessToken)
+            guard authGeneration == generation else { return }
             state = .signedIn(user: user, repositories: repos)
         } catch let error as GitHubOAuthError where error == .unauthorized || error == .authorizationDenied {
+            guard authGeneration == generation else { return }
             try? await accountStore.deleteAccount()
+            guard authGeneration == generation else { return }
             defaults.set(false, forKey: Self.signedInMarkerDefaultsKey)
             state = .signedOut
             lastErrorMessage = error.localizedDescription
         } catch {
+            guard authGeneration == generation else { return }
             // Preserve offline signed-in state with cached login so the user can retry without re-authorizing.
             let fallbackUser = GitHubAuthenticatedUser(
                 id: 0,
@@ -141,16 +154,23 @@ final class GitHubOAuthController {
             NSPasteboard.general.setString(code, forType: .string)
         }
     ) -> Task<Void, Never> {
+        authGeneration &+= 1
+        let generation = authGeneration
         authorizationTask?.cancel()
         let task = Task { @MainActor [weak self] in
             guard let self else { return }
-            await self.runBrowserAuthorization(openURL: openURL, copyToClipboard: copyToClipboard)
+            await self.runBrowserAuthorization(
+                generation: generation,
+                openURL: openURL,
+                copyToClipboard: copyToClipboard
+            )
         }
         authorizationTask = task
         return task
     }
 
     func cancelAuthorization() {
+        authGeneration &+= 1
         authorizationTask?.cancel()
         authorizationTask = nil
         switch state {
@@ -216,6 +236,7 @@ final class GitHubOAuthController {
     }
 
     func signOut() async {
+        authGeneration &+= 1
         authorizationTask?.cancel()
         authorizationTask = nil
         try? await accountStore.deleteAccount()
@@ -236,9 +257,12 @@ final class GitHubOAuthController {
     // MARK: - Private Flow
 
     private func runBrowserAuthorization(
+        generation: UInt64,
         openURL: @MainActor (URL) -> Void,
         copyToClipboard: @MainActor (String) -> Void
     ) async {
+        guard authGeneration == generation else { return }
+
         let config: GitHubOAuthConfiguration
         do {
             config = try GitHubOAuthConfiguration.resolve(
@@ -247,8 +271,10 @@ final class GitHubOAuthController {
                 defaults: defaults
             )
         } catch {
+            guard authGeneration == generation else { return }
             lastErrorMessage = error.localizedDescription
             state = .signedOut
+            authorizationTask = nil
             return
         }
 
@@ -261,9 +287,10 @@ final class GitHubOAuthController {
                 scope: config.scope
             )
             try Task.checkCancellation()
+            guard authGeneration == generation else { return }
 
             copyToClipboard(deviceCode.userCode)
-            openURL(deviceCode.verificationURI)
+            openURL(deviceCode.verificationURIComplete ?? deviceCode.verificationURI)
             state = .awaitingAuthorization(deviceCode)
 
             let tokenResponse = try await client.pollAccessToken(
@@ -274,13 +301,20 @@ final class GitHubOAuthController {
                 sleep: sleep
             )
             try Task.checkCancellation()
+            guard authGeneration == generation else { return }
 
             isLoadingRepositories = true
-            defer { isLoadingRepositories = false }
+            defer {
+                if authGeneration == generation {
+                    isLoadingRepositories = false
+                }
+            }
 
             let user = try await client.fetchAuthenticatedUser(accessToken: tokenResponse.accessToken)
+            guard authGeneration == generation else { return }
             let repos = try await client.listWritableRepositories(accessToken: tokenResponse.accessToken)
             try Task.checkCancellation()
+            guard authGeneration == generation else { return }
 
             let session = GitHubAccountSession(
                 login: user.login,
@@ -292,19 +326,24 @@ final class GitHubOAuthController {
                 authenticatedAt: now()
             )
             try await accountStore.saveAccount(session)
+            guard authGeneration == generation else { return }
+
             defaults.set(true, forKey: Self.signedInMarkerDefaultsKey)
             didAttemptRestore = true
             state = .signedIn(user: user, repositories: repos)
             authorizationTask = nil
         } catch is CancellationError {
+            guard authGeneration == generation else { return }
             if case .requestingCode = state { state = .signedOut }
             if case .awaitingAuthorization = state { state = .signedOut }
             authorizationTask = nil
         } catch GitHubOAuthError.cancelled {
+            guard authGeneration == generation else { return }
             state = .signedOut
             lastErrorMessage = nil
             authorizationTask = nil
         } catch {
+            guard authGeneration == generation else { return }
             state = .signedOut
             lastErrorMessage = error.localizedDescription
             authorizationTask = nil

@@ -104,12 +104,23 @@ final class ProjectRemoteBackupController {
         branch: String,
         token: String?,
         autoBackupPolicy: ProjectGitAutoBackupPolicy,
-        session: ProjectSession
+        session: ProjectSession,
+        credentialStore: any ProjectGitCredentialStore = KeychainGitCredentialStore(),
+        transport: any ProjectGitHTTPTransport = URLSessionGitHTTPTransport()
     ) async throws -> ProjectGitRemoteConnectionStatus {
+        let hasNewToken = token?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+        let resolvedAuthMethod: ProjectGitAuthMethod = hasNewToken
+            ? .personalAccessToken
+            : (config?.authMethod ?? .personalAccessToken)
+        let resolvedUsername: String = hasNewToken
+            ? "x-access-token"
+            : (config?.username ?? "x-access-token")
         let draft = ProjectGitRemoteConfig(
             remoteURL: remoteURL,
             branch: branch,
-            autoBackupPolicy: autoBackupPolicy
+            username: resolvedUsername,
+            autoBackupPolicy: autoBackupPolicy,
+            authMethod: resolvedAuthMethod
         )
         isSyncing = true
         lastErrorMessage = nil
@@ -119,17 +130,24 @@ final class ProjectRemoteBackupController {
         let status = try await ManuscriptVersionActions.testRemoteConnection(
             config: draft,
             token: token,
-            session: session
+            session: session,
+            credentialStore: credentialStore,
+            transport: transport
         )
         let saved = try await ManuscriptVersionActions.saveRemoteConfig(
             draft,
             token: token,
-            session: session
+            session: session,
+            credentialStore: credentialStore
         )
         config = saved
         divergedConflict = nil
         if let projectID = session.activeProject?.id {
-            hasStoredToken = await ManuscriptVersionActions.hasRemoteToken(for: projectID)
+            observedProjectID = projectID
+            hasStoredToken = await ManuscriptVersionActions.hasRemoteToken(
+                for: projectID,
+                credentialStore: credentialStore
+            )
         }
         lastStatusMessage = status.isEmptyRepository
             ? "원격 저장소에 연결되었습니다."
@@ -187,13 +205,12 @@ final class ProjectRemoteBackupController {
             )
         }
 
-        let savedBase = try await ManuscriptVersionActions.saveRemoteConfig(
+        let saved = try await ManuscriptVersionActions.saveRemoteConfig(
             draft,
             token: trimmedToken,
             session: session,
             credentialStore: credentialStore
         )
-        let saved = try await persistAuthMethod(.oauth, onto: savedBase, session: session)
         config = saved
         divergedConflict = nil
         if let projectID = session.activeProject?.id {
@@ -213,34 +230,14 @@ final class ProjectRemoteBackupController {
         session: ProjectSession
     ) async {
         guard var current = config else { return }
-        let preservedAuthMethod = current.authMethod
         current.autoBackupPolicy = policy
         do {
-            let savedBase = try await ManuscriptVersionActions.saveRemoteConfig(current, token: nil, session: session)
-            let saved = try await persistAuthMethod(preservedAuthMethod, onto: savedBase, session: session)
+            let saved = try await ManuscriptVersionActions.saveRemoteConfig(current, token: nil, session: session)
             config = saved
             rescheduleAutoBackup()
         } catch {
             lastErrorMessage = error.localizedDescription
         }
-    }
-
-    private func persistAuthMethod(
-        _ authMethod: ProjectGitAuthMethod,
-        onto saved: ProjectGitRemoteConfig,
-        session: ProjectSession
-    ) async throws -> ProjectGitRemoteConfig {
-        guard saved.authMethod != authMethod, let project = session.activeProject else {
-            return saved
-        }
-        var updated = saved
-        updated.authMethod = authMethod
-        let encoded = try JSONEncoder().encode(updated)
-        try session.updateProjectUserData([
-            ProjectGitRemoteConfig.userDataKey: encoded
-        ], projectID: project.id)
-        try await session.saveNow()
-        return updated
     }
 
     func disconnect(session: ProjectSession) async {

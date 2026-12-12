@@ -339,7 +339,7 @@ struct RemoteBackupContentView: View {
                     .accessibilityIdentifier("purlory.remote.oauth.copy-code")
 
                     Button {
-                        NSWorkspace.shared.open(deviceCode.verificationURI)
+                        NSWorkspace.shared.open(deviceCode.verificationURIComplete ?? deviceCode.verificationURI)
                     } label: {
                         Label("GitHub 인증 페이지 다시 열기", systemImage: "safari")
                     }
