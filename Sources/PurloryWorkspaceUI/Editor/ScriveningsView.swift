@@ -135,6 +135,12 @@ public final class ScriveningsScrollView: NSScrollView {
     // MARK: - Stream Lifecycle & Layout
 
     public func reloadStream() {
+        // Pre-seed canvas height and tile scrollers when bounds exist so legacy-scrollbar
+        // Macs reserve vertical scroller width before hosts are materialized and measured.
+        if bounds.width > 0 {
+            updateCanvasSize()
+            tile()
+        }
         let width = effectiveStreamWidth
         controller.updateLayoutMetrics(
             availableWidth: width,
@@ -161,6 +167,32 @@ public final class ScriveningsScrollView: NSScrollView {
 
         updateCanvasSize()
         reconcileVisibleHosts()
+
+        // If measured heights toggled a legacy vertical scroller, settle host widths once
+        // during load instead of triggering a full-scene relayout on the writer's first keystroke.
+        if bounds.width > 0 {
+            tile()
+            let settledWidth = effectiveStreamWidth
+            if abs(settledWidth - lastLaidOutWidth) > 0.5 {
+                lastLaidOutWidth = settledWidth
+                controller.updateLayoutMetrics(
+                    availableWidth: settledWidth,
+                    baseFontSize: baseFontSize,
+                    lineSpacing: lineSpacing
+                )
+                for (id, host) in materializedHosts {
+                    let measured = host.relayoutAndMeasure(forWidth: settledWidth, notifyParent: false)
+                    _ = controller.recordMeasuredHeight(
+                        measured,
+                        for: id,
+                        currentScrollY: currentScrollY,
+                        viewportHeight: effectiveVisibleRect.height
+                    )
+                }
+                updateCanvasSize()
+                positionMaterializedHosts()
+            }
+        }
     }
 
     /// Synchronizes external body updates (e.g. Vault v2 reload or undoable workspace edit)

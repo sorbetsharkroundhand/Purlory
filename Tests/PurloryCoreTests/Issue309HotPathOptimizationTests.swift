@@ -336,66 +336,69 @@ final class Issue309HotPathOptimizationTests: XCTestCase {
     }
 
     func testScriveningsTypingInLongSceneDoesNotForceFullSceneLayout() throws {
-        let longBody = (0..<800).map { "문단 \($0 + 1): 바람이 차갑게 불어오는 저녁의 골목길을 천천히 걸어갔다." }.joined(separator: "\n")
-        let scene1 = WritingDocument(id: WritingDocumentID(), title: "Long Scene", body: longBody, kind: .manuscript)
-        let scene2 = WritingDocument(id: WritingDocumentID(), title: "Next Scene", body: "Following scene body.", kind: .manuscript)
-        let project = WritingProject(
-            id: WritingProjectID(),
-            title: "Scrivenings Layout Perf",
-            mode: .fiction,
-            documents: [scene1, scene2]
-        )
+        for scrollerStyle in [NSScroller.Style.overlay, NSScroller.Style.legacy] {
+            let longBody = (0..<800).map { "문단 \($0 + 1): 바람이 차갑게 불어오는 저녁의 골목길을 천천히 걸어갔다." }.joined(separator: "\n")
+            let scene1 = WritingDocument(id: WritingDocumentID(), title: "Long Scene", body: longBody, kind: .manuscript)
+            let scene2 = WritingDocument(id: WritingDocumentID(), title: "Next Scene", body: "Following scene body.", kind: .manuscript)
+            let project = WritingProject(
+                id: WritingProjectID(),
+                title: "Scrivenings Layout Perf",
+                mode: .fiction,
+                documents: [scene1, scene2]
+            )
 
-        let controller = ScriveningsController(prefetchSceneCount: 1)
-        controller.load(
-            scope: ScriveningsScope(kind: .allManuscripts, title: "Scrivenings Layout Perf"),
-            project: project,
-            navigation: nil,
-            availableWidth: 680
-        )
+            let controller = ScriveningsController(prefetchSceneCount: 1)
+            controller.load(
+                scope: ScriveningsScope(kind: .allManuscripts, title: "Scrivenings Layout Perf"),
+                project: project,
+                navigation: nil,
+                availableWidth: 680
+            )
 
-        let streamView = ScriveningsScrollView(controller: controller)
-        streamView.frame = NSRect(x: 0, y: 0, width: 680, height: 600)
-        streamView.bodyProvider = { id in project.documents.first(where: { $0.id == id })?.body ?? "" }
-        streamView.reloadStream()
+            let streamView = ScriveningsScrollView(controller: controller)
+            streamView.scrollerStyle = scrollerStyle
+            streamView.frame = NSRect(x: 0, y: 0, width: 680, height: 600)
+            streamView.bodyProvider = { id in project.documents.first(where: { $0.id == id })?.body ?? "" }
+            streamView.reloadStream()
 
-        let host1 = try XCTUnwrap(streamView.materializedHosts[scene1.id])
-        let host2 = try XCTUnwrap(streamView.materializedHosts[scene2.id])
-        let layoutManager = try XCTUnwrap(host1.textView.layoutManager)
+            let host1 = try XCTUnwrap(streamView.materializedHosts[scene1.id])
+            let host2 = try XCTUnwrap(streamView.materializedHosts[scene2.id])
+            let layoutManager = try XCTUnwrap(host1.textView.layoutManager)
 
-        let counter = HotPathGlyphCounter()
-        layoutManager.delegate = counter
+            let counter = HotPathGlyphCounter()
+            layoutManager.delegate = counter
 
-        host1.textView.setSelectedRange(NSRange(location: 5, length: 0))
-        let relayoutsBeforeTyping = host1.fullRelayoutCount
-        counter.generated = 0
-        host1.textView.insertText("가", replacementRange: NSRange(location: 5, length: 0))
-        streamView.layoutSubtreeIfNeeded()
+            host1.textView.setSelectedRange(NSRange(location: 5, length: 0))
+            let relayoutsBeforeTyping = host1.fullRelayoutCount
+            counter.generated = 0
+            host1.textView.insertText("가", replacementRange: NSRange(location: 5, length: 0))
+            streamView.layoutSubtreeIfNeeded()
 
-        XCTAssertEqual(
-            host1.fullRelayoutCount,
-            relayoutsBeforeTyping,
-            "Typing a single character in a 30k-char Scrivenings scene must not trigger full-scene relayoutAndMeasure / ensureLayout(for: textContainer)"
-        )
-        XCTAssertLessThan(
-            counter.generated,
-            500,
-            "Typing a single character in a 30k-char Scrivenings scene must only lay out the edited paragraph; generated \(counter.generated) glyphs"
-        )
+            XCTAssertEqual(
+                host1.fullRelayoutCount,
+                relayoutsBeforeTyping,
+                "Typing a single character in a 30k-char Scrivenings scene (scrollerStyle=\(scrollerStyle.rawValue)) must not trigger full-scene relayoutAndMeasure / ensureLayout(for: textContainer)"
+            )
+            XCTAssertLessThan(
+                counter.generated,
+                500,
+                "Typing a single character in a 30k-char Scrivenings scene (scrollerStyle=\(scrollerStyle.rawValue)) must only lay out the edited paragraph; generated \(counter.generated) glyphs"
+            )
 
-        // Adding multiple newlines must still grow host1 incrementally and push host2 down with zero overlap.
-        let beforeHeight = host1.frame.height
-        let beforeHost2Y = host2.frame.minY
-        host1.textView.insertText("\n추가1\n추가2\n추가3\n추가4", replacementRange: host1.textView.selectedRange())
-        streamView.layoutSubtreeIfNeeded()
-        XCTAssertEqual(
-            host1.fullRelayoutCount,
-            relayoutsBeforeTyping,
-            "Inserting a few lines in a long Scrivenings scene must measure only the affected span incrementally"
-        )
-        XCTAssertGreaterThan(host1.frame.height, beforeHeight + 40)
-        XCTAssertGreaterThan(host2.frame.minY, beforeHost2Y + 40)
-        XCTAssertGreaterThanOrEqual(host2.frame.minY, host1.frame.maxY)
+            // Adding multiple newlines must still grow host1 incrementally and push host2 down with zero overlap.
+            let beforeHeight = host1.frame.height
+            let beforeHost2Y = host2.frame.minY
+            host1.textView.insertText("\n추가1\n추가2\n추가3\n추가4", replacementRange: host1.textView.selectedRange())
+            streamView.layoutSubtreeIfNeeded()
+            XCTAssertEqual(
+                host1.fullRelayoutCount,
+                relayoutsBeforeTyping,
+                "Inserting a few lines in a long Scrivenings scene (scrollerStyle=\(scrollerStyle.rawValue)) must measure only the affected span incrementally"
+            )
+            XCTAssertGreaterThan(host1.frame.height, beforeHeight + 40)
+            XCTAssertGreaterThan(host2.frame.minY, beforeHost2Y + 40)
+            XCTAssertGreaterThanOrEqual(host2.frame.minY, host1.frame.maxY)
+        }
     }
 
     // MARK: - 3. [P0] forwardEditEvent Short-Circuit, IME Guard & Foreground Notification Deduplication
