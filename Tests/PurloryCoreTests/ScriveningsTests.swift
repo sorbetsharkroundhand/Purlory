@@ -700,17 +700,17 @@ final class ScriveningsTests: XCTestCase {
         controller.load(scope: scope, project: activeProject, navigation: nil, availableWidth: 760)
         XCTAssertEqual(controller.digestComputationCount, 40, "Unchanged reload must skip SHA-256 in O(1)")
 
-        // Typing into scene 5 via noteSceneEdited hashes only scene 5; the immediate SwiftUI load cycle hashes zero scenes.
+        // Typing into scene 5 via noteSceneEdited avoids synchronous SHA-256 on keystrokes; the immediate SwiftUI load cycle also hashes zero scenes.
         let scene5ID = documents[5].id
         let editedSource = DocumentSource("Scene 5 typed revision.")
         controller.noteSceneEdited(sceneID: scene5ID, source: editedSource, session: session)
-        XCTAssertEqual(controller.digestComputationCount, 41, "Single-scene edit must hash only the edited scene")
+        XCTAssertEqual(controller.digestComputationCount, 40, "Single-scene keystroke edit must perform zero synchronous SHA-256 computations")
 
         let updatedProject = try XCTUnwrap(session.activeProject)
         controller.load(scope: scope, project: updatedProject, navigation: nil, availableWidth: 760)
         XCTAssertEqual(
             controller.digestComputationCount,
-            41,
+            40,
             "Immediate load after noteSceneEdited must reuse cached DocumentSource version with zero re-hashing"
         )
 
@@ -718,7 +718,7 @@ final class ScriveningsTests: XCTestCase {
         project = updatedProject
         project.documents[12].body = "Scene 12 external revision."
         controller.load(scope: scope, project: project, navigation: nil, availableWidth: 760)
-        XCTAssertEqual(controller.digestComputationCount, 42, "External edit to 1 scene must rehash only that 1 scene")
+        XCTAssertEqual(controller.digestComputationCount, 41, "External edit to 1 scene must rehash only that 1 scene")
     }
 
     func testDirtyEditedSceneStaysPinnedUntilAutosaveCleanThenDehydratesOffScreen() async throws {

@@ -71,7 +71,7 @@ public final class CompletionController {
         conversationCoordinator.resetForDocumentSwitch { [weak self] in
             self?.clearPublishedConversationSuggestion()
         }
-        invalidate()
+        invalidate(forceNotifyForeground: true)
     }
 
     public func noteDocumentSwitch(to identity: ProjectRuntimeIdentity) {
@@ -159,7 +159,7 @@ public final class CompletionController {
     private func scheduleConversationDetection(prefix: String, caretLocation: Int) {
         conversationCoordinator.cancelTask()
         guard onRecordConversation != nil,
-              currentDocumentContext()?.kind == .novel
+              isNovelDocumentMode
         else { return }
         let capturedIdentity = projectDocumentProvider?()?.identity
         conversationCoordinator.schedule(
@@ -300,7 +300,19 @@ public final class CompletionController {
         foregroundObservers[ObjectIdentifier(owner)] = ForegroundObserver(owner: owner, handler: handler)
         handler(foregroundIsBusy)
     }
-    private func notifyForegroundCompletion(_ busy: Bool) {
+    var isNovelDocumentMode: Bool {
+        if let projectDocumentProvider {
+            return projectDocumentProvider()?.mode == .fiction
+        }
+        return documentContextProvider?()?.kind == .novel
+    }
+
+    var canDetectConversation: Bool {
+        onRecordConversation != nil && !isMemoryPressurePaused && isNovelDocumentMode
+    }
+
+    private func notifyForegroundCompletion(_ busy: Bool, force: Bool = false) {
+        guard force || foregroundIsBusy != busy else { return }
         foregroundIsBusy = busy
         foregroundCompletionDidChange?(busy)
         foregroundObservers = foregroundObservers.filter { $0.value.owner != nil }
@@ -314,7 +326,7 @@ public final class CompletionController {
     /// 종류별 컨텍스트 창 상한 — 소설은 넓게 (PLAN §10 Smart/Story 예산).
     /// 에디터(BlockTextView)가 prefix 추출 한도로 읽는다.
     public var effectiveContextCharacters: Int {
-        let current = currentDocumentContext()?.kind == .novel
+        let current = isNovelDocumentMode
             ? settings.novelContextCharacters
             : settings.contextCharacters
         guard settings.ghostContextMode != .current, cachedCounter != nil,
@@ -804,15 +816,15 @@ public final class CompletionController {
     /// 정리도 겸하지만 종료 직후라 화면은 신경 쓰지 않는다.
     public func shutdown() {
         currentJudgeSupport?.shutdown()
-        invalidate()
+        invalidate(forceNotifyForeground: true)
         cancelAllFolderNaming()
     }
 
-    private func invalidate(preservingSuggestion: Bool = false) {
+    private func invalidate(preservingSuggestion: Bool = false, forceNotifyForeground: Bool = false) {
         generation += 1
         pendingTask?.cancel()
         pendingTask = nil
-        notifyForegroundCompletion(false)
+        notifyForegroundCompletion(false, force: forceNotifyForeground)
         pendingCaret = nil
         if isPredicting { isPredicting = false }
         guard !preservingSuggestion else { return }

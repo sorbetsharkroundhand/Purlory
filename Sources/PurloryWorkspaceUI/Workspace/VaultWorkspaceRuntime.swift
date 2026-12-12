@@ -32,8 +32,38 @@ public final class VaultWorkspaceRuntime {
     public private(set) var lastStatusMessage: String?
     public private(set) var lastErrorMessage: String?
 
+    private struct MirroredMetadataSignature: Equatable {
+        struct DocumentMeta: Equatable {
+            let id: WritingDocumentID
+            let title: String
+            let kind: WritingDocument.Kind
+        }
+
+        let projectID: WritingProjectID
+        let title: String
+        let mode: WritingMode
+        let trashedDocumentIDs: Set<WritingDocumentID>
+        let documentMetadata: [DocumentMeta]
+        let userData: [String: Data]
+
+        init(project: WritingProject) {
+            self.projectID = project.id
+            self.title = project.title
+            self.mode = project.mode
+            self.trashedDocumentIDs = project.trashedDocumentIDs
+            self.documentMetadata = project.documents.map {
+                DocumentMeta(id: $0.id, title: $0.title, kind: $0.kind)
+            }
+            self.userData = project.userData
+        }
+    }
+
     @ObservationIgnored private let cloudKitTransportFactory: (@Sendable () -> any VaultCloudKitSyncTransport)?
     @ObservationIgnored private var activeSecurityScopedURL: URL?
+    @ObservationIgnored private var lastMirroredMetadata: MirroredMetadataSignature?
+    @ObservationIgnored private var lastMirroredSources: [WritingDocumentID: DocumentSource] = [:]
+    @ObservationIgnored internal private(set) var fullMirrorCount = 0
+    @ObservationIgnored internal private(set) var incrementalMirrorCount = 0
 
     public init(
         storageLocation: PurloryStorageLocation = .standard,
@@ -116,6 +146,7 @@ public final class VaultWorkspaceRuntime {
 
         do {
             try await session.saveNow()
+            let migratedProject = session.activeProject ?? activeProject
             let registryURL = activationRegistryURL ?? defaultActivationRecordURL(for: activeProject.id)
             let report = try await VaultV2Migrator.migrate(
                 projectID: activeProject.id,
@@ -135,6 +166,7 @@ public final class VaultWorkspaceRuntime {
                 initialPolicy: .localOnly(ownership: resolvedOwnership),
                 manifest: manifest,
                 session: session,
+                mirroredProject: migratedProject,
                 securityScopedURL: nil
             )
             lastMigrationReport = report
@@ -185,6 +217,7 @@ public final class VaultWorkspaceRuntime {
                 initialPolicy: initialPolicy,
                 manifest: manifest,
                 session: session,
+                mirroredProject: loadedProject,
                 securityScopedURL: scoped ? vaultURL : nil
             )
             lastStatusMessage = "평문 보관함 ‘\(loadedProject.title)’을 열었습니다 (\(manifest.documents.count)개 문서)."
@@ -263,6 +296,7 @@ public final class VaultWorkspaceRuntime {
             vaultStore: store,
             session: session
         )
+        clearMirroredBaseline()
         try? await session.saveNow()
         lastStatusMessage = "외부 파일 충돌을 해결했습니다."
     }
@@ -294,10 +328,38 @@ public final class VaultWorkspaceRuntime {
               !hasPendingConflicts
         else { return }
 
+        let currentMeta = MirroredMetadataSignature(project: project)
         do {
-            let manifest = try await store.save(project)
-            externalChanges.recordSyncedHashes(from: manifest)
+            if let lastMeta = lastMirroredMetadata, lastMeta == currentMeta {
+                let dirtyDocs = project.documents.filter { doc in
+                    guard let previousSource = lastMirroredSources[doc.id] else { return true }
+                    return !previousSource.isSameVersion(as: doc.source)
+                }
+                guard !dirtyDocs.isEmpty else { return }
+                for doc in dirtyDocs {
+                    let entry = try await store.updateDocument(id: doc.id, body: doc.body)
+                    lastMirroredSources[doc.id] = doc.source
+                    externalChanges.recordSyncedHash(entry.contentHash, for: entry.id)
+                }
+                incrementalMirrorCount += 1
+            } else {
+                let manifest = try await store.save(project)
+                fullMirrorCount += 1
+                externalChanges.recordSyncedHashes(from: manifest)
+                recordMirroredBaseline(for: project)
+            }
+        } catch ProjectStoreError.invalidManifest {
+            do {
+                let manifest = try await store.save(project)
+                fullMirrorCount += 1
+                externalChanges.recordSyncedHashes(from: manifest)
+                recordMirroredBaseline(for: project)
+            } catch {
+                clearMirroredBaseline()
+                lastErrorMessage = error.localizedDescription
+            }
         } catch {
+            clearMirroredBaseline()
             lastErrorMessage = error.localizedDescription
         }
     }
@@ -322,7 +384,20 @@ public final class VaultWorkspaceRuntime {
 
     // MARK: - Helpers
 
+    private func recordMirroredBaseline(for project: WritingProject) {
+        lastMirroredMetadata = MirroredMetadataSignature(project: project)
+        lastMirroredSources = Dictionary(
+            uniqueKeysWithValues: project.documents.map { ($0.id, $0.source) }
+        )
+    }
+
+    private func clearMirroredBaseline() {
+        lastMirroredMetadata = nil
+        lastMirroredSources.removeAll(keepingCapacity: false)
+    }
+
     private func detachVaultOnly() {
+        clearMirroredBaseline()
         externalChanges.stopWatching()
         syncCoordinator?.stopExternalFolderWatcher()
         syncCoordinator = nil
@@ -341,6 +416,7 @@ public final class VaultWorkspaceRuntime {
         initialPolicy: VaultSyncPolicy,
         manifest: VaultV2Manifest,
         session: ProjectSession,
+        mirroredProject: WritingProject?,
         securityScopedURL: URL?
     ) {
         detachVaultOnly()
@@ -349,6 +425,9 @@ public final class VaultWorkspaceRuntime {
         activeVaultURL = vaultURL
         self.ownership = ownership
         activeSecurityScopedURL = securityScopedURL
+        if let mirroredProject, mirroredProject.id == projectID {
+            recordMirroredBaseline(for: mirroredProject)
+        }
 
         let coordinator = VaultSyncCoordinator(
             store: store,
@@ -392,12 +471,31 @@ public final class VaultWorkspaceRuntime {
                 }
             }
             if !edits.isEmpty {
-                try? session.applyDocumentEdits(edits)
-                try? await session.saveNow()
+                do {
+                    try session.applyDocumentEdits(edits)
+                    try await session.saveNow()
+                    if let current = session.activeProject, current.id == updated.id {
+                        recordMirroredBaseline(for: current)
+                    } else {
+                        clearMirroredBaseline()
+                    }
+                } catch {
+                    clearMirroredBaseline()
+                }
+            } else if session.savePhase == .saved, let current = session.activeProject, current.id == updated.id {
+                recordMirroredBaseline(for: current)
             }
         } else {
             // Preserve exact persistent WritingDocumentIDs, titles, trash state, and ordering from Vault v2.
-            try? await session.saveAndActivate(updated)
+            clearMirroredBaseline()
+            do {
+                try await session.saveAndActivate(updated)
+                if let current = session.activeProject, current.id == updated.id {
+                    recordMirroredBaseline(for: current)
+                }
+            } catch {
+                clearMirroredBaseline()
+            }
             if let identity = session.runtimeIdentity, identity.key.projectID == updated.id {
                 externalChanges.bind(projectID: updated.id, generation: identity.generation)
                 externalChanges.recordSyncedHashes(from: manifest)

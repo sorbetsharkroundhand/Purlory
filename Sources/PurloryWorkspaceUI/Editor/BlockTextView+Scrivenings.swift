@@ -86,10 +86,10 @@ extension BlockTextView {
         return textView
     }
 
-    /// Computes the exact auto-sizing vertical height required to display all lines of this scene
+    /// Computes the unclamped vertical height required to display all lines of this scene
     /// at the given host width without nested scrollbars.
-    func scriveningsMeasuredHeight(forWidth width: CGFloat, minimumHeight: CGFloat = 56) -> CGFloat {
-        guard let layoutManager, let textContainer else { return minimumHeight }
+    func scriveningsUnclampedHeight(forWidth width: CGFloat) -> CGFloat {
+        guard let layoutManager, let textContainer else { return 0 }
         let safeWidth = max(220, width)
         let inset = EditorMetrics.workspaceSideInset(
             forWidth: safeWidth,
@@ -107,7 +107,65 @@ extension BlockTextView {
         let used = layoutManager.usedRect(for: textContainer)
         let extra = layoutManager.extraLineFragmentRect
         let contentHeight = extra.height > 0 ? max(used.maxY, extra.maxY) : used.maxY
-        return ceil(max(minimumHeight, contentHeight + textContainerInset.height * 2))
+        return contentHeight + textContainerInset.height * 2
+    }
+
+    /// Computes the exact auto-sizing vertical height required to display all lines of this scene
+    /// at the given host width without nested scrollbars.
+    func scriveningsMeasuredHeight(forWidth width: CGFloat, minimumHeight: CGFloat = 56) -> CGFloat {
+        ceil(max(minimumHeight, scriveningsUnclampedHeight(forWidth: width)))
+    }
+
+    /// Ensures container width matches `width` and measures ONLY `range` via `ensureLayout(forCharacterRange:)`,
+    /// avoiding full-scene layout on per-keystroke edits in long Scrivenings scenes.
+    func scriveningsSpanMeasuredHeight(forCharacterRange range: NSRange, width: CGFloat) -> CGFloat {
+        guard let layoutManager, let textContainer else { return baseFontSize * 1.45 + lineSpacing }
+        let safeWidth = max(220, width)
+        let inset = EditorMetrics.workspaceSideInset(
+            forWidth: safeWidth,
+            windowWidth: window?.frame.width ?? safeWidth
+        )
+        let containerWidth = max(120, safeWidth - inset * 2)
+        if abs(textContainerInset.width - inset) > 0.5 {
+            textContainerInset = NSSize(width: inset, height: textContainerInset.height)
+        }
+        if abs(textContainer.size.width - containerWidth) > 0.5 {
+            textContainer.size = NSSize(width: containerWidth, height: CGFloat.greatestFiniteMagnitude)
+        }
+
+        let ns = string as NSString
+        guard ns.length > 0 else {
+            layoutManager.ensureLayout(forCharacterRange: NSRange(location: 0, length: 0))
+            let extra = layoutManager.extraLineFragmentRect
+            return extra.height > 0 ? extra.height : (baseFontSize * 1.45 + lineSpacing)
+        }
+
+        let clampedLoc = min(max(0, range.location), ns.length)
+        let clampedLen = min(max(0, range.length), ns.length - clampedLoc)
+        let clamped = NSRange(location: clampedLoc, length: clampedLen)
+        guard clamped.length > 0 else {
+            let tailStart = max(0, ns.length - 1)
+            layoutManager.ensureLayout(forCharacterRange: NSRange(location: tailStart, length: ns.length - tailStart))
+            let extra = layoutManager.extraLineFragmentRect
+            return extra.height > 0 ? extra.height : (baseFontSize * 1.45 + lineSpacing)
+        }
+
+        layoutManager.ensureLayout(forCharacterRange: clamped)
+        let glyphRange = layoutManager.glyphRange(forCharacterRange: clamped, actualCharacterRange: nil)
+        guard glyphRange.length > 0 else {
+            let extra = layoutManager.extraLineFragmentRect
+            return extra.height > 0 ? extra.height : (baseFontSize * 1.45 + lineSpacing)
+        }
+        let firstLine = layoutManager.lineFragmentRect(forGlyphAt: glyphRange.location, effectiveRange: nil)
+        let lastLine = layoutManager.lineFragmentRect(forGlyphAt: NSMaxRange(glyphRange) - 1, effectiveRange: nil)
+        var bottomY = lastLine.maxY
+        if clamped.upperBound == ns.length, ns.character(at: ns.length - 1) == 0x0A {
+            let extra = layoutManager.extraLineFragmentRect
+            if extra.height > 0 {
+                bottomY = max(bottomY, extra.maxY)
+            }
+        }
+        return max(0, bottomY - firstLine.minY)
     }
 
     /// Returns true only when the collapsed caret rests on the first visual line and Hangul IME is inactive.

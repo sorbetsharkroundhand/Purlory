@@ -209,10 +209,8 @@ public final class ScriveningsController {
                 continue
             }
 
-            let bodyUTF16 = doc.body.utf16.count
-            let newlines = doc.body.utf8.reduce(into: 0) { count, byte in
-                if byte == 0x0A { count += 1 }
-            }
+            let bodyUTF16 = doc.source.utf16Length
+            let newlines = doc.source.newlineCount
             let contentHash = computeDigest(for: doc.body)
             cachedSources[id] = doc.source
 
@@ -451,6 +449,7 @@ public final class ScriveningsController {
 
     /// Marks ONLY the edited scene dirty and writes ONLY that scene's body to `ProjectSession`.
     /// Neighboring scenes in the stream are never touched or re-serialized.
+    /// Uses O(1) `DocumentSource` length/newline metadata without materializing strings or running SHA-256 on keystrokes.
     public func noteSceneEdited(
         sceneID: WritingDocumentID,
         source: DocumentSource,
@@ -460,16 +459,10 @@ public final class ScriveningsController {
         if let cached = cachedSources[sceneID], cached.isSameVersion(as: source) {
             return
         }
-        let body = source.string
-        let newHash = computeDigest(for: body)
-        let newLength = body.utf16.count
 
         cachedSources[sceneID] = source
-        slots[idx].contentHash = newHash
-        slots[idx].utf16Length = newLength
-        slots[idx].newlineCount = body.utf8.reduce(into: 0) { count, byte in
-            if byte == 0x0A { count += 1 }
-        }
+        slots[idx].utf16Length = source.utf16Length
+        slots[idx].newlineCount = source.newlineCount
         slots[idx].isDirty = true
         dirtySceneIDs.insert(sceneID)
 
@@ -477,6 +470,17 @@ public final class ScriveningsController {
             let key = ProjectDocumentKey(projectID: projectID, documentID: sceneID)
             session.updateDocumentSource(source, for: key, activationEpoch: session.activationEpoch)
         }
+    }
+
+    /// Computes and caches the SHA-256 content hash lazily for a scene when explicitly required outside keystrokes.
+    public func resolvedContentHash(for sceneID: WritingDocumentID) -> String? {
+        guard let idx = slots.firstIndex(where: { $0.id == sceneID }) else { return nil }
+        if let source = cachedSources[sceneID], slots[idx].isDirty {
+            let hash = computeDigest(for: source.string)
+            slots[idx].contentHash = hash
+            return hash
+        }
+        return slots[idx].contentHash
     }
 
     /// Marks specific scenes clean after persistence completes, allowing off-screen dehydration.
@@ -511,16 +515,24 @@ public final class ScriveningsController {
         var savedIDs: [WritingDocumentID] = []
         for sceneID in orderedDirtyIDs {
             try Task.checkCancellation()
+            let versionBeforeWrite = cachedSources[sceneID]
             guard let body = bodyProvider(sceneID) else { continue }
-            let savedHash = ProjectDigest.hash(Data(body.utf8))
-            _ = try await vaultStore.updateDocument(id: sceneID, body: body)
+            let savedEntry = try await vaultStore.updateDocument(id: sceneID, body: body)
             savedIDs.append(sceneID)
 
-            // Clear dirty bit only if no newer edit arrived while the async vault write was in flight.
-            if let idx = slots.firstIndex(where: { $0.id == sceneID }),
-               slots[idx].contentHash == savedHash {
-                slots[idx].isDirty = false
-                dirtySceneIDs.remove(sceneID)
+            // Sync slot contentHash and clear dirty bit only if no newer edit arrived while the async vault write was in flight.
+            if let idx = slots.firstIndex(where: { $0.id == sceneID }) {
+                let unchangedDuringWrite: Bool
+                if let versionBeforeWrite, let currentVersion = cachedSources[sceneID] {
+                    unchangedDuringWrite = currentVersion.isSameVersion(as: versionBeforeWrite)
+                } else {
+                    unchangedDuringWrite = true
+                }
+                if unchangedDuringWrite {
+                    slots[idx].contentHash = savedEntry.contentHash
+                    slots[idx].isDirty = false
+                    dirtySceneIDs.remove(sceneID)
+                }
             }
         }
         return savedIDs
@@ -551,9 +563,7 @@ public final class ScriveningsController {
         var streamCaretUTF16 = clampedCaret
         if activeIndex > 0 {
             for priorIndex in 0..<activeIndex {
-                let priorID = slots[priorIndex].id
-                let priorLen = (bodyProvider(priorID) as NSString).length
-                streamCaretUTF16 += priorLen + separatorLen
+                streamCaretUTF16 += slots[priorIndex].utf16Length + separatorLen
             }
         }
 
