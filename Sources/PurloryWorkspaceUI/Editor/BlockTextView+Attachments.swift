@@ -1474,7 +1474,7 @@ extension BlockTextView {
     /// 히트 판정·커서 rect의 기준. 다중 행 그룹은 그룹 전체 rect 기준 (이슈 #20).
     func mathDrawnRect(forParagraphAt loc: Int) -> NSRect? {
         guard let render = mediaState.mathRenders.first(where: { NSLocationInRange(loc, $0.range) }),
-            let row = paragraphRectInView(render.range)
+            let row = mathSourceRectInView(render.range)
         else { return nil }
         var size = render.image.size
         guard size.width > 0, size.height > 0 else { return nil }
@@ -1836,7 +1836,8 @@ extension BlockTextView {
                 while last + 1 < paragraphs.count,
                     paragraphs[last + 1].block == .math,
                     (!requireContiguousRanges || paragraphs[last].range.upperBound == paragraphs[last + 1].range.location),
-                    !paragraphs[last].close
+                    !paragraphs[last].close,
+                    !paragraphs[last + 1].open
                 { last += 1 }
                 groups.append(NSRange(
                     location: para.range.location,
@@ -1950,6 +1951,13 @@ extension BlockTextView {
         mediaState.previousClearRanges = mediaState.previousClearRanges.map(moved).filter { $0.length > 0 }
         mediaState.previousMathGroups = mediaState.previousMathGroups.map(moved).filter { $0.length > 0 }
         mediaState.lastSelectionRange = mediaState.lastSelectionRange.map(moved)
+        if let reserved = overlayState.mathPreviewReservedRange {
+            let movedReserved = moved(reserved)
+            overlayState.mathPreviewReservedRange = movedReserved.length > 0 ? movedReserved : nil
+            if overlayState.mathPreviewReservedRange == nil {
+                overlayState.mathPreviewSlotHeight = 0
+            }
+        }
         if let location = mediaState.selectedImageLocation {
             mediaState.selectedImageLocation = NSLocationInRange(location, edit) ? nil
                 : moved(NSRange(location: location, length: 0)).location
@@ -2105,21 +2113,56 @@ extension BlockTextView {
                     && sel.location <= contentEnd)
                     || (sel.length > 0 && NSIntersectionRange(sel, group).length > 0))
             if editing {
+                let reservedBottom = (overlayState.mathPreviewReservedRange == group)
+                    ? overlayState.mathPreviewSlotHeight : 0
+                for (idx, member) in members.enumerated() {
+                    updateGroupLineHeight(
+                        nil,
+                        isFirst: idx == 0,
+                        isLast: idx == members.count - 1,
+                        extraBottomSpacing: idx == members.count - 1 ? reservedBottom : 0,
+                        in: member.range
+                    )
+                }
                 editingMath = (group, latex)
                 continue
             }
-            guard let image = MathRenderer.image(
-                latex: latex, color: palette.ink, fontSize: mathFontSize)
-            else { continue }  // 파싱 불가 — 직전 높이 유지 (기존 정책)
+            if overlayState.mathPreviewReservedRange == group {
+                overlayState.mathPreviewReservedRange = nil
+                overlayState.mathPreviewSlotHeight = 0
+            }
+            let trimmedLatex = latex.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmedLatex.isEmpty,
+                let image = MathRenderer.image(
+                    latex: latex, color: palette.ink, fontSize: mathFontSize)
+            else {
+                // Empty or invalid LaTeX: restore natural edit-mode heights so visible source is never clipped.
+                for (idx, member) in members.enumerated() {
+                    updateGroupLineHeight(
+                        nil,
+                        isFirst: idx == 0,
+                        isLast: idx == members.count - 1,
+                        in: member.range
+                    )
+                }
+                continue
+            }
             maths.append((group, image))
             mediaState.previousClearRanges.append(group)
             layoutManager.addTemporaryAttribute(
                 .foregroundColor, value: NSColor.clear, forCharacterRange: group)
-            // 그룹 박스 총높이(렌더±마진+틈)를 문단 수로 나눠 배분한다 — 표시
-            // 전용 속성이라 저장·undo에 흔적이 없다.
+            // Distribute the compact rendered height (equation + symmetric box margin + breathing room)
+            // evenly across member paragraphs without forcing a 28pt per-member minimum.
             let total = displayHeight(of: image) + Self.mathBoxMargin * 2 + 4
-            let share = max(28, total / CGFloat(max(members.count, 1)))
-            for member in members { updateGroupLineHeight(share, in: member.range) }
+            let share = max(1, ceil(total / CGFloat(max(members.count, 1))))
+            for (idx, member) in members.enumerated() {
+                updateGroupLineHeight(
+                    share,
+                    isFirst: idx == 0,
+                    isLast: idx == members.count - 1,
+                    in: member.range
+                )
+            }
         }
 
         // 3단계 — 단독 완결 수식·이미지.
@@ -2176,11 +2219,22 @@ extension BlockTextView {
 
             switch block {
             case .math:
+                let reservedBottom = (editing && overlayState.mathPreviewReservedRange == para)
+                    ? overlayState.mathPreviewSlotHeight : 0
+                if !editing && overlayState.mathPreviewReservedRange == para {
+                    overlayState.mathPreviewReservedRange = nil
+                    overlayState.mathPreviewSlotHeight = 0
+                }
                 if editing { editingMath = (para, source) }
                 if let image = rendered {
                     // 렌더되는 한 줄 높이(마진)를 **항상** 유지한다 — 커서가 들어와도,
                     // 다른 곳 갔다 와도 풀리지 않게 (요구 2). 편집 모드면 소스만 보인다.
-                    updateRenderedLineHeight(displayHeight(of: image), block: .math, in: para)
+                    updateRenderedLineHeight(
+                        displayHeight(of: image),
+                        block: .math,
+                        extraBottomSpacing: reservedBottom,
+                        in: para
+                    )
                     if !editing {
                         maths.append((para, image))
                         mediaState.previousClearRanges.append(para)
@@ -2194,7 +2248,11 @@ extension BlockTextView {
                     let placeholder = MathRenderer.failurePlaceholder(
                         message: error, latex: source, color: palette.ink)
                     updateRenderedLineHeight(
-                        displayHeight(of: placeholder), block: .math, in: para)
+                        displayHeight(of: placeholder),
+                        block: .math,
+                        extraBottomSpacing: 0,
+                        in: para
+                    )
                     if !editing {
                         maths.append((para, placeholder))
                         collectedMathErrors[para.location] = error
@@ -2203,7 +2261,12 @@ extension BlockTextView {
                             .foregroundColor, value: NSColor.clear, forCharacterRange: para)
                     }
                 } else if source.isEmpty {
-                    updateRenderedLineHeight(nil, block: .math, in: para)  // 빈 수식만 기본
+                    updateRenderedLineHeight(
+                        nil,
+                        block: .math,
+                        extraBottomSpacing: reservedBottom,
+                        in: para
+                    )  // 빈 수식만 기본
                 }
             case .image:
                 guard let image = rendered else {
@@ -2253,7 +2316,15 @@ extension BlockTextView {
         // Keep live preview beside its source inside the same math block. Retain
         // the existing debounce so typing does not add a render on every key.
         if let (para, source) = editingMath {
-            scheduleMathPreview(source: source, in: para)
+            if let reserved = overlayState.mathPreviewReservedRange, reserved != para {
+                hideMathPreview()
+            }
+            if (fullRefresh || isRestylingPresentation), mediaState.mathPreviewHost?.superview === self {
+                presentMathPreview(source: source, in: para)
+            } else {
+                repositionMathPreviewIfNeeded()
+                scheduleMathPreview(source: source, in: para)
+            }
         } else {
             cancelMathPreview()
             hideMathPreview()
@@ -2284,30 +2355,37 @@ extension BlockTextView {
         mediaState.mathPreviewPending = nil
     }
 
-    /// Source and preview occupy one block; preview never covers the next prose row.
+    /// Returns the column-wide view rect of the source/rendered lines in `para`, excluding
+    /// outer top spacing and trailing bottom spacing (including any reserved preview footer slot).
+    func mathSourceRectInView(_ para: NSRange) -> NSRect? {
+        if let purloryLM = layoutManager as? PurloryLayoutManager {
+            return purloryLM.mathContentRect(charRange: para, origin: textContainerOrigin)
+        }
+        return paragraphRectInView(para)
+    }
+
+    /// Presents the live math preview in a dedicated, non-overlapping footer slot directly below
+    /// the edited math block. Reserves matching bottom spacing on the last paragraph of `para`
+    /// so the preview never covers source lines or overlaps adjacent prose.
     func presentMathPreview(source: String, in para: NSRange) {
-        guard isEditingMath, let rect = paragraphRectInView(para),
-            let layoutManager, let textContainer else {
+        guard isEditingMath, let storage = textStorage, storage.length > 0,
+            let layoutManager, textContainer != nil else {
             hideMathPreview()
             return
         }
-        layoutManager.ensureLayout(for: textContainer)
-        let ns = string as NSString
-        var sourceRight = rect.midX
-        var location = para.location
-        while location < min(para.upperBound, ns.length) {
-            let member = ns.paragraphRange(for: NSRange(location: location, length: 0))
-            let content = NSRange(location: member.location, length: (paragraphContent(member) as NSString).length)
-            if content.length > 0 {
-                let glyphs = layoutManager.glyphRange(forCharacterRange: content, actualCharacterRange: nil)
-                let bounds = layoutManager.boundingRect(forGlyphRange: glyphs, in: textContainer)
-                sourceRight = max(sourceRight, bounds.maxX + textContainerOrigin.x)
-            }
-            location = member.upperBound
+        let clampedPara = NSIntersectionRange(para, NSRange(location: 0, length: storage.length))
+        guard clampedPara.length > 0 else {
+            hideMathPreview()
+            return
         }
-        let availableWidth = rect.maxX - sourceRight - 16 - 48
-        guard availableWidth >= 64 else { hideMathPreview(); return }
-        let image = source.isEmpty
+        layoutManager.ensureLayout(forCharacterRange: clampedPara)
+        guard let initialSourceRect = mathSourceRectInView(clampedPara) else {
+            hideMathPreview()
+            return
+        }
+        let availableWidth = max(120, initialSourceRect.width - 24)
+        let trimmedSource = source.trimmingCharacters(in: .whitespacesAndNewlines)
+        let image = trimmedSource.isEmpty
             ? nil
             : MathRenderer.image(latex: source, color: palette.ink, fontSize: mathFontSize)
         let message: String?
@@ -2315,7 +2393,7 @@ extension BlockTextView {
         if image != nil {
             message = nil
             isError = false
-        } else if source.isEmpty {
+        } else if trimmedSource.isEmpty {
             message = "LaTeX 입력 — 예: E = mc^2"
             isError = false
         } else {
@@ -2333,20 +2411,122 @@ extension BlockTextView {
             host = NSHostingView(rootView: view)
             mediaState.mathPreviewHost = host
         }
-        let size = host.fittingSize
-        // SwiftUI rounds intrinsic sizes to whole points. The reserved trailing
-        // margin already protects the source; fractional rounding must not hide it.
-        guard size.width <= ceil(availableWidth), size.height <= rect.height else {
-            hideMathPreview()
-            return
+        let fitting = host.fittingSize
+        let previewWidth = min(max(44, ceil(fitting.width)), availableWidth)
+        let previewHeight = max(24, ceil(fitting.height))
+        let reservedSlot = ceil(Self.mathBoxVerticalInset + Self.mathPreviewGap + previewHeight)
+
+        if overlayState.mathPreviewReservedRange != clampedPara
+            || abs(overlayState.mathPreviewSlotHeight - reservedSlot) > 0.5
+        {
+            if overlayState.mathPreviewReservedRange != clampedPara {
+                clearMathPreviewReservation()
+            }
+            overlayState.mathPreviewReservedRange = clampedPara
+            overlayState.mathPreviewSlotHeight = reservedSlot
+            applyMathPreviewReservation(reservedSlot, for: clampedPara)
+            layoutManager.ensureLayout(forCharacterRange: clampedPara)
         }
-        host.frame = NSRect(x: sourceRight + 16, y: rect.midY - size.height / 2,
-                            width: size.width, height: size.height)
+
+        let sourceRect = mathSourceRectInView(clampedPara) ?? initialSourceRect
+        let previewX = max(
+            sourceRect.minX + 12,
+            min(sourceRect.maxX - previewWidth - 12, sourceRect.midX - previewWidth / 2)
+        )
+        let previewY = ceil(sourceRect.maxY + Self.mathBoxVerticalInset + Self.mathPreviewGap)
+        host.frame = NSRect(x: previewX, y: previewY, width: previewWidth, height: previewHeight)
         if host.superview !== self { addSubview(host) }
     }
 
     func hideMathPreview() {
         mediaState.mathPreviewHost?.removeFromSuperview()
+        clearMathPreviewReservation()
+    }
+
+    /// Keeps an already-visible live preview aligned after container width or layout changes.
+    func repositionMathPreviewIfNeeded() {
+        guard let host = mediaState.mathPreviewHost, host.superview === self,
+            let reserved = overlayState.mathPreviewReservedRange,
+            let storage = textStorage, storage.length > 0
+        else { return }
+        let clamped = NSIntersectionRange(reserved, NSRange(location: 0, length: storage.length))
+        guard clamped.length > 0, let sourceRect = mathSourceRectInView(clamped) else { return }
+        let previewWidth = min(host.frame.width, max(120, sourceRect.width - 24))
+        let previewX = max(
+            sourceRect.minX + 12,
+            min(sourceRect.maxX - previewWidth - 12, sourceRect.midX - previewWidth / 2)
+        )
+        let previewY = ceil(sourceRect.maxY + Self.mathBoxVerticalInset + Self.mathPreviewGap)
+        let nextFrame = NSRect(x: previewX, y: previewY, width: previewWidth, height: host.frame.height)
+        if host.frame != nextFrame {
+            host.frame = nextFrame
+        }
+    }
+
+    private func applyMathPreviewReservation(_ slotHeight: CGFloat, for mathRange: NSRange) {
+        guard let storage = textStorage, mathRange.length > 0, mathRange.location < storage.length else {
+            return
+        }
+        let ns = storage.string as NSString
+        let lastChar = min(max(mathRange.location, mathRange.upperBound - 1), ns.length - 1)
+        let lastPara = ns.paragraphRange(for: NSRange(location: lastChar, length: 0))
+        guard lastPara.length > 0, blockInfo(in: lastPara).block == .math else { return }
+        let baseStyle = (storage.attribute(.paragraphStyle, at: lastPara.location, effectiveRange: nil)
+            as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle
+            ?? ((styleAttributes(for: .math, checked: false, mathDelim: storageMathDelim(in: lastPara))[.paragraphStyle]
+                as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle)
+        guard let ps = baseStyle else { return }
+        let targetSpacing = Self.mathOuterParagraphSpacing + max(0, slotHeight)
+        guard abs(ps.paragraphSpacing - targetSpacing) > 0.25 else { return }
+        ps.paragraphSpacing = targetSpacing
+        let wasRestyling = isRestylingPresentation
+        isRestylingPresentation = true
+        defer { isRestylingPresentation = wasRestyling }
+        storage.addAttribute(.paragraphStyle, value: ps, range: lastPara)
+        syncCaretParagraphStyleIfInside(lastPara, style: ps)
+    }
+
+    private func clearMathPreviewReservation() {
+        let reserved = overlayState.mathPreviewReservedRange
+        let slotHeight = overlayState.mathPreviewSlotHeight
+        overlayState.mathPreviewReservedRange = nil
+        overlayState.mathPreviewSlotHeight = 0
+        guard let reserved, slotHeight > 0, let storage = textStorage, storage.length > 0 else {
+            return
+        }
+        let clamped = NSIntersectionRange(reserved, NSRange(location: 0, length: storage.length))
+        guard clamped.length > 0 else { return }
+        let ns = storage.string as NSString
+        let lastChar = min(max(clamped.location, clamped.upperBound - 1), ns.length - 1)
+        let lastPara = ns.paragraphRange(for: NSRange(location: lastChar, length: 0))
+        guard lastPara.length > 0, blockInfo(in: lastPara).block == .math else { return }
+        guard let current = storage.attribute(.paragraphStyle, at: lastPara.location, effectiveRange: nil)
+            as? NSParagraphStyle
+        else { return }
+        let targetSpacing = Self.mathOuterParagraphSpacing
+        guard abs(current.paragraphSpacing - targetSpacing) > 0.25 else { return }
+        guard let ps = current.mutableCopy() as? NSMutableParagraphStyle else { return }
+        ps.paragraphSpacing = targetSpacing
+        let wasRestyling = isRestylingPresentation
+        isRestylingPresentation = true
+        defer { isRestylingPresentation = wasRestyling }
+        storage.addAttribute(.paragraphStyle, value: ps, range: lastPara)
+        syncCaretParagraphStyleIfInside(lastPara, style: ps)
+    }
+
+    private func syncCaretParagraphStyleIfInside(_ paragraph: NSRange, style: NSParagraphStyle) {
+        guard !hasMarkedText(), let storage = textStorage else { return }
+        let sel = selectedRange()
+        guard sel.location != NSNotFound else { return }
+        let caret = sel.location
+        let endsWithNewline = paragraph.length > 0
+            && paragraph.upperBound <= storage.length
+            && (storage.string as NSString).character(at: paragraph.upperBound - 1) == 0x0A
+        let caretInParagraph = caret >= paragraph.location
+            && (endsWithNewline ? caret < paragraph.upperBound : caret <= paragraph.upperBound)
+        if caretInParagraph {
+            typingAttributes[.paragraphStyle] = style
+        }
     }
 
     func currentImageDefinitions() -> [String: ImageReferenceParser.Definition] {
@@ -2455,7 +2635,10 @@ extension BlockTextView {
     /// 수식·이미지 문단의 줄 높이를 렌더 크기에 맞춘다 (nil이면 기본 스타일로 복원).
     /// 표시 전용 속성 변경 — 저장 텍스트·undo에 흔적이 없다.
     func updateRenderedLineHeight(
-        _ height: CGFloat?, block: PurloryBlock, in paragraph: NSRange
+        _ height: CGFloat?,
+        block: PurloryBlock,
+        extraBottomSpacing: CGFloat = 0,
+        in paragraph: NSRange
     ) {
         guard let storage = textStorage, paragraph.length > 0,
             paragraph.location < storage.length,
@@ -2473,30 +2656,8 @@ extension BlockTextView {
                 ps.minimumLineHeight = height + 12
             }
         }
-        let current =
-            storage.attribute(.paragraphStyle, at: paragraph.location, effectiveRange: nil)
-            as? NSParagraphStyle
-        guard current?.minimumLineHeight != ps.minimumLineHeight else { return }
-        let wasRestyling = isRestylingPresentation
-        isRestylingPresentation = true
-        defer { isRestylingPresentation = wasRestyling }
-        storage.addAttribute(.paragraphStyle, value: ps, range: paragraph)
-    }
-
-    /// 다중 행 수식 그룹용 — 문단별 최소 줄 높이를 **직접** 지정한다 (이슈 #20).
-    /// 그룹 총 박스 높이를 문단 수로 나눈 값을 호출부가 계산해 넣는다.
-    func updateGroupLineHeight(_ raw: CGFloat?, in paragraph: NSRange) {
-        guard let storage = textStorage, paragraph.length > 0,
-            paragraph.location < storage.length,
-            let ps = (styleAttributes(for: raw == nil ? blockInfo(in: paragraph).block : .math,
-                checked: blockInfo(in: paragraph).checked)[.paragraphStyle]
-                as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle
-        else { return }
-        if let raw { ps.minimumLineHeight = raw }
-        if raw == nil {
-            if let align = storage.attribute(.purloryAlign, at: paragraph.location, effectiveRange: nil) as? String {
-                ps.alignment = align == "right" ? .right : .center
-            }
+        if block == .math, extraBottomSpacing > 0 {
+            ps.paragraphSpacing = Self.mathOuterParagraphSpacing + extraBottomSpacing
         }
         let current =
             storage.attribute(.paragraphStyle, at: paragraph.location, effectiveRange: nil)
@@ -2506,6 +2667,76 @@ extension BlockTextView {
         isRestylingPresentation = true
         defer { isRestylingPresentation = wasRestyling }
         storage.addAttribute(.paragraphStyle, value: ps, range: paragraph)
+    }
+
+    /// 다중 행 수식 그룹용 — 문단별 줄 높이와 그룹 경계 여백을 관리한다.
+    /// `raw != nil`이면 축소(렌더) 모드로 문단 높이를 균등 배분하고, `raw == nil`이면
+    /// 편집 모드(또는 그룹 해제 시 원래 블록)의 자연 줄 높이로 깨끗이 복원한다.
+    func updateGroupLineHeight(
+        _ raw: CGFloat?,
+        isFirst: Bool = true,
+        isLast: Bool = true,
+        extraBottomSpacing: CGFloat = 0,
+        in paragraph: NSRange
+    ) {
+        guard let storage = textStorage, paragraph.length > 0,
+            paragraph.location < storage.length
+        else { return }
+        let info = blockInfo(in: paragraph)
+        let targetBlock: PurloryBlock = raw == nil ? info.block : .math
+        let targetDelim: String?
+        if targetBlock == .math {
+            if isFirst && isLast {
+                targetDelim = nil
+            } else if isFirst {
+                targetDelim = "open"
+            } else if isLast {
+                targetDelim = "close"
+            } else {
+                targetDelim = "mid"
+            }
+        } else {
+            targetDelim = nil
+        }
+        guard let ps = (styleAttributes(
+            for: targetBlock,
+            checked: info.checked,
+            indent: info.indent,
+            mathDelim: targetDelim
+        )[.paragraphStyle] as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle
+        else { return }
+
+        if let raw {
+            ps.lineSpacing = 0
+            ps.paragraphSpacingBefore = isFirst ? Self.mathOuterParagraphSpacing : 0
+            ps.paragraphSpacing = isLast ? Self.mathOuterParagraphSpacing : 0
+            ps.minimumLineHeight = raw
+            ps.maximumLineHeight = raw
+        } else if targetBlock == .math {
+            ps.minimumLineHeight = 0
+            ps.maximumLineHeight = 0
+            ps.lineSpacing = Self.mathEditLineSpacing
+            ps.paragraphSpacingBefore = isFirst ? Self.mathOuterParagraphSpacing : 0
+            ps.paragraphSpacing = (isLast ? Self.mathOuterParagraphSpacing : 0) + max(0, extraBottomSpacing)
+        } else {
+            if let align = storage.attribute(.purloryAlign, at: paragraph.location, effectiveRange: nil) as? String {
+                ps.alignment = align == "right" ? .right : .center
+            }
+        }
+        let current =
+            storage.attribute(.paragraphStyle, at: paragraph.location, effectiveRange: nil)
+            as? NSParagraphStyle
+        guard current?.isEqual(ps) != true else {
+            if raw == nil { syncCaretParagraphStyleIfInside(paragraph, style: ps) }
+            return
+        }
+        let wasRestyling = isRestylingPresentation
+        isRestylingPresentation = true
+        defer { isRestylingPresentation = wasRestyling }
+        storage.addAttribute(.paragraphStyle, value: ps, range: paragraph)
+        if raw == nil {
+            syncCaretParagraphStyleIfInside(paragraph, style: ps)
+        }
     }
 
     /// loc가 속한 다중 행 수식 그룹의 storage 범위 — 드래그 이동·히트 판정용.

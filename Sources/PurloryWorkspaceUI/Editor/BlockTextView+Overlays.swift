@@ -275,6 +275,7 @@ extension BlockTextView {
     override func layout() {
         super.layout()
         refreshActiveLineHighlight(restartBlink: false)
+        repositionMathPreviewIfNeeded()
     }
 
     /// 캐럿 뷰를 현재 커서 위치·테마 색에 맞추고 블링크를 처음부터 다시 시작한다.

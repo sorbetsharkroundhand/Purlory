@@ -21,6 +21,8 @@ struct EditorOverlayState {
 
     var caretBlinkTimer: Timer?
     var conversationPromptRange: NSRange?
+    var mathPreviewReservedRange: NSRange?
+    var mathPreviewSlotHeight: CGFloat = 0
 
     mutating func teardown() {
         caretBlinkTimer?.invalidate()
@@ -29,5 +31,7 @@ struct EditorOverlayState {
         ghostFadeTask = nil
         toolbarShowTask?.cancel()
         toolbarShowTask = nil
+        mathPreviewReservedRange = nil
+        mathPreviewSlotHeight = 0
     }
 }
