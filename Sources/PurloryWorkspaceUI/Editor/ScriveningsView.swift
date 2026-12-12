@@ -362,6 +362,16 @@ public final class ScriveningsScrollView: NSScrollView {
         host.onTextDidChange = { [weak self] id, source, editor in
             self?.handleHostTextDidChange(id, source: source, editor: editor)
         }
+        host.onComposingDidChange = { [weak self] id, composing, editor in
+            guard let self else { return }
+            self.controller.setComposing(composing, for: id)
+            if composing {
+                if editor.ghostText != nil { editor.ghostText = nil }
+                if self.completionController?.hasSuggestion == true {
+                    self.completionController?.dismissSuggestion()
+                }
+            }
+        }
         host.onSelectionDidChange = { [weak self] id, editor in
             self?.handleHostSelectionDidChange(id, editor: editor)
         }
@@ -504,6 +514,21 @@ public final class ScriveningsScrollView: NSScrollView {
             return false
         }
         guard let completion = completionController else { return false }
+        guard !completion.isMemoryPressurePaused,
+              completion.settings.autocompleteEnabled,
+              completion.settings.authorization == .enabled else {
+            if completion.hasSuggestion {
+                completion.noteEdit(
+                    prefix: "",
+                    caretLocation: textView.selectedRange().location,
+                    isComposing: false,
+                    caretAtParagraphEnd: false
+                )
+            } else if textView.ghostText != nil {
+                textView.ghostText = nil
+            }
+            return false
+        }
         if let window, window.firstResponder !== textView { return false }
 
         let ns = textView.string as NSString
@@ -715,7 +740,7 @@ struct ScriveningsEditorSurface: NSViewRepresentable {
     func makeNSView(context: Context) -> ScriveningsScrollView {
         let scrollView = ScriveningsScrollView(controller: controller)
         context.coordinator.lastExternalRevision = projectSession.externalSourceRevision
-        configure(scrollView)
+        configure(scrollView, coordinator: context.coordinator)
         scrollView.reloadStream()
         return scrollView
     }
@@ -724,7 +749,7 @@ struct ScriveningsEditorSurface: NSViewRepresentable {
         let externalRevision = projectSession.externalSourceRevision
         let savePhase = projectSession.savePhase
         let previousIDs = controller.slots.map(\.id)
-        configure(scrollView)
+        configure(scrollView, coordinator: context.coordinator)
         let nextIDs = controller.slots.map(\.id)
         if previousIDs != nextIDs || scrollView.materializedHosts.isEmpty {
             scrollView.reloadStream()
@@ -741,9 +766,34 @@ struct ScriveningsEditorSurface: NSViewRepresentable {
 
     final class Coordinator {
         var lastExternalRevision: UInt64 = 0
+        private var cachedNavProjectID: WritingProjectID?
+        private var cachedNavData: Data?
+        private var cachedNavDocumentIDs: [WritingDocumentID] = []
+        private var cachedNavTrashedIDs: Set<WritingDocumentID> = []
+        private var cachedNavigation: ProjectNavigation?
+        private(set) var navigationDecodeCount: Int = 0
+
+        func memoizedNavigation(for project: WritingProject) -> ProjectNavigation? {
+            let rawData = project.userData[ProjectNavigation.key]
+            let docIDs = project.documents.map(\.id)
+            if cachedNavProjectID == project.id,
+               cachedNavData == rawData,
+               cachedNavDocumentIDs == docIDs,
+               cachedNavTrashedIDs == project.trashedDocumentIDs {
+                return cachedNavigation
+            }
+            navigationDecodeCount += 1
+            let decoded = try? ProjectNavigation.read(project)
+            cachedNavProjectID = project.id
+            cachedNavData = rawData
+            cachedNavDocumentIDs = docIDs
+            cachedNavTrashedIDs = project.trashedDocumentIDs
+            cachedNavigation = decoded
+            return decoded
+        }
     }
 
-    private func configure(_ scrollView: ScriveningsScrollView) {
+    private func configure(_ scrollView: ScriveningsScrollView, coordinator: Coordinator) {
         scrollView.projectSession = projectSession
         scrollView.vaultStore = vaultStore
         scrollView.completionController = completion
@@ -759,8 +809,10 @@ struct ScriveningsEditorSurface: NSViewRepresentable {
             projectSession?.document(id)?.body ?? ""
         }
 
-        if let project = projectSession.activeProject {
-            let navigation = try? ProjectNavigation.read(project)
+        // Observe metadata-only `projectPresentation` (plus `externalSourceRevision` in `updateNSView`)
+        // so ordinary in-scene body edits never trigger redundant SwiftUI `updateNSView` passes.
+        if let project = projectSession.projectPresentation {
+            let navigation = coordinator.memoizedNavigation(for: project)
             controller.load(scope: scope, project: project, navigation: navigation)
         }
     }

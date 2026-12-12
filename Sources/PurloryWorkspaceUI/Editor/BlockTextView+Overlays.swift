@@ -39,11 +39,19 @@ extension BlockTextView {
     /// selection, focus or layout changes. Keep one background view so moving
     /// between paragraphs cannot leave stale bands behind.
     func refreshActiveLineHighlight(restartBlink: Bool = true) {
+        if restartBlink {
+            overlayState.lastDrawnOverlaySyncKey = nil
+        }
+        _ = syncEditingOverlays(restartBlink: restartBlink)
+    }
+
+    @discardableResult
+    private func syncEditingOverlays(restartBlink: Bool) -> (line: CaretLineGeometry, caretRect: NSRect)? {
         guard nativeTextUpdateDepth == 0, !isTransforming else {
             scheduleEditingOverlayRefresh(restartBlink: restartBlink)
-            return
+            return nil
         }
-        guard !overlayState.refreshingEditingOverlays else { return }
+        guard !overlayState.refreshingEditingOverlays else { return nil }
         overlayState.refreshingEditingOverlays = true
         defer { overlayState.refreshingEditingOverlays = false }
         syncActiveLineView()
@@ -53,7 +61,25 @@ extension BlockTextView {
             setNeedsDisplay(oldSelection.insetBy(dx: -4, dy: -4))
         }
         overlayState.lastSelectionRect = selection
-        syncCaretView(restartBlink: restartBlink)
+        return syncCaretView(restartBlink: restartBlink)
+    }
+
+    private func currentOverlaySyncKey() -> EditorOverlayState.OverlaySyncKey {
+        let marked = hasMarkedText()
+        return EditorOverlayState.OverlaySyncKey(
+            storageEditGeneration: storageEditGeneration,
+            selection: selectedRange(),
+            selectionAffinity: selectionAffinity,
+            hasMarkedText: marked,
+            markedRange: marked ? markedRange() : NSRange(location: NSNotFound, length: 0),
+            isFirstResponder: window?.firstResponder === self,
+            selectedImageLocation: mediaState.selectedImageLocation,
+            boundsSize: bounds.size,
+            textContainerOrigin: textContainerOrigin,
+            containerWidth: textContainer?.size.width ?? 0,
+            fontSize: baseFontSize,
+            lineSpacing: lineSpacing
+        )
     }
 
     /// 현재 선택 하이라이트가 그려질 수 있는 영역 (뷰 좌표). 선택이 없으면 nil.
@@ -274,6 +300,7 @@ extension BlockTextView {
     /// 줄바꿈 폭 변경 등 재배치 후에도 캐럿 뷰·하이라이트가 글자를 따라가게 한다.
     override func layout() {
         super.layout()
+        overlayState.lastDrawnOverlaySyncKey = nil
         refreshActiveLineHighlight(restartBlink: false)
         repositionMathPreviewIfNeeded()
     }
@@ -285,7 +312,8 @@ extension BlockTextView {
     /// 한글보다 짧아 보이므로 capHeight~ascender 사이로 올려 한글 상단까지 덮는다.
     /// 이미지가 객체로 선택된 동안엔 숨긴다 — 이미지 내부는 편집 대상이 아니라
     /// 조작 대상이므로 커서가 보이면 혼란스럽다.
-    func syncCaretView(restartBlink: Bool) {
+    @discardableResult
+    func syncCaretView(restartBlink: Bool) -> (line: CaretLineGeometry, caretRect: NSRect)? {
         let visible =
             window?.firstResponder === self
             && selectedRange().length == 0
@@ -294,7 +322,7 @@ extension BlockTextView {
             overlayState.caretBlinkTimer?.invalidate()
             overlayState.caretBlinkTimer = nil
             caretView.isHidden = true
-            return
+            return nil
         }
         let font = caretLineFont()
         let baseline = line.baselineY
@@ -304,25 +332,34 @@ extension BlockTextView {
         caret.size.height = max(1, glyphTop - font.descender)  // descender 음수
         caret.size.width = 2  // firstRect의 캐럿 폭은 0 — 얇은 표준 폭으로.
         let moved = caretView.isHidden || caretView.frame != caret
-        // A typing frame must never inherit a surrounding SwiftUI/AppKit animation.
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0
-            context.allowsImplicitAnimation = false
-            if caretView.layer?.backgroundColor != insertionPointColor.cgColor {
-                caretView.layer?.backgroundColor = insertionPointColor.cgColor
+        let colorChanged = caretView.layer?.backgroundColor != insertionPointColor.cgColor
+        if moved || colorChanged {
+            // A typing frame must never inherit a surrounding SwiftUI/AppKit animation.
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0
+                context.allowsImplicitAnimation = false
+                if colorChanged {
+                    caretView.layer?.backgroundColor = insertionPointColor.cgColor
+                }
+                if caretView.frame != caret { caretView.frame = caret }
+                if caretView.isHidden { caretView.isHidden = false }
             }
-            if caretView.frame != caret { caretView.frame = caret }
-            if caretView.isHidden { caretView.isHidden = false }
         }
         if restartBlink || moved || overlayState.caretBlinkTimer == nil { restartCaretBlink() }
+        return (line, rect)
     }
 
     /// 블링크를 "보임" 상태부터 다시 시작한다 — 타이핑·이동 중엔 캐럿이
     /// 항상 또렷하게 보이고, 멈춘 뒤부터 부드럽게 깜빡인다.
+    /// Reuses a single repeating `Timer` by advancing `fireDate` instead of invalidating/allocating per keystroke.
     func restartCaretBlink() {
-        overlayState.caretBlinkTimer?.invalidate()
         caretView.layer?.removeAllAnimations()
-        caretView.alphaValue = 1
+        if caretView.alphaValue != 1 { caretView.alphaValue = 1 }
+        let nextFireDate = Date(timeIntervalSinceNow: EditorTiming.caretBlinkInterval)
+        if let existing = overlayState.caretBlinkTimer, existing.isValid {
+            existing.fireDate = nextFireDate
+            return
+        }
         overlayState.caretBlinkTimer = Timer.scheduledTimer(withTimeInterval: EditorTiming.caretBlinkInterval, repeats: true) {
             [weak self] timer in
             guard self != nil else {
@@ -442,7 +479,13 @@ extension BlockTextView {
         super.draw(dirtyRect)
         // TextKit has now drawn the final glyph layout, including first-character
         // fallback fonts and the empty-to-nonempty paragraph transition.
-        refreshActiveLineHighlight(restartBlink: false)
+        // Skip redundant overlay sync when `draw(_:)` fires repeatedly for identical layout/selection state.
+        let syncKey = currentOverlaySyncKey()
+        var syncedGeometry: (line: CaretLineGeometry, caretRect: NSRect)? = nil
+        if overlayState.lastDrawnOverlaySyncKey != syncKey {
+            syncedGeometry = syncEditingOverlays(restartBlink: false)
+            overlayState.lastDrawnOverlaySyncKey = syncKey
+        }
         workspaceInteraction?.draw(dirtyRect)
 
         // 이미지 이동 드래그 중 드롭 위치 표시선 (요구 B).
@@ -454,9 +497,18 @@ extension BlockTextView {
 
         guard let ghost = ghostText, !ghost.isEmpty,
             !hasMarkedText(),
-            selectedRange().length == 0,
-            let caretRect = caretRectInView()
+            selectedRange().length == 0
         else { return }
+        let caretRect: NSRect
+        let lineGeometry: CaretLineGeometry?
+        if let syncedGeometry {
+            caretRect = syncedGeometry.caretRect
+            lineGeometry = syncedGeometry.line
+        } else {
+            guard let rect = caretRectInView() else { return }
+            caretRect = rect
+            lineGeometry = caretLineGeometry()
+        }
 
         // 커서 문단의 실제 폰트로 그린다 — 제목 줄에서도 크기가 맞는다.
         let font = (typingAttributes[.font] as? NSFont) ?? bodyFont
@@ -466,7 +518,7 @@ extension BlockTextView {
         ]
         // 프래그먼트 top(caretRect.minY)이 아니라 본문 글리프와 같은
         // 베이스라인에 맞춰야 실제 글자 높이와 일치한다 (줄 간격과 무관하게).
-        let y = caretBaselineY().map { $0 - font.ascender } ?? caretRect.minY
+        let y = lineGeometry.map { $0.baselineY - font.ascender } ?? caretRect.minY
         let attributed = NSAttributedString(string: ghost, attributes: attributes)
         let containerWidth = textContainer?.size.width ?? bounds.width
         // 커서 오른쪽 남은 폭 — 줄 끝·좁은 창에서 클리핑되지 않게 (#24).
@@ -490,7 +542,7 @@ extension BlockTextView {
         // fragment and start at its maxY: that is the next visual line boundary and it
         // naturally includes heading/paragraph spacing and extra-line-fragment geometry.
         let wrappedY = Self.ghostWrappedOriginY(
-            currentLineFragment: caretLineFragmentRectInView(),
+            currentLineFragment: lineGeometry?.fragment,
             caretRect: caretRect,
             fallbackLineHeight: lineHeight)
         attributed.draw(

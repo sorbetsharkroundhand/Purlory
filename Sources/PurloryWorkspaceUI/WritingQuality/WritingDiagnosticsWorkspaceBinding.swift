@@ -23,6 +23,8 @@ final class WritingDiagnosticsWorkspaceBinding {
     private var active = true
     private(set) var isActiveParagraphQuietWindow = false
     private var activeTypingParagraphRange: WritingDiagnosticRange?
+    private var activeTypingNativeParagraph: NSRange?
+    private var activeTypingNativeRevision: UInt64?
     private var findingIDs: [String: String] = [:]
     private var insightCache: [String: (stamp: WritingDiagnosticsStamp, insight: MarginInsight?)] = [:]
     private let actions: WritingDiagnosticsActions
@@ -120,6 +122,15 @@ final class WritingDiagnosticsWorkspaceBinding {
         }
         isActiveParagraphQuietWindow = true
         activeTypingParagraphRange = editor.activeEditingSourceParagraphRange(revision: commit.nativeRevision)
+        let ns = editor.string as NSString
+        if ns.length > 0 {
+            let clamped = min(max(0, editor.selectedRange().location), ns.length)
+            activeTypingNativeParagraph = ns.paragraphRange(for: NSRange(location: clamped, length: 0))
+            activeTypingNativeRevision = commit.nativeRevision
+        } else {
+            activeTypingNativeParagraph = nil
+            activeTypingNativeRevision = nil
+        }
         quietWindowTask?.cancel()
         quietWindowTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(1800))
@@ -132,6 +143,8 @@ final class WritingDiagnosticsWorkspaceBinding {
         quietWindowTask = nil
         isActiveParagraphQuietWindow = false
         activeTypingParagraphRange = nil
+        activeTypingNativeParagraph = nil
+        activeTypingNativeRevision = nil
     }
     func flushActiveParagraphQuietWindow() {
         guard isActiveParagraphQuietWindow || activeTypingParagraphRange != nil else { return }
@@ -142,8 +155,26 @@ final class WritingDiagnosticsWorkspaceBinding {
         guard active, isActiveParagraphQuietWindow,
               let editor = bridge?.editor,
               notification.object as? BlockTextView === editor else { return }
+        if editor.selectedRange().length > 0 {
+            clearQuietWindow()
+            publish()
+            return
+        }
+        // Fast O(1) native paragraph comparison before invoking 3x Treap `nativeRows.sourceCoverage`.
+        if !editor.hasMarkedText(),
+           let activeTypingNativeParagraph,
+           activeTypingNativeRevision == editor.writingNativeRevision {
+            let ns = editor.string as NSString
+            if ns.length > 0 {
+                let clamped = min(max(0, editor.selectedRange().location), ns.length)
+                let currentNative = ns.paragraphRange(for: NSRange(location: clamped, length: 0))
+                if currentNative == activeTypingNativeParagraph {
+                    return
+                }
+            }
+        }
         let currentParagraph = editor.activeEditingSourceParagraphRange(revision: editor.writingNativeRevision)
-        if editor.selectedRange().length > 0 || currentParagraph != activeTypingParagraphRange {
+        if currentParagraph != activeTypingParagraphRange {
             clearQuietWindow()
             publish()
         }

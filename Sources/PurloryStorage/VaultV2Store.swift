@@ -118,7 +118,53 @@ public actor VaultV2Store {
         folderPath: String? = nil
     ) throws -> VaultV2DocumentEntry {
         try withVaultLock {
-            let currentManifest = try readManifestUnlocked()
+            var currentManifest = try readManifestUnlocked()
+            // Fast O(1) body-only update path: avoid reading/hashing all sibling `.md` files, assets, and userData.
+            if title == nil, folderPath == nil, let body {
+                guard let index = currentManifest.documents.firstIndex(where: { $0.id == id }) else {
+                    throw ProjectStoreError.invalidManifest
+                }
+                var entry = currentManifest.documents[index]
+                let targetURL = try vaultURL(entry.relativePath)
+                let data = Data(body.utf8)
+                let contentHash = ProjectDigest.hash(data)
+
+                if entry.contentHash == contentHash,
+                   let previousIdentity = entry.fileIdentity,
+                   files.fileExists(at: targetURL),
+                   let diskIdentity = try? VaultV2FileIdentity.capture(at: targetURL),
+                   diskIdentity == previousIdentity,
+                   diskIdentity.size == Int64(data.count) {
+                    return entry
+                }
+
+                let existingMatchesDisk: Bool
+                if files.fileExists(at: targetURL),
+                   let existingBytes = try? files.read(targetURL),
+                   existingBytes == data {
+                    existingMatchesDisk = true
+                } else {
+                    existingMatchesDisk = false
+                }
+
+                if !existingMatchesDisk {
+                    try files.createDirectory(at: targetURL.deletingLastPathComponent())
+                    recordSelfWrite(relativePath: entry.relativePath, contentHash: contentHash)
+                    try files.writeAtomically(data, to: targetURL)
+                }
+
+                let verifiedBytes = try files.read(targetURL)
+                guard verifiedBytes == data else {
+                    throw ProjectStoreError.damagedFile(entry.relativePath)
+                }
+
+                entry.contentHash = contentHash
+                entry.fileIdentity = try? VaultV2FileIdentity.capture(at: targetURL)
+                currentManifest.documents[index] = entry
+                try commitManifestUnlocked(currentManifest)
+                return entry
+            }
+
             let fallbacks: [WritingDocumentID: String] = body.map { [id: $0] } ?? [:]
             var project = try materializeUnlocked(
                 currentManifest,
@@ -832,6 +878,7 @@ public actor VaultV2Store {
 
         var newEntries: [VaultV2DocumentEntry] = []
         var writtenPaths = Set<String>()
+        var verifiedUnchangedDocumentIDs = Set<WritingDocumentID>()
 
         for document in project.documents {
             try Task.checkCancellation()
@@ -841,6 +888,28 @@ public actor VaultV2Store {
             let targetURL = try vaultURL(planned.relativePath)
             let data = Data(document.body.utf8)
             let contentHash = ProjectDigest.hash(data)
+
+            if let previous = previousEntriesByID[document.id],
+               previous.relativePath == planned.relativePath,
+               previous.contentHash == contentHash,
+               let previousIdentity = previous.fileIdentity,
+               files.fileExists(at: targetURL),
+               let diskIdentity = try? VaultV2FileIdentity.capture(at: targetURL),
+               diskIdentity == previousIdentity,
+               diskIdentity.size == Int64(data.count) {
+                newEntries.append(VaultV2DocumentEntry(
+                    id: document.id,
+                    title: document.title,
+                    kind: document.kind,
+                    relativePath: planned.relativePath,
+                    folderPath: planned.folderPath,
+                    contentHash: contentHash,
+                    fileIdentity: diskIdentity
+                ))
+                writtenPaths.insert(planned.relativePath.lowercased())
+                verifiedUnchangedDocumentIDs.insert(document.id)
+                continue
+            }
 
             let existingMatchesDisk: Bool
             if files.fileExists(at: targetURL),
@@ -924,8 +993,12 @@ public actor VaultV2Store {
             userData: userDataRecords
         )
 
-        // Verify all durable files before committing manifest
-        _ = try materializeUnlocked(manifest, verifyDocumentHashes: true)
+        // Verify all durable files before committing manifest (skipping unchanged docs already verified via lstat identity + contentHash)
+        _ = try materializeUnlocked(
+            manifest,
+            verifyDocumentHashes: true,
+            skippingVerifiedDocumentIDs: verifiedUnchangedDocumentIDs
+        )
         try commitManifestUnlocked(manifest)
 
         // Remove obsolete `.md` files that were previously owned by this manifest (renamed/moved/deleted)
@@ -1016,13 +1089,17 @@ public actor VaultV2Store {
     private func materializeUnlocked(
         _ manifest: VaultV2Manifest,
         verifyDocumentHashes: Bool,
-        missingBodyFallbacks: [WritingDocumentID: String] = [:]
+        missingBodyFallbacks: [WritingDocumentID: String] = [:],
+        skippingVerifiedDocumentIDs: Set<WritingDocumentID> = []
     ) throws -> WritingProject {
         var documents: [WritingDocument] = []
         documents.reserveCapacity(manifest.documents.count)
 
         for entry in manifest.documents {
             try Task.checkCancellation()
+            if skippingVerifiedDocumentIDs.contains(entry.id) {
+                continue
+            }
             let url = try vaultURL(entry.relativePath)
             if !verifyDocumentHashes, !files.fileExists(at: url), let fallbackBody = missingBodyFallbacks[entry.id] {
                 documents.append(WritingDocument(id: entry.id, title: entry.title, body: fallbackBody, kind: entry.kind))

@@ -1711,18 +1711,28 @@ extension BlockTextView {
 
     /// 커서가 떠난 문단의 raw `$…$`를 원자로 접는다. 커서 문단은 편집 중일 수 있어
     /// 건드리지 않고 플래그만 유지한다 — 다음 커서 이동 때 접힌다.
-    func collapseRawInlineMath(awayFrom sel: NSRange, in ranges: [NSRange]) {
-        guard mediaState.mayHaveInlineMath else { return }
+    @discardableResult
+    func collapseRawInlineMath(awayFrom sel: NSRange, in ranges: [NSRange]) -> Bool {
+        guard mediaState.mayHaveInlineMath, !hasMarkedText(), let storage = textStorage else { return false }
         let paragraphs = ranges.flatMap { indexedMediaParagraphs(in: $0) }
         var seen = Set<Int>()
+        var didCollapse = false
         for paragraph in paragraphs.sorted(by: { $0.range.location > $1.range.location }) {
             let para = paragraph.range
             guard seen.insert(para.location).inserted else { continue }
+            let ns = storage.string as NSString
+            guard para.upperBound <= ns.length,
+                  ns.range(of: "$", options: .literal, range: para).location != NSNotFound
+            else { continue }
             let contentEnd = para.location + (paragraphContent(para) as NSString).length
             let caretInside = NSIntersectionRange(sel, para).length > 0
                 || (sel.location >= para.location && sel.location <= contentEnd)
-            if !caretInside, convertInlineMath(in: para) > 0 { needsDisplay = true }
+            if !caretInside, convertInlineMath(in: para) > 0 {
+                didCollapse = true
+                needsDisplay = true
+            }
         }
+        return didCollapse
         // Keep the flag conservative until load/global restyle. A scoped pass cannot
         // prove that a distant raw span disappeared without scanning the document.
     }
@@ -1934,22 +1944,45 @@ extension BlockTextView {
 
     /// Rebase published graphics and cleanup scopes before consuming the next edit.
     func rebaseRenderedMedia(replacing edit: NSRange, withLength length: Int) {
+        if mediaState.mathRenders.isEmpty,
+           mediaState.imageRenders.isEmpty,
+           mediaState.mathRenderErrors.isEmpty,
+           mediaState.previousClearRanges.isEmpty,
+           mediaState.previousMathGroups.isEmpty,
+           overlayState.mathPreviewReservedRange == nil,
+           mediaState.selectedImageLocation == nil
+        {
+            if let lastSel = mediaState.lastSelectionRange {
+                mediaState.lastSelectionRange = rebaseMediaRange(lastSel, replacing: edit, withLength: length)
+            }
+            return
+        }
         func moved(_ range: NSRange) -> NSRange { rebaseMediaRange(range, replacing: edit, withLength: length) }
         func edited(_ range: NSRange) -> Bool {
             NSIntersectionRange(range, edit).length > 0
                 || (edit.length == 0 && edit.location >= range.location && edit.location <= range.upperBound)
         }
-        mediaState.mathRenders = mediaState.mathRenders.compactMap { edited($0.range) ? nil : (moved($0.range), $0.image) }
-        mediaState.imageRenders = mediaState.imageRenders.compactMap { item in
-            guard !edited(item.range) else { return nil }
-            return ImageRender(range: moved(item.range), image: item.image, size: item.size,
-                align: item.align, selected: item.selected, failure: item.failure)
+        if !mediaState.mathRenders.isEmpty {
+            mediaState.mathRenders = mediaState.mathRenders.compactMap { edited($0.range) ? nil : (moved($0.range), $0.image) }
         }
-        mediaState.mathRenderErrors = Dictionary(mediaState.mathRenderErrors.map {
-            (moved(NSRange(location: $0.key, length: 0)).location, $0.value)
-        }, uniquingKeysWith: { _, latest in latest })
-        mediaState.previousClearRanges = mediaState.previousClearRanges.map(moved).filter { $0.length > 0 }
-        mediaState.previousMathGroups = mediaState.previousMathGroups.map(moved).filter { $0.length > 0 }
+        if !mediaState.imageRenders.isEmpty {
+            mediaState.imageRenders = mediaState.imageRenders.compactMap { item in
+                guard !edited(item.range) else { return nil }
+                return ImageRender(range: moved(item.range), image: item.image, size: item.size,
+                    align: item.align, selected: item.selected, failure: item.failure)
+            }
+        }
+        if !mediaState.mathRenderErrors.isEmpty {
+            mediaState.mathRenderErrors = Dictionary(mediaState.mathRenderErrors.map {
+                (moved(NSRange(location: $0.key, length: 0)).location, $0.value)
+            }, uniquingKeysWith: { _, latest in latest })
+        }
+        if !mediaState.previousClearRanges.isEmpty {
+            mediaState.previousClearRanges = mediaState.previousClearRanges.map(moved).filter { $0.length > 0 }
+        }
+        if !mediaState.previousMathGroups.isEmpty {
+            mediaState.previousMathGroups = mediaState.previousMathGroups.map(moved).filter { $0.length > 0 }
+        }
         mediaState.lastSelectionRange = mediaState.lastSelectionRange.map(moved)
         if let reserved = overlayState.mathPreviewReservedRange {
             let movedReserved = moved(reserved)
@@ -2001,7 +2034,32 @@ extension BlockTextView {
         defer { if let traceToken { recorder?.endPhase(traceToken) } }
         guard let layoutManager, let storage = textStorage else { return }
         mediaState.lastRenderParagraphCount = 0
+        // Never perform heavy media scans or inline-math mutations during active Hangul IME composition.
+        if hasMarkedText(), !forceRender, !limitToVisible {
+            return
+        }
+        let initialSelection = selectedRange()
+        let focused = window?.firstResponder === self
+        let currentContrast = resolvedIncreaseContrast
+        let currentWidth = bounds.width
         let fullRefresh = forceRender || mediaState.paragraphIndex?.utf16Length != storage.length
+        if !fullRefresh, !limitToVisible, !isRestylingPresentation, mediaState.dirtyRanges.isEmpty,
+           let lastKey = mediaState.lastRefreshKey,
+           lastKey.storageEditGeneration == storageEditGeneration,
+           lastKey.selection == initialSelection,
+           lastKey.focused == focused,
+           lastKey.selectedImageLocation == mediaState.selectedImageLocation,
+           lastKey.isSourceMode == isSourceMode,
+           lastKey.palette == palette,
+           lastKey.baseFontSize == baseFontSize,
+           lastKey.lineSpacing == lineSpacing,
+           lastKey.proseLayout == proseLayout,
+           lastKey.increaseContrast == currentContrast,
+           abs(lastKey.boundsWidth - currentWidth) <= 0.5,
+           (!collapseInlineMath || lastKey.collapsedInlineMath)
+        {
+            return
+        }
         _ = indexedMediaParagraphs(in: NSRange(location: 0, length: 0))
 
         // 빠른 경로: 렌더 중인 블록도, 이미 렌더된 것도, 이미지 선택도 없고 소스에
@@ -2016,7 +2074,7 @@ extension BlockTextView {
             mediaState.previousClearRanges.isEmpty, mediaState.selectedImageLocation == nil, !mediaState.mayHaveMarkers, !mediaState.mayHaveInlineMath {
             let source = storage.string as NSString
             let caretPara = source.paragraphRange(
-                for: NSRange(location: min(selectedRange().location, source.length), length: 0))
+                for: NSRange(location: min(initialSelection.location, source.length), length: 0))
             let caretBlock = blockInfo(in: caretPara).block
             let previousBlock = mediaState.lastSelectionRange.map {
                 blockInfo(in: source.paragraphRange(for: NSRange(
@@ -2028,17 +2086,57 @@ extension BlockTextView {
                 cancelMathPreview()
                 hideMathPreview()
                 _ = takeMediaDirtyRanges()
-                mediaState.lastSelectionRange = selectedRange()
+                mediaState.lastSelectionRange = initialSelection
+                mediaState.lastRefreshKey = EditorMediaRenderState.LastRefreshKey(
+                    storageEditGeneration: storageEditGeneration,
+                    selection: initialSelection,
+                    focused: focused,
+                    selectedImageLocation: mediaState.selectedImageLocation,
+                    isSourceMode: isSourceMode,
+                    collapsedInlineMath: collapseInlineMath,
+                    palette: palette,
+                    baseFontSize: baseFontSize,
+                    lineSpacing: lineSpacing,
+                    proseLayout: proseLayout,
+                    increaseContrast: currentContrast,
+                    boundsWidth: currentWidth
+                )
                 return
             }
         }
-        if !limitToVisible, collapseInlineMath, activeTextChangeDepth == 0, activePasteDepth == 0,
-            undoManager?.isUndoing != true, undoManager?.isRedoing != true
-        {
-            collapseRawInlineMath(awayFrom: selectedRange(), in: mediaRenderWorkRanges(full: fullRefresh))
+        var didCollapseInlineMath = false
+        let willRunInlineCollapse = !limitToVisible && collapseInlineMath && activeTextChangeDepth == 0
+            && activePasteDepth == 0 && undoManager?.isUndoing != true && undoManager?.isRedoing != true
+        if willRunInlineCollapse, mediaState.mayHaveInlineMath {
+            let collapseRanges: [NSRange]
+            if fullRefresh {
+                collapseRanges = [NSRange(location: 0, length: storage.length)]
+            } else {
+                var requests = mediaState.dirtyRanges
+                if let prior = mediaState.lastSelectionRange { requests.append(prior) }
+                let total = storage.length
+                collapseRanges = mergedMediaRanges(requests.compactMap { req -> NSRange? in
+                    let loc = min(max(0, req.location), total)
+                    let len = min(max(0, req.length), total - loc)
+                    return NSRange(location: loc, length: len)
+                })
+            }
+            if !collapseRanges.isEmpty {
+                didCollapseInlineMath = collapseRawInlineMath(awayFrom: selectedRange(), in: collapseRanges)
+            }
         }
         let scanRanges = mediaRenderWorkRanges(full: fullRefresh)
         _ = takeMediaDirtyRanges()
+        let previousClearSnapshot = mediaState.previousClearRanges
+        let previousMathSnapshot = mediaState.mathRenders.map { ($0.range, ObjectIdentifier($0.image)) }
+        let previousImageSnapshot = mediaState.imageRenders.map {
+            ($0.range, ObjectIdentifier($0.image), $0.size, $0.align, $0.selected, $0.failure)
+        }
+        let previousMathErrorsSnapshot = mediaState.mathRenderErrors
+        let previousMathGroupsSnapshot = mediaState.previousMathGroups
+        let hadMathPreviewVisible = mediaState.mathPreviewHost?.superview === self
+        var removedAnyClearAttribute = false
+
         func affected(_ range: NSRange) -> Bool {
             fullRefresh || scanRanges.contains { NSIntersectionRange($0, range).length > 0 }
         }
@@ -2048,6 +2146,7 @@ extension BlockTextView {
             if length > 0 {
                 layoutManager.removeTemporaryAttribute(.foregroundColor, forCharacterRange:
                     (storage.string as NSString).paragraphRange(for: NSRange(location: location, length: length)))
+                removedAnyClearAttribute = true
             }
         }
         mediaState.previousClearRanges = fullRefresh || limitToVisible ? [] : mediaState.previousClearRanges.filter { !affected($0) }
@@ -2059,9 +2158,6 @@ extension BlockTextView {
         // 편집 모드인 수식 그룹 — 루프 뒤 라이브 미리보기 패널을 붙인다.
         var editingMath: (para: NSRange, source: String)?
         let sel = selectedRange()
-        // 포커스가 사이드바 등 밖에 있으면 커서가 문단에 남아 있어도 렌더한다 —
-        // 수식·이미지가 문서 마지막 문단일 때 소스가 계속 보이는 문제 방지.
-        let focused = window?.firstResponder === self
 
         var indexed: [Int: ParagraphRenderIndex.Paragraph] = [:]
         for range in scanRanges {
@@ -2311,7 +2407,22 @@ extension BlockTextView {
         self.mediaState.mathRenderErrors = collectedMathErrors
         mediaState.imageRenders = images.sorted { $0.range.location < $1.range.location }
         if fullRefresh { syncMarkerFlag() }
-        mediaState.lastSelectionRange = selectedRange()
+        let finalSelection = selectedRange()
+        mediaState.lastSelectionRange = finalSelection
+        mediaState.lastRefreshKey = EditorMediaRenderState.LastRefreshKey(
+            storageEditGeneration: storageEditGeneration,
+            selection: finalSelection,
+            focused: focused,
+            selectedImageLocation: mediaState.selectedImageLocation,
+            isSourceMode: isSourceMode,
+            collapsedInlineMath: willRunInlineCollapse,
+            palette: palette,
+            baseFontSize: baseFontSize,
+            lineSpacing: lineSpacing,
+            proseLayout: proseLayout,
+            increaseContrast: currentContrast,
+            boundsWidth: currentWidth
+        )
         repositionImageBox()  // 렌더/줄 높이 변화에 박스 위치를 맞춘다.
         // Keep live preview beside its source inside the same math block. Retain
         // the existing debounce so typing does not add a render on every key.
@@ -2329,9 +2440,39 @@ extension BlockTextView {
             cancelMathPreview()
             hideMathPreview()
         }
-        // 렌더된 이미지 위 포인터 커서 rect를 새 위치로 갱신한다.
-        window?.invalidateCursorRects(for: self)
-        needsDisplay = true
+
+        let mathRendersChanged = mediaState.mathRenders.count != previousMathSnapshot.count
+            || zip(mediaState.mathRenders, previousMathSnapshot).contains {
+                $0.0.range != $0.1.0 || ObjectIdentifier($0.0.image) != $0.1.1
+            }
+        let imageRendersChanged = mediaState.imageRenders.count != previousImageSnapshot.count
+            || zip(mediaState.imageRenders, previousImageSnapshot).contains {
+                $0.0.range != $0.1.0
+                    || ObjectIdentifier($0.0.image) != $0.1.1
+                    || $0.0.size != $0.1.2
+                    || $0.0.align != $0.1.3
+                    || $0.0.selected != $0.1.4
+                    || $0.0.failure != $0.1.5
+            }
+        let clearAttributesChanged = removedAnyClearAttribute
+            || mediaState.previousClearRanges != previousClearSnapshot
+        let previewChanged = (editingMath != nil) != hadMathPreviewVisible
+        let rendersOrAttributesChanged = fullRefresh
+            || didCollapseInlineMath
+            || mathRendersChanged
+            || imageRendersChanged
+            || clearAttributesChanged
+            || mediaState.mathRenderErrors != previousMathErrorsSnapshot
+            || mediaState.previousMathGroups != previousMathGroupsSnapshot
+            || previewChanged
+
+        if fullRefresh || imageRendersChanged || mathRendersChanged {
+            // 렌더된 이미지·수식 위 포인터 커서 rect를 새 위치로 갱신한다.
+            window?.invalidateCursorRects(for: self)
+        }
+        if rendersOrAttributesChanged {
+            needsDisplay = true
+        }
     }
 
     /// 미리보기 렌더 예약 — 이미 예약이 있으면 소스만 교체한다 (타이머 리셋 없음,

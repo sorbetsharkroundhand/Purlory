@@ -33,7 +33,13 @@ struct WorkspaceEntityEvent: Equatable {
     private(set) var isDragging = false { willSet { presentationWillChange.send(); _isDraggingEvents.send(newValue) } }
     var typewriter = false { willSet { presentationWillChange.send() } didSet { persist(); presentationDidChange.send() } }
     var focusDimming = false { willSet { presentationWillChange.send() } didSet { persist(); presentationDidChange.send() } }
-    var whisperTyping = false { willSet { presentationWillChange.send(); _whisperTypingEvents.send(newValue) } }
+    var whisperTyping = false {
+        willSet {
+            guard whisperTyping != newValue else { return }
+            presentationWillChange.send()
+            _whisperTypingEvents.send(newValue)
+        }
+    }
     var expandedItem: String? { willSet { presentationWillChange.send() } }
     private(set) var selectedTile: WorkspaceTileID? { willSet { presentationWillChange.send() } }
     private(set) var scriveningsScope: ScriveningsScope? { willSet { presentationWillChange.send() } didSet { presentationDidChange.send() } }

@@ -225,6 +225,10 @@ struct WorkspaceSurface: View {
             }
             .frame(width: 0, height: 0)
         )
+        .background(
+            WorkspaceSaveMirrorObservation(session: projectSession, vaultRuntime: activeVaultRuntime)
+                .frame(width: 0, height: 0)
+        )
         .onAppear {
             configureSpatial()
             activeVaultRuntime.reconcileActiveProject(session: projectSession)
@@ -315,12 +319,6 @@ struct WorkspaceSurface: View {
         .onChange(of: projectSession.projectPresentation?.id) { _, _ in
             configureSpatial()
             activeVaultRuntime.reconcileActiveProject(session: projectSession)
-        }
-        .onChange(of: projectSession.savePhase) { _, phase in
-            guard phase == .saved, activeVaultRuntime.activeVaultStore != nil else { return }
-            Task { @MainActor in
-                await activeVaultRuntime.mirrorSavedProjectIfAttached(session: projectSession)
-            }
         }
         .onChange(of: projectSession.projectPresentation?.trashedDocumentIDs) { _, _ in configureSpatial() }
         .onChange(of: section) { _, value in
@@ -811,6 +809,23 @@ private struct WorkspaceOutlineObservation: View {
             }
             .onChange(of: outline.prepared) { _, prepared in
                 onPreparedChange(prepared?.identity)
+            }
+    }
+}
+
+/// Keep save-phase observation out of `WorkspaceSurface.body` so `.saved -> .dirty -> .saving -> .saved`
+/// transitions never re-evaluate the workspace chrome, spatial canvas, or pouch bridge.
+private struct WorkspaceSaveMirrorObservation: View {
+    let session: ProjectSession
+    let vaultRuntime: VaultWorkspaceRuntime
+
+    var body: some View {
+        Color.clear
+            .onChange(of: session.savePhase) { _, phase in
+                guard phase == .saved, vaultRuntime.activeVaultStore != nil else { return }
+                Task { @MainActor in
+                    await vaultRuntime.mirrorSavedProjectIfAttached(session: session)
+                }
             }
     }
 }

@@ -161,7 +161,16 @@ final class SpatialWorkspaceCanvasView: NSView {
                 changed = true
             }
         }
-        if layoutTiles() { changed = true }
+        let needsLayoutPass = changed
+            || geometryLayout != nextLayout
+            || geometryViewport != viewport
+            || model.isDragging
+            || dragTracking
+            || revealedSequence != model.revealSequence
+            || !newTiles.isEmpty
+            || !frameTransitions.isEmpty
+            || !dragOverlay.isHidden
+        if needsLayoutPass, layoutTiles() { changed = true }
         return changed
     }
 
@@ -906,8 +915,6 @@ struct SpatialDocumentTile: View {
     @AppStorage(PurloryUserDefaultsKeys.chromeHidden) private var chromeHidden = false
     @State private var longParagraphOpen = false
 
-    private var quietChrome: Bool { model.whisperTyping || chromeHidden }
-
     private var isActiveTile: Bool {
         model.selectedTile == nil ? session.selectedDocumentID == documentID : model.selectedTile == .document(documentID)
     }
@@ -926,9 +933,10 @@ struct SpatialDocumentTile: View {
                 session: session,
                 requests: requests,
                 completion: completion,
+                model: model,
                 documentID: documentID,
                 theme: theme,
-                quietChrome: quietChrome,
+                chromeHidden: chromeHidden,
                 longParagraphOpen: $longParagraphOpen
             )
         }
@@ -947,13 +955,15 @@ private struct SpatialDocumentFooterBar: View {
     @Bindable var session: ProjectSession
     let requests: ProjectEditorRequests
     @Bindable var completion: CompletionController
+    @Bindable var model: SpatialWorkspaceController
     let documentID: WritingDocumentID
     let theme: PurloryTheme
-    let quietChrome: Bool
+    let chromeHidden: Bool
     @Binding var longParagraphOpen: Bool
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @State private var hoveringStats = false
     @State private var statsRevision = 0
+    private var quietChrome: Bool { model.whisperTyping || chromeHidden }
     private var increaseContrast: Bool {
         colorSchemeContrast == .increased || NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
     }

@@ -8,7 +8,23 @@ struct EditorOverlayState {
     var ghostFadeTask: Task<Void, Never>?
     var ghostGeneration = 0
 
+    struct OverlaySyncKey: Equatable {
+        var storageEditGeneration: UInt64
+        var selection: NSRange
+        var selectionAffinity: NSSelectionAffinity
+        var hasMarkedText: Bool
+        var markedRange: NSRange
+        var isFirstResponder: Bool
+        var selectedImageLocation: Int?
+        var boundsSize: CGSize
+        var textContainerOrigin: CGPoint
+        var containerWidth: CGFloat
+        var fontSize: CGFloat
+        var lineSpacing: CGFloat
+    }
+
     var lastSelectionRect: NSRect?
+    var lastDrawnOverlaySyncKey: OverlaySyncKey?
     var refreshingEditingOverlays = false
     var editingOverlayRefreshPending = false
     var pendingCaretBlinkRestart = false
@@ -27,6 +43,7 @@ struct EditorOverlayState {
     mutating func teardown() {
         caretBlinkTimer?.invalidate()
         caretBlinkTimer = nil
+        lastDrawnOverlaySyncKey = nil
         ghostFadeTask?.cancel()
         ghostFadeTask = nil
         toolbarShowTask?.cancel()

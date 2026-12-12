@@ -5,6 +5,7 @@ extension BlockTextView {
     func invalidateMediaIndex() {
         mediaState.paragraphIndex = nil
         mediaState.lastSelectionRange = nil
+        mediaState.lastRefreshKey = nil
         mediaState.dirtyRanges = [NSRange(location: 0, length: textStorage?.length ?? 0)]
     }
 
@@ -54,6 +55,7 @@ extension BlockTextView {
             mediaState.dirtyRanges = mediaState.dirtyRanges.map { rebaseMediaRange($0, replacing: oldEdit, withLength: edited.length) }
         }
         mediaState.dirtyRanges = mergedMediaRanges(mediaState.dirtyRanges + [newRange])
+        mediaState.lastRefreshKey = nil
     }
 
     func writingStatistics(goal: Int = 500) -> WorkspaceWritingStatistics {

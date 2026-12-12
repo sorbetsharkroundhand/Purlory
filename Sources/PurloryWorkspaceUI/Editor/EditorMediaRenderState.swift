@@ -5,12 +5,29 @@ import SwiftUI
 /// Math/image rendering state, incremental paragraph render index, and preview lifecycle owned by `BlockTextView`.
 @MainActor
 struct EditorMediaRenderState {
+    struct LastRefreshKey: Equatable {
+        var storageEditGeneration: UInt64
+        var selection: NSRange
+        var focused: Bool
+        var selectedImageLocation: Int?
+        var isSourceMode: Bool
+        var collapsedInlineMath: Bool
+        var palette: PurloryTheme
+        var baseFontSize: CGFloat
+        var lineSpacing: CGFloat
+        var proseLayout: EditorProseLayout
+        var increaseContrast: Bool
+        var boundsWidth: CGFloat
+    }
+
     var paragraphIndex: ParagraphRenderIndex?
     var dirtyRanges: [NSRange] = []
     var indexBuildCount = 0
     var lastIndexUpdateParagraphs = 0
     var lastRenderParagraphCount = 0
     var lastSelectionRange: NSRange?
+    var lastEditedCharacterRange: NSRange?
+    var lastRefreshKey: LastRefreshKey?
 
     /// Rendered display-math paragraphs (single or multi-line groups) drawn by `PurloryLayoutManager`.
     var mathRenders: [(range: NSRange, image: NSImage)] = []

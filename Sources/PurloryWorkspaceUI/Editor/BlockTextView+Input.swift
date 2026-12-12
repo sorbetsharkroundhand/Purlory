@@ -162,10 +162,9 @@ extension BlockTextView {
             transformMarkerIfNeeded()
             reconcileMultilineMathAfterTyping()
             transformInlineMarkerIfNeeded()
-        }
-        // IME 조합 중에도 갱신 — 문단 위치가 밀리면 렌더 range를 다시 잡아야 한다.
-        if activePasteDepth == 0, !isSourceMode, !isUndoingOrRedoing {
             refreshRenderedBlocks()
+        } else if hasMarkedText() {
+            mediaState.lastRenderParagraphCount = 0
         }
         scheduleEditingOverlayRefresh(restartBlink: true)
     }
@@ -1061,6 +1060,16 @@ extension BlockTextView {
         let anchor = min(sel.location, max(0, ns.length - 1))
         let para = ns.paragraphRange(for: NSRange(location: anchor, length: 0))
         let info = storageBlockInfo(in: para)
+
+        // O(1) plain-prose gate: when the edited paragraph is plain `.p`, the document has no
+        // math/image markers, and the user did not just type `$`, skip 3-paragraph attribute scans
+        // and paragraph String copies completely.
+        let typedDollar = sel.location > 0 && sel.location <= ns.length
+            && ns.character(at: sel.location - 1) == 0x24
+        if info.block == .p && !mediaState.mayHaveMarkers && !typedDollar {
+            return
+        }
+
         let delim = storageMathDelim(in: para)
 
         // Muscle-memory closing: typing `$$` on a `mid` line immediately before an auto-closed
@@ -1121,8 +1130,7 @@ extension BlockTextView {
 
         // Plain `.p` line where user just finished typing `$$` (re-pairing a dissolved block).
         guard info.block == .p else { return }
-        let content = paragraphContent(para)
-        guard content.contains("$$") else { return }
+        guard ns.range(of: "$$", options: .literal, range: para).location != NSNotFound else { return }
         tryPairPlainMultilineMath(around: para)
     }
 
@@ -2393,6 +2401,7 @@ extension BlockTextView: @preconcurrency NSTextStorageDelegate {
         writingProjectionCapture.storageChanged(mask: editedMask, range: editedRange, delta: delta, storage: textStorage)
         if editedMask.contains(.editedCharacters) {
             storageEditGeneration &+= 1
+            mediaState.lastEditedCharacterRange = editedRange
             cleanTypingCaretLocation = nil
             writingDecorations.rebase(editedRange: editedRange, delta: delta, storageLength: textStorage.length)
             if activePasteDepth > 0 {
@@ -2412,19 +2421,46 @@ extension BlockTextView: @preconcurrency NSTextStorageDelegate {
         let start = max(0, editedRange.location - 1)
         let end = min(ns.length, editedRange.upperBound + 1)
         guard end > start else { return }
-        let touched = ns.substring(with: NSRange(location: start, length: end - start))
-        if touched.contains("]:") || touched.contains("[") {
-            mediaState.imageDefinitionsDirty = true
-        }
-        // 인라인 수식 후보 — `$` 하나만으로도 보수적으로 켠다 (이슈 #20).
-        // 접기 검사(collapseRawInlineMath)가 실측으로 다시 끝낸다.
-        if touched.contains("$") {
-            mediaState.mayHaveInlineMath = true
-        }
-        // 마커 플래그가 이미 true면 더 볼 필요 없다 — syncMarkerFlag가 정리한다.
-        guard !mediaState.mayHaveMarkers else { return }
-        if touched.contains("$$") || touched.contains("![") {
-            mediaState.mayHaveMarkers = true
+        let checkRange = NSRange(location: start, length: end - start)
+        if checkRange.length <= 8 {
+            var prev: unichar = 0
+            for idx in start..<end {
+                let ch = ns.character(at: idx)
+                if ch == 0x5B /* '[' */ {
+                    mediaState.imageDefinitionsDirty = true
+                    if !mediaState.mayHaveMarkers && prev == 0x21 /* '!' */ {
+                        mediaState.mayHaveMarkers = true
+                    }
+                } else if ch == 0x3A /* ':' */ && prev == 0x5D /* ']' */ {
+                    mediaState.imageDefinitionsDirty = true
+                } else if ch == 0x24 /* '$' */ {
+                    mediaState.mayHaveInlineMath = true
+                    if !mediaState.mayHaveMarkers && prev == 0x24 /* '$' */ {
+                        mediaState.mayHaveMarkers = true
+                    }
+                }
+                prev = ch
+            }
+        } else {
+            if !mediaState.imageDefinitionsDirty {
+                if ns.range(of: "[", options: .literal, range: checkRange).location != NSNotFound
+                    || ns.range(of: "]:", options: .literal, range: checkRange).location != NSNotFound
+                {
+                    mediaState.imageDefinitionsDirty = true
+                }
+            }
+            if !mediaState.mayHaveInlineMath,
+               ns.range(of: "$", options: .literal, range: checkRange).location != NSNotFound
+            {
+                mediaState.mayHaveInlineMath = true
+            }
+            if !mediaState.mayHaveMarkers {
+                if ns.range(of: "$$", options: .literal, range: checkRange).location != NSNotFound
+                    || ns.range(of: "![", options: .literal, range: checkRange).location != NSNotFound
+                {
+                    mediaState.mayHaveMarkers = true
+                }
+            }
         }
     }
 }

@@ -26,6 +26,10 @@ final class WritingDiagnosticsDecorationLayer {
         var sourceRange: WritingDiagnosticRange
         var nativeRange: NSRange?
     }
+    private struct PendingEdit {
+        let oldRange: NSRange
+        let delta: Int
+    }
     private var ranges: [NSRange] = []
     private var revision: UInt64 = 0
     private var identity: ProjectRuntimeIdentity?
@@ -33,39 +37,69 @@ final class WritingDiagnosticsDecorationLayer {
     private var resolvedCacheIdentity: ProjectRuntimeIdentity?
     private var resolvedCacheStorageLength: Int = -1
     private var resolvedRanges: [ResolutionKey: CachedResolution] = [:]
+    private var pendingEdits: [PendingEdit] = []
     private(set) var lastQueryVisits = 0
+    private(set) var rebaseRebuildCount = 0
 
     func rebase(editedRange: NSRange, delta: Int, storageLength: Int) {
         guard resolvedCacheStorageLength >= 0,
               resolvedCacheStorageLength + delta == storageLength else {
             resolvedRanges.removeAll(keepingCapacity: true)
+            pendingEdits.removeAll(keepingCapacity: true)
             resolvedCacheStorageLength = -1
             return
         }
         resolvedCacheStorageLength = storageLength
         guard !resolvedRanges.isEmpty else { return }
         let oldRange = NSRange(location: editedRange.location, length: max(0, editedRange.length - delta))
+        pendingEdits.append(PendingEdit(oldRange: oldRange, delta: delta))
+        if pendingEdits.count >= 128 {
+            flushPendingRebases()
+        }
+    }
+
+    private func flushPendingRebases() {
+        guard !pendingEdits.isEmpty else { return }
+        let edits = pendingEdits
+        pendingEdits.removeAll(keepingCapacity: true)
+        guard !resolvedRanges.isEmpty else { return }
         var next: [ResolutionKey: CachedResolution] = [:]
         next.reserveCapacity(resolvedRanges.count)
         for (key, var entry) in resolvedRanges {
-            guard let native = entry.nativeRange else { continue }
-            if native.upperBound < oldRange.location {
-                next[key] = entry
-            } else if native.location > oldRange.upperBound {
-                let shiftedNative = native.location + delta
-                let shiftedSource = entry.sourceRange.location + delta
-                guard shiftedNative >= 0, shiftedSource >= 0 else { continue }
-                entry.nativeRange = NSRange(location: shiftedNative, length: native.length)
-                entry.sourceRange = WritingDiagnosticRange(location: shiftedSource, length: entry.sourceRange.length)
+            guard var native = entry.nativeRange else { continue }
+            var sourceLoc = entry.sourceRange.location
+            var survived = true
+            for edit in edits {
+                if native.upperBound < edit.oldRange.location {
+                    continue
+                } else if native.location > edit.oldRange.upperBound {
+                    let shiftedNative = native.location + edit.delta
+                    let shiftedSource = sourceLoc + edit.delta
+                    guard shiftedNative >= 0, shiftedSource >= 0 else {
+                        survived = false
+                        break
+                    }
+                    native = NSRange(location: shiftedNative, length: native.length)
+                    sourceLoc = shiftedSource
+                } else {
+                    survived = false
+                    break
+                }
+            }
+            if survived {
+                entry.nativeRange = native
+                entry.sourceRange = WritingDiagnosticRange(location: sourceLoc, length: entry.sourceRange.length)
                 next[key] = entry
             }
         }
         resolvedRanges = next
+        rebaseRebuildCount += 1
     }
 
     func prepareResolutionCache(revision: UInt64, identity: ProjectRuntimeIdentity?, storageLength: Int, validMapping: Bool) {
         guard validMapping else {
             resolvedRanges.removeAll(keepingCapacity: true)
+            pendingEdits.removeAll(keepingCapacity: true)
             resolvedCacheRevision = 0
             resolvedCacheIdentity = nil
             resolvedCacheStorageLength = -1
@@ -73,6 +107,9 @@ final class WritingDiagnosticsDecorationLayer {
         }
         if resolvedCacheIdentity?.key != identity?.key || resolvedCacheStorageLength != storageLength {
             resolvedRanges.removeAll(keepingCapacity: true)
+            pendingEdits.removeAll(keepingCapacity: true)
+        } else if !pendingEdits.isEmpty {
+            flushPendingRebases()
         }
         resolvedCacheRevision = revision
         resolvedCacheIdentity = identity
@@ -80,11 +117,13 @@ final class WritingDiagnosticsDecorationLayer {
     }
 
     func cachedResolution(for key: ResolutionKey, source: WritingDiagnosticRange) -> NSRange?? {
+        if !pendingEdits.isEmpty { flushPendingRebases() }
         guard let entry = resolvedRanges[key], entry.sourceRange == source else { return nil }
         return entry.nativeRange
     }
 
     func storeResolution(_ range: NSRange?, for key: ResolutionKey, source: WritingDiagnosticRange) {
+        if !pendingEdits.isEmpty { flushPendingRebases() }
         resolvedRanges[key] = CachedResolution(sourceRange: source, nativeRange: range)
     }
 

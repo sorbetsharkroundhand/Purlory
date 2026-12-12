@@ -374,6 +374,7 @@ public struct PurloryBlockEditor: NSViewRepresentable {
         }
         if documentChanged {
             context.coordinator.loadedDocumentIdentity = documentIdentity
+            context.coordinator.lastRecordedPositionState = nil
             context.coordinator.parent = self
             context.coordinator.attach(to: textView)
             context.coordinator.isDocumentTransitioning = false
@@ -455,6 +456,9 @@ public struct PurloryBlockEditor: NSViewRepresentable {
         var isDocumentTransitioning = false
         /// Monotonic callback ownership prevents stale A callbacks after an A -> B -> A cycle.
         var callbackEpoch: UInt64 = 0
+        /// Deduplicates `writingPositionSnapshot()` / `WritingPositionStore.record()` when `textDidChange`
+        /// and its deferred `textViewDidChangeSelection` fire for the exact same edit generation & selection.
+        var lastRecordedPositionState: (identity: EditorDocumentIdentity, generation: UInt64, selection: NSRange)?
 
         init(_ parent: PurloryBlockEditor) {
             self.parent = parent
@@ -473,6 +477,7 @@ public struct PurloryBlockEditor: NSViewRepresentable {
 
         func applyWorkspaceSource(_ body: String, to editor: BlockTextView) {
             isDocumentTransitioning = true
+            lastRecordedPositionState = nil
             editor.load(markdown: body); lastSyncedText = body
             lastSyncedSource = parent.readCurrentSource()
             isDocumentTransitioning = false
@@ -542,6 +547,19 @@ public struct PurloryBlockEditor: NSViewRepresentable {
             guard !isDocumentTransitioning,
                 let textView = notification.object as? BlockTextView
             else { return }
+            // Hangul IME defense: never serialize, update bindings, or run projection during active marked text.
+            if textView.hasMarkedText() {
+                if parent.isActiveEditor, let controller = parent.controller,
+                   controller.hasSuggestion || controller.hasConversationSuggestion || controller.isPredicting {
+                    controller.noteEdit(
+                        prefix: "",
+                        caretLocation: textView.selectedRange().location,
+                        isComposing: true,
+                        caretAtParagraphEnd: false
+                    )
+                }
+                return
+            }
             // Monotonic handler time and main-queue callback delay. The latter is not
             // display completion, presentation latency, or an operating-system event wait.
             let start = ProcessInfo.processInfo.systemUptime
@@ -569,18 +587,27 @@ public struct PurloryBlockEditor: NSViewRepresentable {
             if let projectionToken { recorder?.endPhase(projectionToken) }
             // 집필 위치 영속 기록 (#36) — 메모리 갱신 + 디바운스 디스크. 조합 중은
             // record가 무시한다. 전환 없이 ⌘Q해도 마지막 자리가 남는 이유다.
+            let positionIdentity = loadedDocumentIdentity ?? parent.documentIdentity
             if let snapshot = textView.writingPositionSnapshot() {
                 recordPosition(
                     snapshot,
-                    for: loadedDocumentIdentity ?? parent.documentIdentity,
+                    for: positionIdentity,
                     in: parent.positionStore)
+                if !snapshot.marked {
+                    lastRecordedPositionState = (
+                        identity: positionIdentity,
+                        generation: textView.storageEditGeneration,
+                        selection: textView.selectedRange()
+                    )
+                }
             }
             forwardEditEvent(textView)
-            let handlerMs = (ProcessInfo.processInfo.systemUptime - start) * 1000
-            let controller = parent.controller
-            DispatchQueue.main.async {
-                let totalMs = (ProcessInfo.processInfo.systemUptime - start) * 1000
-                controller?.noteKeystroke(handlerMs: handlerMs, totalMs: totalMs)
+            if let controller = parent.controller {
+                let handlerMs = (ProcessInfo.processInfo.systemUptime - start) * 1000
+                DispatchQueue.main.async {
+                    let totalMs = (ProcessInfo.processInfo.systemUptime - start) * 1000
+                    controller.noteKeystroke(handlerMs: handlerMs, totalMs: totalMs)
+                }
             }
         }
 
@@ -674,12 +701,22 @@ public struct PurloryBlockEditor: NSViewRepresentable {
             // 드래그 선택 위 서식 툴바 표시/숨김.
             textView.updateSelectionToolbar()
             textView.workspaceInteraction?.selectionDidChange()
-            if let identity = loadedDocumentIdentity,
-                let snapshot = textView.writingPositionSnapshot(), !snapshot.marked
-            {
-                recordPosition(
-                    snapshot, for: identity,
-                    in: parent.positionStore)
+            if let identity = loadedDocumentIdentity, !textView.hasMarkedText() {
+                let currentSelection = textView.selectedRange()
+                let currentGeneration = textView.storageEditGeneration
+                let alreadyRecorded = lastRecordedPositionState.map {
+                    $0.identity == identity && $0.generation == currentGeneration && $0.selection == currentSelection
+                } ?? false
+                if !alreadyRecorded, let snapshot = textView.writingPositionSnapshot(), !snapshot.marked {
+                    recordPosition(
+                        snapshot, for: identity,
+                        in: parent.positionStore)
+                    lastRecordedPositionState = (
+                        identity: identity,
+                        generation: currentGeneration,
+                        selection: currentSelection
+                    )
+                }
             }
             guard parent.isActiveEditor, let controller = parent.controller,
                   textView.window?.firstResponder === textView else { return }
@@ -774,6 +811,29 @@ public struct PurloryBlockEditor: NSViewRepresentable {
             let caret = textView.selectedRange().location
             guard caret != NSNotFound, caret <= storage.length else { return }
 
+            if textView.hasMarkedText() {
+                controller.noteEdit(
+                    prefix: "",
+                    caretLocation: caret,
+                    isComposing: true,
+                    caretAtParagraphEnd: false
+                )
+                return
+            }
+
+            let autocompleteActive = !controller.isMemoryPressurePaused
+                && controller.settings.authorization == .enabled
+                && controller.settings.autocompleteEnabled
+            if !autocompleteActive && !controller.canDetectConversation {
+                controller.noteEdit(
+                    prefix: "",
+                    caretLocation: caret,
+                    isComposing: false,
+                    caretAtParagraphEnd: false
+                )
+                return
+            }
+
             // 코드·수식·구분선 블록에서는 제안하지 않는다 (디자인 v3 게이트).
             let paragraph = storage.paragraphRange(for: NSRange(location: caret, length: 0))
             let block = textView.blockInfo(in: paragraph).block
@@ -783,7 +843,7 @@ public struct PurloryBlockEditor: NSViewRepresentable {
                 prefix: Self.prefix(
                     of: storage, before: caret, limit: controller.effectiveContextCharacters),
                 caretLocation: caret,
-                isComposing: textView.hasMarkedText(),
+                isComposing: false,
                 caretAtParagraphEnd: allowed && Self.isCaretAtParagraphEnd(storage, caret: caret)
             )
         }
