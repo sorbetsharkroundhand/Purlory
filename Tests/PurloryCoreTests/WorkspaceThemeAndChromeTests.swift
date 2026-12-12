@@ -146,7 +146,7 @@ final class WorkspaceThemeAndChromeTests: XCTestCase {
     }
 
     func testChromeGeometrySingleVsMultiTabBarAndActiveTileState() throws {
-        XCTAssertEqual(SpatialWorkspaceGeometry.topInset, 2)
+        XCTAssertEqual(SpatialWorkspaceGeometry.topInset, 0)
         XCTAssertEqual(SpatialManilaTabBarView.height, 32)
         XCTAssertEqual(SpatialTileHeaderView.height, 32)
 

@@ -21,14 +21,14 @@ struct WorkspacePaperSurface: NSViewRepresentable {
     let theme: PurloryTheme
     var identifier = "purlory.workspace.frame"
     var surface: NSColor? = nil
-    var cornerRadius: CGFloat = PurloryRadius.lg
+    var cornerRadius: CGFloat = 0
     func makeNSView(context: Context) -> SurfaceView {
         let view = SurfaceView(); view.wantsLayer = true
         view.setAccessibilityIdentifier(identifier)
         return view
     }
     func updateNSView(_ view: SurfaceView, context: Context) {
-        view.layer?.backgroundColor = (surface ?? theme.editorSurface).cgColor
+        view.layer?.backgroundColor = (surface ?? theme.editorSurface).withAlphaComponent(1).cgColor
         view.layer?.cornerRadius = cornerRadius
         view.layer?.masksToBounds = false
     }
@@ -37,35 +37,14 @@ struct WorkspacePaperSurface: NSViewRepresentable {
     }
 }
 
-/// Directional 0.5pt hairline rim giving tiles tactile separation on the glass well.
+/// Docked panes are separated by crisp 1pt hairline dividers rather than floating card rims.
 struct WorkspaceTileRimOverlay: View {
     let theme: PurloryTheme
-    var cornerRadius: CGFloat = PurloryRadius.lg
+    var cornerRadius: CGFloat = 0
     var active: Bool = true
 
     var body: some View {
-        if cornerRadius > 0 {
-            Group {
-                if active {
-                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                        .strokeBorder(
-                            LinearGradient(
-                                colors: [theme.tileRimTop, theme.tileRimBottom],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            ),
-                            lineWidth: 0.5
-                        )
-                } else {
-                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                        .strokeBorder(
-                            theme.borderHairlineC.opacity(theme.isDark ? 0.55 : 0.70),
-                            lineWidth: 0.5
-                        )
-                }
-            }
-            .allowsHitTesting(false)
-        }
+        EmptyView()
     }
 }
 

@@ -51,7 +51,7 @@ import XCTest
         let activeHost = try XCTUnwrap(model.canvas?.hosts[.document(b)])
         let firstTab = try XCTUnwrap(find("purlory.binder.tab.\(a.rawValue.uuidString)", in: activeHost) as? NSButton)
         model.noteTyping(at: .zero); await h.layout()
-        XCTAssertEqual(firstTab.alphaValue, 0.35, accuracy: 0.01)
+        XCTAssertEqual(firstTab.alphaValue, 1, accuracy: 0.01)
         let activeTab = try XCTUnwrap(find("purlory.binder.tab.\(b.rawValue.uuidString)", in: activeHost) as? NSButton)
         XCTAssertEqual(activeTab.alphaValue, 1)
         firstTab.performClick(nil); await h.layout()

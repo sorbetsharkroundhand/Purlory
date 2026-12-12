@@ -169,7 +169,7 @@ final class FramedWorkspaceTests: XCTestCase {
             "purlory.sidebarSection": "bible", "purlory.toolDockPosition": "left"])
         defer { h.close() }
         let editor = try await h.editor(), scroll = try XCTUnwrap(editor.enclosingScrollView)
-        XCTAssertEqual(scroll.bounds.width, 508, accuracy: 1)
+        XCTAssertEqual(scroll.bounds.width, 540, accuracy: 1)
         let close = try XCTUnwrap(h.element("purlory.navigator.close") as? NSButton)
         let manuscriptRect = scroll.convert(scroll.bounds, to: nil)
         let closeRect = close.convert(close.bounds, to: nil)
@@ -184,7 +184,7 @@ final class FramedWorkspaceTests: XCTestCase {
         defer { h.close() }
         let editor = try await h.editor()
         for width: CGFloat in [860, 1023, 1024, 1180, 1440] {
-            let expected = width - 228
+            let expected = width - 204
             h.window.setContentSize(NSSize(width: width, height: 760)); await h.layout()
             let current = try await h.editor(); XCTAssertTrue(current === editor)
             XCTAssertEqual(try XCTUnwrap(editor.enclosingScrollView).bounds.width, expected, accuracy: 1)
@@ -289,7 +289,7 @@ final class FramedWorkspaceTests: XCTestCase {
         let title = try XCTUnwrap(h.element("purlory.workspace.chrome.title") as? NSTextField)
         XCTAssertEqual(chrome.bounds.height, 36, accuracy: 0.5)
         XCTAssertEqual(frame.layer?.backgroundColor?.alpha, 1)
-        XCTAssertEqual(frame.layer?.cornerRadius, 13)
+        XCTAssertEqual(frame.layer?.cornerRadius, 0)
         XCTAssertEqual(frame.layer?.masksToBounds, false, "Decoration must not clip editor transients")
         XCTAssertTrue(chrome.mouseDownCanMoveWindow)
         XCTAssertEqual(title.stringValue, project.title + "  /  " + (h.fixture.session.selectedDocument?.title ?? "") + "   1개 열림")
@@ -368,7 +368,7 @@ final class FramedWorkspaceTests: XCTestCase {
             await h.layout()
             XCTAssertEqual(h.fixture.defaults.string(forKey: "purlory.sidebarSection"), section)
             let editor = try await h.editor()
-            XCTAssertEqual(try XCTUnwrap(editor.enclosingScrollView).bounds.width, 948, accuracy: 1,
+            XCTAssertEqual(try XCTUnwrap(editor.enclosingScrollView).bounds.width, 980, accuracy: 1,
                 "The saved tool must reserve its visible side pane")
             XCTAssertEqual(h.fixture.session.activeProject, project)
             XCTAssertEqual(h.fixture.session.selectedDocumentID, selected)
@@ -384,7 +384,7 @@ final class FramedWorkspaceTests: XCTestCase {
             await h.layout()
             XCTAssertEqual(h.fixture.defaults.string(forKey: "purlory.sidebarSection"), section)
             let editor = try await h.editor()
-            XCTAssertEqual(try XCTUnwrap(editor.enclosingScrollView).bounds.width, 952, accuracy: 1,
+            XCTAssertEqual(try XCTUnwrap(editor.enclosingScrollView).bounds.width, 976, accuracy: 1,
                 "Deferred and unknown tools must leave all writing space available")
             XCTAssertEqual(h.fixture.session.activeProject, project)
             XCTAssertEqual(h.fixture.session.selectedDocumentID, selected)

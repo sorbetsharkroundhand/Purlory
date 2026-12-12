@@ -1,14 +1,18 @@
 import AppKit
 
-/// Top-left coordinates. Minimum tile sizes expand the scrollable canvas, never discard tiles.
+/// Top-left coordinates. Docked panes meet flush at 0pt gaps with 1pt hairline dividers.
+/// Minimum tile sizes expand the scrollable canvas, never discard tiles.
 struct SpatialWorkspaceGeometry {
-    static let inset: CGFloat = 8
-    static let columnGap: CGFloat = 8
-    static let rowGap: CGFloat = 8
-    static let topInset: CGFloat = 2
-    static let bottomInset: CGFloat = 8
+    static let inset: CGFloat = 0
+    static let columnGap: CGFloat = 0
+    static let rowGap: CGFloat = 0
+    static let topInset: CGFloat = 0
+    static let bottomInset: CGFloat = 0
+    static let dividerThickness: CGFloat = 1
     var columns: [CGRect] = []
     var tiles: [WorkspaceTileID: CGRect] = [:]
+    var columnDividers: [CGRect] = []
+    var rowDividers: [CGRect] = []
     var contentSize: CGSize
 
     init(layout: SpatialWorkspaceLayout, viewport: CGSize) {
@@ -18,6 +22,7 @@ struct SpatialWorkspaceGeometry {
             contentSize = CGSize(width: availableWidth, height: availableHeight)
             let paper = CGRect(origin: .zero, size: contentSize)
             columns = [paper]; tiles = [tile: paper]
+            columnDividers = []; rowDividers = []
             return
         }
         let gapWidth = CGFloat(max(0, layout.columns.count - 1)) * Self.columnGap
@@ -42,10 +47,16 @@ struct SpatialWorkspaceGeometry {
             columns.append(CGRect(x: x, y: Self.topInset, width: width, height: height))
             let rowSpace = max(0, height - CGFloat(max(0, column.slots.count - 1)) * Self.rowGap)
             var y = Self.topInset
-            for slot in column.slots {
+            for (slotIndex, slot) in column.slots.enumerated() {
                 let slotHeight = rowSpace * CGFloat(slot.weight)
                 tiles[slot.tile] = CGRect(x: x, y: y, width: width, height: slotHeight)
+                if slotIndex + 1 < column.slots.count {
+                    rowDividers.append(CGRect(x: x, y: y + slotHeight, width: width, height: Self.dividerThickness))
+                }
                 y += slotHeight + Self.rowGap
+            }
+            if index + 1 < layout.columns.count {
+                columnDividers.append(CGRect(x: x + width, y: Self.topInset, width: Self.dividerThickness, height: height))
             }
             x += width + Self.columnGap
         }
@@ -191,17 +202,21 @@ struct SpatialWorkspaceGeometry {
         case .before(let tile):
             guard let rect = tiles[tile] else { return nil }
             let colRect = columns.first { abs($0.minX - rect.minX) < 1 } ?? rect
-            return .line(CGRect(x: colRect.minX - Self.columnGap / 2 - thickness / 2, y: colRect.minY, width: thickness, height: colRect.height))
+            let x = max(0, min(contentSize.width - thickness, colRect.minX - Self.columnGap / 2 - thickness / 2))
+            return .line(CGRect(x: x, y: colRect.minY, width: thickness, height: colRect.height))
         case .after(let tile):
             guard let rect = tiles[tile] else { return nil }
             let colRect = columns.first { abs($0.minX - rect.minX) < 1 } ?? rect
-            return .line(CGRect(x: colRect.maxX + Self.columnGap / 2 - thickness / 2, y: colRect.minY, width: thickness, height: colRect.height))
+            let x = max(0, min(contentSize.width - thickness, colRect.maxX + Self.columnGap / 2 - thickness / 2))
+            return .line(CGRect(x: x, y: colRect.minY, width: thickness, height: colRect.height))
         case .above(let tile):
             guard let rect = tiles[tile] else { return nil }
-            return .line(CGRect(x: rect.minX, y: rect.minY - Self.rowGap / 2 - thickness / 2, width: rect.width, height: thickness))
+            let y = max(0, min(contentSize.height - thickness, rect.minY - Self.rowGap / 2 - thickness / 2))
+            return .line(CGRect(x: rect.minX, y: y, width: rect.width, height: thickness))
         case .below(let tile):
             guard let rect = tiles[tile] else { return nil }
-            return .line(CGRect(x: rect.minX, y: rect.maxY + Self.rowGap / 2 - thickness / 2, width: rect.width, height: thickness))
+            let y = max(0, min(contentSize.height - thickness, rect.maxY + Self.rowGap / 2 - thickness / 2))
+            return .line(CGRect(x: rect.minX, y: y, width: rect.width, height: thickness))
         case .tab(let tile, _):
             guard let rect = tiles[tile] else { return nil }
             return .groupHighlight(rect)

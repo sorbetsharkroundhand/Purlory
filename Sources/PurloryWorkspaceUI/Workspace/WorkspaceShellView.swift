@@ -42,7 +42,6 @@ struct WorkspaceShellView<Navigator: View, Editor: View, Context: View, Rail: Vi
                     if contextVisible && effectiveDock == .left {
                         context().frame(width: WorkspaceLayoutState.toolWidth)
                             .background(WorkspaceToolSurface(theme: theme, floating: false))
-                            .clipShape(RoundedRectangle(cornerRadius: PurloryRadius.lg, style: .continuous))
                         Color.clear.frame(width: WorkspaceLayoutPolicy.toolSeparatorWidth)
                     }
                     VStack(spacing: 0) {
@@ -53,7 +52,6 @@ struct WorkspaceShellView<Navigator: View, Editor: View, Context: View, Rail: Vi
                             Color.clear.frame(height: WorkspaceLayoutPolicy.surfaceGap)
                             context().frame(height: min(WorkspaceLayoutState.bottomToolMaxHeight, height * 0.4))
                                 .background(WorkspaceToolSurface(theme: theme, floating: false))
-                                .clipShape(RoundedRectangle(cornerRadius: PurloryRadius.lg, style: .continuous))
                         }
                     }
                     .frame(width: layout.manuscriptWidth, height: height)
@@ -61,7 +59,6 @@ struct WorkspaceShellView<Navigator: View, Editor: View, Context: View, Rail: Vi
                         Color.clear.frame(width: WorkspaceLayoutPolicy.toolSeparatorWidth)
                         context().frame(width: WorkspaceLayoutState.toolWidth)
                             .background(WorkspaceToolSurface(theme: theme, floating: false))
-                            .clipShape(RoundedRectangle(cornerRadius: PurloryRadius.lg, style: .continuous))
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -73,7 +70,6 @@ struct WorkspaceShellView<Navigator: View, Editor: View, Context: View, Rail: Vi
                         .frame(width: layout.navigatorWidth, height: height)
                         .opacity(navigatorDragOpacity)
                         .background(theme.cardSurfaceC)
-                        .clipShape(RoundedRectangle(cornerRadius: PurloryRadius.lg, style: .continuous))
                         .offset(x: navigatorLeading, y: WorkspaceLayoutPolicy.outerInset)
                         .transition(.move(edge: .leading).combined(with: .opacity))
                 }
@@ -135,15 +131,9 @@ struct WorkspaceShellView<Navigator: View, Editor: View, Context: View, Rail: Vi
 
 struct WorkspaceChromeSurface: View {
     let theme: PurloryTheme
-    @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
-    @Environment(\.purloryWorkspaceAccessibilityOptions) private var accessibilityOptions
 
     var body: some View {
-        if systemReduceTransparency || accessibilityOptions.reduceTransparency {
-            theme.workspaceSurfaceC
-        } else {
-            Rectangle().fill(.thinMaterial).overlay(theme.toolbarC)
-        }
+        theme.workspaceSurfaceC
     }
 }
 
@@ -152,7 +142,8 @@ struct WorkspaceToolSurface: View {
     let floating: Bool
     var body: some View {
         WorkspacePaperSurface(theme: theme, identifier: "purlory.workspace.tool",
-            surface: floating ? theme.pill.withAlphaComponent(1) : theme.cardSurface)
+            surface: floating ? theme.pill.withAlphaComponent(1) : theme.cardSurface,
+            cornerRadius: floating ? PurloryRadius.lg : 0)
     }
 }
 
@@ -189,8 +180,10 @@ struct WorkspaceSurface: View {
             spatialWorkspace(theme: theme)
         }
         .background {
-            if spatial.layout.isSingleManuscript { theme.editorSurfaceC }
-            else { WorkspaceLiquidGlass(theme: theme) }
+            WorkspaceDockedBackdrop(
+                theme: theme,
+                surface: spatial.layout.isSingleManuscript ? theme.editorSurface : theme.workspaceSurface
+            )
         }
         .overlay(alignment: .bottom) {
             if let toast = spatial.toast {
@@ -403,7 +396,9 @@ struct WorkspaceSurface: View {
                 WorkspacePouchAction(id: "purlory.workspace.pouch.coauthor", label: "공동 집필", symbol: "sparkles") {
                     showAssistance(.coauthor, theme: theme)
                 },
-                WorkspacePouchAction(id: "purlory.workspace.pouch.open-all", label: "문서 나란히 펼치기", symbol: "rectangle.split.3x1") { spatial.openAll() },
+                WorkspacePouchAction(id: "purlory.workspace.pouch.open-all", label: "문서 나란히 펼치기", symbol: "rectangle.split.3x1") {
+                    spatial.openAll(); editorRequests.focusEditor()
+                },
                 WorkspacePouchAction(id: "purlory.workspace.theme", label: "테마 전환", symbol: "circle.lefthalf.filled") {
                     appearance = colorScheme == .dark ? "light" : "dark"
                 },
@@ -590,8 +585,6 @@ private struct SpatialToolTile<Content: View>: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(isActiveTool ? theme.activeToolSurfaceC : theme.inactiveToolSurfaceC)
-        .clipShape(RoundedRectangle(cornerRadius: PurloryRadius.lg, style: .continuous))
-        .overlay(WorkspaceTileRimOverlay(theme: theme, cornerRadius: PurloryRadius.lg, active: isActiveTool))
         .animation(WorkspaceHTMLStyle.animation(0.16), value: isActiveTool)
     }
 }

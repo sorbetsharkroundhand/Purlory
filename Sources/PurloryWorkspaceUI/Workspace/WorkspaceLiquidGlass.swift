@@ -1,7 +1,55 @@
 import AppKit
 import SwiftUI
 
-/// One glass surface spans the outer window and tile gaps; manuscripts stay opaque.
+/// Single-material opaque backdrop for the docked workspace window.
+/// Keeps the main window opaque with zero whole-window glass or stacked vibrancy.
+struct WorkspaceDockedBackdrop: NSViewRepresentable {
+    let theme: PurloryTheme
+    let surface: NSColor
+
+    func makeNSView(context: Context) -> Surface { Surface() }
+
+    func updateNSView(_ view: Surface, context: Context) {
+        view.configure(surface: surface)
+    }
+
+    final class Surface: NSView {
+        private var surfaceColor: NSColor = PurloryTheme.light.workspaceSurface
+        override var isFlipped: Bool { true }
+
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            wantsLayer = true
+            setAccessibilityIdentifier("purlory.workspace.docked-backdrop")
+            setAccessibilityElement(false)
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        func configure(surface: NSColor) {
+            let opaque = surface.withAlphaComponent(1)
+            surfaceColor = opaque
+            layer?.backgroundColor = opaque.cgColor
+            applyWindowChrome()
+        }
+
+        private func applyWindowChrome() {
+            window?.isOpaque = true
+            window?.backgroundColor = surfaceColor
+            window?.titlebarAppearsTransparent = true
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            applyWindowChrome()
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+}
+
+/// Restrained transient glass surface reserved solely for floating panels (e.g., pouch index).
+/// Never used behind or between docked workspace panes.
 struct WorkspaceLiquidGlass: NSViewRepresentable {
     nonisolated static let cornerRadius: CGFloat = 18
     let theme: PurloryTheme

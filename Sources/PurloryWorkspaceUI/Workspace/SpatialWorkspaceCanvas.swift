@@ -149,9 +149,14 @@ final class SpatialWorkspaceCanvasView: NSView {
             else {
                 host = NSHostingView(rootView: content(tile))
                 host.sizingOptions = []
-                host.wantsLayer = true; host.layer?.masksToBounds = true; host.layer?.cornerRadius = 13; host.layer?.cornerCurve = .continuous
+                host.wantsLayer = true; host.layer?.masksToBounds = true; host.layer?.cornerRadius = 0
                 host.setAccessibilityIdentifier("purlory.tile.\(tile.id)")
-                hosts[tile] = host; addSubview(host)
+                hosts[tile] = host
+                if let firstHandle = handles.values.first(where: { $0.superview === self }) {
+                    addSubview(host, positioned: .below, relativeTo: firstHandle)
+                } else {
+                    addSubview(host)
+                }
                 newTiles.insert(tile)
                 changed = true
             }
@@ -172,7 +177,7 @@ final class SpatialWorkspaceCanvasView: NSView {
             didMutate = true
         }
         let duration: Double = 0.18
-        let cornerRadius: CGFloat = presentation.isSingleManuscript ? 0 : 13
+        let cornerRadius: CGFloat = 0
         for (tile, host) in hosts {
             if let layer = host.layer, layer.cornerRadius != cornerRadius {
                 layer.cornerRadius = cornerRadius
@@ -237,7 +242,7 @@ final class SpatialWorkspaceCanvasView: NSView {
         animateLayout = false
         if revealedSequence != model.revealSequence, let tile = model.tileToReveal, let rect = geometry.tiles[tile] {
             revealedSequence = model.revealSequence
-            _ = scrollToVisible(rect.insetBy(dx: -8, dy: -8))
+            _ = scrollToVisible(rect)
             didMutate = true
         }
         if updateContentSize() { didMutate = true }
@@ -338,14 +343,7 @@ final class SpatialWorkspaceCanvasView: NSView {
     private func updateResizeHandles() -> Bool {
         guard let model else { return false }
         var changed = false
-        // Resize controls are not interactive during a tile drag.
-        if model.isDragging {
-            for handle in handles.values where !handle.isHidden {
-                handle.isHidden = true
-                changed = true
-            }
-            return changed
-        }
+        let interactive = !model.isDragging
         let presentation = model.presentationLayout
         var required: Set<String> = []
         func place(_ identifier: String, axis: SpatialResizeAxis, frame: CGRect) {
@@ -353,7 +351,11 @@ final class SpatialWorkspaceCanvasView: NSView {
             let handle = handles[identifier] ?? SpatialResizeHandle()
             if handle.superview == nil {
                 handles[identifier] = handle
-                addSubview(handle)
+                if dragOverlay.superview === self {
+                    addSubview(handle, positioned: .below, relativeTo: dragOverlay)
+                } else {
+                    addSubview(handle, positioned: .above, relativeTo: nil)
+                }
                 handle.toolTip = "드래그하여 크기 조절 · 행 경계 더블클릭: 50:50"
                 handle.setAccessibilityIdentifier(identifier)
                 handle.setAccessibilityRole(.splitter)
@@ -363,6 +365,7 @@ final class SpatialWorkspaceCanvasView: NSView {
             if handle.canvas !== self { handle.canvas = self; changed = true }
             if handle.axis != axis { handle.axis = axis; changed = true }
             if handle.theme != theme { handle.theme = theme; changed = true }
+            if handle.isInteractive != interactive { handle.isInteractive = interactive; changed = true }
             if handle.isHidden { handle.isHidden = false; changed = true }
             if handle.frame != frame { handle.frame = frame; changed = true }
         }
@@ -371,14 +374,14 @@ final class SpatialWorkspaceCanvasView: NSView {
             let rect = slot.flatMap { hosts[$0]?.frame } ?? targetRect
             if column < geometry.columns.count - 1 {
                 place("purlory.tile.column-resize.\(column)", axis: .column(column),
-                    frame: CGRect(x: rect.maxX + 1, y: targetRect.minY, width: 6, height: targetRect.height))
+                    frame: CGRect(x: rect.maxX - 3, y: targetRect.minY, width: 6, height: targetRect.height))
             }
             guard presentation.columns.indices.contains(column) else { continue }
             let slots = presentation.columns[column].slots
             for row in 0..<max(0, slots.count - 1) {
                 if let tile = hosts[slots[row].tile]?.frame ?? geometry.tiles[slots[row].tile] {
                     place("purlory.tile.row-resize.\(column).\(row)", axis: .row(column, row),
-                        frame: CGRect(x: rect.minX, y: tile.maxY, width: rect.width, height: 6))
+                        frame: CGRect(x: rect.minX, y: tile.maxY - 3, width: rect.width, height: 6))
                 }
             }
         }
@@ -739,9 +742,9 @@ final class SpatialWorkspaceCanvasView: NSView {
         let imageView = NSImageView(frame: CGRect(origin: .zero, size: origin.size))
         imageView.image = image; imageView.imageScaling = .scaleAxesIndependently
         imageView.wantsLayer = true; imageView.layer?.masksToBounds = true
-        imageView.layer?.cornerRadius = hidingHost ? 13 : 24
+        imageView.layer?.cornerRadius = hidingHost ? 0 : 10
         let rounding = CABasicAnimation(keyPath: "cornerRadius")
-        rounding.fromValue = hidingHost ? 22 : 13; rounding.toValue = hidingHost ? 13 : 24
+        rounding.fromValue = hidingHost ? 10 : 0; rounding.toValue = hidingHost ? 0 : 10
         rounding.duration = duration; rounding.timingFunction = WorkspaceHTMLStyle.calm
         imageView.layer?.add(rounding, forKey: "tile.rounding")
         ghost.contentView = imageView
@@ -866,7 +869,7 @@ final class SpatialDragIndicatorOverlayView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         if let rect = sourcePlaceholderRect {
-            let path = NSBezierPath(roundedRect: rect.insetBy(dx: 1, dy: 1), xRadius: 13, yRadius: 13)
+            let path = NSBezierPath(rect: rect.insetBy(dx: 1, dy: 1))
             let pattern: [CGFloat] = [5, 4]
             path.setLineDash(pattern, count: pattern.count, phase: 0)
             path.lineWidth = 1.5
@@ -881,7 +884,7 @@ final class SpatialDragIndicatorOverlayView: NSView {
             path.fill()
         case .groupHighlight(let rect):
             let highlight = rect.insetBy(dx: 1, dy: 1)
-            let path = NSBezierPath(roundedRect: highlight, xRadius: 13, yRadius: 13)
+            let path = NSBezierPath(rect: highlight)
             theme.novel.withAlphaComponent(0.08).setFill()
             path.fill()
             path.lineWidth = 2
@@ -929,9 +932,7 @@ struct SpatialDocumentTile: View {
                 longParagraphOpen: $longParagraphOpen
             )
         }
-        .background(WorkspacePaperSurface(theme: theme, surface: paperSurface,
-            cornerRadius: model.layout.isSingleManuscript ? 0 : PurloryRadius.lg))
-        .overlay(WorkspaceTileRimOverlay(theme: theme, cornerRadius: model.layout.isSingleManuscript ? 0 : PurloryRadius.lg, active: active))
+        .background(WorkspacePaperSurface(theme: theme, surface: paperSurface, cornerRadius: 0))
         .animation(WorkspaceHTMLStyle.animation(0.16), value: active)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("purlory.document-tile.\(documentID.rawValue.uuidString)")
