@@ -3,12 +3,14 @@ import PurloryFoundation
 
 enum WorkspaceTileID: Hashable, Codable, Sendable, Identifiable {
     case document(WritingDocumentID)
+    case scrivenings
     case navigator, characters, narrative, margin, context, outline, map, review, search, inspector
     case insertionPreview
 
     var id: String {
         switch self {
         case .document(let id): "document.\(id.rawValue.uuidString)"
+        case .scrivenings: "scrivenings"
         case .navigator: "navigator"
         case .characters: "characters"
         case .narrative: "narrative"
@@ -26,13 +28,13 @@ enum WorkspaceTileID: Hashable, Codable, Sendable, Identifiable {
         if case .document(let id) = self { id } else { nil }
     }
     var minimumWidth: Double {
-        switch self { case .navigator: 165; case .document, .insertionPreview: 260; case .search, .inspector: 300; default: 210 }
+        switch self { case .navigator: 165; case .document, .scrivenings, .insertionPreview: 260; case .search, .inspector: 300; default: 210 }
     }
     var maximumWidth: Double {
-        switch self { case .navigator: 320; case .document: 1600; default: 420 }
+        switch self { case .navigator: 320; case .document, .scrivenings: 1600; default: 420 }
     }
     var idealWidth: Double? {
-        switch self { case .navigator: 204; case .document, .insertionPreview: nil; case .search, .inspector: 340; default: 256 }
+        switch self { case .navigator: 204; case .document, .scrivenings, .insertionPreview: nil; case .search, .inspector: 340; default: 256 }
     }
 }
 
@@ -101,7 +103,7 @@ struct SpatialWorkspaceLayout: Equatable, Codable, Sendable {
     var allTiles: [WorkspaceTileID] { columns.flatMap { $0.slots.flatMap { slot in
         slot.tile.documentID == nil ? [slot.tile] : slot.tabs.map(WorkspaceTileID.document)
     } } }
-    var isSingleManuscript: Bool { tiles.count == 1 && tiles.first?.documentID != nil }
+    var isSingleManuscript: Bool { tiles.count == 1 && (tiles.first?.documentID != nil || tiles.first == .scrivenings) }
 
     init(documents: [WritingDocumentID], selected: WritingDocumentID?, navigatorVisible: Bool = true) {
         columns = navigatorVisible ? [.init(width: 204, slots: [.init(tile: .navigator)])] : []
@@ -150,8 +152,37 @@ struct SpatialWorkspaceLayout: Equatable, Codable, Sendable {
         }
     }
 
+    mutating func openScrivenings() {
+        if contains(.scrivenings) { return }
+        if let docColumn = columns.firstIndex(where: { $0.slots.contains { $0.tile.documentID != nil } }) {
+            columns[docColumn] = SpatialWorkspaceColumn(width: nil, slots: [.init(tile: .scrivenings)])
+            // Remove any secondary document columns while Scrivenings owns the continuous editorial stream.
+            for idx in columns.indices.reversed() where idx != docColumn {
+                columns[idx].slots.removeAll { $0.tile.documentID != nil }
+                columns[idx].normalize()
+            }
+            columns.removeAll { $0.slots.isEmpty }
+        } else {
+            let insertion = columns.firstIndex(where: { $0.slots.contains { $0.tile == .navigator } }).map { $0 + 1 } ?? 0
+            columns.insert(.init(width: nil, slots: [.init(tile: .scrivenings)]), at: insertion)
+        }
+    }
+
+    mutating func closeScrivenings(restoring fallback: WritingDocumentID?) {
+        guard contains(.scrivenings) else { return }
+        if let col = columns.firstIndex(where: { $0.slots.contains { $0.tile == .scrivenings } }),
+           let fallback {
+            columns[col] = SpatialWorkspaceColumn(width: nil, slots: [.init(tile: .document(fallback))])
+        } else {
+            remove(.scrivenings)
+            if openDocuments.isEmpty, let fallback {
+                openDocument(fallback)
+            }
+        }
+    }
+
     @discardableResult mutating func close(_ tile: WorkspaceTileID) -> Bool {
-        guard contains(tile), tile.documentID == nil || openDocuments.count > 1 else { return false }
+        guard contains(tile), tile.documentID == nil || openDocuments.count > 1 || contains(.scrivenings) else { return false }
         remove(tile)
         return true
     }
@@ -304,6 +335,6 @@ struct SpatialWorkspaceLayout: Equatable, Codable, Sendable {
             if let width = columns[index].width { setColumnWidth(index, width: width) }
         }
         columns.removeAll { $0.slots.isEmpty }
-        if openDocuments.isEmpty, let first = validDocuments.first { openDocument(first) }
+        if openDocuments.isEmpty && !contains(.scrivenings), let first = validDocuments.first { openDocument(first) }
     }
 }

@@ -36,6 +36,7 @@ struct WorkspaceEntityEvent: Equatable {
     var whisperTyping = false { willSet { presentationWillChange.send(); _whisperTypingEvents.send(newValue) } }
     var expandedItem: String? { willSet { presentationWillChange.send() } }
     private(set) var selectedTile: WorkspaceTileID? { willSet { presentationWillChange.send() } }
+    private(set) var scriveningsScope: ScriveningsScope? { willSet { presentationWillChange.send() } didSet { presentationDidChange.send() } }
     var pouchSection: WorkspacePouchSection? {
         willSet { presentationWillChange.send() }
         didSet { if pouchSection != nil { pouchOpenSequence &+= 1 } }
@@ -173,7 +174,7 @@ struct WorkspaceEntityEvent: Equatable {
         if projectID != project.id {
             cancelDrag(); loading = true; projectID = project.id
             undoStack.removeAll(); redoStack.removeAll()
-            selectedTile = nil; pouchSection = nil; searchRequest = .init(); advanceSearch = nil
+            selectedTile = nil; scriveningsScope = nil; pouchSection = nil; searchRequest = .init(); advanceSearch = nil
             if let data = self.defaults.data(forKey: preferenceKey),
                let saved = try? JSONDecoder().decode(Preference.self, from: data), saved.version == 1 {
                 layout = saved.layout; typewriter = saved.typewriter; focusDimming = saved.focusDimming
@@ -189,8 +190,13 @@ struct WorkspaceEntityEvent: Equatable {
         }
         guard !isDragging else { return }
         var normalized = layout
+        if scriveningsScope == nil && normalized.contains(.scrivenings) {
+            normalized.closeScrivenings(restoring: selected ?? validDocuments.first)
+        }
         normalized.normalize(validDocuments: validDocuments)
-        if let selected, validDocuments.contains(selected) { normalized.openDocument(selected, in: previousDocument) }
+        if scriveningsScope == nil, let selected, validDocuments.contains(selected) {
+            normalized.openDocument(selected, in: previousDocument)
+        }
         if normalized != layout { layout = normalized }
         persist()
     }
@@ -198,9 +204,50 @@ struct WorkspaceEntityEvent: Equatable {
     func open(_ id: WritingDocumentID) {
         guard validDocuments.contains(id) else { return }
         cancelDrag()
+        if scriveningsScope != nil || layout.contains(.scrivenings) {
+            scriveningsScope = nil
+            layout.closeScrivenings(restoring: id)
+        }
         layout.openDocument(id, in: activeDocumentID)
         activeDocumentID = id; selectTile(.document(id))
         commit(); reveal(.document(id)); onActivate?(id)
+    }
+
+    func openScrivenings(_ scope: ScriveningsScope) {
+        cancelDrag()
+        scriveningsScope = scope
+        layout.openScrivenings()
+        selectTile(.scrivenings)
+        commit()
+        reveal(.scrivenings)
+    }
+
+    func openScrivenings(folderID: UUID, title: String) {
+        openScrivenings(ScriveningsScope(kind: .folder(folderID), title: title.isEmpty ? "연속 편집" : title))
+    }
+
+    func openScrivenings(documents: [WritingDocumentID], title: String = "연속 편집") {
+        let valid = documents.filter { validDocuments.contains($0) }
+        guard !valid.isEmpty else { return }
+        openScrivenings(ScriveningsScope(kind: .selection(valid), title: title))
+    }
+
+    func closeScrivenings(activating documentID: WritingDocumentID? = nil) {
+        cancelDrag()
+        let fallback = documentID.flatMap { validDocuments.contains($0) ? $0 : nil }
+            ?? activeDocumentID.flatMap { validDocuments.contains($0) ? $0 : nil }
+            ?? validDocuments.first
+        scriveningsScope = nil
+        layout.closeScrivenings(restoring: fallback)
+        if let fallback {
+            activeDocumentID = fallback
+            selectTile(.document(fallback))
+            commit()
+            reveal(.document(fallback))
+            onActivate?(fallback)
+        } else {
+            commit()
+        }
     }
     func openAll() { cancelDrag(); layout.openAll(validDocuments); commit(); showToast("\(validDocuments.count)개 파일을 나란히 펼쳤습니다") }
     func toggle(_ tile: WorkspaceTileID) {

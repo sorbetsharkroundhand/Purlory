@@ -70,6 +70,25 @@ import PurloryIntelligence
         if let parent { expand(parent) }
         requests?.spatialWorkspace?.open(id); requests?.focusEditor()
     }
+    func openFolderInScrivenings(_ folderID: UUID) {
+        guard let project = session?.activeProject,
+              let folder = organization.folders.first(where: { $0.id == folderID })
+        else { return }
+        let scope = ScriveningsScope(kind: .folder(folderID), title: folder.name)
+        let ordered = ScriveningsController.orderedDocumentIDs(for: scope, in: project, navigation: organization)
+        guard !ordered.isEmpty else {
+            requests?.spatialWorkspace?.showToast("이 폴더에 열 수 있는 장면이 없습니다")
+            return
+        }
+        requests?.spatialWorkspace?.openScrivenings(scope)
+    }
+    func openDocumentsInScrivenings(_ ids: [WritingDocumentID], title: String = "선택한 장면") {
+        guard let project = session?.activeProject else { return }
+        let scope = ScriveningsScope(kind: .selection(ids), title: title)
+        let ordered = ScriveningsController.orderedDocumentIDs(for: scope, in: project, navigation: organization)
+        guard !ordered.isEmpty else { return }
+        requests?.spatialWorkspace?.openScrivenings(ScriveningsScope(kind: .selection(ordered), title: title))
+    }
     func performDrop(_ source: ProjectNavigationNode, destination: ProjectNavigationDrop,
                      project: WritingProjectID, epoch: UInt64) {
         let before = Set(organization.folders.map(\.id))
