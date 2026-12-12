@@ -40,6 +40,10 @@ struct BenchOptions {
     var detectOnly = false
     /// --detect-only 정밀도 채점용 정답 인물 (쉼표 구분).
     var truePeople = ""
+    /// 모델 로드 없이 한국어 Dual FTS5 + Kiwi 검색 지연·재현율·페이지네이션 벤치마크 실행 (#322).
+    var searchBench = false
+    var searchDocs = 24
+    var searchRuns = 10
     /// 취소 직후 후속 생성을 반복해 숨은 MLX 작업과 Metal 겹침을 검증한다 (PLAN §12).
     var cancellationStressRuns: Int?
 
@@ -137,6 +141,18 @@ struct BenchOptions {
             case "--true-people":
                 guard let value = iterator.next() else { return .failure("--true-people 값 누락") }
                 options.truePeople = value
+            case "--search-bench":
+                options.searchBench = true
+            case "--search-docs":
+                guard let value = iterator.next(), let parsed = Int(value), parsed > 0 else {
+                    return .failure("--search-docs 는 양의 정수여야 함")
+                }
+                options.searchDocs = parsed
+            case "--search-runs":
+                guard let value = iterator.next(), let parsed = Int(value), parsed > 0 else {
+                    return .failure("--search-runs 는 양의 정수여야 함")
+                }
+                options.searchRuns = parsed
             case "--cancellation-stress":
                 guard let value = iterator.next(), let parsed = Int(value), parsed > 0 else {
                     return .failure("--cancellation-stress 는 양의 정수여야 함")
@@ -186,6 +202,11 @@ struct BenchOptions {
           --cancellation-stress <n>
                                생성 취소 → 후속 생성을 n회 반복. 기본 리플레이
                                픽스처가 필요하며 한 번이라도 실패하면 exit 1
+
+        한국어 검색 벤치마크 (#322 — LLM 가중치 없이 Dual FTS5·Kiwi·BM25·페이지네이션 측정):
+          --search-bench       결정적 한국어 장편 코퍼스로 인덱싱·검색 지연·활용형 재현율 측정
+          --search-docs <n>    합성 문서 수 (기본: 24)
+          --search-runs <n>    쿼리당 반복 횟수 (기본: 10)
 
         모델 대안(가벼운 순): \(ModelPresets.qwen2_5_1_5B)
                               \(ModelPresets.qwen2_5_3B)
@@ -252,18 +273,23 @@ case .options(let parsed):
 }
 
 // 인물 감지 정밀도 점검 — 모델 로드 없이 감지기만 (결정적이라 GPU 불필요, PLAN §7).
-if options.releaseReportPath != nil, options.detectOnly || options.cancellationStressRuns != nil {
-    print("A release report requires the replay path without detect-only/cancellation stress."); exit(1)
+if options.releaseReportPath != nil, options.detectOnly || options.searchBench || options.cancellationStressRuns != nil {
+    print("A release report requires the replay path without detect-only/search-bench/cancellation stress."); exit(1)
 }
 let reportToolchain = options.releaseReportPath == nil ? nil : readBenchmarkToolchain()
 if options.releaseReportPath != nil, reportToolchain == nil { print("Cannot record the Swift toolchain."); exit(1) }
-if !options.detectOnly {
+if !options.detectOnly && !options.searchBench {
     do {
         try ReleaseBenchmarkPreflight.validate(modelID: options.modelID,
             fixture: options.replayPath.map { URL(fileURLWithPath: $0) },
             output: options.releaseReportPath.map { URL(fileURLWithPath: $0) },
             candidateBudget: options.candidateMemoryBudget, temperature: options.temperature)
     } catch { print(error.localizedDescription); exit(1) }
+}
+
+if options.searchBench {
+    let ok = await SearchBenchmark.run(documentCount: options.searchDocs, runs: options.searchRuns)
+    exit(ok ? 0 : 1)
 }
 
 if options.detectOnly {
