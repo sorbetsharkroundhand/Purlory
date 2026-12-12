@@ -46,7 +46,7 @@ struct RemoteBackupSheet: View {
                 .padding(22)
             }
         }
-        .frame(width: 490, height: 530)
+        .frame(width: 500, height: 570)
         .background(theme.editorSurfaceC)
         .foregroundStyle(theme.inkC)
         .accessibilityElement(children: .contain)
@@ -58,6 +58,11 @@ struct RemoteBackupSheet: View {
 
 /// Shared remote backup experience used by both `RemoteBackupSheet` and `SettingsView`.
 struct RemoteBackupContentView: View {
+    private enum OAuthRepoMode: String, CaseIterable {
+        case createNew
+        case selectExisting
+    }
+
     @Bindable var session: ProjectSession
     let requests: ProjectEditorRequests?
     @Bindable var controller: ProjectRemoteBackupController
@@ -71,11 +76,23 @@ struct RemoteBackupContentView: View {
     @State private var showMemoField = false
     @State private var showBranchEditor = false
     @State private var showAdvancedSettings = false
+    @State private var showManualFallback = false
+    @State private var showClientIDEditor = false
+    @State private var clientIDInput = ""
+    @State private var repoMode: OAuthRepoMode = .createNew
+    @State private var newRepoName = ""
+    @State private var repoSearchQuery = ""
+    @State private var copiedUserCode = false
     @State private var confirmingOverwrite = false
     @State private var confirmingDisconnect = false
     @State private var localValidationError: String?
 
     private static let githubTokenCreationURL = URL(string: "https://github.com/settings/personal-access-tokens/new")!
+    private static let githubOAuthAppCreationURL = URL(string: "https://github.com/settings/applications/new")!
+
+    private var oauth: GitHubOAuthController {
+        controller.githubOAuth
+    }
 
     private var activeManuscriptCount: Int {
         guard let project = session.projectPresentation else { return 0 }
@@ -102,18 +119,27 @@ struct RemoteBackupContentView: View {
                 onboardingView
             }
 
-            if let errorText = localValidationError ?? controller.lastErrorMessage {
+            if let errorText = localValidationError ?? controller.lastErrorMessage ?? oauth.lastErrorMessage {
                 feedbackBanner(errorText, isError: true)
             } else if let statusText = controller.lastStatusMessage {
                 feedbackBanner(statusText, isError: false)
             }
         }
         .purloryUIFont(12)
-        .onAppear { syncDraftFromController() }
+        .onAppear {
+            syncDraftFromController()
+            prefillOAuthDraftsIfNeeded()
+        }
+        .task {
+            await oauth.restoreSavedAccountIfNeeded()
+        }
         .onChange(of: controller.config) { _, _ in syncDraftFromController() }
+        .onChange(of: session.projectPresentation?.title) { _, _ in
+            prefillOAuthDraftsIfNeeded(forceRepoName: newRepoName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
     }
 
-    // MARK: - State 1: Onboarding (One-Time Setup)
+    // MARK: - State 1: Onboarding (GitHub OAuth Primary + Collapsible Manual PAT)
 
     private var onboardingView: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -129,7 +155,7 @@ struct RemoteBackupContentView: View {
                 Text("원고를 GitHub에 안전하게 백업하세요")
                     .purloryUIFont(15, .semibold)
                     .foregroundStyle(theme.inkC)
-                Text("노트와 AI 데이터는 제외하고 원고(.md)만 비공개 저장소에 올립니다.\n한 번만 연결하면 다음부터는 클릭 한 번으로 백업할 수 있어요.")
+                Text("노트와 AI 데이터는 제외하고 원고(.md)만 비공개 저장소에 올립니다.\n브라우저에서 권한만 허용하면 토큰을 복사하지 않아도 바로 연결할 수 있어요.")
                     .purloryUIFont(11.5)
                     .foregroundStyle(theme.ink2C)
                     .multilineTextAlignment(.center)
@@ -139,73 +165,83 @@ struct RemoteBackupContentView: View {
             .padding(.top, 4)
             .padding(.bottom, 4)
 
-            // Step 1: Repository Card
-            editorialCard {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        stepBadge("1")
-                        Text("GitHub 저장소 주소")
-                            .purloryUIFont(12, .semibold)
+            githubOAuthOnboardingCard
+
+            manualPATDisclosureCard
+        }
+    }
+
+    @ViewBuilder
+    private var githubOAuthOnboardingCard: some View {
+        switch oauth.state {
+        case .signedOut, .requestingCode:
+            oauthSignedOutCard
+        case .awaitingAuthorization(let deviceCode):
+            oauthAwaitingAuthorizationCard(deviceCode)
+        case .signedIn(let user, let repositories):
+            oauthSignedInRepoPickerCard(user: user, repositories: repositories)
+        }
+    }
+
+    private var oauthSignedOutCard: some View {
+        let isRequesting = oauth.state == .requestingCode
+        return editorialCard {
+            VStack(alignment: .leading, spacing: 12) {
+                if oauth.hasConfiguredClientID && !showClientIDEditor {
+                    HStack(spacing: 8) {
+                        Image(systemName: "person.badge.key.fill")
+                            .font(.system(size: 13))
+                            .foregroundStyle(theme.novelC)
+                        Text("GitHub 계정으로 간편 연결")
+                            .purloryUIFont(12.5, .semibold)
                         Spacer()
-                        Button {
-                            showBranchEditor.toggle()
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "arrow.triangle.branch")
-                                Text(branch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "main" : branch)
+                        if oauth.isUsingCustomClientIDOnly {
+                            Button("Client ID 변경") {
+                                clientIDInput = oauth.customClientID
+                                showClientIDEditor = true
                             }
-                            .purloryUIFont(10.5, .medium)
-                            .foregroundStyle(theme.ink2C)
-                            .padding(.horizontal, 8).padding(.vertical, 3)
-                            .background(theme.hoverC, in: Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .help("대상 브랜치 변경")
-                    }
-
-                    editorialTextField("https://github.com/아이디/저장소.git", text: $remoteURL)
-                        .accessibilityIdentifier("purlory.remote.url")
-
-                    if let repoName = parsedPreviewRepo {
-                        HStack(spacing: 6) {
-                            Image(systemName: "checkmark.circle.fill")
-                                .foregroundStyle(theme.novelC)
-                                .font(.system(size: 11))
-                            Text(repoName)
-                                .purloryUIFont(11, .medium)
-                                .foregroundStyle(theme.inkC)
-                            Text("· 원고 \(activeManuscriptCount)편 대상")
-                                .purloryUIFont(11)
-                                .foregroundStyle(theme.ink3C)
+                            .buttonStyle(EditorialGhostButtonStyle(theme: theme))
                         }
                     }
 
-                    if showBranchEditor {
+                    Text("브라우저에서 GitHub 권한 허용 페이지를 열고, 저장소 생성 또는 선택만으로 설정을 끝냅니다. 개인 접근 토큰(PAT)을 직접 발급하거나 붙여넣을 필요가 없습니다.")
+                        .purloryUIFont(11)
+                        .foregroundStyle(theme.ink2C)
+                        .lineSpacing(2)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    Button {
+                        localValidationError = nil
+                        oauth.startBrowserAuthorization()
+                    } label: {
                         HStack(spacing: 8) {
-                            Text("브랜치")
-                                .purloryUIFont(11)
-                                .foregroundStyle(theme.ink2C)
-                            editorialTextField("main", text: $branch)
-                                .frame(maxWidth: 180)
-                                .accessibilityIdentifier("purlory.remote.branch")
+                            if isRequesting {
+                                ProgressView().controlSize(.small).tint(.white)
+                            } else {
+                                Image(systemName: "safari")
+                            }
+                            Text(isRequesting ? "GitHub 인증 코드 발급 중…" : "GitHub로 권한 허용하고 연결")
+                                .purloryUIFont(13, .semibold)
                         }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
                     }
-                }
-            }
-
-            // Step 2: Token Card
-            editorialCard {
-                VStack(alignment: .leading, spacing: 10) {
+                    .buttonStyle(EditorialPrimaryButtonStyle(theme: theme))
+                    .disabled(isRequesting || controller.isSyncing)
+                    .accessibilityIdentifier("purlory.remote.oauth.start")
+                } else {
                     HStack {
-                        stepBadge("2")
-                        Text("GitHub 접근 토큰")
-                            .purloryUIFont(12, .semibold)
+                        Image(systemName: "key.horizontal.fill")
+                            .font(.system(size: 12))
+                            .foregroundStyle(theme.novelC)
+                        Text("GitHub OAuth 앱 연결")
+                            .purloryUIFont(12.5, .semibold)
                         Spacer()
                         Button {
-                            NSWorkspace.shared.open(Self.githubTokenCreationURL)
+                            NSWorkspace.shared.open(Self.githubOAuthAppCreationURL)
                         } label: {
                             HStack(spacing: 3) {
-                                Text("토큰 만들기")
+                                Text("GitHub OAuth 앱 만들기")
                                 Image(systemName: "arrow.up.right")
                                     .font(.system(size: 9, weight: .semibold))
                             }
@@ -217,44 +253,423 @@ struct RemoteBackupContentView: View {
                         .buttonStyle(.plain)
                     }
 
-                    editorialSecureField(
-                        controller.hasStoredToken
-                            ? "Keychain에 토큰이 저장되어 있습니다 (교체 시 입력)"
-                            : "github_pat_… 또는 ghp_… 붙여넣기",
-                        text: $token
-                    )
-                    .accessibilityIdentifier("purlory.remote.token")
+                    Text("이 빌드에는 기본 GitHub OAuth Client ID가 포함되어 있지 않습니다. GitHub OAuth 앱에서 ‘Enable Device Flow’를 켠 뒤 공개 Client ID(Ov23…)만 붙여넣으세요. Client Secret은 필요하지 않습니다.")
+                        .purloryUIFont(11)
+                        .foregroundStyle(theme.ink2C)
+                        .lineSpacing(2)
+                        .fixedSize(horizontal: false, vertical: true)
 
+                    editorialTextField("Ov23li… (GitHub OAuth Client ID)", text: $clientIDInput)
+                        .accessibilityIdentifier("purlory.remote.oauth.client-id")
+
+                    HStack(spacing: 8) {
+                        Button {
+                            localValidationError = nil
+                            if oauth.saveCustomClientID(clientIDInput) {
+                                showClientIDEditor = false
+                            }
+                        } label: {
+                            Text("저장하고 계속")
+                                .purloryUIFont(12, .semibold)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 7)
+                        }
+                        .buttonStyle(EditorialPrimaryButtonStyle(theme: theme))
+                        .disabled(clientIDInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .accessibilityIdentifier("purlory.remote.oauth.save-client-id")
+
+                        if showClientIDEditor {
+                            Button("취소") {
+                                showClientIDEditor = false
+                                oauth.clearError()
+                            }
+                            .buttonStyle(EditorialGhostButtonStyle(theme: theme))
+                        }
+                        Spacer()
+                    }
+                }
+            }
+        }
+    }
+
+    private func oauthAwaitingAuthorizationCard(_ deviceCode: GitHubDeviceCodeResponse) -> some View {
+        editorialCard(borderColor: theme.novelC.opacity(0.45)) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("브라우저에서 권한 허용 대기 중…")
+                        .purloryUIFont(12.5, .semibold)
+                        .foregroundStyle(theme.inkC)
+                    Spacer()
+                }
+
+                Text("열린 GitHub 페이지에 아래 8자리 코드를 붙여넣고 권한을 허용해 주세요. 코드는 클립보드에 자동으로 복사되었습니다.")
+                    .purloryUIFont(11)
+                    .foregroundStyle(theme.ink2C)
+                    .lineSpacing(2)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                HStack {
+                    Spacer()
+                    Text(deviceCode.userCode)
+                        .font(.system(size: 22, weight: .bold, design: .monospaced))
+                        .tracking(2.5)
+                        .foregroundStyle(theme.inkC)
+                        .textSelection(.enabled)
+                        .accessibilityIdentifier("purlory.remote.oauth.user-code")
+                    Spacer()
+                }
+                .padding(.vertical, 12)
+                .background(theme.editorSurfaceC, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .stroke(theme.sepStrongC, lineWidth: 1)
+                )
+
+                HStack(spacing: 8) {
+                    Button {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(deviceCode.userCode, forType: .string)
+                        copiedUserCode = true
+                        onToast?("인증 코드(\(deviceCode.userCode))를 복사했습니다")
+                    } label: {
+                        Label(copiedUserCode ? "복사됨" : "코드 복사", systemImage: copiedUserCode ? "checkmark" : "doc.on.doc")
+                    }
+                    .buttonStyle(EditorialSecondaryButtonStyle(theme: theme))
+                    .accessibilityIdentifier("purlory.remote.oauth.copy-code")
+
+                    Button {
+                        NSWorkspace.shared.open(deviceCode.verificationURI)
+                    } label: {
+                        Label("GitHub 인증 페이지 다시 열기", systemImage: "safari")
+                    }
+                    .buttonStyle(EditorialSecondaryButtonStyle(theme: theme))
+                    .accessibilityIdentifier("purlory.remote.oauth.open-browser")
+
+                    Spacer()
+
+                    Button("취소") {
+                        copiedUserCode = false
+                        oauth.cancelAuthorization()
+                    }
+                    .buttonStyle(EditorialGhostButtonStyle(theme: theme))
+                    .accessibilityIdentifier("purlory.remote.oauth.cancel")
+                }
+            }
+        }
+    }
+
+    private func oauthSignedInRepoPickerCard(
+        user: GitHubAuthenticatedUser,
+        repositories: [GitHubRepositorySummary]
+    ) -> some View {
+        let filteredRepos = filteredRepositories(repositories)
+        return editorialCard {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 8) {
+                    Image(systemName: "person.crop.circle.badge.checkmark")
+                        .font(.system(size: 14))
+                        .foregroundStyle(theme.novelC)
                     HStack(spacing: 5) {
-                        Image(systemName: "lock.fill")
-                            .font(.system(size: 10))
-                            .foregroundStyle(theme.ink3C)
-                        Text("토큰은 이 Mac의 Keychain에만 저장되며 프로젝트 파일에는 남지 않습니다. (Contents: Read and write 권한 필요)")
+                        Text("@\(user.login)")
+                            .purloryUIFont(12.5, .semibold)
+                            .foregroundStyle(theme.inkC)
+                        Text("GitHub 연결됨")
+                            .purloryUIFont(10, .medium)
+                            .foregroundStyle(theme.novelC)
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(theme.novelBgC, in: Capsule())
+                    }
+                    Spacer()
+                    Button("로그아웃") {
+                        localValidationError = nil
+                        Task { @MainActor in await oauth.signOut() }
+                    }
+                    .buttonStyle(EditorialGhostButtonStyle(theme: theme))
+                    .disabled(controller.isSyncing || oauth.isCreatingRepository)
+                    .accessibilityIdentifier("purlory.remote.oauth.sign-out")
+                }
+
+                Rectangle().fill(theme.sepC).frame(height: 1)
+
+                HStack(spacing: 6) {
+                    repoModeButton(.createNew, title: "새 비공개 저장소 바로 만들기", identifier: "purlory.remote.oauth.mode.create")
+                    repoModeButton(.selectExisting, title: "기존 저장소 선택", identifier: "purlory.remote.oauth.mode.select")
+                }
+
+                if repoMode == .createNew {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 6) {
+                            Text("새 저장소 이름")
+                                .purloryUIFont(11, .medium)
+                                .foregroundStyle(theme.ink2C)
+                            Label("비공개(Private)", systemImage: "lock.fill")
+                                .purloryUIFont(10, .medium)
+                                .foregroundStyle(theme.ink3C)
+                        }
+
+                        editorialTextField("my-novel-backup", text: $newRepoName)
+                            .accessibilityIdentifier("purlory.remote.oauth.new-repo-name")
+
+                        Text("내 GitHub 계정(@\(user.login))에 비공개 저장소를 만들고 원고 \(activeManuscriptCount)편의 백업 대상으로 바로 연결합니다.")
                             .purloryUIFont(10.5)
                             .foregroundStyle(theme.ink3C)
                             .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-            }
 
-            Button {
-                connectRemote()
-            } label: {
-                HStack(spacing: 8) {
-                    if controller.isSyncing {
-                        ProgressView().controlSize(.small).tint(.white)
-                    } else {
-                        Image(systemName: "checkmark.icloud")
+                        Button {
+                            createAndConnectOAuthRepository()
+                        } label: {
+                            HStack(spacing: 8) {
+                                if oauth.isCreatingRepository || controller.isSyncing {
+                                    ProgressView().controlSize(.small).tint(.white)
+                                } else {
+                                    Image(systemName: "lock.icloud")
+                                }
+                                Text(oauth.isCreatingRepository || controller.isSyncing ? "저장소 만들고 연결 중…" : "비공개 저장소 만들고 연결")
+                                    .purloryUIFont(12.5, .semibold)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 9)
+                        }
+                        .buttonStyle(EditorialPrimaryButtonStyle(theme: theme))
+                        .disabled(
+                            oauth.isCreatingRepository
+                            || controller.isSyncing
+                            || newRepoName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        )
+                        .accessibilityIdentifier("purlory.remote.oauth.create-connect")
                     }
-                    Text(controller.isSyncing ? "연결 확인 중…" : "연결 확인하고 시작하기")
-                        .purloryUIFont(13, .semibold)
+                } else {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 6) {
+                            editorialTextField("저장소 이름 검색…", text: $repoSearchQuery)
+                                .accessibilityIdentifier("purlory.remote.oauth.repo-search")
+                            Button {
+                                Task { @MainActor in await oauth.refreshRepositories() }
+                            } label: {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(theme.ink2C)
+                                    .frame(width: 32, height: 32)
+                                    .background(theme.hoverC, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(oauth.isLoadingRepositories)
+                            .help("저장소 목록 새로고침")
+                        }
+
+                        if oauth.isLoadingRepositories && repositories.isEmpty {
+                            HStack(spacing: 8) {
+                                ProgressView().controlSize(.small)
+                                Text("저장소 목록을 불러오는 중…")
+                                    .purloryUIFont(11)
+                                    .foregroundStyle(theme.ink3C)
+                            }
+                            .padding(.vertical, 12)
+                        } else if filteredRepos.isEmpty {
+                            Text(repositories.isEmpty
+                                 ? "쓰기 권한이 있는 저장소가 없습니다. 위에서 새 비공개 저장소를 바로 만들어 보세요."
+                                 : "검색어와 일치하는 저장소가 없습니다.")
+                                .purloryUIFont(11)
+                                .foregroundStyle(theme.ink3C)
+                                .padding(.vertical, 10)
+                        } else {
+                            ScrollView {
+                                LazyVStack(alignment: .leading, spacing: 6) {
+                                    ForEach(filteredRepos) { repo in
+                                        HStack(spacing: 8) {
+                                            Image(systemName: repo.isPrivate ? "lock.fill" : "globe")
+                                                .font(.system(size: 11))
+                                                .foregroundStyle(repo.isPrivate ? theme.novelC : theme.ink3C)
+                                                .frame(width: 16)
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                Text(repo.fullName)
+                                                    .purloryUIFont(11.5, .medium)
+                                                    .foregroundStyle(theme.inkC)
+                                                    .lineLimit(1)
+                                                Text(repo.defaultBranch)
+                                                    .purloryUIFont(10)
+                                                    .foregroundStyle(theme.ink3C)
+                                            }
+                                            Spacer(minLength: 6)
+                                            Button("이 저장소에 연결") {
+                                                connectExistingOAuthRepository(repo)
+                                            }
+                                            .buttonStyle(EditorialSecondaryButtonStyle(theme: theme))
+                                            .disabled(controller.isSyncing)
+                                        }
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 8)
+                                        .background(theme.editorSurfaceC, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                                .stroke(theme.sepC, lineWidth: 1)
+                                        )
+                                    }
+                                }
+                            }
+                            .frame(maxHeight: 190)
+                        }
+                    }
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 10)
             }
-            .buttonStyle(EditorialPrimaryButtonStyle(theme: theme))
-            .disabled(controller.isSyncing || !canAttemptConnect)
-            .accessibilityIdentifier("purlory.remote.connect")
+        }
+    }
+
+    private func repoModeButton(_ mode: OAuthRepoMode, title: String, identifier: String) -> some View {
+        let selected = repoMode == mode
+        return Button {
+            repoMode = mode
+        } label: {
+            Text(title)
+                .purloryUIFont(11, selected ? .semibold : .regular)
+                .foregroundStyle(selected ? theme.novelC : theme.ink2C)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 6)
+                .background(selected ? theme.novelBgC : theme.hoverC,
+                            in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .stroke(selected ? theme.novelC.opacity(0.35) : .clear, lineWidth: 1)
+                )
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(identifier)
+    }
+
+    private var manualPATDisclosureCard: some View {
+        editorialCard {
+            VStack(alignment: .leading, spacing: 10) {
+                Button {
+                    withAnimation(.easeOut(duration: 0.16)) { showManualFallback.toggle() }
+                } label: {
+                    HStack {
+                        Label("고급: 토큰(PAT) 또는 다른 Git 서버 직접 입력", systemImage: "terminal")
+                            .purloryUIFont(11.5, .medium)
+                            .foregroundStyle(theme.ink2C)
+                        Spacer()
+                        Image(systemName: showManualFallback ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(theme.ink3C)
+                    }
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("purlory.remote.manual.toggle")
+
+                if showManualFallback {
+                    Rectangle().fill(theme.sepC).frame(height: 1)
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            stepBadge("1")
+                            Text("원격 저장소 주소 (GitHub · GitLab · Codeberg 등)")
+                                .purloryUIFont(11.5, .semibold)
+                            Spacer()
+                            Button {
+                                showBranchEditor.toggle()
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "arrow.triangle.branch")
+                                    Text(branch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "main" : branch)
+                                }
+                                .purloryUIFont(10.5, .medium)
+                                .foregroundStyle(theme.ink2C)
+                                .padding(.horizontal, 8).padding(.vertical, 3)
+                                .background(theme.hoverC, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .help("대상 브랜치 변경")
+                        }
+
+                        editorialTextField("https://github.com/아이디/저장소.git", text: $remoteURL)
+                            .accessibilityIdentifier("purlory.remote.url")
+
+                        if let repoName = parsedPreviewRepo {
+                            HStack(spacing: 6) {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .foregroundStyle(theme.novelC)
+                                    .font(.system(size: 11))
+                                Text(repoName)
+                                    .purloryUIFont(11, .medium)
+                                    .foregroundStyle(theme.inkC)
+                                Text("· 원고 \(activeManuscriptCount)편 대상")
+                                    .purloryUIFont(11)
+                                    .foregroundStyle(theme.ink3C)
+                            }
+                        }
+
+                        if showBranchEditor {
+                            HStack(spacing: 8) {
+                                Text("브랜치")
+                                    .purloryUIFont(11)
+                                    .foregroundStyle(theme.ink2C)
+                                editorialTextField("main", text: $branch)
+                                    .frame(maxWidth: 180)
+                                    .accessibilityIdentifier("purlory.remote.branch")
+                            }
+                        }
+
+                        HStack {
+                            stepBadge("2")
+                            Text("접근 토큰 (PAT)")
+                                .purloryUIFont(11.5, .semibold)
+                            Spacer()
+                            Button {
+                                NSWorkspace.shared.open(Self.githubTokenCreationURL)
+                            } label: {
+                                HStack(spacing: 3) {
+                                    Text("토큰 만들기")
+                                    Image(systemName: "arrow.up.right")
+                                        .font(.system(size: 9, weight: .semibold))
+                                }
+                                .purloryUIFont(10.5, .medium)
+                                .foregroundStyle(theme.novelC)
+                                .padding(.horizontal, 8).padding(.vertical, 3)
+                                .background(theme.novelBgC, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.top, 2)
+
+                        editorialSecureField(
+                            controller.hasStoredToken
+                                ? "Keychain에 토큰이 저장되어 있습니다 (교체 시 입력)"
+                                : "github_pat_… 또는 ghp_… 붙여넣기",
+                            text: $token
+                        )
+                        .accessibilityIdentifier("purlory.remote.token")
+
+                        HStack(spacing: 5) {
+                            Image(systemName: "lock.fill")
+                                .font(.system(size: 10))
+                                .foregroundStyle(theme.ink3C)
+                            Text("토큰은 이 Mac의 Keychain에만 저장되며 프로젝트 파일에는 남지 않습니다. (Contents: Read and write 권한 필요)")
+                                .purloryUIFont(10.5)
+                                .foregroundStyle(theme.ink3C)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+
+                        Button {
+                            connectRemote()
+                        } label: {
+                            HStack(spacing: 8) {
+                                if controller.isSyncing {
+                                    ProgressView().controlSize(.small).tint(.white)
+                                } else {
+                                    Image(systemName: "checkmark.icloud")
+                                }
+                                Text(controller.isSyncing ? "연결 확인 중…" : "연결 확인하고 시작하기")
+                                    .purloryUIFont(12.5, .semibold)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 9)
+                        }
+                        .buttonStyle(EditorialPrimaryButtonStyle(theme: theme))
+                        .disabled(controller.isSyncing || !canAttemptConnect)
+                        .accessibilityIdentifier("purlory.remote.connect")
+                    }
+                }
+            }
         }
     }
 
@@ -284,6 +699,13 @@ struct RemoteBackupContentView: View {
                                     .foregroundStyle(theme.novelC)
                                     .padding(.horizontal, 7).padding(.vertical, 2)
                                     .background(theme.novelBgC, in: Capsule())
+                                if config.authMethod == .oauth {
+                                    Text("GitHub OAuth")
+                                        .purloryUIFont(10, .medium)
+                                        .foregroundStyle(theme.ink2C)
+                                        .padding(.horizontal, 6).padding(.vertical, 2)
+                                        .background(theme.hoverC, in: Capsule())
+                                }
                             }
                             Text(config.displayRepositoryName)
                                 .purloryUIFont(11)
@@ -684,12 +1106,92 @@ struct RemoteBackupContentView: View {
         return hasURL && hasToken
     }
 
+    private func filteredRepositories(_ repositories: [GitHubRepositorySummary]) -> [GitHubRepositorySummary] {
+        let query = repoSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return repositories }
+        return repositories.filter {
+            $0.name.localizedCaseInsensitiveContains(query)
+            || $0.fullName.localizedCaseInsensitiveContains(query)
+        }
+    }
+
     private func syncDraftFromController() {
         if let config = controller.config {
             remoteURL = config.remoteURL
             branch = config.branch
         } else if branch.isEmpty {
             branch = "main"
+        }
+    }
+
+    private func prefillOAuthDraftsIfNeeded(forceRepoName: Bool = false) {
+        if clientIDInput.isEmpty {
+            clientIDInput = oauth.customClientID
+        }
+        if forceRepoName || newRepoName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let projectTitle = session.projectPresentation?.title ?? ""
+            newRepoName = GitHubOAuthClient.suggestedRepositoryName(from: projectTitle)
+        }
+    }
+
+    private func createAndConnectOAuthRepository() {
+        localValidationError = nil
+        let targetName = newRepoName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let projectTitle = session.projectPresentation?.title.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let description = projectTitle.isEmpty
+            ? "Purlory manuscript backup"
+            : "Purlory manuscript backup: \(projectTitle)"
+        let currentPolicy = controller.config?.autoBackupPolicy ?? .manual
+
+        Task { @MainActor in
+            do {
+                guard let credentials = await oauth.currentAccessToken() else {
+                    localValidationError = GitHubOAuthError.unauthorized.localizedDescription
+                    return
+                }
+                let created = try await oauth.createPrivateRepository(
+                    name: targetName,
+                    description: description
+                )
+                _ = try await controller.connectWithGitHubOAuth(
+                    repository: created,
+                    branch: created.defaultBranch,
+                    accessToken: credentials.token,
+                    username: credentials.login,
+                    autoBackupPolicy: currentPolicy,
+                    session: session,
+                    verifyConnection: false
+                )
+                onToast?("새 비공개 저장소(\(created.name))에 연결되었습니다")
+            } catch {
+                localValidationError = error.localizedDescription
+            }
+        }
+    }
+
+    private func connectExistingOAuthRepository(_ repository: GitHubRepositorySummary) {
+        localValidationError = nil
+        let currentPolicy = controller.config?.autoBackupPolicy ?? .manual
+
+        Task { @MainActor in
+            do {
+                guard let credentials = await oauth.currentAccessToken() else {
+                    localValidationError = GitHubOAuthError.unauthorized.localizedDescription
+                    return
+                }
+                _ = try await controller.connectWithGitHubOAuth(
+                    repository: repository,
+                    branch: repository.defaultBranch,
+                    accessToken: credentials.token,
+                    username: credentials.login,
+                    autoBackupPolicy: currentPolicy,
+                    session: session,
+                    verifyConnection: true
+                )
+                onToast?("GitHub 저장소(\(repository.name))에 연결되었습니다")
+            } catch {
+                localValidationError = error.localizedDescription
+            }
         }
     }
 
