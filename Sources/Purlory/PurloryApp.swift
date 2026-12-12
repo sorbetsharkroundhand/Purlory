@@ -25,6 +25,7 @@ struct PurloryApp: App {
         ProjectStartupCoordinator(session: projectSession, store: Self.projectStore)
     }
     @StateObject private var editorRequests = ProjectEditorRequests()
+    @State private var vaultRuntime = VaultWorkspaceRuntime()
 
     init() {
         let session = ProjectSession(store: Self.projectStore, prepareProject: { project, store in
@@ -45,7 +46,9 @@ struct PurloryApp: App {
                 firstRunFlow: FirstRunFlow(
                     session: projectSession,
                     store: PurloryApp.projectStore,
-                    editorRequests: editorRequests), writingDiagnostics: writingDiagnostics)
+                    editorRequests: editorRequests),
+                writingDiagnostics: writingDiagnostics,
+                vaultRuntime: vaultRuntime)
                 .onAppear {
                     appDelegate.configure(session: projectSession,
                         completion: completion, indexer: indexer, writingDiagnostics: writingDiagnostics)
@@ -59,15 +62,22 @@ struct PurloryApp: App {
                 session: projectSession,
                 startup: startup,
                 projectStore: PurloryApp.projectStore,
-                editorRequests: editorRequests)
+                editorRequests: editorRequests,
+                vaultRuntime: vaultRuntime)
         }
 
         // ⌘, — 자동완성 설정 (M4): 모델 · 프롬프트 방식 · 디바운스 · 토큰.
         // 컨트롤러를 함께 넘겨 설정 창의 스위치·모델 변경도 의유 API로 무효화를
         // 발화하게 한다 (이슈 #11).
         Settings {
-            SettingsView(settings: completion.settings, completion: completion,
-                projectSession: projectSession, writingDiagnostics: writingDiagnostics)
+            SettingsView(
+                settings: completion.settings,
+                completion: completion,
+                projectSession: projectSession,
+                writingDiagnostics: writingDiagnostics,
+                editorRequests: editorRequests,
+                vaultRuntime: vaultRuntime
+            )
         }
     }
 }

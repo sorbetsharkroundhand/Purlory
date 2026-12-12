@@ -709,6 +709,7 @@ struct ScriveningsEditorSurface: NSViewRepresentable {
     let scope: ScriveningsScope
     let theme: PurloryTheme
     let controller: ScriveningsController
+    var vaultStore: VaultV2Store? = nil
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
     func makeNSView(context: Context) -> ScriveningsScrollView {
@@ -744,6 +745,7 @@ struct ScriveningsEditorSurface: NSViewRepresentable {
 
     private func configure(_ scrollView: ScriveningsScrollView) {
         scrollView.projectSession = projectSession
+        scrollView.vaultStore = vaultStore
         scrollView.completionController = completion
         scrollView.editorRequests = editorRequests
         scrollView.assetCatalog = projectSession.assetCatalog
@@ -771,6 +773,7 @@ struct SpatialScriveningsTile: View {
     @Bindable var completion: CompletionController
     @Bindable var model: SpatialWorkspaceController
     let theme: PurloryTheme
+    var vaultStore: VaultV2Store? = nil
     @State private var scrivenings = ScriveningsController()
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @AppStorage(PurloryUserDefaultsKeys.chromeHidden) private var chromeHidden = false
@@ -804,7 +807,8 @@ struct SpatialScriveningsTile: View {
                 settings: completion.settings,
                 scope: resolvedScope,
                 theme: theme,
-                controller: scrivenings
+                controller: scrivenings,
+                vaultStore: vaultStore
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
