@@ -72,6 +72,7 @@ public final class ProjectSession {
     @ObservationIgnored private var dirtyGeneration: UInt64?
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private var suspensionReleaseCheck: (() -> Bool)?
+    @ObservationIgnored private var pendingPurgedDocumentIDs: Set<WritingDocumentID> = []
 
     public init(
         store: ProjectStore,
@@ -603,6 +604,11 @@ public final class ProjectSession {
             try navigation.write(to: &project)
         }
         guard project != before else { return }
+        if case .purge = edit {
+            let beforeIDs = Set(before.documents.map(\.id))
+            let afterIDs = Set(project.documents.map(\.id))
+            pendingPurgedDocumentIDs.formUnion(beforeIDs.subtracting(afterIDs))
+        }
         let previousSelection = selectedDocumentID
         activeProject = project
         if selectedDocumentID == nil || project.trashedDocumentIDs.contains(selectedDocumentID!) || !project.documents.contains(where: { $0.id == selectedDocumentID }) {
@@ -611,6 +617,96 @@ public final class ProjectSession {
         }
         noteDocumentChange(); markDirty()
         registerNavigationUndo(before: before, after: project, selection: previousSelection, manager: undoManager)
+    }
+
+    package func snapshotPendingPurgedDocumentIDs() -> Set<WritingDocumentID> {
+        pendingPurgedDocumentIDs
+    }
+
+    package func clearPendingPurgedDocumentIDs(_ ids: Set<WritingDocumentID>) {
+        pendingPurgedDocumentIDs.subtract(ids)
+    }
+
+    /// Adopts a document discovered externally (e.g., created on disk in an external Vault v2 folder)
+    /// without altering editor focus or stealing selection from the writer.
+    public func adoptExternalDocument(
+        _ document: WritingDocument,
+        folderPath: String = "",
+        projectID: WritingProjectID
+    ) {
+        guard phase == .ready, !isTransitioning, var project = activeProject, project.id == projectID else { return }
+        if let existingIndex = project.documents.firstIndex(where: { $0.id == document.id }) {
+            guard project.documents[existingIndex] != document else { return }
+            project.documents[existingIndex] = document
+        } else {
+            project.documents.append(document)
+            if var navigation = try? ProjectNavigation.read(project) {
+                navigation.createdDates[document.id] = navigation.createdDates[document.id] ?? Date()
+                try? navigation.write(to: &project)
+            }
+        }
+        project.trashedDocumentIDs.remove(document.id)
+        pendingPurgedDocumentIDs.remove(document.id)
+        activeProject = project
+        if selectedDocumentID == nil {
+            selectedDocumentID = document.id
+            persistSelection(document.id, for: project.id)
+        }
+        noteDocumentChange()
+        markDirty()
+    }
+
+    /// Removes a clean document deleted externally on disk while keeping valid active selection.
+    public func removeExternallyDeletedDocument(
+        _ id: WritingDocumentID,
+        projectID: WritingProjectID
+    ) {
+        guard phase == .ready, !isTransitioning, let initial = activeProject, initial.id == projectID,
+              initial.documents.contains(where: { $0.id == id })
+        else { return }
+
+        if selectedDocumentID == id {
+            willTransition?()
+        }
+        guard var project = activeProject, project.id == projectID,
+              project.documents.contains(where: { $0.id == id })
+        else { return }
+
+        let deletedKind = project.documents.first(where: { $0.id == id })?.kind ?? .manuscript
+        project.documents.removeAll { $0.id == id }
+        project.trashedDocumentIDs.remove(id)
+        pendingPurgedDocumentIDs.insert(id)
+
+        if var navigation = try? ProjectNavigation.read(project) {
+            navigation.documentFolders.removeValue(forKey: id)
+            navigation.createdDates.removeValue(forKey: id)
+            for key in Array(navigation.trashBundles.keys) {
+                navigation.trashBundles[key]?.documents.remove(id)
+            }
+            if project.documents.allSatisfy({ project.trashedDocumentIDs.contains($0.id) }) {
+                let replacement = WritingDocument(id: WritingDocumentID(), title: "Untitled", body: "", kind: deletedKind)
+                project.documents.append(replacement)
+                navigation.createdDates[replacement.id] = Date()
+            }
+            try? navigation.write(to: &project)
+        } else if project.documents.allSatisfy({ project.trashedDocumentIDs.contains($0.id) }) {
+            let replacement = WritingDocument(id: WritingDocumentID(), title: "Untitled", body: "", kind: deletedKind)
+            project.documents.append(replacement)
+        }
+
+        activeProject = project
+        if selectedDocumentID == nil
+            || project.trashedDocumentIDs.contains(selectedDocumentID!)
+            || !project.documents.contains(where: { $0.id == selectedDocumentID }) {
+            selectedDocumentID = project.documents.first { !project.trashedDocumentIDs.contains($0.id) }?.id
+            if let selectedDocumentID {
+                persistSelection(selectedDocumentID, for: project.id)
+            } else {
+                defaults.removeObject(forKey: selectionPreferenceKey(project.id))
+            }
+        }
+        noteDocumentChange()
+        markDirty()
     }
 
     private func registerNavigationUndo(before: WritingProject, after: WritingProject,
@@ -713,6 +809,7 @@ public final class ProjectSession {
         activationEpoch &+= 1
         cancelAutosave()
         dirtyGeneration = nil
+        pendingPurgedDocumentIDs.removeAll()
         activeProject = project
 
         guard let project else {

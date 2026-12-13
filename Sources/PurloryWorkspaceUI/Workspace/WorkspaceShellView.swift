@@ -189,6 +189,7 @@ struct WorkspaceSurface: View {
             WorkspaceSpatialChrome(session: projectSession, model: spatial, theme: theme)
             VaultConflictBannerView(
                 runtime: activeVaultRuntime,
+                session: projectSession,
                 theme: theme,
                 openExternalConflicts: { externalConflictVisible = true },
                 openCloudKitConflicts: { cloudKitConflictVisible = true }

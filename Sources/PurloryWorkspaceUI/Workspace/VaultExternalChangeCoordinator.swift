@@ -18,6 +18,7 @@ public final class VaultExternalChangeCoordinator {
     public private(set) var pendingConflicts: [VaultV2Conflict] = []
     public private(set) var lastReloadedDocumentID: WritingDocumentID?
     public private(set) var lastSecurityViolation: String?
+    public private(set) var watcherErrorMessage: String?
     public private(set) var watchedProjectID: WritingProjectID?
     public private(set) var watchedGeneration: UInt64 = 0
 
@@ -30,11 +31,32 @@ public final class VaultExternalChangeCoordinator {
 
     /// Explicitly binds this coordinator to a project/generation scope (useful for testing or external event pumps).
     public func bind(projectID: WritingProjectID, generation: UInt64) {
+        if watchedProjectID != projectID || watchedGeneration != generation {
+            pendingConflicts.removeAll()
+            syncedDiskHashes.removeAll()
+        }
         watchedProjectID = projectID
         watchedGeneration = generation
-        pendingConflicts.removeAll()
-        syncedDiskHashes.removeAll()
         lastSecurityViolation = nil
+        watcherErrorMessage = nil
+    }
+
+    public func clearSecurityViolation() {
+        lastSecurityViolation = nil
+    }
+
+    public func clearWatcherError() {
+        watcherErrorMessage = nil
+    }
+
+    /// Returns a point-in-time snapshot of last known synced disk hashes keyed by document ID.
+    public func syncedHashesSnapshot() -> [WritingDocumentID: String] {
+        syncedDiskHashes
+    }
+
+    /// Records a non-destructive external conflict discovered by optimistic concurrency checks.
+    public func recordConflict(_ conflict: VaultV2Conflict) {
+        upsertConflict(conflict)
     }
 
     /// Records the last known synced disk hashes from a verified Vault v2 manifest.
@@ -55,38 +77,48 @@ public final class VaultExternalChangeCoordinator {
         debounceInterval: Duration = .milliseconds(120)
     ) throws {
         stopWatching()
+        watcherErrorMessage = nil
         guard let identity = session.runtimeIdentity else { return }
 
         let projectID = identity.key.projectID
         let generation = identity.generation
         bind(projectID: projectID, generation: generation)
 
-        baselineSyncTask = Task { [weak self] in
-            guard let manifest = try? await vaultStore.manifest(), !Task.isCancelled else { return }
-            guard let self, self.watchedProjectID == projectID, self.watchedGeneration == generation else { return }
-            self.recordSyncedHashes(from: manifest)
-        }
-
-        let watcher = try VaultV2ExternalWatcher(
-            store: vaultStore,
-            projectID: projectID,
-            generation: generation,
-            debounceInterval: debounceInterval,
-            bufferStatesProvider: { [weak self, weak session] in
-                await MainActor.run {
-                    guard let self, let session else { return [:] }
-                    return self.captureBufferStates(for: session)
+        do {
+            baselineSyncTask = Task { [weak self] in
+                guard let manifest = try? await vaultStore.manifest(), !Task.isCancelled else { return }
+                guard let self, self.watchedProjectID == projectID, self.watchedGeneration == generation else { return }
+                if self.syncedDiskHashes.isEmpty {
+                    self.recordSyncedHashes(from: manifest)
                 }
             }
-        )
-        try watcher.start()
-        self.watcher = watcher
 
-        listenTask = Task { [weak self, weak session] in
-            for await event in watcher.events {
-                guard !Task.isCancelled, let self, let session else { break }
-                self.handle(event, session: session)
+            let watcher = try VaultV2ExternalWatcher(
+                store: vaultStore,
+                projectID: projectID,
+                generation: generation,
+                debounceInterval: debounceInterval,
+                bufferStatesProvider: { [weak self, weak session] in
+                    await MainActor.run {
+                        guard let self, let session else { return [:] }
+                        return self.captureBufferStates(for: session)
+                    }
+                }
+            )
+            try watcher.start()
+            self.watcher = watcher
+
+            listenTask = Task { [weak self, weak session] in
+                for await event in watcher.events {
+                    guard !Task.isCancelled, let self, let session else { break }
+                    self.handle(event, session: session)
+                }
             }
+        } catch {
+            baselineSyncTask?.cancel()
+            baselineSyncTask = nil
+            watcherErrorMessage = error.localizedDescription
+            throw error
         }
     }
 
@@ -147,11 +179,16 @@ public final class VaultExternalChangeCoordinator {
             let isDirtySession = session.savePhase == .dirty
                 || session.savePhase == .saving
                 || session.savePhase == .failed
-            if isDirtySession, let current = session.document(payload.documentID) {
+            if let current = session.document(payload.documentID) {
                 let currentHash = ProjectDigest.hash(Data(current.body.utf8))
+                if currentHash == payload.contentHash {
+                    syncedDiskHashes[payload.documentID] = payload.contentHash
+                    return
+                }
                 let syncedHash = syncedDiskHashes[payload.documentID]
-                if syncedHash == nil || syncedHash != currentHash {
-                    // Escalate to a non-destructive conflict rather than overwriting unsaved edits.
+                let divergesFromSynced = syncedHash.map { currentHash != $0 } ?? false
+                if divergesFromSynced || (isDirtySession && syncedHash == nil) {
+                    // Escalate to a non-destructive conflict rather than overwriting local edits.
                     let conflict = VaultV2Conflict(
                         projectID: payload.projectID,
                         generation: payload.generation,
@@ -186,13 +223,44 @@ public final class VaultExternalChangeCoordinator {
             }
             syncedDiskHashes[created.documentID] = created.contentHash
             lastReloadedDocumentID = created.documentID
+            session.adoptExternalDocument(
+                WritingDocument(
+                    id: created.documentID,
+                    title: created.title,
+                    body: created.body,
+                    kind: created.kind
+                ),
+                folderPath: created.folderPath,
+                projectID: created.projectID
+            )
 
         case .documentDeleted(let deleted):
             guard isCurrentScope(projectID: deleted.projectID, generation: deleted.generation, session: session) else {
                 return
             }
+            let isDirtySession = session.savePhase == .dirty
+                || session.savePhase == .saving
+                || session.savePhase == .failed
+            if let current = session.document(deleted.documentID) {
+                let currentHash = ProjectDigest.hash(Data(current.body.utf8))
+                let syncedHash = syncedDiskHashes[deleted.documentID]
+                if syncedHash.map({ currentHash != $0 }) ?? isDirtySession {
+                    upsertConflict(VaultV2Conflict(
+                        projectID: deleted.projectID,
+                        generation: deleted.generation,
+                        documentID: deleted.documentID,
+                        relativePath: deleted.relativePath,
+                        localUnsavedBody: current.body,
+                        externalDiskBody: "",
+                        baseContentHash: syncedHash ?? currentHash,
+                        externalContentHash: ProjectDigest.hash(Data())
+                    ))
+                    return
+                }
+            }
             syncedDiskHashes.removeValue(forKey: deleted.documentID)
             pendingConflicts.removeAll { $0.documentID == deleted.documentID }
+            session.removeExternallyDeletedDocument(deleted.documentID, projectID: deleted.projectID)
 
         case .documentMoved(let moved):
             guard isCurrentScope(projectID: moved.projectID, generation: moved.generation, session: session) else {

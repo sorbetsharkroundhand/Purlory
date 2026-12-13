@@ -163,11 +163,15 @@ final class ProjectRemoteBackupController {
         accessToken: String,
         username: String,
         autoBackupPolicy: ProjectGitAutoBackupPolicy = .manual,
+        allowPublicRepository: Bool = false,
         session: ProjectSession,
         verifyConnection: Bool = true,
         credentialStore: any ProjectGitCredentialStore = KeychainGitCredentialStore(),
         transport: any ProjectGitHTTPTransport = URLSessionGitHTTPTransport()
     ) async throws -> ProjectGitRemoteConfig {
+        guard repository.isPrivate || allowPublicRepository else {
+            throw ProjectGitRemoteError.publicRepositoryConfirmationRequired(repository.fullName)
+        }
         let trimmedToken = accessToken.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedToken.isEmpty else {
             throw ProjectGitRemoteError.missingCredentials

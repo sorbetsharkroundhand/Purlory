@@ -455,6 +455,7 @@ public enum ProjectGitRemoteError: Error, LocalizedError, Equatable, Sendable {
     case invalidBranchName
     case missingCredentials
     case noManuscriptsToPush
+    case publicRepositoryConfirmationRequired(String)
     case authenticationFailed
     case permissionDenied
     case repositoryNotFound
@@ -479,6 +480,8 @@ public enum ProjectGitRemoteError: Error, LocalizedError, Equatable, Sendable {
             return "원격 저장소 인증 토큰(GitHub PAT)이 설정되지 않았습니다."
         case .noManuscriptsToPush:
             return "원격 저장소로 보낼 원고 문서가 없습니다."
+        case .publicRepositoryConfirmationRequired(let name):
+            return "‘\(name)’ 저장소는 공개(Public) 저장소입니다. 원고 공개 위험을 확인한 뒤 연결해 주세요."
         case .authenticationFailed:
             return "원격 저장소 인증에 실패했습니다. 토큰이 유효한지 확인해 주세요."
         case .permissionDenied:
