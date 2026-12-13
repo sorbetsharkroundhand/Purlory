@@ -27,6 +27,68 @@ package struct DualSearchPreparation: Sendable {
 public actor ProjectSourceIndex {
     private enum Unavailable: Error { case memoryPressure }
     private static let indexFormatVersion = "v2"
+    private static let maxCachedSearchSessions = 8
+
+    private struct SearchSessionCacheKey: Hashable, Sendable {
+        let projectID: WritingProjectID
+        let query: String
+        let effectiveOrigin: WritingDocumentID?
+        let effectiveCursor: Int
+        let scope: SourceSearchScope
+        let purpose: SourceSearchPurpose
+        let enableLemmatization: Bool
+        let enableRanking: Bool
+    }
+
+    private struct SearchSessionFingerprint: Sendable {
+        struct DocumentStamp: Sendable {
+            let id: WritingDocumentID
+            let source: DocumentSource
+            let title: String
+            let kind: WritingDocument.Kind
+        }
+
+        let title: String
+        let mode: WritingMode
+        let trashedDocumentIDs: Set<WritingDocumentID>
+        let documents: [DocumentStamp]
+        let userData: [String: Data]
+        let energyConstrained: Bool
+
+        init(project: WritingProject, energyConstrained: Bool) {
+            self.title = project.title
+            self.mode = project.mode
+            self.trashedDocumentIDs = project.trashedDocumentIDs
+            self.documents = project.documents.map {
+                DocumentStamp(id: $0.id, source: $0.source, title: $0.title, kind: $0.kind)
+            }
+            self.userData = project.userData
+            self.energyConstrained = energyConstrained
+        }
+
+        func matches(project: WritingProject, energyConstrained: Bool) -> Bool {
+            guard self.energyConstrained == energyConstrained,
+                  self.title == project.title,
+                  self.mode == project.mode,
+                  self.trashedDocumentIDs == project.trashedDocumentIDs,
+                  self.documents.count == project.documents.count
+            else { return false }
+            for (stamp, doc) in zip(self.documents, project.documents) {
+                guard stamp.id == doc.id,
+                      stamp.source.isSameVersion(as: doc.source),
+                      stamp.title == doc.title,
+                      stamp.kind == doc.kind
+                else { return false }
+            }
+            return self.userData == project.userData
+        }
+    }
+
+    private struct CachedSearchSession: Sendable {
+        let key: SearchSessionCacheKey
+        let fingerprint: SearchSessionFingerprint
+        let session: SourceSearch.RankedSearchSession
+    }
 
     private let store: ProjectStore
     private let tokenizer: KoreanSearchTokenizer
@@ -51,7 +113,10 @@ public actor ProjectSourceIndex {
     private var projectID: WritingProjectID?
     private var prepared: [WritingDocumentID: Prepared] = [:]
     private var projectPersistences: [WritingProjectID: any ProjectPersistence] = [:]
+    private var cachedSearchSessions: [CachedSearchSession] = []
     package private(set) var lastPreparedDocumentCount = 0
+    package private(set) var searchSessionCacheHitCount = 0
+    package private(set) var searchSessionCacheMissCount = 0
 
     public init(store: ProjectStore) {
         self.store = store
@@ -72,6 +137,7 @@ public actor ProjectSourceIndex {
         if self.projectID == projectID {
             prepared.removeAll()
         }
+        cachedSearchSessions.removeAll { $0.key.projectID == projectID }
     }
 
     private func withIntelligenceFile<Result: Sendable>(
@@ -99,6 +165,7 @@ public actor ProjectSourceIndex {
 
     public func releaseMemory() {
         prepared.removeAll()
+        cachedSearchSessions.removeAll()
         projectID = nil
     }
 
@@ -113,6 +180,105 @@ public actor ProjectSourceIndex {
 
     package func setThermalOrLowPowerPaused(_ paused: Bool) async {
         thermalOrLowPowerPaused = paused
+        cachedSearchSessions.removeAll()
+    }
+
+    package func rankedSearchSession(
+        query raw: String,
+        in project: WritingProject,
+        origin: WritingDocumentID,
+        cursor: Int,
+        options: SourceSearchOptions
+    ) async throws -> SourceSearch.RankedSearchSession {
+        try Task.checkCancellation()
+        let parsed = SearchQueryParser.parse(raw)
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              trimmed.utf16.count <= 500,
+              !parsed.isEmpty,
+              project.documents.contains(where: { $0.id == origin }),
+              !project.trashedDocumentIDs.contains(origin)
+        else {
+            return SourceSearch.emptyRankedSession(
+                query: parsed,
+                usedIndex: false,
+                usedLemmatization: false
+            )
+        }
+
+        let effectiveOrigin: WritingDocumentID? = (options.scope == .project && options.purpose == .inspection)
+            ? nil
+            : origin
+        let effectiveCursor: Int = (options.scope != .project || options.purpose == .beforeCursor)
+            ? cursor
+            : 0
+        let cacheKey = SearchSessionCacheKey(
+            projectID: project.id,
+            query: trimmed,
+            effectiveOrigin: effectiveOrigin,
+            effectiveCursor: effectiveCursor,
+            scope: options.scope,
+            purpose: options.purpose,
+            enableLemmatization: options.enableLemmatization,
+            enableRanking: options.enableRanking
+        )
+        let energyConstrained = isEnergyConstrained()
+
+        if !memoryPressurePaused,
+           let hitIndex = cachedSearchSessions.firstIndex(where: { $0.key == cacheKey }) {
+            let entry = cachedSearchSessions.remove(at: hitIndex)
+            if entry.fingerprint.matches(project: project, energyConstrained: energyConstrained) {
+                cachedSearchSessions.append(entry)
+                lastPreparedDocumentCount = 0
+                searchSessionCacheHitCount += 1
+                return entry.session
+            }
+        }
+
+        searchSessionCacheMissCount += 1
+        let aliasList = SourceSearch.singleTermAliases(for: parsed, in: project)
+
+        let preparation: DualSearchPreparation?
+        do {
+            preparation = try await prepareSearch(
+                query: parsed,
+                aliases: aliasList,
+                enableLemmatization: options.enableLemmatization,
+                in: project
+            )
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            preparation = nil
+        }
+
+        try Task.checkCancellation()
+        let session = try SourceSearch.buildRankedSession(
+            query: raw,
+            in: project,
+            origin: origin,
+            cursor: cursor,
+            options: options,
+            preparation: preparation
+        )
+
+        if preparation != nil, !memoryPressurePaused, !Task.isCancelled {
+            let entry = CachedSearchSession(
+                key: cacheKey,
+                fingerprint: SearchSessionFingerprint(
+                    project: project,
+                    energyConstrained: energyConstrained
+                ),
+                session: session
+            )
+            cachedSearchSessions.removeAll { $0.key == cacheKey }
+            cachedSearchSessions.append(entry)
+            if cachedSearchSessions.count > Self.maxCachedSearchSessions {
+                cachedSearchSessions.removeFirst(cachedSearchSessions.count - Self.maxCachedSearchSessions)
+            }
+        }
+
+        return session
     }
 
     package func prepare(terms: [String], in project: WritingProject) async throws -> SourceIndexPreparation {
@@ -222,6 +388,7 @@ public actor ProjectSourceIndex {
     ) async throws -> [WritingDocumentID: Prepared] {
         if projectID != project.id {
             prepared.removeAll()
+            cachedSearchSessions.removeAll()
             projectID = project.id
         }
         var next: [WritingDocumentID: Prepared] = [:]

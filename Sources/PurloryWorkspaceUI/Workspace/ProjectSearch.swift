@@ -49,9 +49,43 @@ public struct ProjectSearchPage: Equatable, Sendable {
     public let hasMore: Bool
     public let usedIndex: Bool
     public let usedLemmatization: Bool
+    package let materializedResultCount: Int
 
     public var nextOffset: Int? {
         hasMore ? offset + results.count : nil
+    }
+
+    public init(
+        query: ParsedSearchQuery,
+        results: [ProjectSearchResult],
+        offset: Int,
+        limit: Int,
+        totalCount: Int,
+        hasMore: Bool,
+        usedIndex: Bool,
+        usedLemmatization: Bool,
+        materializedResultCount: Int? = nil
+    ) {
+        self.query = query
+        self.results = results
+        self.offset = offset
+        self.limit = limit
+        self.totalCount = totalCount
+        self.hasMore = hasMore
+        self.usedIndex = usedIndex
+        self.usedLemmatization = usedLemmatization
+        self.materializedResultCount = materializedResultCount ?? results.count
+    }
+
+    public static func == (lhs: ProjectSearchPage, rhs: ProjectSearchPage) -> Bool {
+        lhs.query == rhs.query
+            && lhs.results == rhs.results
+            && lhs.offset == rhs.offset
+            && lhs.limit == rhs.limit
+            && lhs.totalCount == rhs.totalCount
+            && lhs.hasMore == rhs.hasMore
+            && lhs.usedIndex == rhs.usedIndex
+            && lhs.usedLemmatization == rhs.usedLemmatization
     }
 }
 
@@ -89,36 +123,45 @@ public enum ProjectSearch {
         let options = SourceSearchOptions(
             scope: .project,
             purpose: .inspection,
-            offset: 0,
-            limit: Int.max,
+            offset: offset,
+            limit: limit,
             enableLemmatization: true,
             enableRanking: true
         )
-        let page: SourceSearchPage
+        let session: SourceSearch.RankedSearchSession
         if let index {
-            page = try await SourceSearch.search(
-                query: query,
-                in: project,
-                origin: origin,
-                cursor: 0,
-                options: options,
-                index: index
-            )
-        } else {
-            page = try SourceSearch.search(
+            session = try await index.rankedSearchSession(
                 query: query,
                 in: project,
                 origin: origin,
                 cursor: 0,
                 options: options
             )
+        } else {
+            session = try SourceSearch.buildRankedSession(
+                query: query,
+                in: project,
+                origin: origin,
+                cursor: 0,
+                options: options,
+                preparation: nil
+            )
         }
 
-        // Collapse occurrence hits to unique documents while preserving BM25 ranking order.
-        var seen: Set<WritingDocumentID> = []
-        var documents: [ProjectSearchResult] = []
-        for hit in page.hits where seen.insert(hit.documentID).inserted {
-            documents.append(ProjectSearchResult(
+        let total = session.uniqueDocumentReferences.count
+        let start = min(offset, total)
+        let end = min(start + limit, total)
+        let sliceHits = SourceSearch.materializeUniqueDocumentSlice(
+            from: session,
+            in: project,
+            origin: origin,
+            cursor: 0,
+            options: options,
+            offset: offset,
+            limit: limit
+        )
+        let results = sliceHits.map { hit in
+            ProjectSearchResult(
                 projectID: hit.projectID,
                 documentID: hit.documentID,
                 title: hit.title,
@@ -126,22 +169,18 @@ public enum ProjectSearch {
                 query: query,
                 score: hit.score,
                 highlightRanges: hit.highlightRanges
-            ))
+            )
         }
-
-        let total = documents.count
-        let start = min(offset, total)
-        let end = min(start + limit, total)
-        let slice = Array(documents[start..<end])
         return ProjectSearchPage(
             query: parsed,
-            results: slice,
+            results: results,
             offset: offset,
             limit: limit,
             totalCount: total,
             hasMore: end < total,
-            usedIndex: page.usedIndex,
-            usedLemmatization: page.usedLemmatization
+            usedIndex: session.usedIndex,
+            usedLemmatization: session.usedLemmatization,
+            materializedResultCount: results.count
         )
     }
 

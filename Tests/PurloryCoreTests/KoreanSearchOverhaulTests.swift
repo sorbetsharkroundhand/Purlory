@@ -883,6 +883,204 @@ final class KoreanSearchOverhaulTests: XCTestCase {
         XCTAssertTrue(negDocIDs.contains(notesKeepDoc.id))
     }
 
+    // MARK: - 9. Paginated Search Session Cache & Deferred Snippet Materialization (#370)
+
+    func testPaginatedSourceSearchReusesCachedRankedSessionAndDefersSnippetMaterialization() async throws {
+        let root = try temporaryProjectRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ProjectStore(root: root)
+
+        var docs: [WritingDocument] = []
+        for idx in 0..<26 {
+            var lines = ["# 제\(idx + 1)장"]
+            for lineIdx in 0..<12 {
+                lines.append("장면 \(idx + 1)-\(lineIdx + 1): 오래된 은빛 나침반이 조용히 북쪽을 가리켰다.")
+            }
+            docs.append(WritingDocument(
+                id: WritingDocumentID(),
+                title: "제\(idx + 1)장 여정",
+                body: lines.joined(separator: "\n"),
+                kind: .manuscript
+            ))
+        }
+        var project = WritingProject(
+            id: WritingProjectID(),
+            title: "페이지네이션 캐시 검증",
+            mode: .fiction,
+            documents: docs
+        )
+        try await store.save(project)
+
+        let index = ProjectSourceIndex(store: store)
+        let origin = docs[0].id
+
+        // Page 1: 1 session cache miss, materializes ONLY 20 hits (not all 312).
+        let page1 = try await SourceSearch.search(
+            query: "나침반",
+            in: project,
+            origin: origin,
+            cursor: 0,
+            options: SourceSearchOptions(scope: .project, offset: 0, limit: 20),
+            index: index
+        )
+        XCTAssertEqual(page1.totalCount, 312)
+        XCTAssertEqual(page1.hits.count, 20)
+        XCTAssertEqual(page1.materializedHitCount, 20)
+        XCTAssertTrue(page1.hasMore)
+        let missesAfterPage1 = await index.searchSessionCacheMissCount
+        let hitsAfterPage1 = await index.searchSessionCacheHitCount
+        XCTAssertEqual(missesAfterPage1, 1)
+        XCTAssertEqual(hitsAfterPage1, 0)
+
+        // Pages 2 and 3 reuse the cached ranked session (0 misses, 2 hits, 0 re-prepared docs).
+        let page2 = try await SourceSearch.search(
+            query: "나침반",
+            in: project,
+            origin: origin,
+            cursor: 0,
+            options: SourceSearchOptions(scope: .project, offset: 20, limit: 20),
+            index: index
+        )
+        let page3 = try await SourceSearch.search(
+            query: "나침반",
+            in: project,
+            origin: origin,
+            cursor: 0,
+            options: SourceSearchOptions(scope: .project, offset: 40, limit: 20),
+            index: index
+        )
+        XCTAssertEqual(page2.hits.count, 20)
+        XCTAssertEqual(page2.materializedHitCount, 20)
+        XCTAssertEqual(page3.hits.count, 20)
+        XCTAssertEqual(page3.materializedHitCount, 20)
+        let missesAfterPage3 = await index.searchSessionCacheMissCount
+        let hitsAfterPage3 = await index.searchSessionCacheHitCount
+        let preparedOnCacheHit = await index.lastPreparedDocumentCount
+        XCTAssertEqual(missesAfterPage3, 1)
+        XCTAssertEqual(hitsAfterPage3, 2)
+        XCTAssertEqual(preparedOnCacheHit, 0)
+
+        // Exact parity with unindexed/fresh pagination across all three pages.
+        let unindexed1 = try SourceSearch.search(
+            query: "나침반",
+            in: project,
+            origin: origin,
+            cursor: 0,
+            options: SourceSearchOptions(scope: .project, offset: 0, limit: 20)
+        )
+        let unindexed2 = try SourceSearch.search(
+            query: "나침반",
+            in: project,
+            origin: origin,
+            cursor: 0,
+            options: SourceSearchOptions(scope: .project, offset: 20, limit: 20)
+        )
+        let unindexed3 = try SourceSearch.search(
+            query: "나침반",
+            in: project,
+            origin: origin,
+            cursor: 0,
+            options: SourceSearchOptions(scope: .project, offset: 40, limit: 20)
+        )
+        XCTAssertEqual(page1.hits.map(\.id), unindexed1.hits.map(\.id))
+        XCTAssertEqual(page2.hits.map(\.id), unindexed2.hits.map(\.id))
+        XCTAssertEqual(page3.hits.map(\.id), unindexed3.hits.map(\.id))
+
+        // Editing 1 document invalidates the cached session and reflects the new hit immediately.
+        project.documents[0].body += "\n추가 장면: 나침반이 한번 더 빛났다."
+        let afterEdit = try await SourceSearch.search(
+            query: "나침반",
+            in: project,
+            origin: origin,
+            cursor: 0,
+            options: SourceSearchOptions(scope: .project, offset: 0, limit: 20),
+            index: index
+        )
+        XCTAssertEqual(afterEdit.totalCount, 313)
+        let missesAfterEdit = await index.searchSessionCacheMissCount
+        let preparedAfterEdit = await index.lastPreparedDocumentCount
+        XCTAssertEqual(missesAfterEdit, 2)
+        XCTAssertEqual(preparedAfterEdit, 1)
+
+        // releaseMemory() clears cached ranked sessions cleanly.
+        await index.releaseMemory()
+        _ = try await SourceSearch.search(
+            query: "나침반",
+            in: project,
+            origin: origin,
+            cursor: 0,
+            options: SourceSearchOptions(scope: .project, offset: 0, limit: 20),
+            index: index
+        )
+        let missesAfterRelease = await index.searchSessionCacheMissCount
+        XCTAssertEqual(missesAfterRelease, 3)
+    }
+
+    func testProjectSearchPaginationCollapsesDocumentsBeforeMaterializingPageSnippets() async throws {
+        let root = try temporaryProjectRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ProjectStore(root: root)
+
+        var docs: [WritingDocument] = []
+        for idx in 0..<40 {
+            let repeated = String(repeating: "항구의 오래된 유물 조각을 조사했다.\n", count: 8)
+            docs.append(WritingDocument(
+                id: WritingDocumentID(),
+                title: idx == 39 ? "유물 핵심 기록" : "기록 \(idx + 1)",
+                body: repeated,
+                kind: .manuscript
+            ))
+        }
+        let project = WritingProject(
+            id: WritingProjectID(),
+            title: "문서 단위 페이지네이션",
+            mode: .fiction,
+            documents: docs
+        )
+        try await store.save(project)
+
+        let index = ProjectSourceIndex(store: store)
+
+        let fullOracle = try await ProjectSearch.search(
+            query: "유물",
+            in: project,
+            offset: 0,
+            limit: 50,
+            index: index
+        )
+        XCTAssertEqual(fullOracle.totalCount, 40)
+        XCTAssertEqual(fullOracle.results.first?.documentID, docs[39].id)
+        let missesAfterOracle = await index.searchSessionCacheMissCount
+        XCTAssertEqual(missesAfterOracle, 1)
+
+        // Request 10-doc slices; session cache hits AND only 10 snippets materialize per page (out of 320 total occurrences).
+        let page1 = try await ProjectSearch.search(
+            query: "유물",
+            in: project,
+            offset: 0,
+            limit: 10,
+            index: index
+        )
+        let page2 = try await ProjectSearch.search(
+            query: "유물",
+            in: project,
+            offset: 10,
+            limit: 10,
+            index: index
+        )
+        XCTAssertEqual(page1.totalCount, 40)
+        XCTAssertEqual(page1.results.count, 10)
+        XCTAssertEqual(page1.materializedResultCount, 10)
+        XCTAssertTrue(page1.hasMore)
+        XCTAssertEqual(page2.results.count, 10)
+        XCTAssertEqual(page2.materializedResultCount, 10)
+        XCTAssertEqual(page1.results.map(\.documentID), Array(fullOracle.results[0..<10]).map(\.documentID))
+        XCTAssertEqual(page2.results.map(\.documentID), Array(fullOracle.results[10..<20]).map(\.documentID))
+
+        let hitsAfterPages = await index.searchSessionCacheHitCount
+        XCTAssertEqual(hitsAfterPages, 2)
+    }
+
     // MARK: - SQLite Helpers
 
     private func executeSQLite(at url: URL, _ body: (OpaquePointer) throws -> Void) throws {
