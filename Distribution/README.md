@@ -77,7 +77,13 @@ does not guarantee GPU acceleration; the full smoke must run on actual supported
 hardware. The existing archive, storage, build and test gates remain required.
 
 No Apple account or Store upload is involved. #150 Phase B owns signed Store
-distribution proof; the real-device owner check in #175 remains separate.
+distribution proof; the real-device owner check in #175 remains separate. For
+CloudKit-enabled signed builds (#150 Phase B), pair the Apple-signed
+provisioning profile with `Distribution/Purlory.CloudKit.entitlements`;
+`Distribution/Purlory.entitlements` intentionally omits iCloud entitlements so
+ad-hoc local bundles and unsigned CI sandbox probes stay runnable without a
+provisioning profile, while `VaultCloudKitEntitlementProbe` fails closed safely
+if CloudKit sync is invoked in an unentitled binary.
 The initial version fields match the current developer bundle and do not
 declare a release version. Existing SwiftPM builds/tests and developer-bundle
 smoke remain in CI.

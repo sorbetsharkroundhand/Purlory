@@ -25,10 +25,19 @@ public actor KnowledgeSidecarRepository: KnowledgeSidecarPersisting {
 
     private let projectStore: ProjectStore?
     private let legacyDirectory: URL
+    private var projectPersistences: [WritingProjectID: any ProjectPersistence] = [:]
 
     public init(projectStore: ProjectStore? = nil, legacyDirectory: URL? = nil) {
         self.projectStore = projectStore
         self.legacyDirectory = legacyDirectory ?? KnowledgeSidecar.directory()
+    }
+
+    public func registerPersistence(_ persistence: (any ProjectPersistence)?, for projectID: WritingProjectID) {
+        if let persistence {
+            projectPersistences[projectID] = persistence
+        } else {
+            projectPersistences.removeValue(forKey: projectID)
+        }
     }
 
     public func load(scope: StoryMemoryScope) async -> KnowledgeSidecar {
@@ -107,8 +116,19 @@ public actor KnowledgeSidecarRepository: KnowledgeSidecarPersisting {
         let originalName: String
         switch scope {
         case .project(let projectID, let documentID):
-            guard let projectStore else { throw Error.projectStoreUnavailable }
             originalName = "\(documentID.rawValue.uuidString).knowledge.json"
+            if let persistence = projectPersistences[projectID] {
+                return try await persistence.withIntelligenceFile(
+                    projectID: projectID,
+                    documentID: documentID,
+                    name: IntelligenceDatabase.fileName,
+                    companions: IntelligenceDatabase.companions + [originalName]
+                ) { url in
+                    let original = try ProjectPaths.checked(originalName, under: url.deletingLastPathComponent())
+                    return try IntelligenceDatabase.withConnection(at: url) { try operation($0, original) }
+                }
+            }
+            guard let projectStore else { throw Error.projectStoreUnavailable }
             return try await projectStore.withIntelligenceFile(projectID: projectID, documentID: documentID,
                 name: IntelligenceDatabase.fileName, companions: IntelligenceDatabase.companions + [originalName]) { url in
                 let original = try ProjectPaths.checked(originalName, under: url.deletingLastPathComponent())

@@ -286,8 +286,11 @@ final class VaultIntegrityReviewTests: XCTestCase {
         let chapterURL = externalDir.appendingPathComponent("Chapter1.md")
         try Data("EXTERNAL\n".utf8).write(to: chapterURL, options: .atomic)
 
-        // Autosave / save fires now
-        try await fixture.session.saveNow()
+        // Autosave / save fires now -> primary Vault v2 persistence refuses unnotified overwrite via CAS and raises explicit conflict.
+        do {
+            try await fixture.session.saveNow()
+            XCTFail("Expected VaultV2OptimisticConflictError when saving over unnotified external disk edit")
+        } catch is VaultV2OptimisticConflictError {}
         await runtime.mirrorSavedProjectIfAttached(session: fixture.session)
 
         // External file MUST NOT be overwritten, local buffer preserved, explicit conflict raised!

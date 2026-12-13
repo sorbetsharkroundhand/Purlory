@@ -266,6 +266,8 @@ final class ProjectRemoteBackupController {
         conflictPolicy: ProjectGitPushConflictPolicy = .failIfDiverged,
         session: ProjectSession,
         requests: ProjectEditorRequests,
+        credentialStore: any ProjectGitCredentialStore = KeychainGitCredentialStore(),
+        transport: any ProjectGitHTTPTransport = URLSessionGitHTTPTransport(),
         onToast: ((String) -> Void)? = nil
     ) async -> ProjectGitPushResult? {
         guard !isSyncing else { return nil }
@@ -278,7 +280,9 @@ final class ProjectRemoteBackupController {
                 message: message,
                 conflictPolicy: conflictPolicy,
                 session: session,
-                requests: requests
+                requests: requests,
+                credentialStore: credentialStore,
+                transport: transport
             )
             divergedConflict = nil
             refresh(session: session)
@@ -312,6 +316,56 @@ final class ProjectRemoteBackupController {
             lastErrorMessage = error.localizedDescription
             onToast?(error.localizedDescription)
             return nil
+        }
+    }
+
+    package func shouldBackupOnClose(session: ProjectSession) -> Bool {
+        guard let project = session.activeProject,
+              let config = ManuscriptVersionActions.loadRemoteConfig(in: project.userData)
+        else { return false }
+        return config.autoBackupPolicy == .onClose
+    }
+
+    package func performBoundedCloseBackup(
+        session: ProjectSession,
+        requests: ProjectEditorRequests,
+        timeout: Duration = .seconds(3),
+        credentialStore: any ProjectGitCredentialStore = KeychainGitCredentialStore(),
+        transport: any ProjectGitHTTPTransport = URLSessionGitHTTPTransport()
+    ) async {
+        guard shouldBackupOnClose(session: session),
+              let project = session.activeProject,
+              let config = ManuscriptVersionActions.loadRemoteConfig(in: project.userData),
+              (try? config.validated()) != nil
+        else { return }
+
+        stopAutoBackup()
+        if session.savePhase != .saved && !session.isTransitioning {
+            try? await session.saveNow()
+        }
+
+        let projectID = project.id
+        let persistence = session.activePersistence
+
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask {
+                guard let credentials = try? await credentialStore.loadCredentials(for: projectID),
+                      !credentials.token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                else { return }
+                _ = try? await persistence.pushToGitRemote(
+                    projectID: projectID,
+                    config: config,
+                    credentials: credentials,
+                    message: "종료 시 자동 백업",
+                    conflictPolicy: .failIfDiverged,
+                    transport: transport
+                )
+            }
+            group.addTask {
+                try? await Task.sleep(for: timeout)
+            }
+            _ = await group.next()
+            group.cancelAll()
         }
     }
 

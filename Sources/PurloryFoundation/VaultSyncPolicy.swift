@@ -32,6 +32,7 @@ public enum VaultSyncPolicyError: Error, LocalizedError, Equatable, Sendable {
     case invalidSyncState(String)
     case transportError(String)
     case unresolvedConflict(WritingDocumentID)
+    case cloudKitEntitlementMissing(String)
 
     public var errorDescription: String? {
         switch self {
@@ -53,6 +54,8 @@ public enum VaultSyncPolicyError: Error, LocalizedError, Equatable, Sendable {
             return "동기화 네트워크 오류: \(message)"
         case .unresolvedConflict:
             return "해결되지 않은 다기기 동기화 충돌이 남아 있습니다."
+        case .cloudKitEntitlementMissing(let containerIdentifier):
+            return "이 빌드에는 iCloud(CloudKit) 권한(\(containerIdentifier))이 서명되어 있지 않아 iCloud 동기화를 시작할 수 없습니다. 로컬 저장과 일반 폴더 감시는 계속 정상 동작합니다."
         }
     }
 }

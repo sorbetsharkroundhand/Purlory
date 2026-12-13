@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import Observation
 import PurloryFoundation
+import PurloryIntelligence
 import PurloryStorage
 
 /// Unified workspace owner bridging Vault v2 plain-text storage, FSEvents external-edit conflict
@@ -58,7 +59,10 @@ public final class VaultWorkspaceRuntime {
         }
     }
 
+    public private(set) var activePersistence: VaultV2ProjectPersistence?
+    @ObservationIgnored private let knowledgeSidecars: KnowledgeSidecarRepository?
     @ObservationIgnored private let cloudKitTransportFactory: (@Sendable () -> any VaultCloudKitSyncTransport)?
+    @ObservationIgnored private weak var boundSession: ProjectSession?
     @ObservationIgnored private var activeSecurityScopedURL: URL?
     @ObservationIgnored private var lastMirroredMetadata: MirroredMetadataSignature?
     @ObservationIgnored private var lastMirroredSources: [WritingDocumentID: DocumentSource] = [:]
@@ -67,9 +71,11 @@ public final class VaultWorkspaceRuntime {
 
     public init(
         storageLocation: PurloryStorageLocation = .standard,
+        knowledgeSidecars: KnowledgeSidecarRepository? = nil,
         cloudKitTransportFactory: (@Sendable () -> any VaultCloudKitSyncTransport)? = nil
     ) {
         self.storageLocation = storageLocation
+        self.knowledgeSidecars = knowledgeSidecars
         self.cloudKitTransportFactory = cloudKitTransportFactory
     }
 
@@ -159,6 +165,16 @@ public final class VaultWorkspaceRuntime {
             let resolvedOwnership = inferredOwnership(for: report.destinationURL)
             let store = VaultV2Store(vaultRoot: report.destinationURL)
             let manifest = try await store.manifest()
+            let persistence = VaultV2ProjectPersistence(store: store)
+            await persistence.seedBaseline(project: migratedProject, manifest: manifest)
+            await knowledgeSidecars?.registerPersistence(persistence, for: activeProject.id)
+            let catalog = try await store.assetCatalog()
+            do {
+                try await session.adoptPersistence(persistence, project: migratedProject, catalog: catalog)
+            } catch {
+                await knowledgeSidecars?.registerPersistence(nil, for: activeProject.id)
+                throw error
+            }
 
             attachVault(
                 store: store,
@@ -167,6 +183,7 @@ public final class VaultWorkspaceRuntime {
                 ownership: resolvedOwnership,
                 initialPolicy: .localOnly(ownership: resolvedOwnership),
                 manifest: manifest,
+                persistence: persistence,
                 session: session,
                 mirroredProject: migratedProject,
                 securityScopedURL: nil
@@ -203,8 +220,16 @@ public final class VaultWorkspaceRuntime {
             let store = VaultV2Store(vaultRoot: standardized)
             let manifest = try await store.manifest()
             let loadedProject = try await store.load()
-
-            try await session.saveAndActivate(loadedProject)
+            let persistence = VaultV2ProjectPersistence(store: store)
+            await persistence.seedBaseline(project: loadedProject, manifest: manifest)
+            await knowledgeSidecars?.registerPersistence(persistence, for: loadedProject.id)
+            let catalog = try await store.assetCatalog()
+            do {
+                try await session.adoptPersistence(persistence, project: loadedProject, catalog: catalog)
+            } catch {
+                await knowledgeSidecars?.registerPersistence(nil, for: loadedProject.id)
+                throw error
+            }
 
             let resolvedOwnership = inferredOwnership(for: store.vaultRoot)
             let initialPolicy: VaultSyncPolicy = resolvedOwnership == .externalFolder
@@ -218,6 +243,7 @@ public final class VaultWorkspaceRuntime {
                 ownership: resolvedOwnership,
                 initialPolicy: initialPolicy,
                 manifest: manifest,
+                persistence: persistence,
                 session: session,
                 mirroredProject: loadedProject,
                 securityScopedURL: scoped ? vaultURL : nil
@@ -343,6 +369,7 @@ public final class VaultWorkspaceRuntime {
             session: session
         )
         clearMirroredBaseline()
+        await activePersistence?.clearBaseline()
         try? await session.saveNow()
         lastStatusMessage = "외부 파일 충돌을 해결했습니다."
     }
@@ -370,9 +397,22 @@ public final class VaultWorkspaceRuntime {
         guard let store = activeVaultStore,
               let project = session.activeProject,
               boundProjectID == project.id,
-              session.savePhase == .saved,
               !hasPendingConflicts
         else { return }
+
+        if case .vaultV2 = session.activePersistence.kind {
+            if session.savePhase == .saved {
+                return
+            }
+            do {
+                try await session.saveNow()
+            } catch {
+                lastErrorMessage = error.localizedDescription
+            }
+            return
+        }
+
+        guard session.savePhase == .saved else { return }
 
         let currentMeta = MirroredMetadataSignature(project: project)
         let expectedHashes = externalChanges.syncedHashesSnapshot()
@@ -484,6 +524,18 @@ public final class VaultWorkspaceRuntime {
         remoteBackup.stopAutoBackup()
     }
 
+    public func performBoundedCloseBackup(
+        session: ProjectSession,
+        requests: ProjectEditorRequests,
+        timeout: Duration = .seconds(3)
+    ) async {
+        await remoteBackup.performBoundedCloseBackup(
+            session: session,
+            requests: requests,
+            timeout: timeout
+        )
+    }
+
     // MARK: - Helpers
 
     private func recordMirroredBaseline(for project: WritingProject) {
@@ -498,8 +550,18 @@ public final class VaultWorkspaceRuntime {
         lastMirroredSources.removeAll(keepingCapacity: false)
     }
 
-    private func detachVaultOnly() {
+    private func detachVaultOnly(preservingSidecarFor preservedProjectID: WritingProjectID? = nil) {
         clearMirroredBaseline()
+        boundSession?.persistenceBaselineProvider = nil
+        boundSession?.didCommitPersistence = nil
+        boundSession?.didEncounterVaultConflict = nil
+        boundSession = nil
+        if let oldProjectID = boundProjectID,
+           oldProjectID != preservedProjectID,
+           let sidecars = knowledgeSidecars {
+            Task { await sidecars.registerPersistence(nil, for: oldProjectID) }
+        }
+        activePersistence = nil
         externalChanges.stopWatching()
         syncCoordinator?.stopExternalFolderWatcher()
         syncCoordinator = nil
@@ -517,18 +579,85 @@ public final class VaultWorkspaceRuntime {
         ownership: VaultStorageOwnership,
         initialPolicy: VaultSyncPolicy,
         manifest: VaultV2Manifest,
+        persistence: VaultV2ProjectPersistence,
         session: ProjectSession,
         mirroredProject: WritingProject?,
         securityScopedURL: URL?
     ) {
-        detachVaultOnly()
+        detachVaultOnly(preservingSidecarFor: projectID)
         boundProjectID = projectID
         activeVaultStore = store
         activeVaultURL = vaultURL
         self.ownership = ownership
+        activePersistence = persistence
+        boundSession = session
         activeSecurityScopedURL = securityScopedURL
         if let mirroredProject, mirroredProject.id == projectID {
             recordMirroredBaseline(for: mirroredProject)
+        }
+
+        session.persistenceBaselineProvider = { [weak self] in
+            guard let self, self.boundProjectID == projectID else { return nil }
+            return self.externalChanges.syncedHashesSnapshot()
+        }
+
+        session.didEncounterVaultConflict = { [weak self, weak session, weak persistence] snapshot, conflictError in
+            guard let self, self.boundProjectID == snapshot.id else { return }
+            self.clearMirroredBaseline()
+            if let persistence {
+                Task { await persistence.clearBaseline() }
+            }
+            self.lastErrorMessage = conflictError.localizedDescription
+            let localUnsaved = session?.document(conflictError.documentID)?.body
+                ?? snapshot.documents.first(where: { $0.id == conflictError.documentID })?.body
+                ?? ""
+            let generation = session?.runtimeIdentity?.generation ?? self.externalChanges.watchedGeneration
+            let conflict = VaultV2Conflict(
+                projectID: snapshot.id,
+                generation: generation,
+                documentID: conflictError.documentID,
+                relativePath: conflictError.relativePath,
+                localUnsavedBody: localUnsaved,
+                externalDiskBody: conflictError.diskBody,
+                baseContentHash: conflictError.expectedBaseHash,
+                externalContentHash: conflictError.actualDiskHash
+            )
+            self.externalChanges.recordConflict(conflict)
+        }
+
+        session.didCommitPersistence = { [weak self, weak session, weak persistence] snapshot, outcome in
+            guard let self, self.boundProjectID == snapshot.id else { return }
+            if outcome.usedIncrementalDocumentUpdate {
+                self.incrementalMirrorCount += 1
+                for (docID, hash) in outcome.syncedDocumentHashes {
+                    self.externalChanges.recordSyncedHash(hash, for: docID)
+                }
+                self.recordMirroredBaseline(for: snapshot)
+            } else if let manifest = outcome.manifest {
+                self.fullMirrorCount += 1
+                self.externalChanges.recordSyncedHashes(from: manifest)
+                self.recordMirroredBaseline(for: snapshot)
+
+                let sessionIDs = Set(snapshot.documents.map(\.id))
+                if manifest.documents.contains(where: { !sessionIDs.contains($0.id) }) {
+                    Task { @MainActor [weak self, weak session, weak persistence] in
+                        guard let self, let session, self.boundProjectID == snapshot.id else { return }
+                        guard let reloaded = try? await store.load() else { return }
+                        let entryByID = Dictionary(uniqueKeysWithValues: manifest.documents.map { ($0.id, $0) })
+                        for doc in reloaded.documents where !sessionIDs.contains(doc.id) && !reloaded.trashedDocumentIDs.contains(doc.id) {
+                            session.adoptExternalDocument(
+                                doc,
+                                folderPath: entryByID[doc.id]?.folderPath ?? "",
+                                projectID: snapshot.id
+                            )
+                        }
+                        if let updated = session.activeProject, updated.id == snapshot.id {
+                            self.recordMirroredBaseline(for: updated)
+                            await persistence?.seedBaseline(project: updated, manifest: manifest)
+                        }
+                    }
+                }
+            }
         }
 
         let coordinator = VaultSyncCoordinator(
@@ -649,6 +778,9 @@ public final class VaultWorkspaceRuntime {
                         try await session.saveNow()
                         if let current = session.activeProject, current.id == updated.id {
                             recordMirroredBaseline(for: current)
+                            if let freshManifest = try? await store.manifest() {
+                                await activePersistence?.seedBaseline(project: current, manifest: freshManifest)
+                            }
                         } else {
                             clearMirroredBaseline()
                         }
@@ -663,6 +795,7 @@ public final class VaultWorkspaceRuntime {
                       let current = session.activeProject,
                       current.id == updated.id {
                 recordMirroredBaseline(for: current)
+                await activePersistence?.seedBaseline(project: current, manifest: manifest)
             } else if skippedConcurrentEdits {
                 clearMirroredBaseline()
             }
@@ -709,19 +842,29 @@ public final class VaultWorkspaceRuntime {
 
             // Preserve exact persistent WritingDocumentIDs, titles, trash state, and ordering from Vault v2.
             clearMirroredBaseline()
+            await activePersistence?.clearBaseline()
             do {
-                try await session.saveAndActivate(mergedUpdated)
+                let catalog = try? await store.assetCatalog()
+                try await session.reloadFromPrimaryPersistence(
+                    mergedUpdated,
+                    catalog: catalog,
+                    saveFirst: preservedDirtyConcurrent
+                )
                 if !preservedDirtyConcurrent && conflictsToPreserve.isEmpty,
                    let current = session.activeProject,
                    current.id == mergedUpdated.id {
                     recordMirroredBaseline(for: current)
+                    if let freshManifest = try? await store.manifest() {
+                        await activePersistence?.seedBaseline(project: current, manifest: freshManifest)
+                    }
                 }
             } catch {
                 clearMirroredBaseline()
             }
             if let identity = session.runtimeIdentity, identity.key.projectID == mergedUpdated.id {
                 externalChanges.bind(projectID: mergedUpdated.id, generation: identity.generation)
-                externalChanges.recordSyncedHashes(from: manifest)
+                let latestManifest = (try? await store.manifest()) ?? manifest
+                externalChanges.recordSyncedHashes(from: latestManifest)
                 if syncCoordinator?.policy.allowsExternalFolderSync == true {
                     do {
                         try externalChanges.startWatching(vaultStore: store, session: session)

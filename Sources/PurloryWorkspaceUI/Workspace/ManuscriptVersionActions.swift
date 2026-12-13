@@ -544,7 +544,7 @@ import PurloryIntelligence
         } else {
             throw ProjectGitRemoteError.missingCredentials
         }
-        return try await session.store.testGitRemoteConnection(
+        return try await session.activePersistence.testGitRemoteConnection(
             config: config,
             credentials: resolvedCredentials,
             transport: transport
@@ -594,7 +594,7 @@ import PurloryIntelligence
                   requests.editor(for: selectedKey)?.hasMarkedText() != true
             else { throw ProjectSessionError.staleRuntime }
 
-            let result = try await session.store.pushProjectManuscriptsToGitRemote(
+            let result = try await session.activePersistence.pushToGitRemote(
                 projectID: projectID,
                 config: config,
                 credentials: credentials,

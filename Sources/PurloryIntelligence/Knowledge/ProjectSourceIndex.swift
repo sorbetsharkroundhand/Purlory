@@ -50,6 +50,7 @@ public actor ProjectSourceIndex {
 
     private var projectID: WritingProjectID?
     private var prepared: [WritingDocumentID: Prepared] = [:]
+    private var projectPersistences: [WritingProjectID: any ProjectPersistence] = [:]
     package private(set) var lastPreparedDocumentCount = 0
 
     public init(store: ProjectStore) {
@@ -60,6 +61,40 @@ public actor ProjectSourceIndex {
     package init(store: ProjectStore, tokenizer: KoreanSearchTokenizer) {
         self.store = store
         self.tokenizer = tokenizer
+    }
+
+    public func registerPersistence(_ persistence: (any ProjectPersistence)?, for projectID: WritingProjectID) {
+        if let persistence {
+            projectPersistences[projectID] = persistence
+        } else {
+            projectPersistences.removeValue(forKey: projectID)
+        }
+        if self.projectID == projectID {
+            prepared.removeAll()
+        }
+    }
+
+    private func withIntelligenceFile<Result: Sendable>(
+        projectID: WritingProjectID,
+        name: String,
+        companions: [String],
+        operation: @Sendable (URL) throws -> Result
+    ) async throws -> Result {
+        if let persistence = projectPersistences[projectID] {
+            return try await persistence.withIntelligenceFile(
+                projectID: projectID,
+                documentID: nil,
+                name: name,
+                companions: companions,
+                operation: operation
+            )
+        }
+        return try await store.withIntelligenceFile(
+            projectID: projectID,
+            name: name,
+            companions: companions,
+            operation: operation
+        )
     }
 
     public func releaseMemory() {
@@ -85,7 +120,7 @@ public actor ProjectSourceIndex {
         guard !memoryPressurePaused else { throw Unavailable.memoryPressure }
         let next = try await synchronizePrepared(in: project, includeKiwiLemmas: false)
         let rows = next.values.map(\.row), outlines = next.mapValues(\.outline)
-        let candidates = try await store.withIntelligenceFile(
+        let candidates = try await withIntelligenceFile(
             projectID: project.id,
             name: IntelligenceDatabase.fileName,
             companions: IntelligenceDatabase.companions
@@ -146,7 +181,7 @@ public actor ProjectSourceIndex {
 
         let rows = next.values.map(\.row)
         let termQueriesSnapshot = termQueries
-        let ranked = try await store.withIntelligenceFile(
+        let ranked = try await withIntelligenceFile(
             projectID: project.id,
             name: IntelligenceDatabase.fileName,
             companions: IntelligenceDatabase.companions
