@@ -25,7 +25,7 @@ struct PurloryApp: App {
         ProjectStartupCoordinator(session: projectSession, store: Self.projectStore)
     }
     @StateObject private var editorRequests = ProjectEditorRequests()
-    @State private var vaultRuntime = VaultWorkspaceRuntime()
+    @State private var vaultRuntime = VaultWorkspaceRuntime(knowledgeSidecars: PurloryApp.knowledgeSidecars)
 
     init() {
         let session = ProjectSession(store: Self.projectStore, prepareProject: { project, store in
@@ -50,8 +50,14 @@ struct PurloryApp: App {
                 writingDiagnostics: writingDiagnostics,
                 vaultRuntime: vaultRuntime)
                 .onAppear {
-                    appDelegate.configure(session: projectSession,
-                        completion: completion, indexer: indexer, writingDiagnostics: writingDiagnostics)
+                    appDelegate.configure(
+                        session: projectSession,
+                        completion: completion,
+                        indexer: indexer,
+                        writingDiagnostics: writingDiagnostics,
+                        vaultRuntime: vaultRuntime,
+                        editorRequests: editorRequests
+                    )
                 }
         }
         // 에디터 v3 — 타이틀 바를 숨기고 사이드바가 창 상단까지 차오르게 한다.
@@ -92,7 +98,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func configure(session: ProjectSession,
                    completion: CompletionController, indexer: BackgroundIndexer,
-                   writingDiagnostics: WritingDiagnosticsRuntime? = nil) {
+                   writingDiagnostics: WritingDiagnosticsRuntime? = nil,
+                   vaultRuntime: VaultWorkspaceRuntime? = nil,
+                   editorRequests: ProjectEditorRequests? = nil) {
         guard termination == nil else { return }
         projectSession = session
         memoryPressure = MemoryPressureRuntime(completion: completion, indexer: indexer,
@@ -100,6 +108,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         termination = ProjectTerminationCoordinator(
             session: session,
             persistPositions: { WritingPositionStore.shared.persistNow() },
+            beforeShutdown: { [weak vaultRuntime, weak editorRequests] in
+                if let vaultRuntime, let editorRequests {
+                    await vaultRuntime.performBoundedCloseBackup(
+                        session: session,
+                        requests: editorRequests,
+                        timeout: .seconds(3)
+                    )
+                }
+            },
             shutdown: { [weak self] in
                 self?.memoryPressure?.stop()
                 writingDiagnostics?.stop()

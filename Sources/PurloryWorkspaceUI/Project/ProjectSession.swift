@@ -64,10 +64,14 @@ public final class ProjectSession {
     @ObservationIgnored public var documentDidChange: ((ProjectDocumentSnapshot) -> Void)?
 
     package let store: ProjectStore
+    package private(set) var activePersistence: any ProjectPersistence
     let sourceSearchIndex: ProjectSourceIndex
     private let defaults: UserDefaults
     private let autosaveDelay: Duration
     private let prepareProject: (@Sendable (WritingProject, ProjectStore) async throws -> WritingProject)?
+    @ObservationIgnored package var persistenceBaselineProvider: (() -> [WritingDocumentID: String]?)?
+    @ObservationIgnored package var didCommitPersistence: ((WritingProject, ProjectPersistenceSaveOutcome) -> Void)?
+    @ObservationIgnored package var didEncounterVaultConflict: ((WritingProject, VaultV2OptimisticConflictError) -> Void)?
     @ObservationIgnored private var generation: UInt64 = 0
     @ObservationIgnored private var dirtyGeneration: UInt64?
     @ObservationIgnored private var saveTask: Task<Void, Never>?
@@ -81,6 +85,7 @@ public final class ProjectSession {
         prepareProject: (@Sendable (WritingProject, ProjectStore) async throws -> WritingProject)? = nil
     ) {
         self.store = store
+        self.activePersistence = LegacyProjectPersistence(store: store)
         self.sourceSearchIndex = ProjectSourceIndex(store: store)
         self.defaults = defaults
         self.autosaveDelay = autosaveDelay
@@ -244,6 +249,8 @@ public final class ProjectSession {
             let catalog = try await store.assetCatalog(id: id)
             let project = try await store.activateAndLoad(id: id, expected: expected)
             // Activation has committed. Adoption intentionally has no cancellation point.
+            activePersistence = LegacyProjectPersistence(store: store)
+            await sourceSearchIndex.registerPersistence(nil, for: project.id)
             assetCatalog = catalog
             adopt(project)
             hasLoadedActiveProject = true
@@ -327,6 +334,8 @@ public final class ProjectSession {
             let catalog = try await store.assetCatalog(id: project.id)
             let verified = try await store.activateAndLoad(id: project.id, expected: expected)
             // Activation has committed. Adoption intentionally has no cancellation point.
+            activePersistence = LegacyProjectPersistence(store: store)
+            await sourceSearchIndex.registerPersistence(nil, for: verified.id)
             assetCatalog = catalog
             adopt(verified)
             hasLoadedActiveProject = true
@@ -363,6 +372,8 @@ public final class ProjectSession {
             let catalog = try await store.assetCatalog(id: copy.id)
             let verified = try await store.activateAndLoad(id: copy.id, expected: expected)
             // All fallible work precedes the durable marker; adoption has no cancellation point.
+            activePersistence = LegacyProjectPersistence(store: store)
+            await sourceSearchIndex.registerPersistence(nil, for: verified.id)
             assetCatalog = catalog
             adopt(verified)
             hasLoadedActiveProject = true
@@ -404,6 +415,75 @@ public final class ProjectSession {
         guard prepared == verified else { throw ProjectStoreError.changedDuringSave }
         try Task.checkCancellation()
         return verified
+    }
+
+    /// Switches the session onto an explicit primary `ProjectPersistence` (e.g. `VaultV2ProjectPersistence`)
+    /// after flushing any pending edits on the previous store, eliminating duplicate dual-store writes.
+    public func adoptPersistence(
+        _ persistence: any ProjectPersistence,
+        project: WritingProject,
+        catalog: ProjectAssetCatalog
+    ) async throws {
+        try beginTransition()
+        defer { finishTransition() }
+        cancelAutosave()
+        do {
+            try await flush()
+            activePersistence = persistence
+            await sourceSearchIndex.registerPersistence(persistence, for: project.id)
+            assetCatalog = catalog
+            adopt(project)
+            hasLoadedActiveProject = true
+            phase = .ready
+            savePhase = .saved
+            lastErrorMessage = nil
+            recordRecent(project)
+            mergeRecentSummary(project)
+        } catch {
+            phase = activeProject == nil ? .failed : .ready
+            lastErrorMessage = error.localizedDescription
+            if let snapshot = selectedDocumentSnapshot { documentDidChange?(snapshot) }
+            throw error
+        }
+    }
+
+    /// Reloads structural changes fetched from the currently attached primary persistence without
+    /// falling back onto legacy `ProjectStore`.
+    package func reloadFromPrimaryPersistence(
+        _ project: WritingProject,
+        catalog: ProjectAssetCatalog?,
+        saveFirst: Bool
+    ) async throws {
+        try beginTransition()
+        defer { finishTransition() }
+        cancelAutosave()
+        do {
+            if saveFirst {
+                let purgedIDs = snapshotPendingPurgedDocumentIDs()
+                let outcome = try await activePersistence.save(
+                    project,
+                    expectedDocumentHashes: nil,
+                    allowDocumentRemovalIDs: purgedIDs
+                )
+                clearPendingPurgedDocumentIDs(purgedIDs)
+                didCommitPersistence?(project, outcome)
+            }
+            if let catalog {
+                assetCatalog = catalog
+            }
+            adopt(project)
+            hasLoadedActiveProject = true
+            phase = .ready
+            savePhase = .saved
+            lastErrorMessage = nil
+            recordRecent(project)
+            mergeRecentSummary(project)
+        } catch {
+            phase = activeProject == nil ? .failed : .ready
+            lastErrorMessage = error.localizedDescription
+            if let snapshot = selectedDocumentSnapshot { documentDidChange?(snapshot) }
+            throw error
+        }
     }
 
     public func selectDocument(_ id: WritingDocumentID?) {
@@ -492,8 +572,9 @@ public final class ProjectSession {
         data: Data, reference: String, for identity: ProjectRuntimeIdentity
     ) async throws -> String {
         guard !isTransitioning, runtimeIdentity == identity else { throw ProjectSessionError.staleRuntime }
-        try await store.addAsset(data, reference: reference, to: identity.key.projectID)
-        let catalog = try await store.assetCatalog(id: identity.key.projectID)
+        let persistence = activePersistence
+        try await persistence.addAsset(data, reference: reference, projectID: identity.key.projectID)
+        let catalog = try await persistence.assetCatalog(projectID: identity.key.projectID)
         guard !isTransitioning, runtimeIdentity == identity else { throw ProjectSessionError.staleRuntime }
         assetCatalog = catalog
         return reference
@@ -747,13 +828,28 @@ public final class ProjectSession {
         while let targetGeneration = dirtyGeneration, let snapshot = activeProject {
             cancelAutosave()
             savePhase = .saving
+            let outcome: ProjectPersistenceSaveOutcome
             do {
-                try await store.save(snapshot)
+                let purgedIDs = snapshotPendingPurgedDocumentIDs()
+                let expectedHashes = persistenceBaselineProvider?()
+                outcome = try await activePersistence.save(
+                    snapshot,
+                    expectedDocumentHashes: expectedHashes,
+                    allowDocumentRemovalIDs: purgedIDs
+                )
+                clearPendingPurgedDocumentIDs(purgedIDs)
+            } catch let conflict as VaultV2OptimisticConflictError {
+                didEncounterVaultConflict?(snapshot, conflict)
+                savePhase = .failed
+                lastErrorMessage = conflict.localizedDescription
+                throw conflict
             } catch {
                 savePhase = .failed
                 lastErrorMessage = error.localizedDescription
                 throw error
             }
+
+            didCommitPersistence?(snapshot, outcome)
 
             if dirtyGeneration == targetGeneration {
                 dirtyGeneration = nil
@@ -770,7 +866,15 @@ public final class ProjectSession {
         guard phase != .loading else { throw ProjectSessionError.transitionInProgress }
         try beginTransition()
         do {
-            try await flush()
+            do {
+                try await flush()
+            } catch let conflict as VaultV2OptimisticConflictError {
+                guard let snapshot = activeProject else { throw conflict }
+                try await activePersistence.preserveConflictCopyOnTermination(for: conflict, in: snapshot)
+                dirtyGeneration = nil
+                savePhase = .saved
+                lastErrorMessage = nil
+            }
         } catch {
             finishTransition()
             if let snapshot = selectedDocumentSnapshot { documentDidChange?(snapshot) }

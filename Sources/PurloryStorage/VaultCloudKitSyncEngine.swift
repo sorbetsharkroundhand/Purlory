@@ -1,7 +1,36 @@
 import CloudKit
+import CryptoKit
 import Foundation
 import os
 import PurloryFoundation
+import Security
+
+/// Runtime entitlement probe ensuring `AppleCKSyncEngineTransport` fails closed gracefully in
+/// unentitled builds (e.g. SwiftPM CLI runners or ad-hoc unsigned bundles) without calling `CKContainer`.
+public enum VaultCloudKitEntitlementProbe {
+    public static func hasCloudKitContainerEntitlement(
+        containerIdentifier: String = "iCloud.app.purlory"
+    ) -> Bool {
+        guard let task = SecTaskCreateFromSelf(nil) else { return false }
+        guard let containers = SecTaskCopyValueForEntitlement(
+            task,
+            "com.apple.developer.icloud-container-identifiers" as CFString,
+            nil
+        ) as? [String],
+              containers.contains(containerIdentifier)
+        else { return false }
+
+        guard let services = SecTaskCopyValueForEntitlement(
+            task,
+            "com.apple.developer.icloud-services" as CFString,
+            nil
+        ) as? [String],
+              services.contains("CloudKit")
+        else { return false }
+
+        return true
+    }
+}
 
 // MARK: - CloudKit Sync Domain Types
 
@@ -346,6 +375,7 @@ public protocol VaultCloudKitSyncTransport: Sendable {
 public final class AppleCKSyncEngineTransport: VaultCloudKitSyncTransport, @unchecked Sendable {
     private let containerIdentifier: String
     private let zoneName: String
+    private let entitlementChecker: @Sendable (String) -> Bool
     private let lock = OSAllocatedUnfairLock(initialState: State())
 
     private struct State: @unchecked Sendable {
@@ -361,9 +391,14 @@ public final class AppleCKSyncEngineTransport: VaultCloudKitSyncTransport, @unch
         var fetchedDeletes: [VaultCloudKitRecordID] = []
     }
 
-    public init(containerIdentifier: String = "iCloud.app.purlory", zoneName: String) {
+    public init(
+        containerIdentifier: String = "iCloud.app.purlory",
+        zoneName: String,
+        entitlementChecker: @escaping @Sendable (String) -> Bool = VaultCloudKitEntitlementProbe.hasCloudKitContainerEntitlement
+    ) {
         self.containerIdentifier = containerIdentifier
         self.zoneName = zoneName
+        self.entitlementChecker = entitlementChecker
     }
 
     private func ensureEngine(initialStateData: Data?) -> CKSyncEngine {
@@ -399,6 +434,9 @@ public final class AppleCKSyncEngineTransport: VaultCloudKitSyncTransport, @unch
         stateData: Data?
     ) async throws -> VaultCloudKitSendBatchResult {
         try Task.checkCancellation()
+        guard entitlementChecker(containerIdentifier) else {
+            throw VaultSyncPolicyError.cloudKitEntitlementMissing(containerIdentifier)
+        }
         let engine = ensureEngine(initialStateData: stateData)
 
         let ckChanges: [CKSyncEngine.PendingRecordZoneChange] = changes.map { change in
@@ -448,6 +486,9 @@ public final class AppleCKSyncEngineTransport: VaultCloudKitSyncTransport, @unch
         stateData: Data?
     ) async throws -> VaultCloudKitFetchChangesResult {
         try Task.checkCancellation()
+        guard entitlementChecker(containerIdentifier) else {
+            throw VaultSyncPolicyError.cloudKitEntitlementMissing(containerIdentifier)
+        }
         let engine = ensureEngine(initialStateData: stateData)
         let zoneID = CKRecordZone.ID(zoneName: zoneName, ownerName: CKCurrentUserDefaultName)
 
@@ -637,13 +678,29 @@ public actor VaultCloudKitSyncEngine {
         let title: String
         let mode: WritingMode
         let trashedDocumentIDs: [WritingDocumentID]
+        let documentOrder: [WritingDocumentID]?
+
+        init(
+            projectID: WritingProjectID,
+            title: String,
+            mode: WritingMode,
+            trashedDocumentIDs: [WritingDocumentID],
+            documentOrder: [WritingDocumentID]? = nil
+        ) {
+            self.projectID = projectID
+            self.title = title
+            self.mode = mode
+            self.trashedDocumentIDs = trashedDocumentIDs
+            self.documentOrder = documentOrder
+        }
     }
 
     public let store: VaultV2Store
     public private(set) var policy: VaultSyncPolicy
     public let deviceID: String
 
-    private let transportFactory: @Sendable () -> any VaultCloudKitSyncTransport
+    private let explicitZoneName: String?
+    private let transportFactory: @Sendable (String) -> any VaultCloudKitSyncTransport
     private var activeTransport: (any VaultCloudKitSyncTransport)?
 
     public init(
@@ -655,7 +712,8 @@ public actor VaultCloudKitSyncEngine {
         self.store = store
         self.policy = policy
         self.deviceID = deviceID
-        self.transportFactory = transportFactory
+        self.explicitZoneName = nil
+        self.transportFactory = { _ in transportFactory() }
     }
 
     public init(
@@ -663,17 +721,31 @@ public actor VaultCloudKitSyncEngine {
         policy: VaultSyncPolicy = .localOnly(ownership: .purloryManaged),
         deviceID: String = UUID().uuidString.lowercased(),
         containerIdentifier: String = "iCloud.app.purlory",
-        zoneName: String? = nil
+        zoneName: String? = nil,
+        entitlementChecker: @escaping @Sendable (String) -> Bool = VaultCloudKitEntitlementProbe.hasCloudKitContainerEntitlement
     ) {
-        let resolvedZone = zoneName ?? "PurloryVault-\(store.vaultRoot.lastPathComponent)"
-        self.init(
-            store: store,
-            policy: policy,
-            deviceID: deviceID,
-            transportFactory: {
-                AppleCKSyncEngineTransport(containerIdentifier: containerIdentifier, zoneName: resolvedZone)
-            }
-        )
+        self.store = store
+        self.policy = policy
+        self.deviceID = deviceID
+        self.explicitZoneName = zoneName
+        self.transportFactory = { resolvedZone in
+            AppleCKSyncEngineTransport(
+                containerIdentifier: containerIdentifier,
+                zoneName: resolvedZone,
+                entitlementChecker: entitlementChecker
+            )
+        }
+    }
+
+    /// Returns the deterministic project-UUID CloudKit zone identifier shared across devices
+    /// regardless of each Mac's local folder basename.
+    public func resolvedZoneName() async throws -> String {
+        let manifest = try await store.manifest()
+        return Self.defaultZoneName(for: manifest.id, explicitZoneName: explicitZoneName)
+    }
+
+    private static func defaultZoneName(for projectID: WritingProjectID, explicitZoneName: String?) -> String {
+        explicitZoneName ?? "PurloryVault-\(projectID.rawValue.uuidString.lowercased())"
     }
 
     public func updatePolicy(_ newPolicy: VaultSyncPolicy) throws {
@@ -716,7 +788,7 @@ public actor VaultCloudKitSyncEngine {
         let manifest = try await store.manifest()
         let project = try await store.load()
         let assets = try await store.assetCatalog()
-        let zoneName = "PurloryVault-\(manifest.id.rawValue.uuidString.lowercased())"
+        let zoneName = Self.defaultZoneName(for: manifest.id, explicitZoneName: explicitZoneName)
 
         let localRecords = try buildDurableRecords(
             manifest: manifest,
@@ -726,6 +798,12 @@ public actor VaultCloudKitSyncEngine {
             changeTags: state.lastSyncedChangeTags
         )
 
+        let isBootstrapEmptyProject = project.documents.isEmpty
+            && project.trashedDocumentIDs.isEmpty
+            && project.userData.isEmpty
+            && state.lastSyncedHashes.isEmpty
+            && state.engineStateData.isEmpty
+
         let conflictedNames = Set(state.unresolvedConflicts.map(\.recordID.recordName))
         let existingPendingByName = Dictionary(
             uniqueKeysWithValues: state.pendingChanges.map { ($0.recordID.recordName, $0) }
@@ -734,6 +812,7 @@ public actor VaultCloudKitSyncEngine {
 
         // Stage newly added or locally modified durable records
         for (recordName, record) in localRecords.sorted(by: { $0.key < $1.key }) {
+            if isBootstrapEmptyProject && record.id.recordType == .projectMetadata { continue }
             if conflictedNames.contains(recordName) { continue }
             let syncedHash = state.lastSyncedHashes[recordName]
             if syncedHash != record.contentHash {
@@ -765,7 +844,7 @@ public actor VaultCloudKitSyncEngine {
         // 3. Lazily construct transport ONLY after policy validation & durable staging succeed.
         // Preserve the pre-send fetch token so pushing local edits never skips unseen remote records.
         let fetchTokenBeforeSend = state.engineStateData.isEmpty ? nil : state.engineStateData
-        let transport = resolveTransport()
+        let transport = resolveTransport(zoneName: zoneName)
         var pushedCount = 0
         var deletedCount = 0
 
@@ -839,7 +918,15 @@ public actor VaultCloudKitSyncEngine {
             changeTags: state.lastSyncedChangeTags
         )
 
-        for remoteRecord in fetchResult.fetchedRecords {
+        // Apply documents, assets, and userData before projectMetadata so fetched additions exist before documentOrder is applied.
+        let orderedFetchedRecords = fetchResult.fetchedRecords.sorted { lhs, rhs in
+            let lIsMeta = lhs.id.recordType == .projectMetadata
+            let rIsMeta = rhs.id.recordType == .projectMetadata
+            if lIsMeta != rIsMeta { return !lIsMeta }
+            return lhs.id.recordName < rhs.id.recordName
+        }
+
+        for remoteRecord in orderedFetchedRecords {
             try Task.checkCancellation()
             try VaultSyncExclusionRules.validateCloudKitSyncPath(remoteRecord.relativePath)
 
@@ -871,9 +958,17 @@ public actor VaultCloudKitSyncEngine {
                     continue
                 }
 
-                // 3. Protect both initial dual-device collisions (baseHash == nil) and concurrent local edits.
+                // 3. Protect both initial dual-device collisions (baseHash == nil) and concurrent local edits,
+                //    except when bootstrapping an empty shell project metadata record on first sync.
                 let baseHash = state.lastSyncedHashes[recordName]
-                if baseHash == nil || local.contentHash != baseHash {
+                let isBootstrapEmptyProjectMeta = (
+                    remoteRecord.id.recordType == .projectMetadata
+                        && baseHash == nil
+                        && refreshedProject.documents.isEmpty
+                        && refreshedProject.trashedDocumentIDs.isEmpty
+                        && refreshedProject.userData.isEmpty
+                )
+                if !isBootstrapEmptyProjectMeta && (baseHash == nil || local.contentHash != baseHash) {
                     upsertConflict(
                         makeConflict(localRecord: local, remoteRecord: remoteRecord, baseHash: baseHash),
                         in: &state
@@ -1106,7 +1201,8 @@ public actor VaultCloudKitSyncEngine {
             mode: manifest.mode,
             trashedDocumentIDs: manifest.trashedDocumentIDs.sorted {
                 $0.rawValue.uuidString < $1.rawValue.uuidString
-            }
+            },
+            documentOrder: manifest.documents.map(\.id)
         )
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
@@ -1122,12 +1218,19 @@ public actor VaultCloudKitSyncEngine {
             originDeviceID: deviceID
         )
 
-        // 2. Durable plain-text `.md` documents
+        // 2. Durable plain-text `.md` documents (digest includes body + title/kind/folderPath/relativePath)
         let docBodyByID = Dictionary(uniqueKeysWithValues: project.documents.map { ($0.id, $0.body) })
         for entry in manifest.documents {
             try VaultSyncExclusionRules.validateCloudKitSyncPath(entry.relativePath)
             let body = docBodyByID[entry.id] ?? ""
             let payload = Data(body.utf8)
+            let revisionHash = Self.documentRevisionDigest(
+                payload: payload,
+                title: entry.title,
+                kind: entry.kind,
+                folderPath: entry.folderPath,
+                relativePath: entry.relativePath
+            )
             let recordName = "doc-\(entry.id.rawValue.uuidString.lowercased())"
             result[recordName] = VaultCloudKitRecord(
                 id: VaultCloudKitRecordID(zoneName: zoneName, recordName: recordName, recordType: .document),
@@ -1137,7 +1240,7 @@ public actor VaultCloudKitSyncEngine {
                 documentKind: entry.kind,
                 folderPath: entry.folderPath,
                 payload: payload,
-                contentHash: ProjectDigest.hash(payload),
+                contentHash: revisionHash,
                 serverChangeTag: changeTags[recordName],
                 originDeviceID: deviceID
             )
@@ -1200,6 +1303,7 @@ public actor VaultCloudKitSyncEngine {
                     id: docID,
                     title: title,
                     body: body,
+                    kind: kind,
                     folderPath: folderPath
                 )
             } else {
@@ -1213,23 +1317,58 @@ public actor VaultCloudKitSyncEngine {
             guard let meta = try? JSONDecoder().decode(ProjectMetadataPayload.self, from: record.payload) else {
                 return
             }
+            let manifest = try await store.manifest()
+            let folderMap = Dictionary(uniqueKeysWithValues: manifest.documents.map { ($0.id, $0.folderPath) })
             var project = try await store.load()
             project.title = meta.title
             project.mode = meta.mode
+            if let remoteOrder = meta.documentOrder {
+                let byID = Dictionary(uniqueKeysWithValues: project.documents.map { ($0.id, $0) })
+                var reordered: [WritingDocument] = []
+                reordered.reserveCapacity(project.documents.count)
+                var seen = Set<WritingDocumentID>()
+                for id in remoteOrder {
+                    if let doc = byID[id], seen.insert(id).inserted {
+                        reordered.append(doc)
+                    }
+                }
+                for doc in project.documents where !seen.contains(doc.id) {
+                    reordered.append(doc)
+                }
+                project.documents = reordered
+            }
             let existingIDs = Set(project.documents.map(\.id))
             project.trashedDocumentIDs = Set(meta.trashedDocumentIDs).intersection(existingIDs)
-            _ = try await store.save(project)
+            _ = try await store.save(project, folderPaths: folderMap)
 
         case .userData:
             guard let key = record.userDataKey else { return }
+            let manifest = try await store.manifest()
+            let folderMap = Dictionary(uniqueKeysWithValues: manifest.documents.map { ($0.id, $0.folderPath) })
             var project = try await store.load()
             project.userData[key] = record.payload
-            _ = try await store.save(project)
+            _ = try await store.save(project, folderPaths: folderMap)
 
         case .asset:
             guard let reference = record.assetReference else { return }
             try await store.addAsset(record.payload, reference: reference)
         }
+    }
+
+    private static func documentRevisionDigest(
+        payload: Data,
+        title: String,
+        kind: WritingDocument.Kind,
+        folderPath: String,
+        relativePath: String
+    ) -> String {
+        var hasher = SHA256()
+        hasher.update(data: payload)
+        for field in [title, kind.rawValue, folderPath, relativePath] {
+            hasher.update(data: Data([0x1F]))
+            hasher.update(data: Data(field.utf8))
+        }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
     private func applyRemoteDeletion(_ recordID: VaultCloudKitRecordID) async throws {
@@ -1305,11 +1444,11 @@ public actor VaultCloudKitSyncEngine {
         return nil
     }
 
-    private func resolveTransport() -> any VaultCloudKitSyncTransport {
+    private func resolveTransport(zoneName: String) -> any VaultCloudKitSyncTransport {
         if let activeTransport {
             return activeTransport
         }
-        let created = transportFactory()
+        let created = transportFactory(zoneName)
         activeTransport = created
         return created
     }

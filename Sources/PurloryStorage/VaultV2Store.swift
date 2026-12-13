@@ -377,12 +377,17 @@ public actor VaultV2Store {
     }
 
     package func withIntelligenceFile<Result: Sendable>(
+        documentID: WritingDocumentID? = nil,
         name: String,
         companions: [String] = [],
         operation: @Sendable (URL) throws -> Result
     ) throws -> Result {
         try withVaultLock {
-            _ = try readManifestUnlocked()
+            if let documentID {
+                try validateDocumentExistsUnlocked(documentID)
+            } else {
+                _ = try readManifestUnlocked()
+            }
             let cacheDir = try vaultURL(VaultV2Layout.cacheDirectory)
             try files.createDirectory(at: cacheDir)
             for leaf in [name] + companions {

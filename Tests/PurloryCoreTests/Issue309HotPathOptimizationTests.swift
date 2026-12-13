@@ -204,25 +204,35 @@ final class Issue309HotPathOptimizationTests: XCTestCase {
         let untouchedURLs = (1..<5).map { report.destinationURL.appendingPathComponent("Scene \($0 + 1).md") }
         let beforeIdentities = try untouchedURLs.map { try VaultV2FileIdentity.capture(at: $0) }
 
-        // Body-only edit to Scene 1 -> must take incremental updateDocument path, leaving Scene 2..5 untouched.
+        // Body-only edit to Scene 1 -> session.saveNow() must take incremental updateDocument path via VaultV2ProjectPersistence,
+        // leaving Scene 2..5 untouched while mirrorSavedProjectIfAttached performs zero redundant disk writes.
         let key0 = ProjectDocumentKey(projectID: project.id, documentID: docs[0].id)
         let editedSource0 = try docs[0].source.replacing(NSRange(location: 0, length: 0), with: "Edited ")
-        session.updateDocumentSource(editedSource0, for: key0, activationEpoch: session.activationEpoch)
-        try await session.saveNow()
-
         let fullBefore = runtime.fullMirrorCount
         let incrementalBefore = runtime.incrementalMirrorCount
-        await runtime.mirrorSavedProjectIfAttached(session: session)
+        session.updateDocumentSource(editedSource0, for: key0, activationEpoch: session.activationEpoch)
+        try await session.saveNow()
 
         XCTAssertEqual(
             runtime.incrementalMirrorCount,
             incrementalBefore + 1,
-            "Body-only edit mirror must use incremental per-document VaultV2Store.updateDocument"
+            "Body-only edit save must use incremental per-document VaultV2Store.updateDocument"
         )
         XCTAssertEqual(
             runtime.fullMirrorCount,
             fullBefore,
-            "Body-only edit mirror must not invoke full VaultV2Store.save(project)"
+            "Body-only edit save must not invoke full VaultV2Store.save(project)"
+        )
+        await runtime.mirrorSavedProjectIfAttached(session: session)
+        XCTAssertEqual(
+            runtime.incrementalMirrorCount,
+            incrementalBefore + 1,
+            "mirrorSavedProjectIfAttached must be a no-op when VaultV2ProjectPersistence already committed"
+        )
+        XCTAssertEqual(
+            runtime.fullMirrorCount,
+            fullBefore,
+            "mirrorSavedProjectIfAttached must not invoke duplicate VaultV2Store.save(project)"
         )
         let afterIdentities = try untouchedURLs.map { try VaultV2FileIdentity.capture(at: $0) }
         XCTAssertEqual(afterIdentities, beforeIdentities)
@@ -234,12 +244,16 @@ final class Issue309HotPathOptimizationTests: XCTestCase {
         // Structural/title change -> must fall back to full store.save(project).
         session.renameDocument(ProjectDocumentKey(projectID: project.id, documentID: docs[2].id), to: "Scene 3 Renamed")
         try await session.saveNow()
-        await runtime.mirrorSavedProjectIfAttached(session: session)
-
         XCTAssertEqual(
             runtime.fullMirrorCount,
             fullBefore + 1,
             "Title/structural metadata change must fall back to full VaultV2Store.save(project)"
+        )
+        await runtime.mirrorSavedProjectIfAttached(session: session)
+        XCTAssertEqual(
+            runtime.fullMirrorCount,
+            fullBefore + 1,
+            "mirrorSavedProjectIfAttached must not duplicate full VaultV2Store.save(project)"
         )
         XCTAssertTrue(FileManager.default.fileExists(atPath: report.destinationURL.appendingPathComponent("Scene 3 Renamed.md").path))
     }

@@ -5,6 +5,7 @@ import AppKit
 public final class ProjectTerminationCoordinator {
     private let session: ProjectSession
     private let persistPositions: () -> Void
+    private let beforeShutdown: (() async -> Void)?
     private let shutdown: () -> Void
     private let drain: () async -> Void
     private var pendingTask: Task<Void, Never>?
@@ -13,11 +14,13 @@ public final class ProjectTerminationCoordinator {
     public init(
         session: ProjectSession,
         persistPositions: @escaping () -> Void,
+        beforeShutdown: (() async -> Void)? = nil,
         shutdown: @escaping () -> Void,
         drain: @escaping () async -> Void
     ) {
         self.session = session
         self.persistPositions = persistPositions
+        self.beforeShutdown = beforeShutdown
         self.shutdown = shutdown
         self.drain = drain
     }
@@ -40,6 +43,7 @@ public final class ProjectTerminationCoordinator {
             session.reportError(error)
             return .terminateCancel
         }
+        await beforeShutdown?()
         persistPositions()
         shutdown()
         await drain()
