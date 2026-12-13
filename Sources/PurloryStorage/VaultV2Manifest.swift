@@ -376,3 +376,36 @@ public struct VaultV2ReconcileResult: Equatable, Sendable {
         self.events = events
     }
 }
+
+/// Thrown when an on-disk Vault v2 `.md` file changed outside Purlory since the caller's last synced baseline hash.
+public struct VaultV2OptimisticConflictError: Error, LocalizedError, Equatable, Sendable {
+    public let documentID: WritingDocumentID
+    public let relativePath: String
+    public let expectedBaseHash: String
+    public let actualDiskHash: String
+    public let diskBody: String
+    public let isExternalDeletion: Bool
+
+    public init(
+        documentID: WritingDocumentID,
+        relativePath: String,
+        expectedBaseHash: String,
+        actualDiskHash: String,
+        diskBody: String,
+        isExternalDeletion: Bool
+    ) {
+        self.documentID = documentID
+        self.relativePath = relativePath
+        self.expectedBaseHash = expectedBaseHash
+        self.actualDiskHash = actualDiskHash
+        self.diskBody = diskBody
+        self.isExternalDeletion = isExternalDeletion
+    }
+
+    public var errorDescription: String? {
+        if isExternalDeletion {
+            return "외부에서 ‘\(relativePath)’ 파일이 삭제되거나 이동되어 자동 덮어쓰기를 중단했습니다."
+        }
+        return "외부에서 ‘\(relativePath)’ 파일이 수정되어 저장되지 않은 편집 내용과 충돌했습니다."
+    }
+}

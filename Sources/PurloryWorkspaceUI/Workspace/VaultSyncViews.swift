@@ -7,6 +7,7 @@ import PurloryStorage
 /// has unresolved external-edit conflicts, CloudKit sync conflicts, or a security violation.
 struct VaultConflictBannerView: View {
     @Bindable var runtime: VaultWorkspaceRuntime
+    @Bindable var session: ProjectSession
     let theme: PurloryTheme
     let openExternalConflicts: () -> Void
     let openCloudKitConflicts: () -> Void
@@ -33,6 +34,11 @@ struct VaultConflictBannerView: View {
                         .purloryUIFont(11.5, .medium)
                         .foregroundStyle(theme.dangerC)
                         .lineLimit(1)
+                } else if let watcherError = runtime.externalChanges.watcherErrorMessage {
+                    Text("외부 폴더 감시를 시작하지 못했습니다: \(watcherError)")
+                        .purloryUIFont(11.5, .medium)
+                        .foregroundStyle(theme.dangerC)
+                        .lineLimit(1)
                 }
 
                 Spacer(minLength: 8)
@@ -49,7 +55,15 @@ struct VaultConflictBannerView: View {
                         .accessibilityIdentifier("purlory.vault.banner.resolve-cloudkit")
                 }
 
-                if !runtime.hasPendingConflicts, runtime.externalChanges.lastSecurityViolation != nil {
+                if !runtime.hasPendingConflicts, runtime.externalChanges.watcherErrorMessage != nil {
+                    Button("감시 다시 시도") { runtime.retryExternalWatcher(session: session) }
+                        .buttonStyle(EditorialSecondaryButtonStyle(theme: theme))
+                        .accessibilityIdentifier("purlory.vault.banner.retry-watcher")
+                }
+
+                if !runtime.hasPendingConflicts,
+                   runtime.externalChanges.watcherErrorMessage == nil,
+                   runtime.externalChanges.lastSecurityViolation != nil {
                     Button("닫기") { runtime.clearSecurityViolation() }
                         .buttonStyle(EditorialGhostButtonStyle(theme: theme))
                         .accessibilityIdentifier("purlory.vault.banner.dismiss-security")
@@ -411,7 +425,11 @@ struct VaultAndSyncSettingsSections: View {
                     mode: nextMode,
                     gitRemotePushEnabled: coordinator.policy.gitRemotePushEnabled
                 )
-                try? runtime.updateSyncPolicy(nextPolicy, session: session)
+                do {
+                    try runtime.updateSyncPolicy(nextPolicy, session: session)
+                } catch {
+                    onToast?(error.localizedDescription)
+                }
             }
         )
     }

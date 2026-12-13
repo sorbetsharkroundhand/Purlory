@@ -85,6 +85,7 @@ struct RemoteBackupContentView: View {
     @State private var copiedUserCode = false
     @State private var confirmingOverwrite = false
     @State private var confirmingDisconnect = false
+    @State private var pendingPublicRepository: GitHubRepositorySummary?
     @State private var localValidationError: String?
 
     private static let githubTokenCreationURL = URL(string: "https://github.com/settings/personal-access-tokens/new")!
@@ -136,6 +137,26 @@ struct RemoteBackupContentView: View {
         .onChange(of: controller.config) { _, _ in syncDraftFromController() }
         .onChange(of: session.projectPresentation?.title) { _, _ in
             prefillOAuthDraftsIfNeeded(forceRepoName: newRepoName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+        .alert(
+            "이 저장소는 공개 저장소입니다",
+            isPresented: Binding(
+                get: { pendingPublicRepository != nil },
+                set: { presented in
+                    if !presented { pendingPublicRepository = nil }
+                }
+            ),
+            presenting: pendingPublicRepository
+        ) { repo in
+            Button("취소", role: .cancel) {
+                pendingPublicRepository = nil
+            }
+            Button("위험을 이해하고 연결", role: .destructive) {
+                pendingPublicRepository = nil
+                connectExistingOAuthRepository(repo, allowPublicRepository: true)
+            }
+        } message: { repo in
+            Text("‘\(repo.fullName)’ 저장소에 백업한 원고는 인터넷에서 누구나 열람할 수 있습니다.\n\n미공개 집필 원고는 비공개(Private) 저장소를 사용하시길 권장합니다.")
         }
     }
 
@@ -483,17 +504,31 @@ struct RemoteBackupContentView: View {
                                                 .foregroundStyle(repo.isPrivate ? theme.novelC : theme.ink3C)
                                                 .frame(width: 16)
                                             VStack(alignment: .leading, spacing: 2) {
-                                                Text(repo.fullName)
-                                                    .purloryUIFont(11.5, .medium)
-                                                    .foregroundStyle(theme.inkC)
-                                                    .lineLimit(1)
+                                                HStack(spacing: 5) {
+                                                    Text(repo.fullName)
+                                                        .purloryUIFont(11.5, .medium)
+                                                        .foregroundStyle(theme.inkC)
+                                                        .lineLimit(1)
+                                                    if !repo.isPrivate {
+                                                        Text("공개")
+                                                            .purloryUIFont(9.5, .semibold)
+                                                            .foregroundStyle(theme.dangerC)
+                                                            .padding(.horizontal, 5)
+                                                            .padding(.vertical, 1)
+                                                            .background(theme.dangerBgC, in: Capsule())
+                                                    }
+                                                }
                                                 Text(repo.defaultBranch)
                                                     .purloryUIFont(10)
                                                     .foregroundStyle(theme.ink3C)
                                             }
                                             Spacer(minLength: 6)
                                             Button("이 저장소에 연결") {
-                                                connectExistingOAuthRepository(repo)
+                                                if repo.isPrivate {
+                                                    connectExistingOAuthRepository(repo)
+                                                } else {
+                                                    pendingPublicRepository = repo
+                                                }
                                             }
                                             .buttonStyle(EditorialSecondaryButtonStyle(theme: theme))
                                             .disabled(controller.isSyncing)
@@ -1169,7 +1204,10 @@ struct RemoteBackupContentView: View {
         }
     }
 
-    private func connectExistingOAuthRepository(_ repository: GitHubRepositorySummary) {
+    private func connectExistingOAuthRepository(
+        _ repository: GitHubRepositorySummary,
+        allowPublicRepository: Bool = false
+    ) {
         localValidationError = nil
         let currentPolicy = controller.config?.autoBackupPolicy ?? .manual
 
@@ -1185,6 +1223,7 @@ struct RemoteBackupContentView: View {
                     accessToken: credentials.token,
                     username: credentials.login,
                     autoBackupPolicy: currentPolicy,
+                    allowPublicRepository: allowPublicRepository,
                     session: session,
                     verifyConnection: true
                 )

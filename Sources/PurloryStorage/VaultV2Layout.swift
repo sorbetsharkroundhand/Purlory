@@ -120,9 +120,10 @@ public enum VaultV2Layout {
         trashedDocumentIDs: Set<WritingDocumentID>,
         explicitFolderPaths: [WritingDocumentID: String]? = nil,
         navigationFolderPaths: [WritingDocumentID: String] = [:],
-        previousEntries: [WritingDocumentID: VaultV2DocumentEntry] = [:]
+        previousEntries: [WritingDocumentID: VaultV2DocumentEntry] = [:],
+        reservedPathsLowercased: Set<String> = []
     ) throws -> [WritingDocumentID: (relativePath: String, folderPath: String)] {
-        var claimedLowercased = Set<String>()
+        var claimedLowercased = reservedPathsLowercased
         var planned: [WritingDocumentID: (relativePath: String, folderPath: String)] = [:]
 
         for document in documents {
