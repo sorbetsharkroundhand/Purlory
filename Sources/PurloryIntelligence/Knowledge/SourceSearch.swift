@@ -40,6 +40,7 @@ public struct SourceSearchPage: Equatable, Sendable {
     public let hasMore: Bool
     public let usedIndex: Bool
     public let usedLemmatization: Bool
+    package let materializedHitCount: Int
 
     public var nextOffset: Int? {
         hasMore ? offset + hits.count : nil
@@ -53,7 +54,8 @@ public struct SourceSearchPage: Equatable, Sendable {
         totalCount: Int,
         hasMore: Bool,
         usedIndex: Bool,
-        usedLemmatization: Bool
+        usedLemmatization: Bool,
+        materializedHitCount: Int? = nil
     ) {
         self.query = query
         self.hits = hits
@@ -63,6 +65,18 @@ public struct SourceSearchPage: Equatable, Sendable {
         self.hasMore = hasMore
         self.usedIndex = usedIndex
         self.usedLemmatization = usedLemmatization
+        self.materializedHitCount = materializedHitCount ?? hits.count
+    }
+
+    public static func == (lhs: SourceSearchPage, rhs: SourceSearchPage) -> Bool {
+        lhs.query == rhs.query
+            && lhs.hits == rhs.hits
+            && lhs.offset == rhs.offset
+            && lhs.limit == rhs.limit
+            && lhs.totalCount == rhs.totalCount
+            && lhs.hasMore == rhs.hasMore
+            && lhs.usedIndex == rhs.usedIndex
+            && lhs.usedLemmatization == rhs.usedLemmatization
     }
 }
 
@@ -236,6 +250,43 @@ public enum SourceSearch {
 
     // MARK: - Phase 2 Overhauled Search (Dual FTS5 + Kiwi Lemmatization + BM25 + Query Syntax + Pagination)
 
+    package struct RankedMatchReference: Sendable, Equatable {
+        package enum Kind: Sendable, Equatable {
+            case occurrence
+            case filterOnly(anchorRange: NSRange)
+            case titleOrNotes(isTitleHit: Bool, anchorRange: NSRange)
+        }
+
+        package let projectID: WritingProjectID
+        package let documentID: WritingDocumentID
+        package let documentIndex: Int
+        package let title: String
+        package let matchedRange: NSRange
+        package let region: Range<Int>
+        package let reason: SourceSearchHit.Reason
+        package let reasonPriority: Int
+        package let score: Double
+        package let revision: String
+        package let kind: Kind
+
+        package var stableID: String {
+            "\(projectID.rawValue)|\(documentID.rawValue)|\(matchedRange.location)|\(revision)"
+        }
+    }
+
+    package struct RankedSearchSession: Sendable {
+        package let query: ParsedSearchQuery
+        package let rankedReferences: [RankedMatchReference]
+        package let uniqueDocumentReferences: [RankedMatchReference]
+        package let outlinesByDocument: [WritingDocumentID: DocumentOutline]
+        package let positiveQueryLemmas: [String: [String]]
+        package let titleTokensByDocument: [WritingDocumentID: [KoreanLemmaToken]]
+        package let notesTokensByDocument: [WritingDocumentID: [KoreanLemmaToken]]
+        package let notesByDocument: [WritingDocumentID: String]
+        package let usedIndex: Bool
+        package let usedLemmatization: Bool
+    }
+
     public static func search(
         query raw: String,
         in project: WritingProject,
@@ -243,7 +294,22 @@ public enum SourceSearch {
         cursor: Int,
         options: SourceSearchOptions = SourceSearchOptions()
     ) throws -> SourceSearchPage {
-        try executeSearch(query: raw, in: project, origin: origin, cursor: cursor, options: options, preparation: nil)
+        try Task.checkCancellation()
+        let session = try buildRankedSession(
+            query: raw,
+            in: project,
+            origin: origin,
+            cursor: cursor,
+            options: options,
+            preparation: nil
+        )
+        return materializePage(
+            from: session,
+            in: project,
+            origin: origin,
+            cursor: cursor,
+            options: options
+        )
     }
 
     public static func search(
@@ -255,97 +321,77 @@ public enum SourceSearch {
         index: ProjectSourceIndex
     ) async throws -> SourceSearchPage {
         try Task.checkCancellation()
-        let parsed = SearchQueryParser.parse(raw)
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, trimmed.utf16.count <= 500, !parsed.isEmpty, options.limit > 0, options.offset >= 0 else {
-            return SourceSearchPage(
-                query: parsed,
-                hits: [],
-                offset: max(0, options.offset),
-                limit: max(0, options.limit),
-                totalCount: 0,
-                hasMore: false,
-                usedIndex: false,
-                usedLemmatization: false
-            )
-        }
-
-        let aliasList: [String]
-        if parsed.positiveTerms.count == 1, !parsed.positiveTerms[0].isPhrase, parsed.filters.isEmpty {
-            aliasList = aliases(for: parsed.positiveTerms[0].text, in: project)
-        } else {
-            aliasList = []
-        }
-
-        let preparation: DualSearchPreparation?
-        do {
-            preparation = try await index.prepareSearch(
-                query: parsed,
-                aliases: aliasList,
-                enableLemmatization: options.enableLemmatization,
-                in: project
-            )
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch {
-            preparation = nil
-        }
-
-        try Task.checkCancellation()
-        return try executeSearch(
+        let session = try await index.rankedSearchSession(
             query: raw,
             in: project,
             origin: origin,
             cursor: cursor,
-            options: options,
-            preparation: preparation
+            options: options
+        )
+        try Task.checkCancellation()
+        return materializePage(
+            from: session,
+            in: project,
+            origin: origin,
+            cursor: cursor,
+            options: options
         )
     }
 
-    private struct RankedCandidateHit {
-        let hit: SourceSearchHit
-        let documentIndex: Int
-        let reasonPriority: Int
+    package static func emptyRankedSession(
+        query: ParsedSearchQuery,
+        usedIndex: Bool,
+        usedLemmatization: Bool
+    ) -> RankedSearchSession {
+        RankedSearchSession(
+            query: query,
+            rankedReferences: [],
+            uniqueDocumentReferences: [],
+            outlinesByDocument: [:],
+            positiveQueryLemmas: [:],
+            titleTokensByDocument: [:],
+            notesTokensByDocument: [:],
+            notesByDocument: [:],
+            usedIndex: usedIndex,
+            usedLemmatization: usedLemmatization
+        )
     }
 
-    private static func executeSearch(
+    package static func singleTermAliases(
+        for parsed: ParsedSearchQuery,
+        in project: WritingProject
+    ) -> [String] {
+        if parsed.positiveTerms.count == 1, !parsed.positiveTerms[0].isPhrase, parsed.filters.isEmpty {
+            return aliases(for: parsed.positiveTerms[0].text, in: project)
+        }
+        return []
+    }
+
+    package static func buildRankedSession(
         query raw: String,
         in project: WritingProject,
         origin: WritingDocumentID,
         cursor: Int,
         options: SourceSearchOptions,
         preparation: DualSearchPreparation?
-    ) throws -> SourceSearchPage {
+    ) throws -> RankedSearchSession {
         try Task.checkCancellation()
         let parsed = SearchQueryParser.parse(raw)
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty,
               trimmed.utf16.count <= 500,
               !parsed.isEmpty,
-              options.limit > 0,
-              options.offset >= 0,
               let originIndex = project.documents.firstIndex(where: { $0.id == origin }),
               !project.trashedDocumentIDs.contains(origin)
         else {
-            return SourceSearchPage(
+            return emptyRankedSession(
                 query: parsed,
-                hits: [],
-                offset: max(0, options.offset),
-                limit: max(0, options.limit),
-                totalCount: 0,
-                hasMore: false,
                 usedIndex: preparation != nil,
                 usedLemmatization: preparation?.usedLemmatization ?? false
             )
         }
 
-        let aliasList: [String]
-        if parsed.positiveTerms.count == 1, !parsed.positiveTerms[0].isPhrase, parsed.filters.isEmpty {
-            aliasList = aliases(for: parsed.positiveTerms[0].text, in: project)
-        } else {
-            aliasList = []
-        }
-
+        let aliasList = singleTermAliases(for: parsed, in: project)
         let usedIndex = preparation != nil
         let usedLemmatization = preparation?.usedLemmatization ?? false
 
@@ -369,7 +415,11 @@ public enum SourceSearch {
         let kindFilters = parsed.filters.filter { $0.field == .kind }
         let sceneFilters = parsed.filters.filter { $0.field == .scene }
 
-        var allHits: [RankedCandidateHit] = []
+        var allRefs: [RankedMatchReference] = []
+        var titleOrNotesDocs: Set<WritingDocumentID> = []
+        var titleTokensByDoc: [WritingDocumentID: [KoreanLemmaToken]] = [:]
+        var notesTokensByDoc: [WritingDocumentID: [KoreanLemmaToken]] = [:]
+        var notesByDoc: [WritingDocumentID: String] = [:]
 
         for (documentIndex, document) in project.documents.enumerated() {
             try Task.checkCancellation()
@@ -435,36 +485,24 @@ public enum SourceSearch {
             let lemmaBM25Mag = preparation?.ranked.lemmaBM25[document.id].map { max(0.0, -$0) } ?? 0.0
             let ftsBM25Score = max(exactBM25Mag, lemmaBM25Mag * 0.9)
 
-            // Filter-only query (no positive terms): emit an anchored hit per matching region/document
+            // Filter-only query (no positive terms): emit an anchored reference per matching document
             if parsed.positiveTerms.isEmpty {
                 let region = regions.first ?? (0..<0)
                 let anchorRange = openingAnchorRange(in: ns, region: region)
                 let hasBodyAnchor = anchorRange.length > 0
-                let context = hasBodyAnchor ? evidenceContextRange(in: ns, region: region, match: anchorRange) : NSRange(location: 0, length: 0)
-                let scene = hasBodyAnchor ? sceneContaining(anchorRange.location, in: outline) : nil
-                let quote = hasBodyAnchor ? ns.substring(with: context) : document.title
-                let matchedText = hasBodyAnchor ? ns.substring(with: anchorRange) : document.title
-                let snippet = hasBodyAnchor ? buildHighlightedSnippet(in: ns, region: region, match: anchorRange).0 : document.title
-                let hit = SourceSearchHit(
+                allRefs.append(RankedMatchReference(
                     projectID: project.id,
                     documentID: document.id,
+                    documentIndex: documentIndex,
                     title: document.title,
-                    evidence: EvidenceAnchor(
-                        documentID: document.id,
-                        sceneHash: scene?.contentHash,
-                        quote: quote,
-                        utf16Hint: hasBodyAnchor ? context.location : 0
-                    ),
-                    revision: revision,
-                    matchedText: matchedText,
                     matchedRange: hasBodyAnchor ? anchorRange : NSRange(location: 0, length: 0),
+                    region: region,
                     reason: .title,
+                    reasonPriority: 4,
                     score: 10.0,
-                    sceneHeading: sceneHeadingLabel(for: scene),
-                    snippet: snippet,
-                    highlightRanges: []
-                )
-                allHits.append(RankedCandidateHit(hit: hit, documentIndex: documentIndex, reasonPriority: 4))
+                    revision: revision,
+                    kind: .filterOnly(anchorRange: anchorRange)
+                ))
                 continue
             }
 
@@ -578,62 +616,32 @@ public enum SourceSearch {
             let deduped = deduplicateOccurrences(perDocOccurrences)
 
             if deduped.isEmpty {
-                // Title-only or notes-only match: anchor safely into document opening when body is non-empty,
-                // or fall back to a zero-length anchor with title/notes evidence when body is empty.
                 let region = regions.first ?? (0..<0)
                 let anchorRange = openingAnchorRange(in: ns, region: region)
                 let hasBodyAnchor = anchorRange.length > 0
-                let context = hasBodyAnchor
-                    ? evidenceContextRange(in: ns, region: region, match: anchorRange)
-                    : NSRange(location: 0, length: 0)
-                let scene = hasBodyAnchor ? sceneContaining(anchorRange.location, in: outline) : nil
                 let isTitleHit = titleMatchedAllTerms
                 let tierScore = isTitleHit ? 100.0 : (notesMatchedAllTerms ? 2.0 : 5.0)
-                let bodyPreview = hasBodyAnchor ? ns.substring(with: context) : ""
-                let (snippet, highlights) = isTitleHit
-                    ? buildTitleSnippet(
-                        title: document.title,
-                        terms: parsed.positiveTerms,
-                        titleTokens: titleTokens,
-                        positiveQueryLemmas: preparation?.positiveQueryLemmas ?? [:],
-                        bodyPreview: bodyPreview
-                    )
-                    : buildNotesSnippet(
-                        notes: metadata.notes,
-                        terms: parsed.positiveTerms,
-                        notesTokens: notesTokens,
-                        positiveQueryLemmas: preparation?.positiveQueryLemmas ?? [:]
-                    )
-                let quote = hasBodyAnchor ? bodyPreview : (snippet.isEmpty ? document.title : snippet)
-                let matchedText = hasBodyAnchor ? ns.substring(with: anchorRange) : document.title
-                let hit = SourceSearchHit(
+                if titleOrNotesDocs.insert(document.id).inserted {
+                    if !titleTokens.isEmpty { titleTokensByDoc[document.id] = titleTokens }
+                    if !notesTokens.isEmpty { notesTokensByDoc[document.id] = notesTokens }
+                    if !metadata.notes.isEmpty { notesByDoc[document.id] = metadata.notes }
+                }
+                allRefs.append(RankedMatchReference(
                     projectID: project.id,
                     documentID: document.id,
-                    title: document.title,
-                    evidence: EvidenceAnchor(
-                        documentID: document.id,
-                        sceneHash: scene?.contentHash,
-                        quote: quote,
-                        utf16Hint: hasBodyAnchor ? context.location : 0
-                    ),
-                    revision: revision,
-                    matchedText: matchedText,
-                    matchedRange: hasBodyAnchor ? anchorRange : NSRange(location: 0, length: 0),
-                    reason: .title,
-                    score: tierScore + ftsBM25Score,
-                    sceneHeading: sceneHeadingLabel(for: scene),
-                    snippet: snippet,
-                    highlightRanges: highlights
-                )
-                allHits.append(RankedCandidateHit(
-                    hit: hit,
                     documentIndex: documentIndex,
-                    reasonPriority: isTitleHit ? 4 : 1
+                    title: document.title,
+                    matchedRange: hasBodyAnchor ? anchorRange : NSRange(location: 0, length: 0),
+                    region: region,
+                    reason: .title,
+                    reasonPriority: isTitleHit ? 4 : 1,
+                    score: tierScore + ftsBM25Score,
+                    revision: revision,
+                    kind: .titleOrNotes(isTitleHit: isTitleHit, anchorRange: anchorRange)
                 ))
             } else {
                 let titleBonus = titleMatchedAllTerms ? 80.0 : 0.0
                 for occ in deduped {
-                    let context = evidenceContextRange(in: ns, region: occ.region, match: occ.range)
                     let scene = sceneContaining(occ.range.location, in: outline)
                     let onHeading = isOnHeadingLine(at: occ.range.location, in: ns)
                     let headingBonus: Double = onHeading ? 50.0 : (sceneHeadingMatches(scene, terms: parsed.positiveTerms) ? 20.0 : 0.0)
@@ -654,64 +662,265 @@ public enum SourceSearch {
                         priority = 1
                     }
                     let totalScore = titleBonus + headingBonus + matchTier + ftsBM25Score
-                    let (snippet, highlights) = buildHighlightedSnippet(in: ns, region: occ.region, match: occ.range)
-                    let hit = SourceSearchHit(
+                    allRefs.append(RankedMatchReference(
                         projectID: project.id,
                         documentID: document.id,
-                        title: document.title,
-                        evidence: EvidenceAnchor(
-                            documentID: document.id,
-                            sceneHash: scene?.contentHash,
-                            quote: ns.substring(with: context),
-                            utf16Hint: context.location
-                        ),
-                        revision: revision,
-                        matchedText: ns.substring(with: occ.range),
-                        matchedRange: occ.range,
-                        reason: occ.reason,
-                        score: totalScore,
-                        sceneHeading: sceneHeadingLabel(for: scene),
-                        snippet: snippet,
-                        highlightRanges: highlights
-                    )
-                    allHits.append(RankedCandidateHit(
-                        hit: hit,
                         documentIndex: documentIndex,
-                        reasonPriority: titleMatchedAllTerms ? max(priority, 4) : priority
+                        title: document.title,
+                        matchedRange: occ.range,
+                        region: occ.region,
+                        reason: occ.reason,
+                        reasonPriority: titleMatchedAllTerms ? max(priority, 4) : priority,
+                        score: totalScore,
+                        revision: revision,
+                        kind: .occurrence
                     ))
                 }
             }
         }
 
         if options.enableRanking {
-            allHits.sort { lhs, rhs in
-                let scoreDiff = lhs.hit.score - rhs.hit.score
-                if abs(scoreDiff) > 1e-9 { return lhs.hit.score > rhs.hit.score }
+            allRefs.sort { lhs, rhs in
+                let scoreDiff = lhs.score - rhs.score
+                if abs(scoreDiff) > 1e-9 { return lhs.score > rhs.score }
                 if lhs.reasonPriority != rhs.reasonPriority { return lhs.reasonPriority > rhs.reasonPriority }
                 if lhs.documentIndex != rhs.documentIndex { return lhs.documentIndex < rhs.documentIndex }
-                if lhs.hit.matchedRange.location != rhs.hit.matchedRange.location {
-                    return lhs.hit.matchedRange.location < rhs.hit.matchedRange.location
+                if lhs.matchedRange.location != rhs.matchedRange.location {
+                    return lhs.matchedRange.location < rhs.matchedRange.location
                 }
-                return lhs.hit.id < rhs.hit.id
+                return lhs.stableID < rhs.stableID
             }
         }
 
-        let totalCount = allHits.count
-        let startIndex = min(options.offset, totalCount)
-        let endIndex = min(startIndex + options.limit, totalCount)
-        let pageHits = allHits[startIndex..<endIndex].map(\.hit)
-        let hasMore = endIndex < totalCount
+        var seenDocs: Set<WritingDocumentID> = []
+        var uniqueDocRefs: [RankedMatchReference] = []
+        for ref in allRefs where seenDocs.insert(ref.documentID).inserted {
+            uniqueDocRefs.append(ref)
+        }
 
-        return SourceSearchPage(
+        return RankedSearchSession(
             query: parsed,
-            hits: pageHits,
-            offset: options.offset,
-            limit: options.limit,
-            totalCount: totalCount,
-            hasMore: hasMore,
+            rankedReferences: allRefs,
+            uniqueDocumentReferences: uniqueDocRefs,
+            outlinesByDocument: outlines,
+            positiveQueryLemmas: preparation?.positiveQueryLemmas ?? [:],
+            titleTokensByDocument: titleTokensByDoc,
+            notesTokensByDocument: notesTokensByDoc,
+            notesByDocument: notesByDoc,
             usedIndex: usedIndex,
             usedLemmatization: usedLemmatization
         )
+    }
+
+    package static func materializePage(
+        from session: RankedSearchSession,
+        in project: WritingProject,
+        origin: WritingDocumentID,
+        cursor: Int,
+        options: SourceSearchOptions
+    ) -> SourceSearchPage {
+        let clampedOffset = max(0, options.offset)
+        let clampedLimit = max(0, options.limit)
+        guard clampedLimit > 0 else {
+            return SourceSearchPage(
+                query: session.query,
+                hits: [],
+                offset: clampedOffset,
+                limit: clampedLimit,
+                totalCount: session.rankedReferences.count,
+                hasMore: clampedOffset < session.rankedReferences.count,
+                usedIndex: session.usedIndex,
+                usedLemmatization: session.usedLemmatization,
+                materializedHitCount: 0
+            )
+        }
+
+        let totalCount = session.rankedReferences.count
+        let startIndex = min(clampedOffset, totalCount)
+        let endIndex = min(startIndex + clampedLimit, totalCount)
+        let pageHits = materializeHits(
+            session.rankedReferences[startIndex..<endIndex],
+            from: session,
+            in: project,
+            origin: origin,
+            cursor: cursor,
+            options: options
+        )
+        return SourceSearchPage(
+            query: session.query,
+            hits: pageHits,
+            offset: clampedOffset,
+            limit: clampedLimit,
+            totalCount: totalCount,
+            hasMore: endIndex < totalCount,
+            usedIndex: session.usedIndex,
+            usedLemmatization: session.usedLemmatization,
+            materializedHitCount: pageHits.count
+        )
+    }
+
+    package static func materializeUniqueDocumentSlice(
+        from session: RankedSearchSession,
+        in project: WritingProject,
+        origin: WritingDocumentID,
+        cursor: Int,
+        options: SourceSearchOptions,
+        offset: Int,
+        limit: Int
+    ) -> [SourceSearchHit] {
+        guard limit > 0, offset >= 0 else { return [] }
+        let total = session.uniqueDocumentReferences.count
+        let start = min(offset, total)
+        let end = min(start + limit, total)
+        return materializeHits(
+            session.uniqueDocumentReferences[start..<end],
+            from: session,
+            in: project,
+            origin: origin,
+            cursor: cursor,
+            options: options
+        )
+    }
+
+    private static func materializeHits<S: Sequence>(
+        _ refs: S,
+        from session: RankedSearchSession,
+        in project: WritingProject,
+        origin: WritingDocumentID,
+        cursor: Int,
+        options: SourceSearchOptions
+    ) -> [SourceSearchHit] where S.Element == RankedMatchReference {
+        var nsCache: [WritingDocumentID: NSString] = [:]
+        var hits: [SourceSearchHit] = []
+
+        for ref in refs {
+            let doc: WritingDocument?
+            if ref.documentIndex >= 0,
+               ref.documentIndex < project.documents.count,
+               project.documents[ref.documentIndex].id == ref.documentID {
+                doc = project.documents[ref.documentIndex]
+            } else {
+                doc = project.documents.first { $0.id == ref.documentID }
+            }
+            guard let doc else { continue }
+
+            let ns: NSString
+            if let cachedNS = nsCache[doc.id] {
+                ns = cachedNS
+            } else {
+                let body = options.purpose == .beforeCursor && doc.id == origin
+                    ? prefix(doc.body, upTo: cursor)
+                    : doc.body
+                let bridged = body as NSString
+                nsCache[doc.id] = bridged
+                ns = bridged
+            }
+            let outline = session.outlinesByDocument[doc.id] ?? DocumentOutline.parse(ns as String)
+
+            switch ref.kind {
+            case .filterOnly(let anchorRange):
+                let hasBodyAnchor = anchorRange.length > 0
+                let context = hasBodyAnchor
+                    ? evidenceContextRange(in: ns, region: ref.region, match: anchorRange)
+                    : NSRange(location: 0, length: 0)
+                let scene = hasBodyAnchor ? sceneContaining(anchorRange.location, in: outline) : nil
+                let quote = hasBodyAnchor ? ns.substring(with: context) : ref.title
+                let matchedText = hasBodyAnchor ? ns.substring(with: anchorRange) : ref.title
+                let snippet = hasBodyAnchor
+                    ? buildHighlightedSnippet(in: ns, region: ref.region, match: anchorRange).0
+                    : ref.title
+                hits.append(SourceSearchHit(
+                    projectID: ref.projectID,
+                    documentID: ref.documentID,
+                    title: ref.title,
+                    evidence: EvidenceAnchor(
+                        documentID: ref.documentID,
+                        sceneHash: scene?.contentHash,
+                        quote: quote,
+                        utf16Hint: hasBodyAnchor ? context.location : 0
+                    ),
+                    revision: ref.revision,
+                    matchedText: matchedText,
+                    matchedRange: ref.matchedRange,
+                    reason: .title,
+                    score: ref.score,
+                    sceneHeading: sceneHeadingLabel(for: scene),
+                    snippet: snippet,
+                    highlightRanges: []
+                ))
+
+            case .titleOrNotes(let isTitleHit, let anchorRange):
+                let hasBodyAnchor = anchorRange.length > 0
+                let context = hasBodyAnchor
+                    ? evidenceContextRange(in: ns, region: ref.region, match: anchorRange)
+                    : NSRange(location: 0, length: 0)
+                let scene = hasBodyAnchor ? sceneContaining(anchorRange.location, in: outline) : nil
+                let bodyPreview = hasBodyAnchor ? ns.substring(with: context) : ""
+                let titleTokens = session.titleTokensByDocument[ref.documentID] ?? []
+                let notesTokens = session.notesTokensByDocument[ref.documentID] ?? []
+                let notes = session.notesByDocument[ref.documentID] ?? ""
+                let (snippet, highlights) = isTitleHit
+                    ? buildTitleSnippet(
+                        title: ref.title,
+                        terms: session.query.positiveTerms,
+                        titleTokens: titleTokens,
+                        positiveQueryLemmas: session.positiveQueryLemmas,
+                        bodyPreview: bodyPreview
+                    )
+                    : buildNotesSnippet(
+                        notes: notes,
+                        terms: session.query.positiveTerms,
+                        notesTokens: notesTokens,
+                        positiveQueryLemmas: session.positiveQueryLemmas
+                    )
+                let quote = hasBodyAnchor ? bodyPreview : (snippet.isEmpty ? ref.title : snippet)
+                let matchedText = hasBodyAnchor ? ns.substring(with: anchorRange) : ref.title
+                hits.append(SourceSearchHit(
+                    projectID: ref.projectID,
+                    documentID: ref.documentID,
+                    title: ref.title,
+                    evidence: EvidenceAnchor(
+                        documentID: ref.documentID,
+                        sceneHash: scene?.contentHash,
+                        quote: quote,
+                        utf16Hint: hasBodyAnchor ? context.location : 0
+                    ),
+                    revision: ref.revision,
+                    matchedText: matchedText,
+                    matchedRange: ref.matchedRange,
+                    reason: .title,
+                    score: ref.score,
+                    sceneHeading: sceneHeadingLabel(for: scene),
+                    snippet: snippet,
+                    highlightRanges: highlights
+                ))
+
+            case .occurrence:
+                let context = evidenceContextRange(in: ns, region: ref.region, match: ref.matchedRange)
+                let scene = sceneContaining(ref.matchedRange.location, in: outline)
+                let (snippet, highlights) = buildHighlightedSnippet(in: ns, region: ref.region, match: ref.matchedRange)
+                hits.append(SourceSearchHit(
+                    projectID: ref.projectID,
+                    documentID: ref.documentID,
+                    title: ref.title,
+                    evidence: EvidenceAnchor(
+                        documentID: ref.documentID,
+                        sceneHash: scene?.contentHash,
+                        quote: ns.substring(with: context),
+                        utf16Hint: context.location
+                    ),
+                    revision: ref.revision,
+                    matchedText: ns.substring(with: ref.matchedRange),
+                    matchedRange: ref.matchedRange,
+                    reason: ref.reason,
+                    score: ref.score,
+                    sceneHeading: sceneHeadingLabel(for: scene),
+                    snippet: snippet,
+                    highlightRanges: highlights
+                ))
+            }
+        }
+        return hits
     }
 
     // MARK: - Helpers
