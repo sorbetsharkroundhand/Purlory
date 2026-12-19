@@ -822,6 +822,23 @@ public final class ProjectSession {
         markDirty()
     }
 
+    /// Conditionally rolls back a single `userData` key written by a failed operation only if the
+    /// key still holds `expected`, leaving all unrelated edits untouched.
+    func revertProjectUserDataKey(
+        _ key: String,
+        ifMatches expected: Data,
+        restore previous: Data?,
+        projectID: WritingProjectID,
+        expectedActivationEpoch: UInt64? = nil
+    ) {
+        guard var project = activeProject, project.id == projectID else { return }
+        if let expectedActivationEpoch, activationEpoch != expectedActivationEpoch { return }
+        guard project.userData[key] == expected else { return }
+        project.userData[key] = previous
+        publishProject(project, metadataChanged: true)
+        noteDocumentChange()
+    }
+
     /// The returned reference is insertable only by the initiating full runtime generation.
     /// Bytes already committed for an obsolete request remain durable, without a marker.
     public func importAsset(
