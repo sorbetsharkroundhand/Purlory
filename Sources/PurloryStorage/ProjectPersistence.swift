@@ -24,17 +24,22 @@ public struct ProjectPersistenceSaveOutcome: Sendable {
     public let updatedDocumentHashes: [WritingDocumentID: String]
     public let manifest: VaultV2Manifest?
     public let usedIncrementalDocumentUpdate: Bool
+    /// Pre-collected local bodies for excluded conflicted documents so runtimes refresh
+    /// in-memory conflicts in O(|conflicts|) without scanning `project.documents` again.
+    public let refreshedConflictBodies: [WritingDocumentID: String]
 
     public init(
         syncedDocumentHashes: [WritingDocumentID: String] = [:],
         updatedDocumentHashes: [WritingDocumentID: String] = [:],
         manifest: VaultV2Manifest? = nil,
-        usedIncrementalDocumentUpdate: Bool = false
+        usedIncrementalDocumentUpdate: Bool = false,
+        refreshedConflictBodies: [WritingDocumentID: String] = [:]
     ) {
         self.syncedDocumentHashes = syncedDocumentHashes
         self.updatedDocumentHashes = updatedDocumentHashes
         self.manifest = manifest
         self.usedIncrementalDocumentUpdate = usedIncrementalDocumentUpdate
+        self.refreshedConflictBodies = refreshedConflictBodies
     }
 }
 
@@ -308,6 +313,7 @@ public actor VaultV2ProjectPersistence: ProjectPersistence {
     private var lastSyncedHashes: [WritingDocumentID: String] = [:]
     package private(set) var metadataSignatureBuildCount: Int = 0
     package private(set) var lastConflictBodyVisitCount: Int = 0
+    package private(set) var lastConflictBodyIndexRebuildCount: Int = 0
 
     public init(store: VaultV2Store) {
         self.store = store
@@ -341,19 +347,22 @@ public actor VaultV2ProjectPersistence: ProjectPersistence {
         lastSyncedHashes
     }
 
+    @discardableResult
     private func persistExcludedConflictBodies(
         from project: WritingProject,
         excludedIDs: Set<WritingDocumentID>,
         requiredEntries: Set<VaultV2Store.ConflictJournalRequirement>
-    ) async throws {
+    ) async throws -> [WritingDocumentID: String] {
         guard !excludedIDs.isEmpty || !requiredEntries.isEmpty else {
             lastConflictBodyVisitCount = 0
-            return
+            lastConflictBodyIndexRebuildCount = 0
+            return [:]
         }
         var bodies: [WritingDocumentID: String] = [:]
         bodies.reserveCapacity(excludedIDs.count)
         var fallbackIndex: [WritingDocumentID: Int]?
         var visited = 0
+        var rebuiltIndex = 0
         for docID in excludedIDs {
             visited += 1
             if lastSavedProjectID == project.id,
@@ -364,6 +373,7 @@ public actor VaultV2ProjectPersistence: ProjectPersistence {
                 continue
             }
             if fallbackIndex == nil {
+                rebuiltIndex = 1
                 fallbackIndex = Dictionary(
                     uniqueKeysWithValues: project.documents.enumerated().map { ($0.element.id, $0.offset) }
                 )
@@ -373,11 +383,13 @@ public actor VaultV2ProjectPersistence: ProjectPersistence {
             }
         }
         lastConflictBodyVisitCount = visited
+        lastConflictBodyIndexRebuildCount = rebuiltIndex
         try await store.updatePersistedConflictLocalBodies(
             bodies,
             requiredDocumentIDs: excludedIDs,
             requiredEntries: requiredEntries
         )
+        return bodies
     }
 
     public func load(projectID: WritingProjectID) async throws -> WritingProject {
@@ -442,12 +454,13 @@ public actor VaultV2ProjectPersistence: ProjectPersistence {
 
             if hintValid {
                 if resolvedDirtyDocs.isEmpty {
-                    try await persistExcludedConflictBodies(from: project, excludedIDs: excludedConflictedDocumentIDs, requiredEntries: requiredConflictEntries)
+                    let conflictBodies = try await persistExcludedConflictBodies(from: project, excludedIDs: excludedConflictedDocumentIDs, requiredEntries: requiredConflictEntries)
                     return ProjectPersistenceSaveOutcome(
                         syncedDocumentHashes: lastSyncedHashes,
                         updatedDocumentHashes: [:],
                         manifest: nil,
-                        usedIncrementalDocumentUpdate: false
+                        usedIncrementalDocumentUpdate: false,
+                        refreshedConflictBodies: conflictBodies
                     )
                 }
                 resolvedDirtyDocs.sort { $0.0 < $1.0 }
@@ -466,12 +479,13 @@ public actor VaultV2ProjectPersistence: ProjectPersistence {
                         lastSyncedHashes[entry.id] = entry.contentHash
                         updatedOnly[entry.id] = entry.contentHash
                     }
-                    try await persistExcludedConflictBodies(from: project, excludedIDs: excludedConflictedDocumentIDs, requiredEntries: requiredConflictEntries)
+                    let conflictBodies = try await persistExcludedConflictBodies(from: project, excludedIDs: excludedConflictedDocumentIDs, requiredEntries: requiredConflictEntries)
                     return ProjectPersistenceSaveOutcome(
                         syncedDocumentHashes: lastSyncedHashes,
                         updatedDocumentHashes: updatedOnly,
                         manifest: nil,
-                        usedIncrementalDocumentUpdate: true
+                        usedIncrementalDocumentUpdate: true,
+                        refreshedConflictBodies: conflictBodies
                     )
                 } catch ProjectStoreError.invalidManifest {
                     clearBaseline()
@@ -491,12 +505,13 @@ public actor VaultV2ProjectPersistence: ProjectPersistence {
                 return !previousSource.isSameVersion(as: doc.source)
             }
             if dirtyDocs.isEmpty {
-                try await persistExcludedConflictBodies(from: project, excludedIDs: excludedConflictedDocumentIDs, requiredEntries: requiredConflictEntries)
+                let conflictBodies = try await persistExcludedConflictBodies(from: project, excludedIDs: excludedConflictedDocumentIDs, requiredEntries: requiredConflictEntries)
                 return ProjectPersistenceSaveOutcome(
                     syncedDocumentHashes: lastSyncedHashes,
                     updatedDocumentHashes: [:],
                     manifest: nil,
-                    usedIncrementalDocumentUpdate: false
+                    usedIncrementalDocumentUpdate: false,
+                    refreshedConflictBodies: conflictBodies
                 )
             }
 
@@ -513,12 +528,13 @@ public actor VaultV2ProjectPersistence: ProjectPersistence {
                     lastSyncedHashes[entry.id] = entry.contentHash
                     updatedOnly[entry.id] = entry.contentHash
                 }
-                try await persistExcludedConflictBodies(from: project, excludedIDs: excludedConflictedDocumentIDs, requiredEntries: requiredConflictEntries)
+                let conflictBodies = try await persistExcludedConflictBodies(from: project, excludedIDs: excludedConflictedDocumentIDs, requiredEntries: requiredConflictEntries)
                 return ProjectPersistenceSaveOutcome(
                     syncedDocumentHashes: lastSyncedHashes,
                     updatedDocumentHashes: updatedOnly,
                     manifest: nil,
-                    usedIncrementalDocumentUpdate: true
+                    usedIncrementalDocumentUpdate: true,
+                    refreshedConflictBodies: conflictBodies
                 )
             } catch ProjectStoreError.invalidManifest {
                 clearBaseline()
@@ -531,7 +547,7 @@ public actor VaultV2ProjectPersistence: ProjectPersistence {
             allowDocumentRemovalIDs: allowDocumentRemovalIDs,
             skipOverwriteDocumentIDs: excludedConflictedDocumentIDs
         )
-        try await persistExcludedConflictBodies(from: project, excludedIDs: excludedConflictedDocumentIDs, requiredEntries: requiredConflictEntries)
+        let conflictBodies = try await persistExcludedConflictBodies(from: project, excludedIDs: excludedConflictedDocumentIDs, requiredEntries: requiredConflictEntries)
         let priorConflictedHashes = excludedConflictedDocumentIDs.reduce(into: [WritingDocumentID: String]()) { map, id in
             if let existing = baselineHashes[id] ?? lastSyncedHashes[id] {
                 map[id] = existing
@@ -550,7 +566,8 @@ public actor VaultV2ProjectPersistence: ProjectPersistence {
             syncedDocumentHashes: lastSyncedHashes,
             updatedDocumentHashes: lastSyncedHashes,
             manifest: manifest,
-            usedIncrementalDocumentUpdate: false
+            usedIncrementalDocumentUpdate: false,
+            refreshedConflictBodies: conflictBodies
         )
     }
 
