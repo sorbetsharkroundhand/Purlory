@@ -131,12 +131,7 @@ public final class VaultWorkspaceRuntime {
                 detachVaultOnly()
             }
             boundProjectID = currentID
-            if let project = session.projectPresentation,
-               ManuscriptVersionActions.loadRemoteConfig(in: project.userData) != nil {
-                remoteBackup.refresh(session: session)
-            } else {
-                remoteBackup.stopAutoBackup()
-            }
+            remoteBackup.refresh(session: session)
         }
 
         if needsAttach {
@@ -181,6 +176,12 @@ public final class VaultWorkspaceRuntime {
                   session.activeProject?.id == project.id,
                   (session.activePersistence as? VaultV2ProjectPersistence) === vaultPersistence
             else { return }
+            let persistedCloudKitConflicts = try await store.loadCloudKitConflicts()
+            guard !Task.isCancelled,
+                  session.activationEpoch == expectedEpoch,
+                  session.activeProject?.id == project.id,
+                  (session.activePersistence as? VaultV2ProjectPersistence) === vaultPersistence
+            else { return }
             await knowledgeSidecars?.registerPersistence(vaultPersistence, for: project.id)
             guard !Task.isCancelled,
                   session.activationEpoch == expectedEpoch,
@@ -207,7 +208,8 @@ public final class VaultWorkspaceRuntime {
                 session: session,
                 mirroredProject: project,
                 securityScopedURL: nil,
-                activationEpoch: expectedEpoch
+                activationEpoch: expectedEpoch,
+                initialCloudKitConflicts: persistedCloudKitConflicts
             )
             restorePersistedConflicts(persistedConflicts)
         } catch {
@@ -319,29 +321,43 @@ public final class VaultWorkspaceRuntime {
 
         let scoped = keepSecurityScope && vaultURL.startAccessingSecurityScopedResource()
         do {
-            // Flush any pending unsaved edits AND uncommitted Hangul IME marked text BEFORE
-            // reading disk so reopening the same Vault (or switching away from a project)
-            // never reverts uncommitted or unsaved prose.
-            if session.phase == .ready, session.activeProject != nil, !session.isTransitioning {
-                try await session.saveNow()
-            }
-
+            // Single transition: fires `willTransition` ONCE to flush active Hangul IME composition,
+            // reconciles disk baseline, writes vault registry, and adopts the project without a second
+            // `willTransition` window that could commit newer text against a stale snapshot.
             let canonical = try VaultV2RegistryStore.canonicalVaultURLPreservingLeaf(vaultURL)
             let store = VaultV2Store(vaultRoot: canonical)
-            // Reconcile offline external `.md` edits while closed so manifest hashes match
-            // disk before the first save, while preserving any persisted unresolved conflicts.
-            let openResult = try await store.reconcileDiskBaselineOnOpen()
-            let manifest = openResult.manifest
-            let loadedProject = openResult.project
-            let persistence = VaultV2ProjectPersistence(store: store)
-            await persistence.seedBaseline(project: loadedProject, manifest: manifest)
-            let catalog = try await store.assetCatalog()
             let resolvedOwnership = inferredOwnership(for: store.vaultRoot)
-            try await session.adoptPersistence(
-                persistence,
-                project: loadedProject,
-                catalog: catalog,
-                beforeAdoption: {
+
+            struct OpenPayload: Sendable {
+                let manifest: VaultV2Manifest
+                let project: WritingProject
+                let persistence: VaultV2ProjectPersistence
+                let persistedConflicts: [VaultV2Conflict]
+                let persistedCloudKitConflicts: [VaultCloudKitConflict]
+            }
+
+            let payload = try await session.performSingleTransitionOpenAndAdopt(
+                load: {
+                    let openResult = try await store.reconcileDiskBaselineOnOpen()
+                    let ckConflicts = try await store.loadCloudKitConflicts()
+                    let persistence = VaultV2ProjectPersistence(store: store)
+                    await persistence.seedBaseline(project: openResult.project, manifest: openResult.manifest)
+                    let catalog = try await store.assetCatalog()
+                    return (
+                        persistence: persistence,
+                        project: openResult.project,
+                        catalog: catalog,
+                        restoredConflictIDs: openResult.allConflictedDocumentIDs,
+                        extra: OpenPayload(
+                            manifest: openResult.manifest,
+                            project: openResult.project,
+                            persistence: persistence,
+                            persistedConflicts: openResult.persistedConflicts,
+                            persistedCloudKitConflicts: ckConflicts
+                        )
+                    )
+                },
+                beforeAdoption: { _, loadedProject in
                     try session.vaultRegistry.recordActiveVault(
                         projectID: loadedProject.id,
                         vaultURL: store.vaultRoot,
@@ -350,7 +366,7 @@ public final class VaultWorkspaceRuntime {
                     )
                 }
             )
-            await knowledgeSidecars?.registerPersistence(persistence, for: loadedProject.id)
+            await knowledgeSidecars?.registerPersistence(payload.persistence, for: payload.project.id)
             let initialPolicy: VaultSyncPolicy = resolvedOwnership == .externalFolder
                 ? .externalFolder()
                 : .localOnly(ownership: .purloryManaged)
@@ -358,18 +374,19 @@ public final class VaultWorkspaceRuntime {
             attachVault(
                 store: store,
                 vaultURL: store.vaultRoot,
-                projectID: loadedProject.id,
+                projectID: payload.project.id,
                 ownership: resolvedOwnership,
                 initialPolicy: initialPolicy,
-                manifest: manifest,
-                persistence: persistence,
+                manifest: payload.manifest,
+                persistence: payload.persistence,
                 session: session,
-                mirroredProject: loadedProject,
+                mirroredProject: payload.project,
                 securityScopedURL: scoped ? vaultURL : nil,
-                activationEpoch: session.activationEpoch
+                activationEpoch: session.activationEpoch,
+                initialCloudKitConflicts: payload.persistedCloudKitConflicts
             )
-            restorePersistedConflicts(openResult.persistedConflicts)
-            lastStatusMessage = "평문 보관함 ‘\(loadedProject.title)’을 열었습니다 (\(manifest.documents.count)개 문서)."
+            restorePersistedConflicts(payload.persistedConflicts)
+            lastStatusMessage = "평문 보관함 ‘\(payload.project.title)’을 열었습니다 (\(payload.manifest.documents.count)개 문서)."
         } catch {
             if scoped {
                 vaultURL.stopAccessingSecurityScopedResource()
@@ -491,12 +508,18 @@ public final class VaultWorkspaceRuntime {
             throw VaultSyncPolicyError.missingVaultManifest
         }
         lastErrorMessage = nil
+        let targetDocID = externalChanges.pendingConflicts.first(where: { $0.id == conflictID })?.documentID
         try await externalChanges.resolveConflict(
             conflictID,
             resolution: resolution,
             vaultStore: store,
             session: session
         )
+        if let targetDocID,
+           !externalChanges.pendingConflicts.contains(where: { $0.documentID == targetDocID }),
+           syncCoordinator?.cloudKitConflicts.contains(where: { $0.documentID == targetDocID }) != true {
+            session.clearRestoredConflictDocumentID(targetDocID)
+        }
         clearMirroredBaseline()
         await activePersistence?.clearBaseline()
         try? await session.saveNow()
@@ -513,7 +536,13 @@ public final class VaultWorkspaceRuntime {
             throw VaultSyncPolicyError.missingVaultManifest
         }
         lastErrorMessage = nil
+        let targetDocID = syncCoordinator.cloudKitConflicts.first(where: { $0.id == conflictID })?.documentID
         try await syncCoordinator.resolveCloudKitConflict(id: conflictID, resolution: resolution)
+        if let targetDocID,
+           !externalChanges.pendingConflicts.contains(where: { $0.documentID == targetDocID }),
+           !syncCoordinator.cloudKitConflicts.contains(where: { $0.documentID == targetDocID }) {
+            session.clearRestoredConflictDocumentID(targetDocID)
+        }
         if let store = activeVaultStore {
             await reloadSessionFromVaultIfNeeded(store: store, session: session)
         }
@@ -729,7 +758,8 @@ public final class VaultWorkspaceRuntime {
         session: ProjectSession,
         mirroredProject: WritingProject?,
         securityScopedURL: URL?,
-        activationEpoch: UInt64
+        activationEpoch: UInt64,
+        initialCloudKitConflicts: [VaultCloudKitConflict] = []
     ) {
         detachVaultOnly(preservingSidecarFor: projectID)
         boundProjectID = projectID
@@ -853,6 +883,9 @@ public final class VaultWorkspaceRuntime {
             policy: initialPolicy,
             cloudKitTransportFactory: cloudKitTransportFactory
         )
+        if !initialCloudKitConflicts.isEmpty {
+            coordinator.seedUnresolvedCloudKitConflicts(initialCloudKitConflicts)
+        }
         syncCoordinator = coordinator
 
         if let identity = session.runtimeIdentity, identity.key.projectID == projectID {
@@ -1087,8 +1120,15 @@ public final class VaultWorkspaceRuntime {
             await activePersistence?.clearBaseline()
             var conflictsToPreserve: [VaultV2Conflict] = []
             var preservedDirtyConcurrent = false
+            var reloadFailed = false
             do {
-                try await session.performPrimaryPersistenceReload { liveProject in
+                try await session.performPrimaryPersistenceReload(
+                    beforeSave: { _ in
+                        if !conflictsToPreserve.isEmpty {
+                            try await store.saveExternalConflicts(conflictsToPreserve)
+                        }
+                    },
+                    buildMerged: { liveProject in
                     let (liveMergedUserData, liveHasLocalUserDataChanges) = Self.mergeUserData(
                         base: preSyncProject?.userData,
                         live: liveProject.userData,
@@ -1099,6 +1139,7 @@ public final class VaultWorkspaceRuntime {
                     var localDirty = liveHasLocalUserDataChanges
                     var localConflicts = self.externalChanges.pendingConflicts.filter { $0.projectID == mergedUpdated.id }
                     var conflictedDocIDs = Set(localConflicts.map(\.documentID))
+                    var verifiedPurgeIDs = Set<WritingDocumentID>()
 
                     if let base = preSyncProject {
                         if liveProject.title != base.title {
@@ -1115,19 +1156,44 @@ public final class VaultWorkspaceRuntime {
                     let liveDocsByID = Dictionary(uniqueKeysWithValues: liveProject.documents.map { ($0.id, $0) })
                     let pendingPurgedIDs = session.snapshotPendingPurgedDocumentIDs()
 
-                    // Respect local permanent purges when remote did not concurrently modify the document.
+                    // Respect local permanent purges ONLY when remote did not concurrently modify the document.
+                    // If remote modified a locally purged document, preserve the remote prose AND emit a
+                    // non-destructive deletion conflict instead of forwarding the ID for deletion.
                     if !pendingPurgedIDs.isEmpty {
                         var keptDocuments: [WritingDocument] = []
                         keptDocuments.reserveCapacity(mergedUpdated.documents.count)
                         for remoteDoc in mergedUpdated.documents {
-                            if pendingPurgedIDs.contains(remoteDoc.id),
-                               liveDocsByID[remoteDoc.id] == nil,
-                               let preDoc = preDocsByID[remoteDoc.id],
-                               remoteDoc.title == preDoc.title,
-                               remoteDoc.kind == preDoc.kind,
-                               remoteDoc.body.utf16.elementsEqual(preDoc.body.utf16) {
-                                localDirty = true
-                                continue
+                            if pendingPurgedIDs.contains(remoteDoc.id), liveDocsByID[remoteDoc.id] == nil {
+                                if let preDoc = preDocsByID[remoteDoc.id] {
+                                    let remoteUnchanged = remoteDoc.title == preDoc.title
+                                        && remoteDoc.kind == preDoc.kind
+                                        && remoteDoc.body.utf16.elementsEqual(preDoc.body.utf16)
+                                    if remoteUnchanged {
+                                        verifiedPurgeIDs.insert(remoteDoc.id)
+                                        localDirty = true
+                                        continue
+                                    }
+                                    let baseHash = ProjectDigest.hash(Data(preDoc.body.utf8))
+                                    let externalHash = manifestEntryByID[remoteDoc.id]?.contentHash
+                                        ?? ProjectDigest.hash(Data(remoteDoc.body.utf8))
+                                    let relativePath = manifestEntryByID[remoteDoc.id]?.relativePath
+                                        ?? preSyncManifestEntries[remoteDoc.id]?.relativePath
+                                        ?? "\(remoteDoc.title).md"
+                                    let purgeConflict = VaultV2Conflict(
+                                        projectID: updated.id,
+                                        generation: generation,
+                                        documentID: remoteDoc.id,
+                                        relativePath: relativePath,
+                                        localUnsavedBody: remoteDoc.body,
+                                        externalDiskBody: remoteDoc.body,
+                                        baseContentHash: baseHash,
+                                        externalContentHash: externalHash,
+                                        isExternalDeletion: false
+                                    )
+                                    localConflicts.removeAll { $0.documentID == remoteDoc.id }
+                                    localConflicts.append(purgeConflict)
+                                    conflictedDocIDs.insert(remoteDoc.id)
+                                }
                             }
                             keptDocuments.append(remoteDoc)
                         }
@@ -1178,7 +1244,7 @@ public final class VaultWorkspaceRuntime {
                         }
                     }
 
-                    // Preserve BOTH brand-new local documents AND concurrently edited documents deleted remotely during await.
+                    // Preserve brand-new local documents AND concurrently edited/restored documents deleted remotely during await.
                     let mergedIDs = Set(mergedUpdated.documents.map(\.id))
                     for liveDoc in liveProject.documents where !mergedIDs.contains(liveDoc.id) {
                         if let preDoc = preDocsByID[liveDoc.id] {
@@ -1186,7 +1252,9 @@ public final class VaultWorkspaceRuntime {
                             let bodyEditedConcurrently = preSource.map { !liveDoc.source.isSameVersion(as: $0) }
                                 ?? !liveDoc.body.utf16.elementsEqual(preDoc.body.utf16)
                             let metaEditedConcurrently = liveDoc.title != preDoc.title || liveDoc.kind != preDoc.kind
-                            if bodyEditedConcurrently || metaEditedConcurrently || conflictedDocIDs.contains(liveDoc.id) {
+                            let restoredConcurrently = (preSyncProject?.trashedDocumentIDs.contains(liveDoc.id) == true)
+                                && !liveProject.trashedDocumentIDs.contains(liveDoc.id)
+                            if bodyEditedConcurrently || metaEditedConcurrently || restoredConcurrently || conflictedDocIDs.contains(liveDoc.id) {
                                 mergedUpdated.documents.append(liveDoc)
                                 let baseBody = preSource?.string ?? preDoc.body
                                 let baseHash = ProjectDigest.hash(Data(baseBody.utf8))
@@ -1264,9 +1332,11 @@ public final class VaultWorkspaceRuntime {
                         project: mergedUpdated,
                         catalog: freshCatalog,
                         saveFirst: localDirty,
+                        allowDocumentRemovalIDs: verifiedPurgeIDs,
                         excludedConflictedDocumentIDs: conflictedDocIDs
                     )
-                }
+                    }
+                )
 
                 attachedActivationEpoch = session.activationEpoch
                 if conflictsToPreserve.isEmpty,
@@ -1278,9 +1348,11 @@ public final class VaultWorkspaceRuntime {
                     }
                 }
             } catch {
+                reloadFailed = true
                 clearMirroredBaseline()
+                lastErrorMessage = error.localizedDescription
             }
-            if let identity = session.runtimeIdentity, identity.key.projectID == updated.id {
+            if !reloadFailed, let identity = session.runtimeIdentity, identity.key.projectID == updated.id {
                 externalChanges.bind(projectID: updated.id, generation: identity.generation)
                 let latestManifest = (try? await store.manifest()) ?? manifest
                 externalChanges.recordSyncedHashes(from: latestManifest)

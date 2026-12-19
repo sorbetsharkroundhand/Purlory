@@ -573,14 +573,62 @@ public final class ProjectSession {
         }
     }
 
+    package func clearRestoredConflictDocumentID(_ documentID: WritingDocumentID) {
+        restoredConflictIDs.remove(documentID)
+    }
+
+    /// Performs a single-transition flush -> load -> optional registry write -> adopt cycle so only
+    /// ONE `willTransition` fires (preventing a second IME commit from creating a stale snapshot gap).
+    package func performSingleTransitionOpenAndAdopt<T: Sendable>(
+        load: () async throws -> (
+            persistence: any ProjectPersistence,
+            project: WritingProject,
+            catalog: ProjectAssetCatalog,
+            restoredConflictIDs: Set<WritingDocumentID>,
+            extra: T
+        ),
+        beforeAdoption: (T, WritingProject) throws -> Void
+    ) async throws -> T {
+        try beginTransition()
+        defer { finishTransition() }
+        cancelAutosave()
+        do {
+            if phase == .ready, activeProject != nil {
+                try await flush()
+            }
+            let loaded = try await load()
+            try beforeAdoption(loaded.extra, loaded.project)
+            replaceSecurityScopedURL(nil)
+            activePersistence = loaded.persistence
+            await sourceSearchIndex.registerPersistence(loaded.persistence, for: loaded.project.id)
+            assetCatalog = loaded.catalog
+            adopt(loaded.project)
+            restoredConflictIDs = loaded.restoredConflictIDs
+            hasLoadedActiveProject = true
+            phase = .ready
+            savePhase = .saved
+            lastErrorMessage = nil
+            recordRecent(loaded.project)
+            mergeRecentSummary(loaded.project)
+            return loaded.extra
+        } catch {
+            phase = activeProject == nil ? .failed : .ready
+            lastErrorMessage = error.localizedDescription
+            if let snapshot = selectedDocumentSnapshot { documentDidChange?(snapshot) }
+            throw error
+        }
+    }
+
     /// Fences editing and commits any active Hangul IME composition (`willTransition`) BEFORE invoking
     /// `buildMerged` with the post-commit live project, eliminating the window where marked text
     /// committed during transition would be overwritten by a pre-transition merge snapshot.
     package func performPrimaryPersistenceReload(
+        beforeSave: ((_ conflictedIDs: Set<WritingDocumentID>) async throws -> Void)? = nil,
         buildMerged: (_ liveProject: WritingProject) throws -> (
             project: WritingProject,
             catalog: ProjectAssetCatalog?,
             saveFirst: Bool,
+            allowDocumentRemovalIDs: Set<WritingDocumentID>,
             excludedConflictedDocumentIDs: Set<WritingDocumentID>
         )
     ) async throws {
@@ -593,20 +641,25 @@ public final class ProjectSession {
             }
             let plan = try buildMerged(liveProject)
             if plan.saveFirst {
-                let purgedIDs = snapshotPendingPurgedDocumentIDs()
+                try await beforeSave?(plan.excludedConflictedDocumentIDs)
                 let outcome = try await activePersistence.save(
                     plan.project,
                     expectedDocumentHashes: nil,
-                    allowDocumentRemovalIDs: purgedIDs,
+                    allowDocumentRemovalIDs: plan.allowDocumentRemovalIDs,
                     excludedConflictedDocumentIDs: plan.excludedConflictedDocumentIDs
                 )
-                clearPendingPurgedDocumentIDs(purgedIDs)
+                clearPendingPurgedDocumentIDs(plan.allowDocumentRemovalIDs)
                 didCommitPersistence?(plan.project, outcome)
+            }
+            if !plan.excludedConflictedDocumentIDs.isEmpty {
+                // Any document escalated into a conflict must no longer remain queued for unconditional purge.
+                clearPendingPurgedDocumentIDs(plan.excludedConflictedDocumentIDs)
             }
             if let catalog = plan.catalog {
                 assetCatalog = catalog
             }
             adopt(plan.project)
+            restoredConflictIDs = plan.excludedConflictedDocumentIDs
             hasLoadedActiveProject = true
             phase = .ready
             savePhase = .saved
@@ -1057,7 +1110,8 @@ public final class ProjectSession {
         while let targetGeneration = dirtyGeneration, let snapshot = activeProject {
             cancelAutosave()
             savePhase = .saving
-            let conflictedIDs = conflictedDocumentIDsProvider?() ?? restoredConflictIDs
+            let providerIDs = conflictedDocumentIDsProvider?() ?? []
+            let conflictedIDs = providerIDs.union(restoredConflictIDs)
             let snapshotDirtyBodyIDs = dirtyBodyDocumentIDs
             let snapshotHasStructural = hasStructuralDirtyChanges
             let dirtyHint = ProjectPersistenceDirtyHint(
@@ -1135,7 +1189,8 @@ public final class ProjectSession {
             do {
                 try await flush()
                 if let snapshot = activeProject {
-                    let conflictedIDs = conflictedDocumentIDsProvider?() ?? restoredConflictIDs
+                    let providerIDs = conflictedDocumentIDsProvider?() ?? []
+            let conflictedIDs = providerIDs.union(restoredConflictIDs)
                     if !conflictedIDs.isEmpty {
                         try await activePersistence.preserveUnresolvedConflictCopiesOnTermination(
                             for: conflictedIDs,
