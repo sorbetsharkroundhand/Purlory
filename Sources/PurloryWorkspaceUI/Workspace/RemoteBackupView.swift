@@ -86,6 +86,7 @@ struct RemoteBackupContentView: View {
     @State private var confirmingOverwrite = false
     @State private var confirmingDisconnect = false
     @State private var pendingPublicRepository: GitHubRepositorySummary?
+    @State private var pendingManualPublicRepoName: String?
     @State private var localValidationError: String?
 
     private static let githubTokenCreationURL = URL(string: "https://github.com/settings/personal-access-tokens/new")!
@@ -157,6 +158,26 @@ struct RemoteBackupContentView: View {
             }
         } message: { repo in
             Text("‘\(repo.fullName)’ 저장소에 백업한 원고는 인터넷에서 누구나 열람할 수 있습니다.\n\n미공개 집필 원고는 비공개(Private) 저장소를 사용하시길 권장합니다.")
+        }
+        .alert(
+            "이 저장소는 공개 저장소입니다",
+            isPresented: Binding(
+                get: { pendingManualPublicRepoName != nil },
+                set: { presented in
+                    if !presented { pendingManualPublicRepoName = nil }
+                }
+            ),
+            presenting: pendingManualPublicRepoName
+        ) { _ in
+            Button("취소", role: .cancel) {
+                pendingManualPublicRepoName = nil
+            }
+            Button("위험을 이해하고 연결", role: .destructive) {
+                pendingManualPublicRepoName = nil
+                connectRemote(allowPublicRepository: true)
+            }
+        } message: { repoName in
+            Text("‘\(repoName)’ 저장소에 백업한 원고는 인터넷에서 누구나 열람할 수 있습니다.\n\n미공개 집필 원고는 비공개(Private) 저장소를 사용하시길 권장합니다.")
         }
     }
 
@@ -1234,7 +1255,7 @@ struct RemoteBackupContentView: View {
         }
     }
 
-    private func connectRemote() {
+    private func connectRemote(allowPublicRepository: Bool = false) {
         localValidationError = nil
         let targetURL = remoteURL
         let targetBranch = branch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "main" : branch
@@ -1247,11 +1268,14 @@ struct RemoteBackupContentView: View {
                     branch: targetBranch,
                     token: enteredToken.isEmpty ? nil : enteredToken,
                     autoBackupPolicy: currentPolicy,
+                    allowPublicRepository: allowPublicRepository,
                     session: session
                 )
                 token = ""
                 showAdvancedSettings = false
                 onToast?("원격 저장소에 연결되었습니다")
+            } catch ProjectGitRemoteError.publicRepositoryConfirmationRequired(let fullName) {
+                pendingManualPublicRepoName = fullName
             } catch {
                 localValidationError = error.localizedDescription
             }

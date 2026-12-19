@@ -582,7 +582,8 @@ public actor VaultV2Store {
                         localUnsavedBody: unsavedBody,
                         externalDiskBody: "",
                         baseContentHash: baseHash,
-                        externalContentHash: ProjectDigest.hash(Data())
+                        externalContentHash: ProjectDigest.hash(Data()),
+                        isExternalDeletion: true
                     )))
                 } else {
                     events.append(.documentDeleted(VaultV2DeletedDocument(
@@ -662,6 +663,80 @@ public actor VaultV2Store {
             )
             return VaultV2ReconcileResult(project: project, manifest: manifest, events: events)
         }
+    }
+
+    /// Reconciles offline external `.md` edits, moves, additions, and deletions on Vault open so the
+    /// manifest baseline matches current disk state before the first local edit, while preserving any
+    /// durably persisted unresolved conflicts untouched until explicitly resolved by the writer.
+    public func reconcileDiskBaselineOnOpen() throws -> (
+        manifest: VaultV2Manifest,
+        project: WritingProject,
+        persistedConflicts: [VaultV2Conflict]
+    ) {
+        let persisted = (try? loadExternalConflicts()) ?? []
+        var editorBuffers: [WritingDocumentID: VaultV2EditorBufferState] = [:]
+        for conflict in persisted {
+            editorBuffers[conflict.documentID] = .dirty(
+                unsavedBody: conflict.localUnsavedBody,
+                baseContentHash: conflict.baseContentHash
+            )
+        }
+
+        let reconciled = try reconcileExternalChanges(generation: 0, editorBuffers: editorBuffers)
+
+        var mergedConflictsByDocID: [WritingDocumentID: VaultV2Conflict] = [:]
+        var orderedConflictDocIDs: [WritingDocumentID] = []
+        for conflict in persisted {
+            if mergedConflictsByDocID[conflict.documentID] == nil {
+                orderedConflictDocIDs.append(conflict.documentID)
+            }
+            mergedConflictsByDocID[conflict.documentID] = conflict
+        }
+        for event in reconciled.events {
+            if case .conflict(let fresh) = event {
+                if let existing = mergedConflictsByDocID[fresh.documentID] {
+                    mergedConflictsByDocID[fresh.documentID] = VaultV2Conflict(
+                        id: existing.id,
+                        projectID: fresh.projectID,
+                        generation: fresh.generation,
+                        documentID: fresh.documentID,
+                        relativePath: fresh.relativePath,
+                        localUnsavedBody: existing.localUnsavedBody,
+                        externalDiskBody: fresh.externalDiskBody,
+                        baseContentHash: existing.baseContentHash,
+                        externalContentHash: fresh.externalContentHash,
+                        isExternalDeletion: fresh.isExternalDeletion
+                    )
+                } else {
+                    orderedConflictDocIDs.append(fresh.documentID)
+                    mergedConflictsByDocID[fresh.documentID] = fresh
+                }
+            }
+        }
+        let remainingConflicts = orderedConflictDocIDs.compactMap { mergedConflictsByDocID[$0] }
+
+        // Keep any unsaved local prose for unresolved conflicts visible in the loaded session snapshot
+        // so reopening never silently discards unresolved local edits while disk retains the remote copy.
+        var project = reconciled.project
+        for conflict in remainingConflicts {
+            if let idx = project.documents.firstIndex(where: { $0.id == conflict.documentID }) {
+                project.documents[idx].body = conflict.localUnsavedBody
+            } else if conflict.isExternalDeletion {
+                let title = VaultV2Layout.titleFromRelativePath(conflict.relativePath)
+                let kind = VaultV2Layout.inferDocumentKind(forRelativePath: conflict.relativePath)
+                project.documents.append(WritingDocument(
+                    id: conflict.documentID,
+                    title: title,
+                    body: conflict.localUnsavedBody,
+                    kind: kind
+                ))
+            }
+        }
+
+        if remainingConflicts != persisted {
+            try? saveExternalConflicts(remainingConflicts)
+        }
+        return (reconciled.manifest, project, remainingConflicts)
     }
 
     // MARK: - Self-Write Tracking

@@ -156,6 +156,7 @@ public struct ContentView: View {
             .task {
                 guard !projectSession.hasLoadedActiveProject else { return }
                 try? await startup.bootstrap()
+                await vaultRuntime?.attachIfAdopted(session: projectSession)
             }
     }
 

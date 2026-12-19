@@ -64,6 +64,7 @@ public final class VaultWorkspaceRuntime {
     @ObservationIgnored private let cloudKitTransportFactory: (@Sendable () -> any VaultCloudKitSyncTransport)?
     @ObservationIgnored private weak var boundSession: ProjectSession?
     @ObservationIgnored private var activeSecurityScopedURL: URL?
+    @ObservationIgnored private var attachTask: Task<Void, Never>?
     @ObservationIgnored private var lastMirroredMetadata: MirroredMetadataSignature?
     @ObservationIgnored private var lastMirroredSources: [WritingDocumentID: DocumentSource] = [:]
     @ObservationIgnored internal private(set) var fullMirrorCount = 0
@@ -106,19 +107,80 @@ public final class VaultWorkspaceRuntime {
     }
 
     /// Reconciles runtime ownership whenever the active project changes.
-    /// Detaches any stale Vault v2 store and watcher if the session switched to another project.
+    /// Detaches any stale Vault v2 store and watcher if the session switched to another project,
+    /// and re-attaches when `session` already adopted a `VaultV2ProjectPersistence` (e.g. cold restart
+    /// or switching back to a Vault via Recent Projects).
     public func reconcileActiveProject(session: ProjectSession) {
         let currentID = session.projectPresentation?.id
-        guard currentID != boundProjectID else { return }
-        if boundProjectID != nil {
-            detachVaultOnly()
+        let adoptedVaultURL: URL? = {
+            if case .vaultV2(let url) = session.activePersistence.kind { return url }
+            return nil
+        }()
+        let needsAttach = adoptedVaultURL != nil
+            && (activeVaultStore == nil || activeVaultURL != adoptedVaultURL || boundProjectID != currentID)
+
+        if currentID != boundProjectID {
+            if boundProjectID != nil {
+                detachVaultOnly()
+            }
+            boundProjectID = currentID
+            if let project = session.projectPresentation,
+               ManuscriptVersionActions.loadRemoteConfig(in: project.userData) != nil {
+                remoteBackup.refresh(session: session)
+            } else {
+                remoteBackup.stopAutoBackup()
+            }
         }
-        boundProjectID = currentID
-        if let project = session.projectPresentation,
-           ManuscriptVersionActions.loadRemoteConfig(in: project.userData) != nil {
-            remoteBackup.refresh(session: session)
-        } else {
-            remoteBackup.stopAutoBackup()
+
+        if needsAttach {
+            attachTask?.cancel()
+            attachTask = Task { @MainActor [weak self, weak session] in
+                guard !Task.isCancelled, let self, let session else { return }
+                await self.attachIfAdopted(session: session)
+            }
+        }
+    }
+
+    /// Binds watchers, conflict hooks, sync policy, and intelligence sidecar persistence when
+    /// `session` has already adopted a `VaultV2ProjectPersistence` (e.g., via cold-start `bootstrap()`
+    /// or `activateProject(id:)`). Safe to call repeatedly; no-ops if already attached.
+    public func attachIfAdopted(session: ProjectSession) async {
+        guard let vaultPersistence = session.activePersistence as? VaultV2ProjectPersistence,
+              let project = session.activeProject
+        else { return }
+        let store = vaultPersistence.store
+        if boundProjectID == project.id,
+           activeVaultStore != nil,
+           activeVaultURL == store.vaultRoot {
+            return
+        }
+        do {
+            let manifest = try await store.manifest()
+            guard session.activeProject?.id == project.id,
+                  case .vaultV2(let liveURL) = session.activePersistence.kind,
+                  liveURL == store.vaultRoot
+            else { return }
+            let persistedConflicts = (try? await store.loadExternalConflicts()) ?? []
+            await knowledgeSidecars?.registerPersistence(vaultPersistence, for: project.id)
+            let resolvedOwnership = inferredOwnership(for: store.vaultRoot)
+            let initialPolicy: VaultSyncPolicy = resolvedOwnership == .externalFolder
+                ? .externalFolder()
+                : .localOnly(ownership: .purloryManaged)
+            attachVault(
+                store: store,
+                vaultURL: store.vaultRoot,
+                projectID: project.id,
+                ownership: resolvedOwnership,
+                initialPolicy: initialPolicy,
+                manifest: manifest,
+                persistence: vaultPersistence,
+                session: session,
+                mirroredProject: project,
+                securityScopedURL: nil
+            )
+            restorePersistedConflicts(persistedConflicts)
+        } catch {
+            lastErrorMessage = error.localizedDescription
         }
     }
 
@@ -175,6 +237,12 @@ public final class VaultWorkspaceRuntime {
                 await knowledgeSidecars?.registerPersistence(nil, for: activeProject.id)
                 throw error
             }
+            try session.vaultRegistry.recordActiveVault(
+                projectID: activeProject.id,
+                vaultURL: report.destinationURL,
+                ownership: resolvedOwnership,
+                createSecurityBookmark: resolvedOwnership == .externalFolder
+            )
 
             attachVault(
                 store: store,
@@ -214,12 +282,19 @@ public final class VaultWorkspaceRuntime {
 
         let scoped = keepSecurityScope && vaultURL.startAccessingSecurityScopedResource()
         do {
-            let standardized = vaultURL.standardizedFileURL
-            try VaultV2PathSafety.rejectSymlink(standardized)
+            // Flush any pending unsaved edits BEFORE reading disk so reopening the same
+            // Vault (or switching away from a dirty project) never reverts unsaved prose.
+            if session.savePhase != .saved && !session.isTransitioning {
+                try await session.saveNow()
+            }
 
-            let store = VaultV2Store(vaultRoot: standardized)
-            let manifest = try await store.manifest()
-            let loadedProject = try await store.load()
+            let canonical = try VaultV2RegistryStore.canonicalVaultURLPreservingLeaf(vaultURL)
+            let store = VaultV2Store(vaultRoot: canonical)
+            // Reconcile offline external `.md` edits while closed so manifest hashes match
+            // disk before the first save, while preserving any persisted unresolved conflicts.
+            let openResult = try await store.reconcileDiskBaselineOnOpen()
+            let manifest = openResult.manifest
+            let loadedProject = openResult.project
             let persistence = VaultV2ProjectPersistence(store: store)
             await persistence.seedBaseline(project: loadedProject, manifest: manifest)
             await knowledgeSidecars?.registerPersistence(persistence, for: loadedProject.id)
@@ -232,6 +307,12 @@ public final class VaultWorkspaceRuntime {
             }
 
             let resolvedOwnership = inferredOwnership(for: store.vaultRoot)
+            try session.vaultRegistry.recordActiveVault(
+                projectID: loadedProject.id,
+                vaultURL: store.vaultRoot,
+                ownership: resolvedOwnership,
+                createSecurityBookmark: keepSecurityScope || resolvedOwnership == .externalFolder
+            )
             let initialPolicy: VaultSyncPolicy = resolvedOwnership == .externalFolder
                 ? .externalFolder()
                 : .localOnly(ownership: .purloryManaged)
@@ -248,6 +329,7 @@ public final class VaultWorkspaceRuntime {
                 mirroredProject: loadedProject,
                 securityScopedURL: scoped ? vaultURL : nil
             )
+            restorePersistedConflicts(openResult.persistedConflicts)
             lastStatusMessage = "평문 보관함 ‘\(loadedProject.title)’을 열었습니다 (\(manifest.documents.count)개 문서)."
         } catch {
             if scoped {
@@ -557,7 +639,19 @@ public final class VaultWorkspaceRuntime {
         lastMirroredSources.removeAll(keepingCapacity: false)
     }
 
+    private func restorePersistedConflicts(_ conflicts: [VaultV2Conflict]) {
+        guard !conflicts.isEmpty else { return }
+        for conflict in conflicts {
+            externalChanges.recordConflict(conflict)
+            if !conflict.baseContentHash.isEmpty {
+                externalChanges.recordSyncedHash(conflict.baseContentHash, for: conflict.documentID)
+            }
+        }
+    }
+
     private func detachVaultOnly(preservingSidecarFor preservedProjectID: WritingProjectID? = nil) {
+        attachTask?.cancel()
+        attachTask = nil
         clearMirroredBaseline()
         boundSession?.persistenceBaselineProvider = nil
         boundSession?.conflictedDocumentIDsProvider = nil

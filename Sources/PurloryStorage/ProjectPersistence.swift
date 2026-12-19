@@ -6,6 +6,19 @@ public enum ProjectPersistenceKind: Equatable, Sendable {
     case vaultV2(URL)
 }
 
+public struct ProjectPersistenceDirtyHint: Equatable, Sendable {
+    public let bodyOnlyDocumentIDs: Set<WritingDocumentID>
+    public let hasStructuralChanges: Bool
+
+    public init(
+        bodyOnlyDocumentIDs: Set<WritingDocumentID> = [],
+        hasStructuralChanges: Bool = true
+    ) {
+        self.bodyOnlyDocumentIDs = bodyOnlyDocumentIDs
+        self.hasStructuralChanges = hasStructuralChanges
+    }
+}
+
 public struct ProjectPersistenceSaveOutcome: Sendable {
     public let syncedDocumentHashes: [WritingDocumentID: String]
     public let manifest: VaultV2Manifest?
@@ -32,7 +45,8 @@ public protocol ProjectPersistence: Sendable {
         _ project: WritingProject,
         expectedDocumentHashes: [WritingDocumentID: String]?,
         allowDocumentRemovalIDs: Set<WritingDocumentID>,
-        excludedConflictedDocumentIDs: Set<WritingDocumentID>
+        excludedConflictedDocumentIDs: Set<WritingDocumentID>,
+        dirtyHint: ProjectPersistenceDirtyHint?
     ) async throws -> ProjectPersistenceSaveOutcome
 
     func addAsset(_ data: Data, reference: String, projectID: WritingProjectID) async throws
@@ -46,6 +60,22 @@ public protocol ProjectPersistence: Sendable {
         companions: [String],
         operation: @Sendable (URL) throws -> Result
     ) async throws -> Result
+
+    func commitManuscriptGitVersion(
+        projectID: WritingProjectID,
+        documentID: WritingDocumentID,
+        branch: String,
+        message: String,
+        text: String,
+        parentSHAs: [String],
+        timestamp: Date
+    ) async throws -> ProjectGitCommitRecord
+
+    func readManuscriptGitBlob(
+        projectID: WritingProjectID,
+        commitSHA: String,
+        documentID: WritingDocumentID
+    ) async throws -> String
 
     func testGitRemoteConnection(
         config: ProjectGitRemoteConfig,
@@ -85,7 +115,23 @@ public extension ProjectPersistence {
             project,
             expectedDocumentHashes: expectedDocumentHashes,
             allowDocumentRemovalIDs: allowDocumentRemovalIDs,
-            excludedConflictedDocumentIDs: []
+            excludedConflictedDocumentIDs: [],
+            dirtyHint: nil
+        )
+    }
+
+    func save(
+        _ project: WritingProject,
+        expectedDocumentHashes: [WritingDocumentID: String]?,
+        allowDocumentRemovalIDs: Set<WritingDocumentID>,
+        excludedConflictedDocumentIDs: Set<WritingDocumentID>
+    ) async throws -> ProjectPersistenceSaveOutcome {
+        try await save(
+            project,
+            expectedDocumentHashes: expectedDocumentHashes,
+            allowDocumentRemovalIDs: allowDocumentRemovalIDs,
+            excludedConflictedDocumentIDs: excludedConflictedDocumentIDs,
+            dirtyHint: nil
         )
     }
 
@@ -112,7 +158,8 @@ public actor LegacyProjectPersistence: ProjectPersistence {
         _ project: WritingProject,
         expectedDocumentHashes: [WritingDocumentID: String]?,
         allowDocumentRemovalIDs: Set<WritingDocumentID>,
-        excludedConflictedDocumentIDs: Set<WritingDocumentID> = []
+        excludedConflictedDocumentIDs: Set<WritingDocumentID> = [],
+        dirtyHint: ProjectPersistenceDirtyHint? = nil
     ) async throws -> ProjectPersistenceSaveOutcome {
         try await store.save(project)
         return ProjectPersistenceSaveOutcome()
@@ -143,6 +190,38 @@ public actor LegacyProjectPersistence: ProjectPersistence {
             name: name,
             companions: companions,
             operation: operation
+        )
+    }
+
+    public func commitManuscriptGitVersion(
+        projectID: WritingProjectID,
+        documentID: WritingDocumentID,
+        branch: String,
+        message: String,
+        text: String,
+        parentSHAs: [String],
+        timestamp: Date
+    ) async throws -> ProjectGitCommitRecord {
+        try await store.commitManuscriptGitVersion(
+            projectID: projectID,
+            documentID: documentID,
+            branch: branch,
+            message: message,
+            text: text,
+            parentSHAs: parentSHAs,
+            timestamp: timestamp
+        )
+    }
+
+    public func readManuscriptGitBlob(
+        projectID: WritingProjectID,
+        commitSHA: String,
+        documentID: WritingDocumentID
+    ) async throws -> String {
+        try await store.readManuscriptGitBlob(
+            projectID: projectID,
+            commitSHA: commitSHA,
+            documentID: documentID
         )
     }
 
@@ -180,11 +259,13 @@ public actor LegacyProjectPersistence: ProjectPersistence {
     }
 }
 
-/// Primary persistence backed directly by plain-text `.md` Vault v2 (`VaultV2Store`), preserving
-/// `#309` O(1) incremental body-only document updates and non-destructive CAS checks.
+/// Primary persistence backed directly by plain-text `.md` Vault v2 (`VaultV2Store`).
+/// Uses an O(|dirty|) incremental body-only update fast path when `ProjectPersistenceDirtyHint`
+/// confirms no structural changes occurred, falling back to full metadata comparison and save
+/// for structural edits or unhinted calls while enforcing non-destructive CAS checks.
 public actor VaultV2ProjectPersistence: ProjectPersistence {
     public nonisolated let kind: ProjectPersistenceKind
-    public let store: VaultV2Store
+    public nonisolated let store: VaultV2Store
 
     private struct MetadataSignature: Equatable {
         struct DocumentMeta: Equatable {
@@ -213,8 +294,12 @@ public actor VaultV2ProjectPersistence: ProjectPersistence {
     }
 
     private var lastSavedMetadata: MetadataSignature?
+    private var lastSavedProjectID: WritingProjectID?
+    private var lastSavedDocumentCount: Int = 0
+    private var lastSavedDocIndexByID: [WritingDocumentID: Int] = [:]
     private var lastSavedSources: [WritingDocumentID: DocumentSource] = [:]
     private var lastSyncedHashes: [WritingDocumentID: String] = [:]
+    package private(set) var metadataSignatureBuildCount: Int = 0
 
     public init(store: VaultV2Store) {
         self.store = store
@@ -223,6 +308,11 @@ public actor VaultV2ProjectPersistence: ProjectPersistence {
 
     public func seedBaseline(project: WritingProject, manifest: VaultV2Manifest) {
         lastSavedMetadata = MetadataSignature(project: project)
+        lastSavedProjectID = project.id
+        lastSavedDocumentCount = project.documents.count
+        lastSavedDocIndexByID = Dictionary(
+            uniqueKeysWithValues: project.documents.enumerated().map { ($0.element.id, $0.offset) }
+        )
         lastSavedSources = Dictionary(
             uniqueKeysWithValues: project.documents.map { ($0.id, $0.source) }
         )
@@ -233,6 +323,9 @@ public actor VaultV2ProjectPersistence: ProjectPersistence {
 
     public func clearBaseline() {
         lastSavedMetadata = nil
+        lastSavedProjectID = nil
+        lastSavedDocumentCount = 0
+        lastSavedDocIndexByID.removeAll(keepingCapacity: false)
         lastSavedSources.removeAll(keepingCapacity: false)
     }
 
@@ -248,9 +341,69 @@ public actor VaultV2ProjectPersistence: ProjectPersistence {
         _ project: WritingProject,
         expectedDocumentHashes: [WritingDocumentID: String]?,
         allowDocumentRemovalIDs: Set<WritingDocumentID>,
-        excludedConflictedDocumentIDs: Set<WritingDocumentID> = []
+        excludedConflictedDocumentIDs: Set<WritingDocumentID> = [],
+        dirtyHint: ProjectPersistenceDirtyHint? = nil
     ) async throws -> ProjectPersistenceSaveOutcome {
         let baselineHashes = expectedDocumentHashes ?? lastSyncedHashes
+
+        // True O(|dirty|) fast path when the session guarantees only body edits occurred:
+        // skips allocating `MetadataSignature` and avoids scanning all N documents.
+        if let hint = dirtyHint,
+           !hint.hasStructuralChanges,
+           allowDocumentRemovalIDs.isEmpty,
+           lastSavedMetadata != nil,
+           lastSavedProjectID == project.id,
+           lastSavedDocumentCount == project.documents.count {
+            var resolvedDirtyDocs: [(Int, WritingDocument)] = []
+            var hintValid = true
+            for docID in hint.bodyOnlyDocumentIDs {
+                guard let idx = lastSavedDocIndexByID[docID],
+                      idx < project.documents.count,
+                      project.documents[idx].id == docID else {
+                    hintValid = false
+                    break
+                }
+                guard !excludedConflictedDocumentIDs.contains(docID) else { continue }
+                let doc = project.documents[idx]
+                if let previousSource = lastSavedSources[docID], previousSource.isSameVersion(as: doc.source) {
+                    continue
+                }
+                resolvedDirtyDocs.append((idx, doc))
+            }
+
+            if hintValid {
+                if resolvedDirtyDocs.isEmpty {
+                    return ProjectPersistenceSaveOutcome(
+                        syncedDocumentHashes: lastSyncedHashes,
+                        manifest: nil,
+                        usedIncrementalDocumentUpdate: false
+                    )
+                }
+                resolvedDirtyDocs.sort { $0.0 < $1.0 }
+                do {
+                    var updatedHashes = lastSyncedHashes
+                    for (_, doc) in resolvedDirtyDocs {
+                        let entry = try await store.updateDocument(
+                            id: doc.id,
+                            body: doc.body,
+                            expectedBaseContentHash: baselineHashes[doc.id]
+                        )
+                        lastSavedSources[doc.id] = doc.source
+                        updatedHashes[entry.id] = entry.contentHash
+                    }
+                    lastSyncedHashes = updatedHashes
+                    return ProjectPersistenceSaveOutcome(
+                        syncedDocumentHashes: updatedHashes,
+                        manifest: nil,
+                        usedIncrementalDocumentUpdate: true
+                    )
+                } catch ProjectStoreError.invalidManifest {
+                    clearBaseline()
+                }
+            }
+        }
+
+        metadataSignatureBuildCount += 1
         let currentMeta = MetadataSignature(project: project)
 
         if let lastMeta = lastSavedMetadata,
@@ -342,6 +495,44 @@ public actor VaultV2ProjectPersistence: ProjectPersistence {
             name: name,
             companions: companions,
             operation: operation
+        )
+    }
+
+    public func commitManuscriptGitVersion(
+        projectID: WritingProjectID,
+        documentID: WritingDocumentID,
+        branch: String,
+        message: String,
+        text: String,
+        parentSHAs: [String],
+        timestamp: Date
+    ) async throws -> ProjectGitCommitRecord {
+        let manifest = try await store.manifest()
+        guard manifest.id == projectID else {
+            throw ProjectStoreError.invalidManifest
+        }
+        return try await store.commitManuscriptGitVersion(
+            documentID: documentID,
+            branch: branch,
+            message: message,
+            text: text,
+            parentSHAs: parentSHAs,
+            timestamp: timestamp
+        )
+    }
+
+    public func readManuscriptGitBlob(
+        projectID: WritingProjectID,
+        commitSHA: String,
+        documentID: WritingDocumentID
+    ) async throws -> String {
+        let manifest = try await store.manifest()
+        guard manifest.id == projectID else {
+            throw ProjectStoreError.invalidManifest
+        }
+        return try await store.readManuscriptGitBlob(
+            commitSHA: commitSHA,
+            documentID: documentID
         )
     }
 

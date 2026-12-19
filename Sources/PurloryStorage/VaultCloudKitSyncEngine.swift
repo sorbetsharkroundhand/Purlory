@@ -373,6 +373,23 @@ public protocol VaultCloudKitSyncTransport: Sendable {
 /// Lazily initialized Apple CloudKit `CKSyncEngine` transport for Purlory-managed vaults.
 /// Never constructed when `VaultSyncPolicy.mode` is `.localOnly` or `.externalFolder`.
 public final class AppleCKSyncEngineTransport: VaultCloudKitSyncTransport, @unchecked Sendable {
+    package struct PersistedTransportState: Codable, Equatable, Sendable {
+        package static let currentVersion = 1
+        package var version: Int
+        package var engineStateData: Data
+        package var recordSystemFieldsByName: [String: Data]
+
+        package init(
+            version: Int = currentVersion,
+            engineStateData: Data = Data(),
+            recordSystemFieldsByName: [String: Data] = [:]
+        ) {
+            self.version = version
+            self.engineStateData = engineStateData
+            self.recordSystemFieldsByName = recordSystemFieldsByName
+        }
+    }
+
     private let containerIdentifier: String
     private let zoneName: String
     private let entitlementChecker: @Sendable (String) -> Bool
@@ -381,7 +398,8 @@ public final class AppleCKSyncEngineTransport: VaultCloudKitSyncTransport, @unch
     private struct State: @unchecked Sendable {
         var engine: CKSyncEngine?
         var delegate: DelegateBridge?
-        var latestStateData: Data = Data()
+        var latestEngineStateData: Data = Data()
+        var recordSystemFieldsByName: [String: Data] = [:]
         var pendingOutbound: [String: VaultCloudKitPendingChange] = [:]
         var savedRecords: [VaultCloudKitRecord] = []
         var deletedRecordIDs: [VaultCloudKitRecordID] = []
@@ -389,6 +407,13 @@ public final class AppleCKSyncEngineTransport: VaultCloudKitSyncTransport, @unch
         var failedRetryable: [VaultCloudKitPendingChange] = []
         var fetchedRecords: [VaultCloudKitRecord] = []
         var fetchedDeletes: [VaultCloudKitRecordID] = []
+
+        var persistedStateData: Data {
+            AppleCKSyncEngineTransport.encodeTransportState(
+                engineStateData: latestEngineStateData,
+                systemFields: recordSystemFieldsByName
+            )
+        }
     }
 
     public init(
@@ -401,17 +426,101 @@ public final class AppleCKSyncEngineTransport: VaultCloudKitSyncTransport, @unch
         self.entitlementChecker = entitlementChecker
     }
 
+    package static func encodeTransportState(
+        engineStateData: Data,
+        systemFields: [String: Data]
+    ) -> Data {
+        if engineStateData.isEmpty && systemFields.isEmpty {
+            return Data()
+        }
+        let envelope = PersistedTransportState(
+            engineStateData: engineStateData,
+            recordSystemFieldsByName: systemFields
+        )
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return (try? encoder.encode(envelope)) ?? engineStateData
+    }
+
+    package static func decodeTransportState(
+        _ data: Data?
+    ) -> (engineStateData: Data, systemFields: [String: Data]) {
+        guard let data, !data.isEmpty else {
+            return (Data(), [:])
+        }
+        if let envelope = try? JSONDecoder().decode(PersistedTransportState.self, from: data),
+           envelope.version == PersistedTransportState.currentVersion {
+            return (envelope.engineStateData, envelope.recordSystemFieldsByName)
+        }
+        // Backward compatibility: earlier persisted state stored raw CKSyncEngine.State.Serialization JSON.
+        return (data, [:])
+    }
+
+    package static func archiveSystemFields(of record: CKRecord) -> Data {
+        let archiver = NSKeyedArchiver(requiringSecureCoding: true)
+        record.encodeSystemFields(with: archiver)
+        archiver.finishEncoding()
+        return archiver.encodedData
+    }
+
+    package static func restoreRecord(fromSystemFields data: Data) -> CKRecord? {
+        guard !data.isEmpty,
+              let unarchiver = try? NSKeyedUnarchiver(forReadingFrom: data) else {
+            return nil
+        }
+        unarchiver.requiresSecureCoding = true
+        defer { unarchiver.finishDecoding() }
+        return CKRecord(coder: unarchiver)
+    }
+
+    package static func encodeCKRecord(
+        _ record: VaultCloudKitRecord,
+        ckID: CKRecord.ID,
+        cachedSystemFields: Data? = nil
+    ) -> CKRecord {
+        let ckRecord: CKRecord
+        if let cachedSystemFields,
+           let restored = restoreRecord(fromSystemFields: cachedSystemFields),
+           restored.recordType == record.id.recordType.rawValue,
+           restored.recordID == ckID {
+            ckRecord = restored
+        } else {
+            ckRecord = CKRecord(recordType: record.id.recordType.rawValue, recordID: ckID)
+        }
+        ckRecord["relativePath"] = record.relativePath as CKRecordValue
+        ckRecord["contentHash"] = record.contentHash as CKRecordValue
+        ckRecord["payload"] = record.payload as CKRecordValue
+        ckRecord["modifiedAt"] = record.modifiedAt as CKRecordValue
+        ckRecord["originDeviceID"] = record.originDeviceID as CKRecordValue
+        ckRecord["documentID"] = record.documentID.map { $0.rawValue.uuidString as CKRecordValue }
+        ckRecord["title"] = record.title.map { $0 as CKRecordValue }
+        ckRecord["documentKind"] = record.documentKind.map { $0.rawValue as CKRecordValue }
+        ckRecord["folderPath"] = record.folderPath.map { $0 as CKRecordValue }
+        ckRecord["userDataKey"] = record.userDataKey.map { $0 as CKRecordValue }
+        ckRecord["assetReference"] = record.assetReference.map { $0 as CKRecordValue }
+        return ckRecord
+    }
+
     private func ensureEngine(initialStateData: Data?) -> CKSyncEngine {
         lock.withLock { state in
+            let decoded = Self.decodeTransportState(initialStateData)
+            if !decoded.systemFields.isEmpty {
+                for (name, fields) in decoded.systemFields where state.recordSystemFieldsByName[name] == nil {
+                    state.recordSystemFieldsByName[name] = fields
+                }
+            }
+            if state.latestEngineStateData.isEmpty && !decoded.engineStateData.isEmpty {
+                state.latestEngineStateData = decoded.engineStateData
+            }
             if let existing = state.engine {
                 return existing
             }
             let container = CKContainer(identifier: containerIdentifier)
             let deserializedState: CKSyncEngine.State.Serialization?
-            if let initialStateData, !initialStateData.isEmpty {
+            if !decoded.engineStateData.isEmpty {
                 deserializedState = try? JSONDecoder().decode(
                     CKSyncEngine.State.Serialization.self,
-                    from: initialStateData
+                    from: decoded.engineStateData
                 )
             } else {
                 deserializedState = nil
@@ -477,7 +586,7 @@ public final class AppleCKSyncEngineTransport: VaultCloudKitSyncTransport, @unch
                 deletedRecordIDs: state.deletedRecordIDs,
                 conflicts: state.conflicts,
                 failedRetryable: state.failedRetryable,
-                updatedStateData: state.latestStateData
+                updatedStateData: state.persistedStateData
             )
         }
     }
@@ -507,7 +616,7 @@ public final class AppleCKSyncEngineTransport: VaultCloudKitSyncTransport, @unch
             VaultCloudKitFetchChangesResult(
                 fetchedRecords: state.fetchedRecords,
                 deletedRecordIDs: state.fetchedDeletes,
-                updatedStateData: state.latestStateData
+                updatedStateData: state.persistedStateData
             )
         }
     }
@@ -524,33 +633,42 @@ public final class AppleCKSyncEngineTransport: VaultCloudKitSyncTransport, @unch
             switch event {
             case .stateUpdate(let update):
                 if let encoded = try? JSONEncoder().encode(update.stateSerialization) {
-                    owner.lock.withLock { $0.latestStateData = encoded }
+                    owner.lock.withLock { $0.latestEngineStateData = encoded }
                 }
 
             case .fetchedRecordZoneChanges(let fetched):
-                for modification in fetched.modifications {
-                    if let mapped = Self.decodeCKRecord(modification.record) {
-                        owner.lock.withLock { $0.fetchedRecords.append(mapped) }
+                owner.lock.withLock { state in
+                    for modification in fetched.modifications {
+                        let ckRecord = modification.record
+                        state.recordSystemFieldsByName[ckRecord.recordID.recordName] =
+                            AppleCKSyncEngineTransport.archiveSystemFields(of: ckRecord)
+                        if let mapped = Self.decodeCKRecord(ckRecord) {
+                            state.fetchedRecords.append(mapped)
+                        }
                     }
-                }
-                for deletion in fetched.deletions {
-                    let type = VaultCloudKitRecordType(rawValue: deletion.recordType) ?? .document
-                    let id = VaultCloudKitRecordID(
-                        zoneName: deletion.recordID.zoneID.zoneName,
-                        recordName: deletion.recordID.recordName,
-                        recordType: type
-                    )
-                    owner.lock.withLock { $0.fetchedDeletes.append(id) }
+                    for deletion in fetched.deletions {
+                        state.recordSystemFieldsByName.removeValue(forKey: deletion.recordID.recordName)
+                        let type = VaultCloudKitRecordType(rawValue: deletion.recordType) ?? .document
+                        let id = VaultCloudKitRecordID(
+                            zoneName: deletion.recordID.zoneID.zoneName,
+                            recordName: deletion.recordID.recordName,
+                            recordType: type
+                        )
+                        state.fetchedDeletes.append(id)
+                    }
                 }
 
             case .sentRecordZoneChanges(let sent):
                 owner.lock.withLock { state in
                     for saved in sent.savedRecords {
+                        state.recordSystemFieldsByName[saved.recordID.recordName] =
+                            AppleCKSyncEngineTransport.archiveSystemFields(of: saved)
                         if let mapped = Self.decodeCKRecord(saved) {
                             state.savedRecords.append(mapped)
                         }
                     }
                     for deletedID in sent.deletedRecordIDs {
+                        state.recordSystemFieldsByName.removeValue(forKey: deletedID.recordName)
                         let type = state.pendingOutbound[deletedID.recordName]?.recordID.recordType ?? .document
                         state.deletedRecordIDs.append(VaultCloudKitRecordID(
                             zoneName: deletedID.zoneID.zoneName,
@@ -565,6 +683,8 @@ public final class AppleCKSyncEngineTransport: VaultCloudKitSyncTransport, @unch
                            let serverCK = failed.error.serverRecord,
                            let serverRecord = Self.decodeCKRecord(serverCK),
                            case .save(let localRecord) = original.kind {
+                            state.recordSystemFieldsByName[serverCK.recordID.recordName] =
+                                AppleCKSyncEngineTransport.archiveSystemFields(of: serverCK)
                             state.conflicts.append(VaultCloudKitServerConflict(
                                 localRecord: localRecord,
                                 serverRecord: serverRecord,
@@ -588,42 +708,20 @@ public final class AppleCKSyncEngineTransport: VaultCloudKitSyncTransport, @unch
             guard let owner else { return nil }
             let pending = syncEngine.state.pendingRecordZoneChanges.filter { context.options.scope.contains($0) }
             guard !pending.isEmpty else { return nil }
-            let outbound = owner.lock.withLock { $0.pendingOutbound }
+            let (outbound, cachedSystemFields) = owner.lock.withLock {
+                ($0.pendingOutbound, $0.recordSystemFieldsByName)
+            }
             return await CKSyncEngine.RecordZoneChangeBatch(pendingChanges: pending) { ckID in
                 guard let change = outbound[ckID.recordName],
                       case .save(let record) = change.kind else {
                     return nil
                 }
-                return Self.encodeCKRecord(record, ckID: ckID)
+                return AppleCKSyncEngineTransport.encodeCKRecord(
+                    record,
+                    ckID: ckID,
+                    cachedSystemFields: cachedSystemFields[ckID.recordName]
+                )
             }
-        }
-
-        private static func encodeCKRecord(_ record: VaultCloudKitRecord, ckID: CKRecord.ID) -> CKRecord {
-            let ckRecord = CKRecord(recordType: record.id.recordType.rawValue, recordID: ckID)
-            ckRecord["relativePath"] = record.relativePath as CKRecordValue
-            ckRecord["contentHash"] = record.contentHash as CKRecordValue
-            ckRecord["payload"] = record.payload as CKRecordValue
-            ckRecord["modifiedAt"] = record.modifiedAt as CKRecordValue
-            ckRecord["originDeviceID"] = record.originDeviceID as CKRecordValue
-            if let docID = record.documentID {
-                ckRecord["documentID"] = docID.rawValue.uuidString as CKRecordValue
-            }
-            if let title = record.title {
-                ckRecord["title"] = title as CKRecordValue
-            }
-            if let kind = record.documentKind {
-                ckRecord["documentKind"] = kind.rawValue as CKRecordValue
-            }
-            if let folderPath = record.folderPath {
-                ckRecord["folderPath"] = folderPath as CKRecordValue
-            }
-            if let userDataKey = record.userDataKey {
-                ckRecord["userDataKey"] = userDataKey as CKRecordValue
-            }
-            if let assetReference = record.assetReference {
-                ckRecord["assetReference"] = assetReference as CKRecordValue
-            }
-            return ckRecord
         }
 
         private static func decodeCKRecord(_ ckRecord: CKRecord) -> VaultCloudKitRecord? {
