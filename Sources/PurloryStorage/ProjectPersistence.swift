@@ -307,6 +307,7 @@ public actor VaultV2ProjectPersistence: ProjectPersistence {
     private var lastSavedSources: [WritingDocumentID: DocumentSource] = [:]
     private var lastSyncedHashes: [WritingDocumentID: String] = [:]
     package private(set) var metadataSignatureBuildCount: Int = 0
+    package private(set) var lastConflictBodyVisitCount: Int = 0
 
     public init(store: VaultV2Store) {
         self.store = store
@@ -344,15 +345,37 @@ public actor VaultV2ProjectPersistence: ProjectPersistence {
         from project: WritingProject,
         excludedIDs: Set<WritingDocumentID>
     ) async throws {
-        guard !excludedIDs.isEmpty else { return }
+        guard !excludedIDs.isEmpty else {
+            lastConflictBodyVisitCount = 0
+            return
+        }
         var bodies: [WritingDocumentID: String] = [:]
         bodies.reserveCapacity(excludedIDs.count)
-        for doc in project.documents where excludedIDs.contains(doc.id) {
-            bodies[doc.id] = doc.body
+        var fallbackIndex: [WritingDocumentID: Int]?
+        var visited = 0
+        for docID in excludedIDs {
+            visited += 1
+            if lastSavedProjectID == project.id,
+               let idx = lastSavedDocIndexByID[docID],
+               idx < project.documents.count,
+               project.documents[idx].id == docID {
+                bodies[docID] = project.documents[idx].body
+                continue
+            }
+            if fallbackIndex == nil {
+                fallbackIndex = Dictionary(
+                    uniqueKeysWithValues: project.documents.enumerated().map { ($0.element.id, $0.offset) }
+                )
+            }
+            if let idx = fallbackIndex?[docID] {
+                bodies[docID] = project.documents[idx].body
+            }
         }
-        if !bodies.isEmpty {
-            try await store.updatePersistedConflictLocalBodies(bodies)
-        }
+        lastConflictBodyVisitCount = visited
+        try await store.updatePersistedConflictLocalBodies(
+            bodies,
+            requiredDocumentIDs: excludedIDs
+        )
     }
 
     public func load(projectID: WritingProjectID) async throws -> WritingProject {
