@@ -229,6 +229,195 @@ public actor VaultV2Store {
         }
     }
 
+    public struct ExternalResolutionIntent: Codable, Sendable, Equatable {
+        public let conflictID: UUID
+        public let documentID: WritingDocumentID
+        public let plannedCopyDocumentID: WritingDocumentID
+        public let plannedCopyTitle: String
+        public let plannedCopyFolderPath: String
+        public let expectedExternalContentHash: String
+        public let createdAt: Date
+
+        public init(
+            conflictID: UUID,
+            documentID: WritingDocumentID,
+            plannedCopyDocumentID: WritingDocumentID,
+            plannedCopyTitle: String,
+            plannedCopyFolderPath: String,
+            expectedExternalContentHash: String,
+            createdAt: Date = .now
+        ) {
+            self.conflictID = conflictID
+            self.documentID = documentID
+            self.plannedCopyDocumentID = plannedCopyDocumentID
+            self.plannedCopyTitle = plannedCopyTitle
+            self.plannedCopyFolderPath = plannedCopyFolderPath
+            self.expectedExternalContentHash = expectedExternalContentHash
+            self.createdAt = createdAt
+        }
+    }
+
+    public func loadExternalResolutionIntents() throws -> [UUID: ExternalResolutionIntent] {
+        try withVaultLock(readOnly: true) {
+            let url = try vaultURL(VaultV2Layout.externalResolutionIntentsRelativePath)
+            guard files.fileExists(at: url) else { return [:] }
+            let data = try files.read(url)
+            let decoded = try JSONDecoder().decode([String: ExternalResolutionIntent].self, from: data)
+            var result: [UUID: ExternalResolutionIntent] = [:]
+            for (k, v) in decoded {
+                if let uuid = UUID(uuidString: k) { result[uuid] = v }
+            }
+            return result
+        }
+    }
+
+    public func saveExternalResolutionIntent(_ intent: ExternalResolutionIntent) throws {
+        try withVaultLock {
+            let url = try vaultURL(VaultV2Layout.externalResolutionIntentsRelativePath)
+            var map: [String: ExternalResolutionIntent] = [:]
+            if files.fileExists(at: url) {
+                map = try JSONDecoder().decode([String: ExternalResolutionIntent].self, from: files.read(url))
+            }
+            map[intent.conflictID.uuidString] = intent
+            try files.createDirectory(at: try vaultURL(VaultV2Layout.syncDirectory))
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            try files.writeAtomically(try encoder.encode(map), to: url)
+        }
+    }
+
+    public func removeExternalResolutionIntent(conflictID: UUID) throws {
+        try withVaultLock {
+            let url = try vaultURL(VaultV2Layout.externalResolutionIntentsRelativePath)
+            guard files.fileExists(at: url) else { return }
+            var map = try JSONDecoder().decode([String: ExternalResolutionIntent].self, from: files.read(url))
+            map.removeValue(forKey: conflictID.uuidString)
+            if map.isEmpty {
+                try VaultV2PathSafety.rejectSymlink(url)
+                try FileManager.default.removeItem(at: url)
+            } else {
+                let encoder = JSONEncoder()
+                encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+                try files.writeAtomically(try encoder.encode(map), to: url)
+            }
+        }
+    }
+
+    /// Removes a previously created conflict copy ONLY when manifest entry, relative path, POSIX file node,
+    /// and on-disk SHA-256 bytes still match the recorded creation snapshot. Preserves edited copies untouched.
+    public func deleteUnmodifiedDocumentCopyIfMatches(
+        id: WritingDocumentID,
+        expectedRelativePath: String,
+        expectedFileIdentity: VaultV2FileIdentity?,
+        expectedContentHash: String
+    ) throws -> Bool {
+        try withVaultLock {
+            let currentManifest = try readManifestUnlocked()
+            guard let entry = currentManifest.documents.first(where: { $0.id == id }) else {
+                return true
+            }
+            guard entry.relativePath == expectedRelativePath,
+                  entry.contentHash == expectedContentHash else {
+                return false
+            }
+            let url = try vaultURL(entry.relativePath)
+            var info = stat()
+            guard lstat(url.path, &info) == 0,
+                  (info.st_mode & S_IFMT) == S_IFREG else {
+                return false
+            }
+            if let expectedFileIdentity {
+                guard let currentIdentity = try? VaultV2FileIdentity.capture(at: url),
+                      currentIdentity.matchesFileNode(expectedFileIdentity) else {
+                    return false
+                }
+            }
+            let diskBytes = try files.read(url)
+            guard ProjectDigest.hash(diskBytes) == expectedContentHash else {
+                return false
+            }
+
+            var project = try materializeUnlocked(currentManifest, verifyDocumentHashes: false)
+            guard let index = project.documents.firstIndex(where: { $0.id == id }) else {
+                return true
+            }
+            project.documents.remove(at: index)
+            project.trashedDocumentIDs.remove(id)
+            let folderMap = Dictionary(
+                uniqueKeysWithValues: currentManifest.documents.map { ($0.id, $0.folderPath) }
+            )
+            _ = try saveUnlocked(
+                project,
+                folderPaths: folderMap,
+                expectedContentHashes: [id: expectedContentHash],
+                allowDocumentRemovalIDs: [id]
+            )
+            return true
+        }
+    }
+
+    /// Restores a document at its prior order index (falling back to neighbor anchors if reordered)
+    /// and preserves its prior trash membership.
+    @discardableResult
+    public func insertDocumentWithOrderAndTrash(
+        _ document: WritingDocument,
+        inFolder folderPath: String,
+        preferredIndex: Int?,
+        previousNeighborID: WritingDocumentID?,
+        nextNeighborID: WritingDocumentID?,
+        isTrashed: Bool
+    ) throws -> VaultV2DocumentEntry {
+        try withVaultLock {
+            let currentManifest = try readManifestUnlocked()
+            var project = try materializeUnlocked(currentManifest, verifyDocumentHashes: false)
+            var folderMap = Dictionary(
+                uniqueKeysWithValues: currentManifest.documents.map { ($0.id, $0.folderPath) }
+            )
+            folderMap[document.id] = folderPath
+            project.documents.removeAll { $0.id == document.id }
+
+            let insertionIndex: Int
+            if let prevID = previousNeighborID,
+               let prevIdx = project.documents.firstIndex(where: { $0.id == prevID }) {
+                insertionIndex = prevIdx + 1
+            } else if let nextID = nextNeighborID,
+                      let nextIdx = project.documents.firstIndex(where: { $0.id == nextID }) {
+                insertionIndex = nextIdx
+            } else if let preferredIndex {
+                insertionIndex = max(0, min(preferredIndex, project.documents.count))
+            } else {
+                insertionIndex = project.documents.count
+            }
+            project.documents.insert(document, at: insertionIndex)
+            if isTrashed {
+                project.trashedDocumentIDs.insert(document.id)
+            } else {
+                project.trashedDocumentIDs.remove(document.id)
+            }
+            let updated = try saveUnlocked(project, folderPaths: folderMap)
+            guard let entry = updated.documents.first(where: { $0.id == document.id }) else {
+                throw ProjectStoreError.invalidManifest
+            }
+            return entry
+        }
+    }
+
+    /// Removes an asset reference from the manifest only when it still matches `expectedContentHash`.
+    public func removeAssetIfMatches(reference: String, expectedContentHash: String) throws -> Bool {
+        try withVaultLock {
+            var manifest = try readManifestUnlocked()
+            guard let idx = manifest.assets.firstIndex(where: { $0.reference == reference }) else {
+                return true
+            }
+            guard manifest.assets[idx].file.contentHash == expectedContentHash else {
+                return false
+            }
+            manifest.assets.remove(at: idx)
+            try commitManifestUnlocked(manifest)
+            return true
+        }
+    }
+
     /// Atomically persists unresolved external/sync conflicts inside `.purlory/sync/external-conflicts.json`
     /// (excluded from Git/CloudKit sync) so both local unsaved text and remote disk state survive crashes/restarts.
     public func saveExternalConflicts(_ conflicts: [VaultV2Conflict]) throws {
@@ -356,7 +545,8 @@ public actor VaultV2Store {
                                     remoteChangeTag: existing.remoteChangeTag,
                                     remoteDeviceID: existing.remoteDeviceID,
                                     detectedAt: existing.detectedAt,
-                                    isRemoteDeletion: existing.isRemoteDeletion
+                                    isRemoteDeletion: existing.isRemoteDeletion,
+                                    diskBaselineHash: existing.diskBaselineHash
                                 )
                                 changed = true
                             }

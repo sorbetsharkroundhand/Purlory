@@ -364,9 +364,45 @@ public final class VaultExternalChangeCoordinator {
                 isExternalDeletion: error.isExternalDeletion
             )
             upsertConflict(refreshed)
+            try? await vaultStore.removeExternalResolutionIntent(conflictID: conflictID)
             try? await vaultStore.saveExternalConflicts(pendingConflicts)
             throw error
         }
+
+        // Step 0: Durably record resolution intent under .purlory/sync/ BEFORE mutating original or copy files
+        // so sync-folder permission failures leave disk and journal untouched and retries reuse the same copy ID.
+        let folderPath = VaultV2Layout.folderPath(forRelativePath: conflict.relativePath)
+        let plannedCopyTitle: String
+        switch resolution {
+        case .saveBothAsCopy(let copyTitle):
+            let trimmed = copyTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+            plannedCopyTitle = trimmed.isEmpty ? "Conflict Copy" : trimmed
+        case .keepLocal, .acceptExternal:
+            plannedCopyTitle = ""
+        }
+        let existingIntent = try await vaultStore.loadExternalResolutionIntents()[conflictID]
+        let deterministicCopyID: WritingDocumentID
+        if let existingIntent {
+            deterministicCopyID = existingIntent.plannedCopyDocumentID
+        } else {
+            let digest = ProjectDigest.hash(Data("purlory-ext-copy:\(conflictID.uuidString.lowercased())".utf8))
+            let hex = Array(digest.prefix(32))
+            let formatted = "\(String(hex[0..<8]))-\(String(hex[8..<12]))-\(String(hex[12..<16]))-\(String(hex[16..<20]))-\(String(hex[20..<32]))"
+            deterministicCopyID = WritingDocumentID(rawValue: UUID(uuidString: formatted) ?? UUID())
+        }
+        let existingCopyOnDisk = try await vaultStore.documentEntry(for: deterministicCopyID)
+        let resolvedCopyTitle = (existingCopyOnDisk != nil && existingIntent?.plannedCopyTitle.isEmpty == false)
+            ? existingIntent!.plannedCopyTitle
+            : plannedCopyTitle
+        let intent = VaultV2Store.ExternalResolutionIntent(
+            conflictID: conflictID,
+            documentID: conflict.documentID,
+            plannedCopyDocumentID: deterministicCopyID,
+            plannedCopyTitle: resolvedCopyTitle,
+            plannedCopyFolderPath: folderPath,
+            expectedExternalContentHash: conflict.externalContentHash
+        )
+        try await vaultStore.saveExternalResolutionIntent(intent)
 
         switch resolution {
         case .keepLocal:
@@ -378,7 +414,6 @@ public final class VaultExternalChangeCoordinator {
                         ?? VaultV2Layout.titleFromRelativePath(conflict.relativePath)
                     let kind = session.document(conflict.documentID)?.kind
                         ?? VaultV2Layout.inferDocumentKind(forRelativePath: conflict.relativePath)
-                    let folderPath = VaultV2Layout.folderPath(forRelativePath: conflict.relativePath)
                     saved = try await vaultStore.restoreDeletedDocument(
                         id: conflict.documentID,
                         title: title,
@@ -394,6 +429,7 @@ public final class VaultExternalChangeCoordinator {
                     )
                 }
                 try await vaultStore.saveExternalConflicts(remainingConflicts)
+                try? await vaultStore.removeExternalResolutionIntent(conflictID: conflictID)
                 syncedDiskHashes[conflict.documentID] = saved.contentHash
             } catch let conflictError as VaultV2OptimisticConflictError {
                 try await refreshConflictAndRethrow(conflictError)
@@ -407,6 +443,7 @@ public final class VaultExternalChangeCoordinator {
                     try await refreshConflictAndRethrow(conflictError)
                 }
                 try await vaultStore.saveExternalConflicts(remainingConflicts)
+                try? await vaultStore.removeExternalResolutionIntent(conflictID: conflictID)
                 syncedDiskHashes.removeValue(forKey: conflict.documentID)
                 session.removeExternallyDeletedDocument(conflict.documentID, projectID: conflict.projectID)
             } else {
@@ -418,6 +455,7 @@ public final class VaultExternalChangeCoordinator {
                     expectDeletion: conflict.isExternalDeletion
                 )
                 try await vaultStore.saveExternalConflicts(remainingConflicts)
+                try? await vaultStore.removeExternalResolutionIntent(conflictID: conflictID)
                 if let accepted {
                     try session.applyDocumentEdits([
                         ProjectDocumentEdit(key: key, expectedBody: nil, body: conflict.externalDiskBody),
@@ -429,9 +467,8 @@ public final class VaultExternalChangeCoordinator {
                 }
             }
 
-        case .saveBothAsCopy(let copyTitle):
+        case .saveBothAsCopy:
             let kind = session.document(conflict.documentID)?.kind ?? .manuscript
-            let folderPath = VaultV2Layout.folderPath(forRelativePath: conflict.relativePath)
             do {
                 // Step 1: Verify disk has NOT changed a second time before touching any file.
                 try await vaultStore.verifyDiskMatchesConflict(conflict)
@@ -447,19 +484,32 @@ public final class VaultExternalChangeCoordinator {
                         folderPath: folderPath
                     )
                     try await vaultStore.saveExternalConflicts(remainingConflicts)
+                    try? await vaultStore.removeExternalResolutionIntent(conflictID: conflictID)
                     syncedDiskHashes[conflict.documentID] = savedLocal.contentHash
                 } else {
-                    let sanitizedTitle = copyTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                        ? "Conflict Copy"
-                        : copyTitle
                     let copyDoc = WritingDocument(
-                        id: WritingDocumentID(),
-                        title: sanitizedTitle,
+                        id: intent.plannedCopyDocumentID,
+                        title: intent.plannedCopyTitle,
                         body: conflict.externalDiskBody,
                         kind: kind
                     )
-                    // Step 2: Materialize and verify the external copy on disk FIRST before mutating original.
-                    let savedCopy = try await vaultStore.createDocument(copyDoc, inFolder: folderPath)
+                    // Step 2: Materialize or reuse unmodified external copy FIRST before mutating original.
+                    let savedCopy: VaultV2DocumentEntry
+                    let didCreateCopy: Bool
+                    if let existingCopy = try await vaultStore.documentEntry(for: copyDoc.id) {
+                        let existingProject = try await vaultStore.load()
+                        guard let loadedCopy = existingProject.documents.first(where: { $0.id == copyDoc.id }),
+                              ProjectDigest.hash(Data(loadedCopy.body.utf8)) == ProjectDigest.hash(Data(conflict.externalDiskBody.utf8)) else {
+                            throw VaultSyncPolicyError.invalidSyncState(
+                                "Existing conflict copy \(existingCopy.relativePath) was modified externally."
+                            )
+                        }
+                        savedCopy = existingCopy
+                        didCreateCopy = false
+                    } else {
+                        savedCopy = try await vaultStore.createDocument(copyDoc, inFolder: folderPath)
+                        didCreateCopy = true
+                    }
 
                     // Step 3: Replace original on disk with CAS against `conflict.externalContentHash`.
                     let savedLocal: VaultV2DocumentEntry
@@ -470,9 +520,9 @@ public final class VaultExternalChangeCoordinator {
                             expectedBaseContentHash: conflict.externalContentHash
                         )
                     } catch {
-                        // Only delete the just-created copy after confirming the original still matches
-                        // `conflict.externalContentHash`; if rollback fails or original changed, preserve
-                        // the copy for manual recovery and surface the error.
+                        // Only delete a just-created copy when BOTH original is still unmodified AND
+                        // the copy's path, POSIX file identity, and SHA-256 bytes still match creation.
+                        var rollbackNotes: [String] = []
                         let originalSafe: Bool
                         do {
                             try await vaultStore.verifyDiskMatchesConflict(conflict)
@@ -480,14 +530,32 @@ public final class VaultExternalChangeCoordinator {
                         } catch {
                             originalSafe = false
                         }
-                        if originalSafe {
-                            try await vaultStore.deleteDocument(id: copyDoc.id, moveToTrash: false)
+                        if originalSafe && didCreateCopy {
+                            do {
+                                let deleted = try await vaultStore.deleteUnmodifiedDocumentCopyIfMatches(
+                                    id: savedCopy.id,
+                                    expectedRelativePath: savedCopy.relativePath,
+                                    expectedFileIdentity: savedCopy.fileIdentity,
+                                    expectedContentHash: savedCopy.contentHash
+                                )
+                                if !deleted {
+                                    rollbackNotes.append("Preserved externally edited copy \(savedCopy.relativePath)")
+                                }
+                            } catch let copyErr {
+                                rollbackNotes.append("Copy rollback failed: \(copyErr.localizedDescription)")
+                            }
+                        }
+                        if !rollbackNotes.isEmpty {
+                            throw VaultSyncPolicyError.invalidSyncState(
+                                "\(error.localizedDescription) | Rollback issues: \(rollbackNotes.joined(separator: "; "))"
+                            )
                         }
                         throw error
                     }
 
                     // Step 4: Persist conflict removal BEFORE mutating in-memory session/coordinator state.
                     try await vaultStore.saveExternalConflicts(remainingConflicts)
+                    try? await vaultStore.removeExternalResolutionIntent(conflictID: conflictID)
 
                     session.adoptExternalDocument(copyDoc, folderPath: folderPath, projectID: conflict.projectID)
                     syncedDiskHashes[conflict.documentID] = savedLocal.contentHash
