@@ -79,15 +79,26 @@ final class ProjectRemoteBackupController {
         }
 
         let projectID = project.id
+        let expectedEpoch = session.activationEpoch
         tokenCheckTask?.cancel()
+        if projectChanged {
+            hasStoredToken = false
+        }
         guard loaded != nil else {
             hasStoredToken = false
             stopAutoBackup()
             return
         }
-        tokenCheckTask = Task { @MainActor [weak self] in
+        tokenCheckTask = Task { @MainActor [weak self, weak session] in
             let stored = await ManuscriptVersionActions.hasRemoteToken(for: projectID)
-            guard !Task.isCancelled, let self, self.observedProjectID == projectID else { return }
+            guard !Task.isCancelled,
+                  let self,
+                  self.observedProjectID == projectID,
+                  self.configProjectID == projectID,
+                  self.configActivationEpoch == expectedEpoch,
+                  session?.activeProject?.id == projectID,
+                  session?.activationEpoch == expectedEpoch
+            else { return }
             self.hasStoredToken = stored
             self.rescheduleAutoBackup()
         }
@@ -296,18 +307,26 @@ final class ProjectRemoteBackupController {
 
     func updateAutoBackupPolicy(
         _ policy: ProjectGitAutoBackupPolicy,
-        session: ProjectSession
+        session: ProjectSession,
+        credentialStore: any ProjectGitCredentialStore = KeychainGitCredentialStore()
     ) async {
         guard let activeProject = session.activeProject else { return }
         let targetProjectID = activeProject.id
         let targetEpoch = session.activationEpoch
+        let ownerChanged = configProjectID != targetProjectID || configActivationEpoch != targetEpoch
         var current: ProjectGitRemoteConfig?
-        if configProjectID == targetProjectID,
-           configActivationEpoch == targetEpoch,
-           let cached = config {
+        if !ownerChanged, let cached = config {
             current = cached
         } else {
-            // Never apply a cached config from another project or stale activation epoch.
+            // Reset stale owner state immediately so badges/scheduling from a prior project never linger.
+            tokenCheckTask?.cancel()
+            stopAutoBackup()
+            observedProjectID = targetProjectID
+            configProjectID = targetProjectID
+            configActivationEpoch = targetEpoch
+            config = nil
+            hasStoredToken = false
+            divergedConflict = nil
             current = ManuscriptVersionActions.loadRemoteConfig(in: activeProject.userData)
         }
         guard var resolvedConfig = current else {
@@ -321,13 +340,20 @@ final class ProjectRemoteBackupController {
                 token: nil,
                 expectedProjectID: targetProjectID,
                 expectedActivationEpoch: targetEpoch,
-                session: session
+                session: session,
+                credentialStore: credentialStore
+            )
+            let storedToken = await ManuscriptVersionActions.hasRemoteToken(
+                for: targetProjectID,
+                credentialStore: credentialStore
             )
             guard session.activeProject?.id == targetProjectID,
                   session.activationEpoch == targetEpoch else { return }
             config = saved
             configProjectID = targetProjectID
             configActivationEpoch = targetEpoch
+            observedProjectID = targetProjectID
+            hasStoredToken = storedToken
             rescheduleAutoBackup()
         } catch {
             lastErrorMessage = error.localizedDescription

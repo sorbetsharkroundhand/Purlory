@@ -445,6 +445,30 @@ import PurloryIntelligence
         return config
     }
 
+    private static var remoteMutationChains: [WritingProjectID: Task<Void, Never>] = [:]
+
+    private static func withSerializedRemoteMutation<T>(
+        for projectID: WritingProjectID,
+        _ operation: () async throws -> T
+    ) async throws -> T {
+        let previous = remoteMutationChains[projectID]
+        var finished: CheckedContinuation<Void, Never>?
+        let gate = Task<Void, Never> {
+            await withCheckedContinuation { continuation in
+                finished = continuation
+            }
+        }
+        remoteMutationChains[projectID] = gate
+        await previous?.value
+        defer {
+            finished?.resume()
+            if remoteMutationChains[projectID] == gate {
+                remoteMutationChains.removeValue(forKey: projectID)
+            }
+        }
+        return try await operation()
+    }
+
     @discardableResult static func saveRemoteConfig(
         _ config: ProjectGitRemoteConfig,
         token: String? = nil,
@@ -463,62 +487,102 @@ import PurloryIntelligence
             throw ProjectSessionError.staleRuntime
         }
         let targetEpoch = expectedActivationEpoch ?? session.activationEpoch
-        let validated = try config.validated()
-        let existing = loadRemoteConfig(in: project.userData)
-        let normalizedConfig = ProjectGitRemoteConfig(
-            remoteURL: validated.normalizedURLString,
-            branch: validated.branch,
-            username: validated.username,
-            autoBackupPolicy: config.autoBackupPolicy,
-            lastPushedCommitSHA: existing?.remoteURL == validated.normalizedURLString && existing?.branch == validated.branch
-                ? existing?.lastPushedCommitSHA : nil,
-            lastPushedAt: existing?.remoteURL == validated.normalizedURLString && existing?.branch == validated.branch
-                ? existing?.lastPushedAt : nil,
-            authMethod: config.authMethod
-        )
+        let targetProjectID = project.id
+        return try await withSerializedRemoteMutation(for: targetProjectID) {
+            guard let liveProject = session.activeProject,
+                  liveProject.id == targetProjectID,
+                  session.activationEpoch == targetEpoch else {
+                throw ProjectSessionError.staleRuntime
+            }
+            let validated = try config.validated()
+            let existing = loadRemoteConfig(in: liveProject.userData)
+            let normalizedConfig = ProjectGitRemoteConfig(
+                remoteURL: validated.normalizedURLString,
+                branch: validated.branch,
+                username: validated.username,
+                autoBackupPolicy: config.autoBackupPolicy,
+                lastPushedCommitSHA: existing?.remoteURL == validated.normalizedURLString && existing?.branch == validated.branch
+                    ? existing?.lastPushedCommitSHA : nil,
+                lastPushedAt: existing?.remoteURL == validated.normalizedURLString && existing?.branch == validated.branch
+                    ? existing?.lastPushedAt : nil,
+                authMethod: config.authMethod
+            )
 
-        var didWriteCredentials = false
-        var previousCredentials: ProjectGitRemoteCredentials?
-        if let token {
-            let trimmedToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmedToken.isEmpty {
-                previousCredentials = try? await credentialStore.loadCredentials(for: project.id)
-                guard session.activeProject?.id == project.id,
-                      session.activationEpoch == targetEpoch else {
-                    throw ProjectSessionError.staleRuntime
+            var didAttemptCredentialWrite = false
+            var attemptedCredentials: ProjectGitRemoteCredentials?
+            var previousCredentials: ProjectGitRemoteCredentials?
+            if let token {
+                let trimmedToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmedToken.isEmpty {
+                    // Distinguish genuine lookup failure from item-not-found (nil): NEVER overwrite
+                    // or delete an unreadable existing credential.
+                    previousCredentials = try await credentialStore.loadCredentials(for: targetProjectID)
+                    guard session.activeProject?.id == targetProjectID,
+                          session.activationEpoch == targetEpoch else {
+                        throw ProjectSessionError.staleRuntime
+                    }
+                    let nextCredentials = ProjectGitRemoteCredentials(username: validated.username, token: trimmedToken)
+                    attemptedCredentials = nextCredentials
+                    didAttemptCredentialWrite = true
+                    do {
+                        try await credentialStore.saveCredentials(nextCredentials, for: targetProjectID)
+                    } catch {
+                        if let current = try? await credentialStore.loadCredentials(for: targetProjectID),
+                           current == nextCredentials {
+                            if let previousCredentials {
+                                try? await credentialStore.saveCredentials(previousCredentials, for: targetProjectID)
+                            } else {
+                                try? await credentialStore.deleteCredentials(for: targetProjectID)
+                            }
+                        }
+                        throw error
+                    }
                 }
-                try await credentialStore.saveCredentials(
-                    ProjectGitRemoteCredentials(username: validated.username, token: trimmedToken),
-                    for: project.id
-                )
-                didWriteCredentials = true
             }
-        }
 
-        func rollbackCredentials() async {
-            guard didWriteCredentials else { return }
-            if let previousCredentials {
-                try? await credentialStore.saveCredentials(previousCredentials, for: project.id)
-            } else {
-                try? await credentialStore.deleteCredentials(for: project.id)
+            func rollbackCredentialsIfOwned() async {
+                guard didAttemptCredentialWrite, let attemptedCredentials else { return }
+                // Only restore/delete when the store still holds the exact value written by this request,
+                // so an older request's rollback can never clobber a superseding request's token.
+                guard let current = try? await credentialStore.loadCredentials(for: targetProjectID),
+                      current == attemptedCredentials else {
+                    return
+                }
+                if let previousCredentials {
+                    try? await credentialStore.saveCredentials(previousCredentials, for: targetProjectID)
+                } else {
+                    try? await credentialStore.deleteCredentials(for: targetProjectID)
+                }
             }
-        }
 
-        guard session.activeProject?.id == project.id,
-              session.activationEpoch == targetEpoch else {
-            await rollbackCredentials()
-            throw ProjectSessionError.staleRuntime
-        }
-        do {
+            guard session.activeProject?.id == targetProjectID,
+                  session.activationEpoch == targetEpoch else {
+                await rollbackCredentialsIfOwned()
+                throw ProjectSessionError.staleRuntime
+            }
+            let previousUserDataValue = liveProject.userData[ProjectGitRemoteConfig.userDataKey]
             let encoded = try JSONEncoder().encode(normalizedConfig)
-            try session.updateProjectUserData([
-                ProjectGitRemoteConfig.userDataKey: encoded
-            ], projectID: project.id)
-            try await session.saveNow()
-            return normalizedConfig
-        } catch {
-            await rollbackCredentials()
-            throw error
+            var didUpdateUserData = false
+            do {
+                try session.updateProjectUserData([
+                    ProjectGitRemoteConfig.userDataKey: encoded
+                ], projectID: targetProjectID)
+                didUpdateUserData = true
+                try await session.saveNow()
+                return normalizedConfig
+            } catch {
+                if didUpdateUserData {
+                    session.revertProjectUserDataKey(
+                        ProjectGitRemoteConfig.userDataKey,
+                        ifMatches: encoded,
+                        restore: previousUserDataValue,
+                        projectID: targetProjectID,
+                        expectedActivationEpoch: targetEpoch
+                    )
+                }
+                await rollbackCredentialsIfOwned()
+                throw error
+            }
         }
     }
 
@@ -546,15 +610,80 @@ import PurloryIntelligence
         guard let project = session.activeProject else {
             throw ProjectSessionError.staleRuntime
         }
-        try await credentialStore.deleteCredentials(for: project.id)
-        if let identity = session.runtimeIdentity {
-            try session.updateUserData(nil, for: ProjectGitRemoteConfig.userDataKey, identity: identity)
-        } else {
-            try session.updateProjectUserData([
-                ProjectGitRemoteConfig.userDataKey: Data()
-            ], projectID: project.id)
+        let targetProjectID = project.id
+        let targetEpoch = session.activationEpoch
+        try await withSerializedRemoteMutation(for: targetProjectID) {
+            guard let liveProject = session.activeProject,
+                  liveProject.id == targetProjectID,
+                  session.activationEpoch == targetEpoch else {
+                throw ProjectSessionError.staleRuntime
+            }
+            let previousCredentials = try await credentialStore.loadCredentials(for: targetProjectID)
+            guard session.activeProject?.id == targetProjectID,
+                  session.activationEpoch == targetEpoch else {
+                throw ProjectSessionError.staleRuntime
+            }
+            func restorePreviousIfEmpty() async {
+                guard let previousCredentials else { return }
+                // Only restore when the lookup succeeds and confirms the slot is empty;
+                // never overwrite an unreadable or superseding credential.
+                do {
+                    guard try await credentialStore.loadCredentials(for: targetProjectID) == nil else {
+                        return
+                    }
+                    try? await credentialStore.saveCredentials(previousCredentials, for: targetProjectID)
+                } catch {
+                    return
+                }
+            }
+            if previousCredentials != nil {
+                try await credentialStore.deleteCredentials(for: targetProjectID)
+            }
+            guard session.activeProject?.id == targetProjectID,
+                  session.activationEpoch == targetEpoch else {
+                await restorePreviousIfEmpty()
+                throw ProjectSessionError.staleRuntime
+            }
+            let previousUserDataValue = liveProject.userData[ProjectGitRemoteConfig.userDataKey]
+            var writtenData: Data?
+            var didUpdateUserData = false
+            do {
+                if let identity = session.runtimeIdentity {
+                    try session.updateUserData(nil, for: ProjectGitRemoteConfig.userDataKey, identity: identity)
+                    writtenData = nil
+                } else {
+                    let cleared = Data()
+                    try session.updateProjectUserData([
+                        ProjectGitRemoteConfig.userDataKey: cleared
+                    ], projectID: targetProjectID)
+                    writtenData = cleared
+                }
+                didUpdateUserData = true
+                try await session.saveNow()
+            } catch {
+                if didUpdateUserData, let writtenData {
+                    session.revertProjectUserDataKey(
+                        ProjectGitRemoteConfig.userDataKey,
+                        ifMatches: writtenData,
+                        restore: previousUserDataValue,
+                        projectID: targetProjectID,
+                        expectedActivationEpoch: targetEpoch
+                    )
+                } else if didUpdateUserData,
+                          let identity = session.runtimeIdentity,
+                          session.activeProject?.id == targetProjectID,
+                          session.activationEpoch == targetEpoch,
+                          session.activeProject?.userData[ProjectGitRemoteConfig.userDataKey] == nil {
+                    try? session.updateUserData(
+                        previousUserDataValue,
+                        for: ProjectGitRemoteConfig.userDataKey,
+                        identity: identity
+                    )
+                }
+                await restorePreviousIfEmpty()
+                throw error
+            }
         }
-        try await session.saveNow()
     }
 
     static func testRemoteConnection(
