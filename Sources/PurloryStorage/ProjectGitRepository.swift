@@ -189,18 +189,25 @@ package enum ProjectGitRepository {
         text: String,
         parentSHAs: [String] = [],
         timestamp: Date = .now,
+        writeWorkingTreeMirror: Bool = true,
+        updateMainRef: Bool = true,
+        initializeRepository: Bool = true,
         files: any ProjectFileSystem
     ) throws -> ProjectGitCommitRecord {
         try Task.checkCancellation()
-        try ensureInitialized(at: projectRoot, files: files)
+        if initializeRepository {
+            try ensureInitialized(at: projectRoot, files: files)
+        }
 
-        // Also update the canonical working-tree file at Manuscripts/<doc-id>.md for external Git tools.
-        let workingDir = try ProjectPaths.checked("Manuscripts", under: projectRoot)
-        try files.createDirectory(at: workingDir)
         let workingFileName = "\(documentID.rawValue.uuidString.lowercased()).md"
-        let workingFileURL = try ProjectPaths.checked("Manuscripts/\(workingFileName)", under: projectRoot)
         let textData = Data(text.utf8)
-        try files.writeAtomically(textData, to: workingFileURL)
+        if writeWorkingTreeMirror {
+            // Also update the canonical working-tree file at Manuscripts/<doc-id>.md for external Git tools.
+            let workingDir = try ProjectPaths.checked("Manuscripts", under: projectRoot)
+            try files.createDirectory(at: workingDir)
+            let workingFileURL = try ProjectPaths.checked("Manuscripts/\(workingFileName)", under: projectRoot)
+            try files.writeAtomically(textData, to: workingFileURL)
+        }
 
         let (blobSHA, blobBytes) = try writeObject(type: "blob", body: textData, at: projectRoot, files: files)
         _ = blobSHA
@@ -246,8 +253,10 @@ package enum ProjectGitRepository {
         try files.createDirectory(at: refURL.deletingLastPathComponent())
         try files.writeAtomically(Data((commitSHA + "\n").utf8), to: refURL)
 
-        let mainRefURL = try ProjectPaths.checked(".git/refs/heads/main", under: projectRoot)
-        try files.writeAtomically(Data((commitSHA + "\n").utf8), to: mainRefURL)
+        if updateMainRef {
+            let mainRefURL = try ProjectPaths.checked(".git/refs/heads/main", under: projectRoot)
+            try files.writeAtomically(Data((commitSHA + "\n").utf8), to: mainRefURL)
+        }
 
         return ProjectGitCommitRecord(
             sha: commitSHA,

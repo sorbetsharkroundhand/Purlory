@@ -76,9 +76,21 @@ public final class ProjectSession {
     @ObservationIgnored package var didSkipConflictedDocumentsOnSave: ((WritingProject, Set<WritingDocumentID>) async -> Void)?
     @ObservationIgnored private var generation: UInt64 = 0
     @ObservationIgnored private var dirtyGeneration: UInt64?
+    @ObservationIgnored private var dirtyBodyDocumentIDs: Set<WritingDocumentID> = []
+    @ObservationIgnored private var hasStructuralDirtyChanges = false
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private var suspensionReleaseCheck: (() -> Bool)?
     @ObservationIgnored private var pendingPurgedDocumentIDs: Set<WritingDocumentID> = []
+    @ObservationIgnored private var restoredConflictIDs: Set<WritingDocumentID> = []
+    @ObservationIgnored private var activeVaultSecurityScopedURL: URL?
+
+    package var vaultRegistry: VaultV2RegistryStore {
+        VaultV2RegistryStore(root: store.root)
+    }
+
+    deinit {
+        activeVaultSecurityScopedURL?.stopAccessingSecurityScopedResource()
+    }
 
     public init(
         store: ProjectStore,
@@ -142,7 +154,7 @@ public final class ProjectSession {
               !project.documents[index].source.isSameVersion(as: source) else { return }
         project.documents[index].source = source
         publishProject(project, metadataChanged: false)
-        noteDocumentChange(); markDirty()
+        noteDocumentChange(); markDirty(structural: false, bodyDocumentIDs: [key.documentID])
     }
 
     /// Validate every source before publishing any replacement. Selection is not a write address.
@@ -161,10 +173,15 @@ public final class ProjectSession {
             }
         }
         guard !replacements.isEmpty else { return }
-        for (index, body) in replacements { project.documents[index].body = body }
+        var editedIDs: [WritingDocumentID] = []
+        editedIDs.reserveCapacity(replacements.count)
+        for (index, body) in replacements {
+            project.documents[index].body = body
+            editedIDs.append(project.documents[index].id)
+        }
         externalSourceRevision &+= 1
         publishProject(project, metadataChanged: false)
-        noteDocumentChange(); markDirty()
+        noteDocumentChange(); markDirty(structural: false, bodyDocumentIDs: editedIDs)
     }
 
     func reorderDocuments(_ ids: some Sequence<WritingDocumentID>, projectID: WritingProjectID) {
@@ -208,6 +225,28 @@ public final class ProjectSession {
         phase = .loading
         lastErrorMessage = nil
         do {
+            let registry = try vaultRegistry.load()
+            if case .vaultV2(let activeVaultProjectID, let activeVaultPath) = registry.activeTarget {
+                let entry = registry.registeredVault(for: activeVaultProjectID)
+                    ?? VaultV2RegisteredVault(
+                        projectID: activeVaultProjectID,
+                        vaultPath: activeVaultPath,
+                        ownership: .purloryManaged
+                    )
+                let loaded = try await loadRegisteredVault(entry)
+                replaceSecurityScopedURL(loaded.securityScopedURL)
+                activePersistence = loaded.persistence
+                await sourceSearchIndex.registerPersistence(loaded.persistence, for: loaded.project.id)
+                assetCatalog = loaded.catalog
+                adopt(loaded.project)
+                restoredConflictIDs = Set(loaded.persistedConflicts.map(\.documentID))
+                hasLoadedActiveProject = true
+                phase = .ready
+                recordRecent(loaded.project)
+                await resolveRecentProjects(activeProject: loaded.project)
+                return
+            }
+
             let existing = try await store.activeProject()
             let initialID = existing == nil ? try await initialProject?() : nil
             let initial: WritingProject?
@@ -220,6 +259,11 @@ public final class ProjectSession {
             let project: WritingProject?
             if let initialID { project = try await store.activateInitialProject(id: initialID, expected: candidate) }
             else { project = candidate }
+            replaceSecurityScopedURL(nil)
+            activePersistence = LegacyProjectPersistence(store: store)
+            if let project {
+                await sourceSearchIndex.registerPersistence(nil, for: project.id)
+            }
             assetCatalog = catalog
             adopt(project)
             hasLoadedActiveProject = true
@@ -233,7 +277,7 @@ public final class ProjectSession {
         }
     }
 
-    /// Switch only after ProjectStore has verified and activated the target.
+    /// Switch only after ProjectStore or Vault v2 registry has verified and activated the target.
     public func activateProject(id: WritingProjectID) async throws {
         try await activateProject(preparing: { id })
     }
@@ -247,10 +291,40 @@ public final class ProjectSession {
             try await flush()
             phase = .loading
             let id = try await prepare()
+            if let entry = try vaultRegistry.registeredVault(for: id) {
+                let loaded = try await loadRegisteredVault(entry)
+                do {
+                    try vaultRegistry.recordActiveVault(
+                        projectID: id,
+                        vaultURL: loaded.resolvedURL,
+                        ownership: entry.ownership,
+                        createSecurityBookmark: false
+                    )
+                } catch {
+                    loaded.securityScopedURL?.stopAccessingSecurityScopedResource()
+                    throw error
+                }
+                replaceSecurityScopedURL(loaded.securityScopedURL)
+                activePersistence = loaded.persistence
+                await sourceSearchIndex.registerPersistence(loaded.persistence, for: loaded.project.id)
+                assetCatalog = loaded.catalog
+                adopt(loaded.project)
+                restoredConflictIDs = Set(loaded.persistedConflicts.map(\.documentID))
+                hasLoadedActiveProject = true
+                phase = .ready
+                savePhase = .saved
+                lastErrorMessage = nil
+                recordRecent(loaded.project)
+                mergeRecentSummary(loaded.project)
+                return
+            }
+
             let expected = prepareProject == nil ? nil : try await preparedForAdoption(store.load(id: id))
             let catalog = try await store.assetCatalog(id: id)
             let project = try await store.activateAndLoad(id: id, expected: expected)
+            try? vaultRegistry.markLegacyProjectActive()
             // Activation has committed. Adoption intentionally has no cancellation point.
+            replaceSecurityScopedURL(nil)
             activePersistence = LegacyProjectPersistence(store: store)
             await sourceSearchIndex.registerPersistence(nil, for: project.id)
             assetCatalog = catalog
@@ -306,11 +380,39 @@ public final class ProjectSession {
         isTransitioning = true
         defer { finishTransition() }
         do {
+            let registry = try vaultRegistry.load()
+            if case .vaultV2(let activeVaultProjectID, let activeVaultPath) = registry.activeTarget {
+                let entry = registry.registeredVault(for: activeVaultProjectID)
+                    ?? VaultV2RegisteredVault(
+                        projectID: activeVaultProjectID,
+                        vaultPath: activeVaultPath,
+                        ownership: .purloryManaged
+                    )
+                let loaded = try await loadRegisteredVault(entry)
+                releaseOwner()
+                replaceSecurityScopedURL(loaded.securityScopedURL)
+                activePersistence = loaded.persistence
+                await sourceSearchIndex.registerPersistence(loaded.persistence, for: loaded.project.id)
+                assetCatalog = loaded.catalog
+                phase = .ready
+                adopt(loaded.project)
+                restoredConflictIDs = Set(loaded.persistedConflicts.map(\.documentID))
+                suspensionReleaseCheck = nil
+                hasLoadedActiveProject = true
+                lastErrorMessage = nil
+                return
+            }
+
             let project = try await preparedForAdoption(store.activeProject())
             let catalog: ProjectAssetCatalog?
             if let project { catalog = try await store.assetCatalog(id: project.id) }
             else { catalog = nil }
             releaseOwner()
+            replaceSecurityScopedURL(nil)
+            activePersistence = LegacyProjectPersistence(store: store)
+            if let project {
+                await sourceSearchIndex.registerPersistence(nil, for: project.id)
+            }
             assetCatalog = catalog
             phase = project == nil ? .needsProject : .ready
             adopt(project)
@@ -335,7 +437,9 @@ public final class ProjectSession {
             let expected = prepareProject == nil ? nil : try await preparedForAdoption(store.load(id: project.id))
             let catalog = try await store.assetCatalog(id: project.id)
             let verified = try await store.activateAndLoad(id: project.id, expected: expected)
+            try? vaultRegistry.markLegacyProjectActive()
             // Activation has committed. Adoption intentionally has no cancellation point.
+            replaceSecurityScopedURL(nil)
             activePersistence = LegacyProjectPersistence(store: store)
             await sourceSearchIndex.registerPersistence(nil, for: verified.id)
             assetCatalog = catalog
@@ -373,7 +477,9 @@ public final class ProjectSession {
             let expected = try await preparedForAdoption(copy)
             let catalog = try await store.assetCatalog(id: copy.id)
             let verified = try await store.activateAndLoad(id: copy.id, expected: expected)
+            try? vaultRegistry.markLegacyProjectActive()
             // All fallible work precedes the durable marker; adoption has no cancellation point.
+            replaceSecurityScopedURL(nil)
             activePersistence = LegacyProjectPersistence(store: store)
             await sourceSearchIndex.registerPersistence(nil, for: verified.id)
             assetCatalog = catalog
@@ -431,6 +537,7 @@ public final class ProjectSession {
         cancelAutosave()
         do {
             try await flush()
+            replaceSecurityScopedURL(nil)
             activePersistence = persistence
             await sourceSearchIndex.registerPersistence(persistence, for: project.id)
             assetCatalog = catalog
@@ -565,7 +672,7 @@ public final class ProjectSession {
         externalSourceRevision &+= 1
         publishProject(project, metadataChanged: false)
         noteDocumentChange()
-        markDirty()
+        markDirty(structural: false, bodyDocumentIDs: [selectedDocumentID])
     }
 
     /// Captured ownership gates writer edits exactly like other project-scoped work.
@@ -859,7 +966,15 @@ public final class ProjectSession {
         while let targetGeneration = dirtyGeneration, let snapshot = activeProject {
             cancelAutosave()
             savePhase = .saving
-            let conflictedIDs = conflictedDocumentIDsProvider?() ?? []
+            let conflictedIDs = conflictedDocumentIDsProvider?() ?? restoredConflictIDs
+            let snapshotDirtyBodyIDs = dirtyBodyDocumentIDs
+            let snapshotHasStructural = hasStructuralDirtyChanges
+            let dirtyHint = ProjectPersistenceDirtyHint(
+                bodyOnlyDocumentIDs: snapshotDirtyBodyIDs,
+                hasStructuralChanges: snapshotHasStructural
+            )
+            dirtyBodyDocumentIDs.removeAll(keepingCapacity: true)
+            hasStructuralDirtyChanges = false
             let outcome: ProjectPersistenceSaveOutcome
             do {
                 let purgedIDs = snapshotPendingPurgedDocumentIDs()
@@ -868,15 +983,20 @@ public final class ProjectSession {
                     snapshot,
                     expectedDocumentHashes: expectedHashes,
                     allowDocumentRemovalIDs: purgedIDs,
-                    excludedConflictedDocumentIDs: conflictedIDs
+                    excludedConflictedDocumentIDs: conflictedIDs,
+                    dirtyHint: dirtyHint
                 )
                 clearPendingPurgedDocumentIDs(purgedIDs)
             } catch let conflict as VaultV2OptimisticConflictError {
+                dirtyBodyDocumentIDs.formUnion(snapshotDirtyBodyIDs)
+                hasStructuralDirtyChanges = hasStructuralDirtyChanges || snapshotHasStructural
                 didEncounterVaultConflict?(snapshot, conflict)
                 savePhase = .failed
                 lastErrorMessage = conflict.localizedDescription
                 throw conflict
             } catch {
+                dirtyBodyDocumentIDs.formUnion(snapshotDirtyBodyIDs)
+                hasStructuralDirtyChanges = hasStructuralDirtyChanges || snapshotHasStructural
                 savePhase = .failed
                 lastErrorMessage = error.localizedDescription
                 throw error
@@ -889,6 +1009,8 @@ public final class ProjectSession {
 
             if dirtyGeneration == targetGeneration {
                 dirtyGeneration = nil
+                dirtyBodyDocumentIDs.removeAll(keepingCapacity: true)
+                hasStructuralDirtyChanges = false
                 savePhase = .saved
                 lastErrorMessage = nil
                 return
@@ -904,13 +1026,14 @@ public final class ProjectSession {
         do {
             do {
                 try await flush()
-                if let snapshot = activeProject,
-                   let conflictedIDs = conflictedDocumentIDsProvider?(),
-                   !conflictedIDs.isEmpty {
-                    try await activePersistence.preserveUnresolvedConflictCopiesOnTermination(
-                        for: conflictedIDs,
-                        in: snapshot
-                    )
+                if let snapshot = activeProject {
+                    let conflictedIDs = conflictedDocumentIDsProvider?() ?? restoredConflictIDs
+                    if !conflictedIDs.isEmpty {
+                        try await activePersistence.preserveUnresolvedConflictCopiesOnTermination(
+                            for: conflictedIDs,
+                            in: snapshot
+                        )
+                    }
                 }
             } catch let conflict as VaultV2OptimisticConflictError {
                 guard let snapshot = activeProject else { throw conflict }
@@ -957,7 +1080,10 @@ public final class ProjectSession {
         activationEpoch &+= 1
         cancelAutosave()
         dirtyGeneration = nil
+        dirtyBodyDocumentIDs.removeAll(keepingCapacity: true)
+        hasStructuralDirtyChanges = false
         pendingPurgedDocumentIDs.removeAll()
+        restoredConflictIDs.removeAll()
         activeProject = project
 
         guard let project else {
@@ -1014,10 +1140,60 @@ public final class ProjectSession {
         if let snapshot = selectedDocumentSnapshot { documentDidChange?(snapshot) }
     }
 
-    private func markDirty() {
+    private func markDirty(
+        structural: Bool = true,
+        bodyDocumentIDs: [WritingDocumentID] = []
+    ) {
+        if structural || bodyDocumentIDs.isEmpty {
+            hasStructuralDirtyChanges = true
+        } else {
+            dirtyBodyDocumentIDs.formUnion(bodyDocumentIDs)
+        }
         dirtyGeneration = generation
         if savePhase != .dirty { savePhase = .dirty }
         scheduleAutosave()
+    }
+
+    private func replaceSecurityScopedURL(_ next: URL?) {
+        if activeVaultSecurityScopedURL != next {
+            activeVaultSecurityScopedURL?.stopAccessingSecurityScopedResource()
+            activeVaultSecurityScopedURL = next
+        }
+    }
+
+    private func loadRegisteredVault(_ entry: VaultV2RegisteredVault) async throws -> (
+        persistence: VaultV2ProjectPersistence,
+        project: WritingProject,
+        catalog: ProjectAssetCatalog,
+        persistedConflicts: [VaultV2Conflict],
+        resolvedURL: URL,
+        securityScopedURL: URL?
+    ) {
+        let resolved = try vaultRegistry.resolveVaultLocation(for: entry)
+        do {
+            if let refreshed = resolved.refreshedBookmarkData {
+                try? vaultRegistry.updateBookmark(refreshed, for: entry.projectID)
+            }
+            let vaultStore = VaultV2Store(vaultRoot: resolved.url)
+            let openResult = try await vaultStore.reconcileDiskBaselineOnOpen()
+            guard openResult.project.id == entry.projectID else {
+                throw ProjectStoreError.invalidManifest
+            }
+            let persistence = VaultV2ProjectPersistence(store: vaultStore)
+            await persistence.seedBaseline(project: openResult.project, manifest: openResult.manifest)
+            let catalog = try await vaultStore.assetCatalog()
+            return (
+                persistence,
+                openResult.project,
+                catalog,
+                openResult.persistedConflicts,
+                resolved.url,
+                resolved.securityScopedURL
+            )
+        } catch {
+            resolved.securityScopedURL?.stopAccessingSecurityScopedResource()
+            throw error
+        }
     }
 
     private func scheduleAutosave() {
@@ -1067,6 +1243,7 @@ public final class ProjectSession {
 
     private func resolveRecentProjects(activeProject: WritingProject?) async {
         let stored = defaults.stringArray(forKey: Self.recentProjectsPreferenceKey) ?? []
+        let registry = (try? vaultRegistry.load()) ?? VaultV2ActiveRegistry()
         var resolved: [RecentProjectSummary] = []
         var firstFailure: String?
 
@@ -1083,6 +1260,11 @@ public final class ProjectSession {
                         id: activeProject.id,
                         title: activeProject.title,
                         mode: activeProject.mode)
+                } else if let vaultEntry = registry.registeredVault(for: id) {
+                    let location = try vaultRegistry.resolveVaultLocation(for: vaultEntry)
+                    defer { location.securityScopedURL?.stopAccessingSecurityScopedResource() }
+                    let manifest = try await VaultV2Store(vaultRoot: location.url).manifest()
+                    summary = RecentProjectSummary(id: manifest.id, title: manifest.title, mode: manifest.mode)
                 } else {
                     let meta = try await store.projectSummary(id: id)
                     summary = RecentProjectSummary(id: meta.id, title: meta.title, mode: meta.mode)

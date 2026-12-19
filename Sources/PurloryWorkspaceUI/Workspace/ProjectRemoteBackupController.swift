@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import os
 import PurloryFoundation
 import PurloryStorage
 
@@ -104,6 +105,7 @@ final class ProjectRemoteBackupController {
         branch: String,
         token: String?,
         autoBackupPolicy: ProjectGitAutoBackupPolicy,
+        allowPublicRepository: Bool = false,
         session: ProjectSession,
         credentialStore: any ProjectGitCredentialStore = KeychainGitCredentialStore(),
         transport: any ProjectGitHTTPTransport = URLSessionGitHTTPTransport()
@@ -122,10 +124,27 @@ final class ProjectRemoteBackupController {
             autoBackupPolicy: autoBackupPolicy,
             authMethod: resolvedAuthMethod
         )
+        let validated = try draft.validated()
         isSyncing = true
         lastErrorMessage = nil
         lastStatusMessage = nil
         defer { isSyncing = false }
+
+        if !allowPublicRepository {
+            let resolvedToken: String?
+            if let token, !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                resolvedToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
+            } else if let projectID = session.activeProject?.id {
+                resolvedToken = try? await credentialStore.loadCredentials(for: projectID)?.token
+            } else {
+                resolvedToken = nil
+            }
+            try await Self.guardAgainstUnconfirmedPublicGitHubRepository(
+                validated: validated,
+                token: resolvedToken,
+                transport: transport
+            )
+        }
 
         let status = try await ManuscriptVersionActions.testRemoteConnection(
             config: draft,
@@ -347,8 +366,31 @@ final class ProjectRemoteBackupController {
         let projectID = project.id
         let persistence = session.activePersistence
 
-        await withTaskGroup(of: Void.self) { group in
-            group.addTask {
+        // Enforce a strict wall-clock bound even when the underlying transport ignores Task
+        // cancellation: `withTaskGroup` awaits all children after `cancelAll()`, whereas a
+        // resume-once continuation returns immediately when the timeout fires.
+        let settled = OSAllocatedUnfairLock(initialState: false)
+        let pushTaskHolder = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
+        let timeoutTaskHolder = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
+        defer {
+            pushTaskHolder.withLock { $0 }?.cancel()
+            timeoutTaskHolder.withLock { $0 }?.cancel()
+        }
+
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let resumeOnce: @Sendable () -> Void = {
+                let shouldResume = settled.withLock { done -> Bool in
+                    if done { return false }
+                    done = true
+                    return true
+                }
+                if shouldResume {
+                    continuation.resume()
+                }
+            }
+
+            let pushTask = Task.detached(priority: .userInitiated) {
+                defer { resumeOnce() }
                 guard let credentials = try? await credentialStore.loadCredentials(for: projectID),
                       !credentials.token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 else { return }
@@ -361,12 +403,62 @@ final class ProjectRemoteBackupController {
                     transport: transport
                 )
             }
-            group.addTask {
+            pushTaskHolder.withLock { $0 = pushTask }
+
+            let timeoutTask = Task.detached(priority: .userInitiated) {
                 try? await Task.sleep(for: timeout)
+                pushTask.cancel()
+                resumeOnce()
             }
-            _ = await group.next()
-            group.cancelAll()
+            timeoutTaskHolder.withLock { $0 = timeoutTask }
         }
+    }
+
+    private struct GitHubRepositoryVisibilityResponse: Decodable {
+        let isPrivate: Bool
+        let fullName: String?
+
+        private enum CodingKeys: String, CodingKey {
+            case isPrivate = "private"
+            case fullName = "full_name"
+        }
+    }
+
+    private static func guardAgainstUnconfirmedPublicGitHubRepository(
+        validated: ValidatedProjectGitRemoteConfig,
+        token: String?,
+        transport: any ProjectGitHTTPTransport
+    ) async throws {
+        guard validated.baseURL.host?.lowercased() == "github.com" else { return }
+        let segments = validated.baseURL.path.split(separator: "/").map(String.init)
+        guard segments.count >= 2 else { return }
+        let owner = segments[0]
+        var repo = segments[1]
+        if repo.hasSuffix(".git") {
+            repo = String(repo.dropLast(4))
+        }
+        guard !owner.isEmpty, !repo.isEmpty,
+              let apiURL = URL(string: "https://api.github.com/repos/\(owner)/\(repo)") else {
+            return
+        }
+        var request = URLRequest(url: apiURL)
+        request.httpMethod = "GET"
+        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        request.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
+        request.setValue("Purlory", forHTTPHeaderField: "User-Agent")
+        if let token, !token.isEmpty {
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+
+        // Only block when GitHub API explicitly confirms the repository is public (`private == false`).
+        // Non-200 responses (e.g. fine-grained git-only PATs or non-GitHub mirrors) proceed to Smart HTTP check.
+        guard let (data, response) = try? await transport.send(request),
+              response.statusCode == 200,
+              let visibility = try? JSONDecoder().decode(GitHubRepositoryVisibilityResponse.self, from: data),
+              !visibility.isPrivate else {
+            return
+        }
+        throw ProjectGitRemoteError.publicRepositoryConfirmationRequired(visibility.fullName ?? "\(owner)/\(repo)")
     }
 
     private func rescheduleAutoBackup() {

@@ -85,6 +85,55 @@ public struct VaultV2GitRestoreResult: Equatable, Sendable {
 // MARK: - VaultV2Store Pure-Swift Git v2 & Remote Push API
 
 public extension VaultV2Store {
+    /// Commits a per-manuscript version snapshot inside Vault v2's `.git/objects/` and
+    /// `.git/refs/heads/manuscripts/<doc-id>/<token>` without creating a working-tree `Manuscripts/`
+    /// folder or overwriting `.git/refs/heads/main`.
+    func commitManuscriptGitVersion(
+        documentID: WritingDocumentID,
+        branch: String = "본편",
+        message: String,
+        text: String,
+        parentSHAs: [String] = [],
+        timestamp: Date = .now
+    ) throws -> ProjectGitCommitRecord {
+        let currentManifest = try manifest()
+        guard let doc = currentManifest.documents.first(where: { $0.id == documentID }),
+              doc.kind == .manuscript else {
+            throw ProjectStoreError.invalidManifest
+        }
+        return try VaultV2GitRepository.withVaultFileLock(at: vaultRoot, files: files) {
+            try VaultV2GitRepository.ensureVaultInitialized(at: vaultRoot, files: files)
+            return try ProjectGitRepository.commitManuscript(
+                at: vaultRoot,
+                documentID: documentID,
+                branch: branch,
+                message: message,
+                text: text,
+                parentSHAs: parentSHAs,
+                timestamp: timestamp,
+                writeWorkingTreeMirror: false,
+                updateMainRef: false,
+                initializeRepository: false,
+                files: files
+            )
+        }
+    }
+
+    /// Reads the exact UTF-8 prose stored in a Vault v2 manuscript Git version commit.
+    func readManuscriptGitBlob(
+        commitSHA: String,
+        documentID: WritingDocumentID
+    ) throws -> String {
+        try VaultV2GitRepository.withVaultFileLock(at: vaultRoot, files: files) {
+            try ProjectGitRepository.readBlobText(
+                at: vaultRoot,
+                commitSHA: commitSHA,
+                documentID: documentID,
+                files: files
+            )
+        }
+    }
+
     /// Captures a Git v2 commit of all durable Vault v2 `.md` documents and durable `.purlory/` metadata,
     /// strictly excluding derived intelligence (`.purlory/knowledge.sqlite3*`, `.purlory/cache/`),
     /// `.purlory/.vault.lock`, `.purlory/sync/`, and `.git/`.

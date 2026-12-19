@@ -97,7 +97,7 @@ import PurloryIntelligence
               postSave.body.utf16.elementsEqual(source.body.utf16)
         else { throw ProjectSessionError.staleRuntime }
 
-        let gitCommit = try await session.store.commitManuscriptGitVersion(
+        let gitCommit = try await session.activePersistence.commitManuscriptGitVersion(
             projectID: source.identity.key.projectID,
             documentID: source.identity.key.documentID,
             branch: version.branchName,
