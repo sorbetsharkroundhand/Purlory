@@ -477,9 +477,12 @@ import PurloryIntelligence
             authMethod: config.authMethod
         )
 
+        var didWriteCredentials = false
+        var previousCredentials: ProjectGitRemoteCredentials?
         if let token {
             let trimmedToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmedToken.isEmpty {
+                previousCredentials = try? await credentialStore.loadCredentials(for: project.id)
                 guard session.activeProject?.id == project.id,
                       session.activationEpoch == targetEpoch else {
                     throw ProjectSessionError.staleRuntime
@@ -488,19 +491,35 @@ import PurloryIntelligence
                     ProjectGitRemoteCredentials(username: validated.username, token: trimmedToken),
                     for: project.id
                 )
+                didWriteCredentials = true
+            }
+        }
+
+        func rollbackCredentials() async {
+            guard didWriteCredentials else { return }
+            if let previousCredentials {
+                try? await credentialStore.saveCredentials(previousCredentials, for: project.id)
+            } else {
+                try? await credentialStore.deleteCredentials(for: project.id)
             }
         }
 
         guard session.activeProject?.id == project.id,
               session.activationEpoch == targetEpoch else {
+            await rollbackCredentials()
             throw ProjectSessionError.staleRuntime
         }
-        let encoded = try JSONEncoder().encode(normalizedConfig)
-        try session.updateProjectUserData([
-            ProjectGitRemoteConfig.userDataKey: encoded
-        ], projectID: project.id)
-        try await session.saveNow()
-        return normalizedConfig
+        do {
+            let encoded = try JSONEncoder().encode(normalizedConfig)
+            try session.updateProjectUserData([
+                ProjectGitRemoteConfig.userDataKey: encoded
+            ], projectID: project.id)
+            try await session.saveNow()
+            return normalizedConfig
+        } catch {
+            await rollbackCredentials()
+            throw error
+        }
     }
 
     static func hasRemoteToken(
