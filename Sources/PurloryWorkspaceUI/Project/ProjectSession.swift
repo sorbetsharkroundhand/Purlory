@@ -71,6 +71,8 @@ public final class ProjectSession {
     private let prepareProject: (@Sendable (WritingProject, ProjectStore) async throws -> WritingProject)?
     @ObservationIgnored package var persistenceBaselineProvider: (() -> [WritingDocumentID: String]?)?
     @ObservationIgnored package var conflictedDocumentIDsProvider: (() -> Set<WritingDocumentID>)?
+    @ObservationIgnored package var requiredConflictEntriesProvider: (() -> Set<VaultV2Store.ConflictJournalRequirement>)?
+    @ObservationIgnored private var pendingConflictJournalCommit: (() async throws -> Void)?
     @ObservationIgnored package var didCommitPersistence: ((WritingProject, ProjectPersistenceSaveOutcome) -> Void)?
     @ObservationIgnored package var didRefreshPartialSyncedHashes: (([WritingDocumentID: String]) -> Void)?
     @ObservationIgnored package var didEncounterVaultConflict: ((WritingProject, VaultV2OptimisticConflictError) async -> Void)?
@@ -640,8 +642,25 @@ public final class ProjectSession {
                 throw ProjectSessionError.staleRuntime
             }
             let plan = try buildMerged(liveProject)
+            if plan.saveFirst || !plan.excludedConflictedDocumentIDs.isEmpty {
+                do {
+                    try await beforeSave?(plan.excludedConflictedDocumentIDs)
+                    pendingConflictJournalCommit = nil
+                } catch {
+                    if let beforeSave {
+                        pendingConflictJournalCommit = {
+                            try await beforeSave(plan.excludedConflictedDocumentIDs)
+                        }
+                    }
+                    if dirtyGeneration == nil {
+                        dirtyGeneration = generation
+                    }
+                    hasStructuralDirtyChanges = true
+                    savePhase = .failed
+                    throw error
+                }
+            }
             if plan.saveFirst {
-                try await beforeSave?(plan.excludedConflictedDocumentIDs)
                 let outcome = try await activePersistence.save(
                     plan.project,
                     expectedDocumentHashes: nil,
@@ -1127,8 +1146,20 @@ public final class ProjectSession {
         while let targetGeneration = dirtyGeneration, let snapshot = activeProject {
             cancelAutosave()
             savePhase = .saving
+            if let pendingJournalCommit = pendingConflictJournalCommit {
+                do {
+                    try await pendingJournalCommit()
+                    pendingConflictJournalCommit = nil
+                } catch {
+                    if dirtyGeneration == nil { dirtyGeneration = targetGeneration }
+                    savePhase = .failed
+                    lastErrorMessage = error.localizedDescription
+                    throw error
+                }
+            }
             let providerIDs = conflictedDocumentIDsProvider?() ?? []
             let conflictedIDs = providerIDs.union(restoredConflictIDs)
+            let requiredEntries = requiredConflictEntriesProvider?() ?? []
             let snapshotDirtyBodyIDs = dirtyBodyDocumentIDs
             let snapshotHasStructural = hasStructuralDirtyChanges
             let dirtyHint = ProjectPersistenceDirtyHint(
@@ -1141,13 +1172,24 @@ public final class ProjectSession {
             do {
                 let purgedIDs = snapshotPendingPurgedDocumentIDs()
                 let expectedHashes = persistenceBaselineProvider?()
-                outcome = try await activePersistence.save(
-                    snapshot,
-                    expectedDocumentHashes: expectedHashes,
-                    allowDocumentRemovalIDs: purgedIDs,
-                    excludedConflictedDocumentIDs: conflictedIDs,
-                    dirtyHint: dirtyHint
-                )
+                if let vaultPersistence = activePersistence as? VaultV2ProjectPersistence {
+                    outcome = try await vaultPersistence.save(
+                        snapshot,
+                        expectedDocumentHashes: expectedHashes,
+                        allowDocumentRemovalIDs: purgedIDs,
+                        excludedConflictedDocumentIDs: conflictedIDs,
+                        dirtyHint: dirtyHint,
+                        requiredConflictEntries: requiredEntries
+                    )
+                } else {
+                    outcome = try await activePersistence.save(
+                        snapshot,
+                        expectedDocumentHashes: expectedHashes,
+                        allowDocumentRemovalIDs: purgedIDs,
+                        excludedConflictedDocumentIDs: conflictedIDs,
+                        dirtyHint: dirtyHint
+                    )
+                }
                 clearPendingPurgedDocumentIDs(purgedIDs)
             } catch let conflict as VaultV2OptimisticConflictError {
                 dirtyBodyDocumentIDs.formUnion(snapshotDirtyBodyIDs)

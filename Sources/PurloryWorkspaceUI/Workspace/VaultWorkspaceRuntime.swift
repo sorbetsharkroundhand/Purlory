@@ -726,6 +726,7 @@ public final class VaultWorkspaceRuntime {
         clearMirroredBaseline()
         boundSession?.persistenceBaselineProvider = nil
         boundSession?.conflictedDocumentIDsProvider = nil
+        boundSession?.requiredConflictEntriesProvider = nil
         boundSession?.didCommitPersistence = nil
         boundSession?.didRefreshPartialSyncedHashes = nil
         boundSession?.didEncounterVaultConflict = nil
@@ -790,6 +791,22 @@ public final class VaultWorkspaceRuntime {
                 }
             }
             return ids
+        }
+
+        session.requiredConflictEntriesProvider = { [weak self] in
+            guard let self, self.boundProjectID == projectID else { return [] }
+            var entries = Set<VaultV2Store.ConflictJournalRequirement>()
+            for conflict in self.externalChanges.pendingConflicts {
+                entries.insert(.init(journal: .external, conflictID: conflict.id, documentID: conflict.documentID))
+            }
+            if let ckConflicts = self.syncCoordinator?.cloudKitConflicts {
+                for conflict in ckConflicts {
+                    if let docID = conflict.documentID {
+                        entries.insert(.init(journal: .cloudKit, conflictID: conflict.id, documentID: docID))
+                    }
+                }
+            }
+            return entries
         }
 
         session.didSkipConflictedDocumentsOnSave = { [weak self] snapshot, _ in
@@ -1126,6 +1143,10 @@ public final class VaultWorkspaceRuntime {
                     beforeSave: { _ in
                         if !conflictsToPreserve.isEmpty {
                             try await store.saveExternalConflicts(conflictsToPreserve)
+                            for conflict in conflictsToPreserve {
+                                self.externalChanges.recordSyncedHash(conflict.baseContentHash, for: conflict.documentID)
+                                self.externalChanges.recordConflict(conflict)
+                            }
                         }
                     },
                     buildMerged: { liveProject in
