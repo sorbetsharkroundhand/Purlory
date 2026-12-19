@@ -31,7 +31,8 @@ public protocol ProjectPersistence: Sendable {
     func save(
         _ project: WritingProject,
         expectedDocumentHashes: [WritingDocumentID: String]?,
-        allowDocumentRemovalIDs: Set<WritingDocumentID>
+        allowDocumentRemovalIDs: Set<WritingDocumentID>,
+        excludedConflictedDocumentIDs: Set<WritingDocumentID>
     ) async throws -> ProjectPersistenceSaveOutcome
 
     func addAsset(_ data: Data, reference: String, projectID: WritingProjectID) async throws
@@ -67,6 +68,31 @@ public protocol ProjectPersistence: Sendable {
         for conflict: VaultV2OptimisticConflictError,
         in project: WritingProject
     ) async throws
+
+    func preserveUnresolvedConflictCopiesOnTermination(
+        for conflictedDocumentIDs: Set<WritingDocumentID>,
+        in project: WritingProject
+    ) async throws
+}
+
+public extension ProjectPersistence {
+    func save(
+        _ project: WritingProject,
+        expectedDocumentHashes: [WritingDocumentID: String]?,
+        allowDocumentRemovalIDs: Set<WritingDocumentID>
+    ) async throws -> ProjectPersistenceSaveOutcome {
+        try await save(
+            project,
+            expectedDocumentHashes: expectedDocumentHashes,
+            allowDocumentRemovalIDs: allowDocumentRemovalIDs,
+            excludedConflictedDocumentIDs: []
+        )
+    }
+
+    func preserveUnresolvedConflictCopiesOnTermination(
+        for conflictedDocumentIDs: Set<WritingDocumentID>,
+        in project: WritingProject
+    ) async throws {}
 }
 
 /// Primary persistence backed by v1 UUID bundle `ProjectStore`.
@@ -85,7 +111,8 @@ public actor LegacyProjectPersistence: ProjectPersistence {
     public func save(
         _ project: WritingProject,
         expectedDocumentHashes: [WritingDocumentID: String]?,
-        allowDocumentRemovalIDs: Set<WritingDocumentID>
+        allowDocumentRemovalIDs: Set<WritingDocumentID>,
+        excludedConflictedDocumentIDs: Set<WritingDocumentID> = []
     ) async throws -> ProjectPersistenceSaveOutcome {
         try await store.save(project)
         return ProjectPersistenceSaveOutcome()
@@ -220,7 +247,8 @@ public actor VaultV2ProjectPersistence: ProjectPersistence {
     public func save(
         _ project: WritingProject,
         expectedDocumentHashes: [WritingDocumentID: String]?,
-        allowDocumentRemovalIDs: Set<WritingDocumentID>
+        allowDocumentRemovalIDs: Set<WritingDocumentID>,
+        excludedConflictedDocumentIDs: Set<WritingDocumentID> = []
     ) async throws -> ProjectPersistenceSaveOutcome {
         let baselineHashes = expectedDocumentHashes ?? lastSyncedHashes
         let currentMeta = MetadataSignature(project: project)
@@ -229,6 +257,7 @@ public actor VaultV2ProjectPersistence: ProjectPersistence {
            lastMeta == currentMeta,
            allowDocumentRemovalIDs.isEmpty {
             let dirtyDocs = project.documents.filter { doc in
+                guard !excludedConflictedDocumentIDs.contains(doc.id) else { return false }
                 guard let previousSource = lastSavedSources[doc.id] else { return true }
                 return !previousSource.isSameVersion(as: doc.source)
             }
@@ -265,9 +294,23 @@ public actor VaultV2ProjectPersistence: ProjectPersistence {
         let manifest = try await store.save(
             project,
             expectedContentHashes: baselineHashes,
-            allowDocumentRemovalIDs: allowDocumentRemovalIDs
+            allowDocumentRemovalIDs: allowDocumentRemovalIDs,
+            skipOverwriteDocumentIDs: excludedConflictedDocumentIDs
         )
+        let priorConflictedHashes = excludedConflictedDocumentIDs.reduce(into: [WritingDocumentID: String]()) { map, id in
+            if let existing = baselineHashes[id] ?? lastSyncedHashes[id] {
+                map[id] = existing
+            }
+        }
         seedBaseline(project: project, manifest: manifest)
+        for id in excludedConflictedDocumentIDs {
+            lastSavedSources.removeValue(forKey: id)
+            if let prior = priorConflictedHashes[id] {
+                lastSyncedHashes[id] = prior
+            } else {
+                lastSyncedHashes.removeValue(forKey: id)
+            }
+        }
         return ProjectPersistenceSaveOutcome(
             syncedDocumentHashes: lastSyncedHashes,
             manifest: manifest,
@@ -370,6 +413,26 @@ public actor VaultV2ProjectPersistence: ProjectPersistence {
         )
         let folder = VaultV2Layout.folderPath(forRelativePath: conflict.relativePath)
         _ = try await store.createDocument(copyDoc, inFolder: folder)
+        clearBaseline()
+    }
+
+    public func preserveUnresolvedConflictCopiesOnTermination(
+        for conflictedDocumentIDs: Set<WritingDocumentID>,
+        in project: WritingProject
+    ) async throws {
+        guard !conflictedDocumentIDs.isEmpty else { return }
+        let manifest = try? await store.manifest()
+        let entryByID = Dictionary(uniqueKeysWithValues: (manifest?.documents ?? []).map { ($0.id, $0) })
+        for doc in project.documents where conflictedDocumentIDs.contains(doc.id) {
+            let copyDoc = WritingDocument(
+                id: WritingDocumentID(),
+                title: "\(doc.title) (종료 시 로컬 보존본)",
+                body: doc.body,
+                kind: doc.kind
+            )
+            let folder = entryByID[doc.id]?.folderPath ?? ""
+            _ = try await store.createDocument(copyDoc, inFolder: folder)
+        }
         clearBaseline()
     }
 }

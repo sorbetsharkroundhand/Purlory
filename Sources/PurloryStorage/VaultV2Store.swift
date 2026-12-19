@@ -42,7 +42,8 @@ public actor VaultV2Store {
         importedAssets: [String: Data] = [:],
         legacySource: Data? = nil,
         expectedContentHashes: [WritingDocumentID: String]? = nil,
-        allowDocumentRemovalIDs: Set<WritingDocumentID> = []
+        allowDocumentRemovalIDs: Set<WritingDocumentID> = [],
+        skipOverwriteDocumentIDs: Set<WritingDocumentID> = []
     ) throws -> VaultV2Manifest {
         try withVaultLock {
             try saveUnlocked(
@@ -51,8 +52,39 @@ public actor VaultV2Store {
                 importedAssets: importedAssets,
                 legacySource: legacySource,
                 expectedContentHashes: expectedContentHashes,
-                allowDocumentRemovalIDs: allowDocumentRemovalIDs
+                allowDocumentRemovalIDs: allowDocumentRemovalIDs,
+                skipOverwriteDocumentIDs: skipOverwriteDocumentIDs
             )
+        }
+    }
+
+    /// Loads durably persisted unresolved external/sync conflicts from `.purlory/sync/external-conflicts.json`.
+    public func loadExternalConflicts() throws -> [VaultV2Conflict] {
+        try withVaultLock {
+            let url = try vaultURL(VaultV2Layout.externalConflictsRelativePath)
+            guard files.fileExists(at: url) else { return [] }
+            let data = try files.read(url)
+            return try JSONDecoder().decode([VaultV2Conflict].self, from: data)
+        }
+    }
+
+    /// Atomically persists unresolved external/sync conflicts inside `.purlory/sync/external-conflicts.json`
+    /// (excluded from Git/CloudKit sync) so both local unsaved text and remote disk state survive crashes/restarts.
+    public func saveExternalConflicts(_ conflicts: [VaultV2Conflict]) throws {
+        try withVaultLock {
+            let url = try vaultURL(VaultV2Layout.externalConflictsRelativePath)
+            if conflicts.isEmpty {
+                if FileManager.default.fileExists(atPath: url.path) {
+                    try VaultV2PathSafety.rejectSymlink(url)
+                    try FileManager.default.removeItem(at: url)
+                }
+                return
+            }
+            try files.createDirectory(at: try vaultURL(VaultV2Layout.syncDirectory))
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            let encoded = try encoder.encode(conflicts)
+            try files.writeAtomically(encoded, to: url)
         }
     }
 
@@ -807,7 +839,9 @@ public actor VaultV2Store {
                     includingPropertiesForKeys: nil,
                     options: []
                 )
-            } catch {
+            } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+                continue
+            } catch let error as POSIXError where error.code == .ENOENT {
                 continue
             }
 
@@ -881,7 +915,9 @@ public actor VaultV2Store {
                     includingPropertiesForKeys: nil,
                     options: []
                 )
-            } catch {
+            } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+                continue
+            } catch let error as POSIXError where error.code == .ENOENT {
                 continue
             }
 
@@ -949,7 +985,8 @@ public actor VaultV2Store {
         importedAssets: [String: Data] = [:],
         legacySource: Data? = nil,
         expectedContentHashes: [WritingDocumentID: String]? = nil,
-        allowDocumentRemovalIDs: Set<WritingDocumentID> = []
+        allowDocumentRemovalIDs: Set<WritingDocumentID> = [],
+        skipOverwriteDocumentIDs: Set<WritingDocumentID> = []
     ) throws -> VaultV2Manifest {
         let incomingIDs = Set(project.documents.map(\.id))
         guard incomingIDs.count == project.documents.count,
@@ -995,11 +1032,17 @@ public actor VaultV2Store {
         }
 
         // Protect unmanifested external `.md` files already on disk from path-collision overwrites
-        // without reading or hashing any existing `.md` contents on disk.
+        // without reading or hashing any existing `.md` contents on disk. Propagate directory scan errors
+        // so unreadable directories never drop external path protection.
         let manifestOwnedLowercased = Set((oldManifest?.documents ?? []).map { $0.relativePath.lowercased() })
         var reservedPathsLowercased = Set(preservedEntries.map { $0.relativePath.lowercased() })
-        if files.fileExists(at: vaultRoot),
-           let diskPaths = try? scanMarkdownRelativePathsUnlocked() {
+        for skippedID in skipOverwriteDocumentIDs {
+            if let existing = previousEntriesByID[skippedID] {
+                reservedPathsLowercased.insert(existing.relativePath.lowercased())
+            }
+        }
+        if files.fileExists(at: vaultRoot) {
+            let diskPaths = try scanMarkdownRelativePathsUnlocked()
             for relative in diskPaths {
                 let lower = relative.lowercased()
                 if !manifestOwnedLowercased.contains(lower) {
@@ -1008,9 +1051,10 @@ public actor VaultV2Store {
             }
         }
 
+        let writableDocuments = project.documents.filter { !skipOverwriteDocumentIDs.contains($0.id) }
         let navigationFolders = VaultV2Layout.navigationFolderPaths(from: project.userData)
         let plannedPaths = try VaultV2Layout.planDocumentPaths(
-            for: project.documents,
+            for: writableDocuments,
             trashedDocumentIDs: project.trashedDocumentIDs,
             explicitFolderPaths: folderPaths,
             navigationFolderPaths: navigationFolders,
@@ -1020,8 +1064,8 @@ public actor VaultV2Store {
 
         // Pre-flight optimistic concurrency checks BEFORE writing or removing any files on disk.
         var encodedByID: [WritingDocumentID: (data: Data, contentHash: String)] = [:]
-        encodedByID.reserveCapacity(project.documents.count)
-        for document in project.documents {
+        encodedByID.reserveCapacity(writableDocuments.count)
+        for document in writableDocuments {
             try Task.checkCancellation()
             let data = Data(document.body.utf8)
             let contentHash = ProjectDigest.hash(data)
@@ -1069,6 +1113,16 @@ public actor VaultV2Store {
 
         for document in project.documents {
             try Task.checkCancellation()
+            if skipOverwriteDocumentIDs.contains(document.id) {
+                if let previous = previousEntriesByID[document.id],
+                   let previousURL = try? vaultURL(previous.relativePath),
+                   files.fileExists(at: previousURL) {
+                    newEntries.append(previous)
+                    writtenPaths.insert(previous.relativePath.lowercased())
+                    verifiedUnchangedDocumentIDs.insert(previous.id)
+                }
+                continue
+            }
             guard let planned = plannedPaths[document.id],
                   let encoded = encodedByID[document.id] else {
                 throw ProjectStoreError.invalidManifest
@@ -1180,6 +1234,7 @@ public actor VaultV2Store {
             legacyRecord = ProjectFileRecord(relativePath: path, contentHash: hash)
         }
 
+        let persistedDocIDs = Set(newEntries.map(\.id))
         let manifest = VaultV2Manifest(
             schemaVersion: VaultV2Manifest.currentSchemaVersion,
             vaultFormat: VaultV2Layout.manifestFormatIdentifier,
@@ -1187,7 +1242,7 @@ public actor VaultV2Store {
             title: project.title,
             mode: project.mode,
             documents: newEntries,
-            trashedDocumentIDs: project.trashedDocumentIDs.union(preservedTrashedIDs),
+            trashedDocumentIDs: project.trashedDocumentIDs.union(preservedTrashedIDs).intersection(persistedDocIDs),
             assets: assets,
             legacySource: legacyRecord,
             userData: userDataRecords
@@ -1204,6 +1259,7 @@ public actor VaultV2Store {
         // Remove ONLY obsolete `.md` files belonging to renamed/moved/trashed incoming documents or explicit purges.
         if let oldManifest {
             for oldEntry in oldManifest.documents {
+                guard !skipOverwriteDocumentIDs.contains(oldEntry.id) else { continue }
                 let explicitlyRemoved = allowDocumentRemovalIDs.contains(oldEntry.id)
                 let vacatedByRenameOrMove = incomingIDs.contains(oldEntry.id)
                     && !writtenPaths.contains(oldEntry.relativePath.lowercased())

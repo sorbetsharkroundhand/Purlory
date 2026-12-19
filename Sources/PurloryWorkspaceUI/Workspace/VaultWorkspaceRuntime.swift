@@ -330,6 +330,12 @@ public final class VaultWorkspaceRuntime {
         let preSyncSources = Dictionary(
             uniqueKeysWithValues: (preSyncProject?.documents ?? []).map { ($0.id, $0.source) }
         )
+        let preSyncManifestEntries: [WritingDocumentID: VaultV2DocumentEntry]
+        if let store = activeVaultStore, let preManifest = try? await store.manifest() {
+            preSyncManifestEntries = Dictionary(uniqueKeysWithValues: preManifest.documents.map { ($0.id, $0) })
+        } else {
+            preSyncManifestEntries = [:]
+        }
 
         await syncCoordinator.syncCloudKitNow()
         if let err = syncCoordinator.lastErrorMessage {
@@ -341,7 +347,8 @@ public final class VaultWorkspaceRuntime {
                 store: store,
                 session: session,
                 preSyncSources: preSyncSources,
-                preSyncProject: preSyncProject
+                preSyncProject: preSyncProject,
+                preSyncManifestEntries: preSyncManifestEntries
             )
             if hasPendingConflicts {
                 let total = pendingExternalConflictCount + pendingCloudKitConflictCount
@@ -553,8 +560,10 @@ public final class VaultWorkspaceRuntime {
     private func detachVaultOnly(preservingSidecarFor preservedProjectID: WritingProjectID? = nil) {
         clearMirroredBaseline()
         boundSession?.persistenceBaselineProvider = nil
+        boundSession?.conflictedDocumentIDsProvider = nil
         boundSession?.didCommitPersistence = nil
         boundSession?.didEncounterVaultConflict = nil
+        boundSession?.didSkipConflictedDocumentsOnSave = nil
         boundSession = nil
         if let oldProjectID = boundProjectID,
            oldProjectID != preservedProjectID,
@@ -601,6 +610,25 @@ public final class VaultWorkspaceRuntime {
             return self.externalChanges.syncedHashesSnapshot()
         }
 
+        session.conflictedDocumentIDsProvider = { [weak self] in
+            guard let self, self.boundProjectID == projectID else { return [] }
+            var ids = Set(self.externalChanges.pendingConflicts.map(\.documentID))
+            if let ckConflicts = self.syncCoordinator?.cloudKitConflicts {
+                for conflict in ckConflicts {
+                    if let docID = conflict.documentID {
+                        ids.insert(docID)
+                    }
+                }
+            }
+            return ids
+        }
+
+        session.didSkipConflictedDocumentsOnSave = { [weak self] snapshot, _ in
+            guard let self, self.boundProjectID == snapshot.id, let activeStore = self.activeVaultStore else { return }
+            self.externalChanges.refreshConflictedLocalBodies(from: snapshot)
+            await self.externalChanges.persistPendingConflicts(to: activeStore)
+        }
+
         session.didEncounterVaultConflict = { [weak self, weak session, weak persistence] snapshot, conflictError in
             guard let self, self.boundProjectID == snapshot.id else { return }
             self.clearMirroredBaseline()
@@ -620,16 +648,20 @@ public final class VaultWorkspaceRuntime {
                 localUnsavedBody: localUnsaved,
                 externalDiskBody: conflictError.diskBody,
                 baseContentHash: conflictError.expectedBaseHash,
-                externalContentHash: conflictError.actualDiskHash
+                externalContentHash: conflictError.actualDiskHash,
+                isExternalDeletion: conflictError.isExternalDeletion
             )
             self.externalChanges.recordConflict(conflict)
+            let snapshotConflicts = self.externalChanges.pendingConflicts
+            Task { try? await store.saveExternalConflicts(snapshotConflicts) }
         }
 
         session.didCommitPersistence = { [weak self, weak session, weak persistence] snapshot, outcome in
             guard let self, self.boundProjectID == snapshot.id else { return }
+            let conflictedIDs = Set(self.externalChanges.pendingConflicts.map(\.documentID))
             if outcome.usedIncrementalDocumentUpdate {
                 self.incrementalMirrorCount += 1
-                for (docID, hash) in outcome.syncedDocumentHashes {
+                for (docID, hash) in outcome.syncedDocumentHashes where !conflictedIDs.contains(docID) {
                     self.externalChanges.recordSyncedHash(hash, for: docID)
                 }
                 self.recordMirroredBaseline(for: snapshot)
@@ -680,15 +712,56 @@ public final class VaultWorkspaceRuntime {
         }
     }
 
+    private static func mergeUserData(
+        base: [String: Data]?,
+        live: [String: Data],
+        remote: [String: Data]
+    ) -> (merged: [String: Data], hasLocalChanges: Bool) {
+        guard let base else {
+            return (remote, false)
+        }
+        let allKeys = Set(base.keys).union(live.keys).union(remote.keys)
+        var merged: [String: Data] = [:]
+        var hasLocalChanges = false
+        for key in allKeys {
+            let baseVal = base[key]
+            let liveVal = live[key]
+            let remoteVal = remote[key]
+            if liveVal == remoteVal {
+                if let val = liveVal { merged[key] = val }
+            } else if liveVal == baseVal {
+                // Local did not touch this key during sync -> adopt remote addition/update/deletion.
+                if let val = remoteVal { merged[key] = val }
+            } else if remoteVal == baseVal {
+                // Remote did not touch this key -> preserve concurrent local decision.
+                if let val = liveVal { merged[key] = val }
+                hasLocalChanges = true
+            } else {
+                // Both sides modified this key concurrently -> preserve local decision safely.
+                if let val = liveVal { merged[key] = val }
+                hasLocalChanges = true
+            }
+        }
+        return (merged, hasLocalChanges)
+    }
+
     private func reloadSessionFromVaultIfNeeded(
         store: VaultV2Store,
         session: ProjectSession,
         preSyncSources: [WritingDocumentID: DocumentSource]? = nil,
-        preSyncProject: WritingProject? = nil
+        preSyncProject: WritingProject? = nil,
+        preSyncManifestEntries: [WritingDocumentID: VaultV2DocumentEntry] = [:]
     ) async {
         guard let activeProject = session.activeProject, boundProjectID == activeProject.id else { return }
         guard let updated = try? await store.load(), updated.id == activeProject.id else { return }
         guard let manifest = try? await store.manifest() else { return }
+        let freshCatalog = try? await store.assetCatalog()
+
+        let (mergedUserData, hasLocalUserDataChanges) = Self.mergeUserData(
+            base: preSyncProject?.userData,
+            live: activeProject.userData,
+            remote: updated.userData
+        )
 
         let manifestEntryByID = Dictionary(uniqueKeysWithValues: manifest.documents.map { ($0.id, $0) })
         let generation = session.runtimeIdentity?.generation ?? externalChanges.watchedGeneration
@@ -702,10 +775,12 @@ public final class VaultWorkspaceRuntime {
         if sameStructure {
             var edits: [ProjectDocumentEdit] = []
             var skippedConcurrentEdits = false
+            var recordedNewConflict = false
             for doc in updated.documents where !updated.trashedDocumentIDs.contains(doc.id) {
                 guard let existing = session.document(doc.id) else { continue }
                 if existing.body.utf16.elementsEqual(doc.body.utf16) {
-                    if let hash = manifestEntryByID[doc.id]?.contentHash {
+                    if let hash = manifestEntryByID[doc.id]?.contentHash,
+                       !externalChanges.pendingConflicts.contains(where: { $0.documentID == doc.id }) {
                         externalChanges.recordSyncedHash(hash, for: doc.id)
                     }
                     continue
@@ -717,17 +792,20 @@ public final class VaultWorkspaceRuntime {
                     if !remoteChanged {
                         // CloudKit did NOT change this document; preserve concurrent typing and keep synced disk hash.
                         skippedConcurrentEdits = true
-                        if let hash = manifestEntryByID[doc.id]?.contentHash {
+                        if let hash = manifestEntryByID[doc.id]?.contentHash,
+                           !externalChanges.pendingConflicts.contains(where: { $0.documentID == doc.id }) {
                             externalChanges.recordSyncedHash(hash, for: doc.id)
                         }
                         continue
                     }
                     if editedConcurrently {
-                        // Both user (during await) and remote modified this document: keep live buffer and emit conflict.
+                        // Both user (during await) and remote modified this document: keep live buffer,
+                        // NEVER overwrite disk baseline with `externalHash`, and emit a durable conflict.
                         skippedConcurrentEdits = true
+                        recordedNewConflict = true
                         let baseHash = ProjectDigest.hash(Data(preSource.string.utf8))
                         let externalHash = manifestEntryByID[doc.id]?.contentHash ?? ProjectDigest.hash(Data(doc.body.utf8))
-                        externalChanges.recordSyncedHash(externalHash, for: doc.id)
+                        externalChanges.recordSyncedHash(baseHash, for: doc.id)
                         externalChanges.recordConflict(VaultV2Conflict(
                             projectID: updated.id,
                             generation: generation,
@@ -736,7 +814,8 @@ public final class VaultWorkspaceRuntime {
                             localUnsavedBody: existing.body,
                             externalDiskBody: doc.body,
                             baseContentHash: baseHash,
-                            externalContentHash: externalHash
+                            externalContentHash: externalHash,
+                            isExternalDeletion: false
                         ))
                         continue
                     }
@@ -745,8 +824,9 @@ public final class VaultWorkspaceRuntime {
                     let syncedHash = externalChanges.syncedHashesSnapshot()[doc.id]
                     if let syncedHash, currentHash != syncedHash {
                         skippedConcurrentEdits = true
+                        recordedNewConflict = true
                         let externalHash = manifestEntryByID[doc.id]?.contentHash ?? ProjectDigest.hash(Data(doc.body.utf8))
-                        externalChanges.recordSyncedHash(externalHash, for: doc.id)
+                        externalChanges.recordSyncedHash(syncedHash, for: doc.id)
                         externalChanges.recordConflict(VaultV2Conflict(
                             projectID: updated.id,
                             generation: generation,
@@ -755,7 +835,8 @@ public final class VaultWorkspaceRuntime {
                             localUnsavedBody: existing.body,
                             externalDiskBody: doc.body,
                             baseContentHash: syncedHash,
-                            externalContentHash: externalHash
+                            externalContentHash: externalHash,
+                            isExternalDeletion: false
                         ))
                         continue
                     }
@@ -769,6 +850,20 @@ public final class VaultWorkspaceRuntime {
                 if let hash = manifestEntryByID[doc.id]?.contentHash {
                     externalChanges.recordSyncedHash(hash, for: doc.id)
                 }
+            }
+
+            if recordedNewConflict {
+                await externalChanges.persistPendingConflicts(to: store)
+            }
+
+            let metadataChanged = mergedUserData != activeProject.userData || freshCatalog != session.assetCatalog
+            if metadataChanged {
+                session.adoptRemoteMetadata(
+                    userData: mergedUserData,
+                    assetCatalog: freshCatalog,
+                    projectID: updated.id,
+                    markDirtyIfLocallyModified: hasLocalUserDataChanges
+                )
             }
 
             if !edits.isEmpty {
@@ -786,24 +881,45 @@ public final class VaultWorkspaceRuntime {
                         }
                     } else {
                         clearMirroredBaseline()
+                        await activePersistence?.clearBaseline()
                     }
                 } catch {
                     clearMirroredBaseline()
+                    await activePersistence?.clearBaseline()
+                }
+            } else if metadataChanged, hasLocalUserDataChanges, !skippedConcurrentEdits, !hasPendingConflicts {
+                do {
+                    try await session.saveNow()
+                    if let current = session.activeProject, current.id == updated.id {
+                        recordMirroredBaseline(for: current)
+                        if let freshManifest = try? await store.manifest() {
+                            await activePersistence?.seedBaseline(project: current, manifest: freshManifest)
+                        }
+                    }
+                } catch {
+                    clearMirroredBaseline()
+                    await activePersistence?.clearBaseline()
                 }
             } else if !skippedConcurrentEdits,
+                      !hasPendingConflicts,
                       session.savePhase == .saved,
                       let current = session.activeProject,
                       current.id == updated.id {
                 recordMirroredBaseline(for: current)
                 await activePersistence?.seedBaseline(project: current, manifest: manifest)
-            } else if skippedConcurrentEdits {
+            } else if skippedConcurrentEdits || hasPendingConflicts {
                 clearMirroredBaseline()
+                await activePersistence?.clearBaseline()
             }
         } else {
-            // Merge any concurrent edits typed in `session` during `await` so structural adoption never drops them.
+            // Perform a true 3-way merge across preSync, active local, and remote Vault documents + userData
+            // so neither concurrent local edits, remote deletions of edited scenes, nor remote userData are lost.
             var mergedUpdated = updated
-            var preservedDirtyConcurrent = false
+            mergedUpdated.userData = mergedUserData
+            var preservedDirtyConcurrent = hasLocalUserDataChanges
             var conflictsToPreserve = externalChanges.pendingConflicts.filter { $0.projectID == mergedUpdated.id }
+            var conflictedDocIDs = Set(conflictsToPreserve.map(\.documentID))
+
             for index in mergedUpdated.documents.indices {
                 let remoteDoc = mergedUpdated.documents[index]
                 guard let liveDoc = activeProject.documents.first(where: { $0.id == remoteDoc.id }) else {
@@ -811,11 +927,10 @@ public final class VaultWorkspaceRuntime {
                 }
                 if let preSyncSources, let preSource = preSyncSources[remoteDoc.id] {
                     if !liveDoc.source.isSameVersion(as: preSource) {
-                        preservedDirtyConcurrent = true
                         let remoteChanged = !preSource.string.utf16.elementsEqual(remoteDoc.body.utf16)
                         if remoteChanged && !liveDoc.body.utf16.elementsEqual(remoteDoc.body.utf16) {
                             let externalHash = manifestEntryByID[remoteDoc.id]?.contentHash ?? ProjectDigest.hash(Data(remoteDoc.body.utf8))
-                            conflictsToPreserve.append(VaultV2Conflict(
+                            let conflict = VaultV2Conflict(
                                 projectID: updated.id,
                                 generation: generation,
                                 documentID: remoteDoc.id,
@@ -823,18 +938,52 @@ public final class VaultWorkspaceRuntime {
                                 localUnsavedBody: liveDoc.body,
                                 externalDiskBody: remoteDoc.body,
                                 baseContentHash: ProjectDigest.hash(Data(preSource.string.utf8)),
-                                externalContentHash: externalHash
-                            ))
+                                externalContentHash: externalHash,
+                                isExternalDeletion: false
+                            )
+                            conflictsToPreserve.removeAll { $0.documentID == remoteDoc.id }
+                            conflictsToPreserve.append(conflict)
+                            conflictedDocIDs.insert(remoteDoc.id)
+                            mergedUpdated.documents[index].body = liveDoc.body
+                        } else {
+                            mergedUpdated.documents[index].body = liveDoc.body
+                            preservedDirtyConcurrent = true
                         }
-                        mergedUpdated.documents[index].body = liveDoc.body
                     }
                 }
             }
-            // Also preserve any brand-new local document created in `session` while sync was in flight.
-            if let preSyncProject {
-                let preIDs = Set(preSyncProject.documents.map(\.id))
-                let mergedIDs = Set(mergedUpdated.documents.map(\.id))
-                for liveDoc in activeProject.documents where !preIDs.contains(liveDoc.id) && !mergedIDs.contains(liveDoc.id) {
+
+            // Preserve BOTH brand-new local documents AND concurrently edited documents deleted remotely during await.
+            let preDocsByID = Dictionary(uniqueKeysWithValues: (preSyncProject?.documents ?? []).map { ($0.id, $0) })
+            let mergedIDs = Set(mergedUpdated.documents.map(\.id))
+            for liveDoc in activeProject.documents where !mergedIDs.contains(liveDoc.id) {
+                if let preDoc = preDocsByID[liveDoc.id] {
+                    let preSource = preSyncSources?[liveDoc.id]
+                    let bodyEditedConcurrently = preSource.map { !liveDoc.source.isSameVersion(as: $0) }
+                        ?? !liveDoc.body.utf16.elementsEqual(preDoc.body.utf16)
+                    let metaEditedConcurrently = liveDoc.title != preDoc.title || liveDoc.kind != preDoc.kind
+                    if bodyEditedConcurrently || metaEditedConcurrently || conflictedDocIDs.contains(liveDoc.id) {
+                        mergedUpdated.documents.append(liveDoc)
+                        let baseBody = preSource?.string ?? preDoc.body
+                        let baseHash = ProjectDigest.hash(Data(baseBody.utf8))
+                        let relativePath = preSyncManifestEntries[liveDoc.id]?.relativePath ?? "\(liveDoc.title).md"
+                        let deletionConflict = VaultV2Conflict(
+                            projectID: updated.id,
+                            generation: generation,
+                            documentID: liveDoc.id,
+                            relativePath: relativePath,
+                            localUnsavedBody: liveDoc.body,
+                            externalDiskBody: "",
+                            baseContentHash: baseHash,
+                            externalContentHash: ProjectDigest.hash(Data()),
+                            isExternalDeletion: true
+                        )
+                        conflictsToPreserve.removeAll { $0.documentID == liveDoc.id }
+                        conflictsToPreserve.append(deletionConflict)
+                        conflictedDocIDs.insert(liveDoc.id)
+                    }
+                } else {
+                    // Brand-new local document created while sync was in flight.
                     mergedUpdated.documents.append(liveDoc)
                     preservedDirtyConcurrent = true
                 }
@@ -844,11 +993,11 @@ public final class VaultWorkspaceRuntime {
             clearMirroredBaseline()
             await activePersistence?.clearBaseline()
             do {
-                let catalog = try? await store.assetCatalog()
                 try await session.reloadFromPrimaryPersistence(
                     mergedUpdated,
-                    catalog: catalog,
-                    saveFirst: preservedDirtyConcurrent
+                    catalog: freshCatalog,
+                    saveFirst: preservedDirtyConcurrent,
+                    excludedConflictedDocumentIDs: conflictedDocIDs
                 )
                 if !preservedDirtyConcurrent && conflictsToPreserve.isEmpty,
                    let current = session.activeProject,
@@ -873,6 +1022,8 @@ public final class VaultWorkspaceRuntime {
                     }
                 }
                 for conflict in conflictsToPreserve {
+                    // Never advance synced hash to remote/external hash while conflict is unresolved.
+                    externalChanges.recordSyncedHash(conflict.baseContentHash, for: conflict.documentID)
                     externalChanges.recordConflict(VaultV2Conflict(
                         id: conflict.id,
                         projectID: conflict.projectID,
@@ -882,8 +1033,12 @@ public final class VaultWorkspaceRuntime {
                         localUnsavedBody: conflict.localUnsavedBody,
                         externalDiskBody: conflict.externalDiskBody,
                         baseContentHash: conflict.baseContentHash,
-                        externalContentHash: conflict.externalContentHash
+                        externalContentHash: conflict.externalContentHash,
+                        isExternalDeletion: conflict.isExternalDeletion
                     ))
+                }
+                if !conflictsToPreserve.isEmpty {
+                    await externalChanges.persistPendingConflicts(to: store)
                 }
             }
         }
