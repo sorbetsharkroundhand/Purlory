@@ -64,11 +64,14 @@ public final class VaultWorkspaceRuntime {
     @ObservationIgnored private let cloudKitTransportFactory: (@Sendable () -> any VaultCloudKitSyncTransport)?
     @ObservationIgnored private weak var boundSession: ProjectSession?
     @ObservationIgnored private var activeSecurityScopedURL: URL?
+    @ObservationIgnored private var attachedActivationEpoch: UInt64?
     @ObservationIgnored private var attachTask: Task<Void, Never>?
     @ObservationIgnored private var lastMirroredMetadata: MirroredMetadataSignature?
     @ObservationIgnored private var lastMirroredSources: [WritingDocumentID: DocumentSource] = [:]
     @ObservationIgnored internal private(set) var fullMirrorCount = 0
     @ObservationIgnored internal private(set) var incrementalMirrorCount = 0
+    @ObservationIgnored internal private(set) var mirroredBaselineBuildCount = 0
+    @ObservationIgnored internal private(set) var lastIncrementalUpdatedHashCount = 0
 
     public init(
         storageLocation: PurloryStorageLocation = .standard,
@@ -112,12 +115,16 @@ public final class VaultWorkspaceRuntime {
     /// or switching back to a Vault via Recent Projects).
     public func reconcileActiveProject(session: ProjectSession) {
         let currentID = session.projectPresentation?.id
-        let adoptedVaultURL: URL? = {
-            if case .vaultV2(let url) = session.activePersistence.kind { return url }
-            return nil
-        }()
-        let needsAttach = adoptedVaultURL != nil
-            && (activeVaultStore == nil || activeVaultURL != adoptedVaultURL || boundProjectID != currentID)
+        let adoptedPersistence = session.activePersistence as? VaultV2ProjectPersistence
+        let adoptedVaultURL = adoptedPersistence?.store.vaultRoot
+        let needsAttach = adoptedPersistence != nil
+            && (
+                activeVaultStore == nil
+                    || activeVaultURL != adoptedVaultURL
+                    || boundProjectID != currentID
+                    || activePersistence !== adoptedPersistence
+                    || attachedActivationEpoch != session.activationEpoch
+            )
 
         if currentID != boundProjectID {
             if boundProjectID != nil {
@@ -138,30 +145,53 @@ public final class VaultWorkspaceRuntime {
                 guard !Task.isCancelled, let self, let session else { return }
                 await self.attachIfAdopted(session: session)
             }
+        } else if adoptedPersistence == nil {
+            attachTask?.cancel()
+            attachTask = nil
         }
     }
 
     /// Binds watchers, conflict hooks, sync policy, and intelligence sidecar persistence when
-    /// `session` has already adopted a `VaultV2ProjectPersistence` (e.g., via cold-start `bootstrap()`
-    /// or `activateProject(id:)`). Safe to call repeatedly; no-ops if already attached.
+    /// `session` has already adopted a `VaultV2ProjectPersistence` (e.g., via cold-start `bootstrap()`,
+    /// `resume()`, or `activateProject(id:)`). Safe to call repeatedly; no-ops if already attached
+    /// to the exact persistence instance and activation epoch.
     public func attachIfAdopted(session: ProjectSession) async {
         guard let vaultPersistence = session.activePersistence as? VaultV2ProjectPersistence,
               let project = session.activeProject
         else { return }
+        let expectedEpoch = session.activationEpoch
         let store = vaultPersistence.store
         if boundProjectID == project.id,
            activeVaultStore != nil,
-           activeVaultURL == store.vaultRoot {
+           activeVaultURL == store.vaultRoot,
+           activePersistence === vaultPersistence,
+           attachedActivationEpoch == expectedEpoch {
             return
         }
         do {
             let manifest = try await store.manifest()
-            guard session.activeProject?.id == project.id,
-                  case .vaultV2(let liveURL) = session.activePersistence.kind,
-                  liveURL == store.vaultRoot
+            guard !Task.isCancelled,
+                  session.activationEpoch == expectedEpoch,
+                  session.activeProject?.id == project.id,
+                  (session.activePersistence as? VaultV2ProjectPersistence) === vaultPersistence
             else { return }
             let persistedConflicts = try await store.loadExternalConflicts()
+            guard !Task.isCancelled,
+                  session.activationEpoch == expectedEpoch,
+                  session.activeProject?.id == project.id,
+                  (session.activePersistence as? VaultV2ProjectPersistence) === vaultPersistence
+            else { return }
             await knowledgeSidecars?.registerPersistence(vaultPersistence, for: project.id)
+            guard !Task.isCancelled,
+                  session.activationEpoch == expectedEpoch,
+                  session.activeProject?.id == project.id,
+                  (session.activePersistence as? VaultV2ProjectPersistence) === vaultPersistence
+            else {
+                if session.activeProject?.id != project.id {
+                    await knowledgeSidecars?.registerPersistence(nil, for: project.id)
+                }
+                return
+            }
             let resolvedOwnership = inferredOwnership(for: store.vaultRoot)
             let initialPolicy: VaultSyncPolicy = resolvedOwnership == .externalFolder
                 ? .externalFolder()
@@ -176,10 +206,15 @@ public final class VaultWorkspaceRuntime {
                 persistence: vaultPersistence,
                 session: session,
                 mirroredProject: project,
-                securityScopedURL: nil
+                securityScopedURL: nil,
+                activationEpoch: expectedEpoch
             )
             restorePersistedConflicts(persistedConflicts)
         } catch {
+            guard !Task.isCancelled,
+                  session.activationEpoch == expectedEpoch,
+                  session.activeProject?.id == project.id
+            else { return }
             lastErrorMessage = error.localizedDescription
         }
     }
@@ -229,20 +264,21 @@ public final class VaultWorkspaceRuntime {
             let manifest = try await store.manifest()
             let persistence = VaultV2ProjectPersistence(store: store)
             await persistence.seedBaseline(project: migratedProject, manifest: manifest)
-            await knowledgeSidecars?.registerPersistence(persistence, for: activeProject.id)
             let catalog = try await store.assetCatalog()
-            do {
-                try await session.adoptPersistence(persistence, project: migratedProject, catalog: catalog)
-            } catch {
-                await knowledgeSidecars?.registerPersistence(nil, for: activeProject.id)
-                throw error
-            }
-            try session.vaultRegistry.recordActiveVault(
-                projectID: activeProject.id,
-                vaultURL: report.destinationURL,
-                ownership: resolvedOwnership,
-                createSecurityBookmark: resolvedOwnership == .externalFolder
+            try await session.adoptPersistence(
+                persistence,
+                project: migratedProject,
+                catalog: catalog,
+                beforeAdoption: {
+                    try session.vaultRegistry.recordActiveVault(
+                        projectID: activeProject.id,
+                        vaultURL: report.destinationURL,
+                        ownership: resolvedOwnership,
+                        createSecurityBookmark: resolvedOwnership == .externalFolder
+                    )
+                }
             )
+            await knowledgeSidecars?.registerPersistence(persistence, for: activeProject.id)
 
             attachVault(
                 store: store,
@@ -254,7 +290,8 @@ public final class VaultWorkspaceRuntime {
                 persistence: persistence,
                 session: session,
                 mirroredProject: migratedProject,
-                securityScopedURL: nil
+                securityScopedURL: nil,
+                activationEpoch: session.activationEpoch
             )
             lastMigrationReport = report
             lastStatusMessage = "평문 보관함(Vault v2)으로 안전하게 복사했습니다 (\(report.documentCount)개 문서)."
@@ -282,9 +319,10 @@ public final class VaultWorkspaceRuntime {
 
         let scoped = keepSecurityScope && vaultURL.startAccessingSecurityScopedResource()
         do {
-            // Flush any pending unsaved edits BEFORE reading disk so reopening the same
-            // Vault (or switching away from a dirty project) never reverts unsaved prose.
-            if session.savePhase != .saved && !session.isTransitioning {
+            // Flush any pending unsaved edits AND uncommitted Hangul IME marked text BEFORE
+            // reading disk so reopening the same Vault (or switching away from a project)
+            // never reverts uncommitted or unsaved prose.
+            if session.phase == .ready, session.activeProject != nil, !session.isTransitioning {
                 try await session.saveNow()
             }
 
@@ -297,22 +335,22 @@ public final class VaultWorkspaceRuntime {
             let loadedProject = openResult.project
             let persistence = VaultV2ProjectPersistence(store: store)
             await persistence.seedBaseline(project: loadedProject, manifest: manifest)
-            await knowledgeSidecars?.registerPersistence(persistence, for: loadedProject.id)
             let catalog = try await store.assetCatalog()
-            do {
-                try await session.adoptPersistence(persistence, project: loadedProject, catalog: catalog)
-            } catch {
-                await knowledgeSidecars?.registerPersistence(nil, for: loadedProject.id)
-                throw error
-            }
-
             let resolvedOwnership = inferredOwnership(for: store.vaultRoot)
-            try session.vaultRegistry.recordActiveVault(
-                projectID: loadedProject.id,
-                vaultURL: store.vaultRoot,
-                ownership: resolvedOwnership,
-                createSecurityBookmark: keepSecurityScope || resolvedOwnership == .externalFolder
+            try await session.adoptPersistence(
+                persistence,
+                project: loadedProject,
+                catalog: catalog,
+                beforeAdoption: {
+                    try session.vaultRegistry.recordActiveVault(
+                        projectID: loadedProject.id,
+                        vaultURL: store.vaultRoot,
+                        ownership: resolvedOwnership,
+                        createSecurityBookmark: keepSecurityScope || resolvedOwnership == .externalFolder
+                    )
+                }
             )
+            await knowledgeSidecars?.registerPersistence(persistence, for: loadedProject.id)
             let initialPolicy: VaultSyncPolicy = resolvedOwnership == .externalFolder
                 ? .externalFolder()
                 : .localOnly(ownership: .purloryManaged)
@@ -327,7 +365,8 @@ public final class VaultWorkspaceRuntime {
                 persistence: persistence,
                 session: session,
                 mirroredProject: loadedProject,
-                securityScopedURL: scoped ? vaultURL : nil
+                securityScopedURL: scoped ? vaultURL : nil,
+                activationEpoch: session.activationEpoch
             )
             restorePersistedConflicts(openResult.persistedConflicts)
             lastStatusMessage = "평문 보관함 ‘\(loadedProject.title)’을 열었습니다 (\(manifest.documents.count)개 문서)."
@@ -393,8 +432,9 @@ public final class VaultWorkspaceRuntime {
         }
         lastErrorMessage = nil
 
-        // Always flush pending/dirty editor edits BEFORE reading or pushing Vault v2 files.
-        if session.savePhase != .saved {
+        // Always flush pending/dirty editor edits AND uncommitted Hangul IME marked text
+        // BEFORE reading or pushing Vault v2 files.
+        if session.phase == .ready, session.activeProject != nil, !session.isTransitioning {
             do {
                 try await session.saveNow()
             } catch {
@@ -628,6 +668,7 @@ public final class VaultWorkspaceRuntime {
     // MARK: - Helpers
 
     private func recordMirroredBaseline(for project: WritingProject) {
+        mirroredBaselineBuildCount += 1
         lastMirroredMetadata = MirroredMetadataSignature(project: project)
         lastMirroredSources = Dictionary(
             uniqueKeysWithValues: project.documents.map { ($0.id, $0.source) }
@@ -652,6 +693,7 @@ public final class VaultWorkspaceRuntime {
     private func detachVaultOnly(preservingSidecarFor preservedProjectID: WritingProjectID? = nil) {
         attachTask?.cancel()
         attachTask = nil
+        attachedActivationEpoch = nil
         clearMirroredBaseline()
         boundSession?.persistenceBaselineProvider = nil
         boundSession?.conflictedDocumentIDsProvider = nil
@@ -686,10 +728,12 @@ public final class VaultWorkspaceRuntime {
         persistence: VaultV2ProjectPersistence,
         session: ProjectSession,
         mirroredProject: WritingProject?,
-        securityScopedURL: URL?
+        securityScopedURL: URL?,
+        activationEpoch: UInt64
     ) {
         detachVaultOnly(preservingSidecarFor: projectID)
         boundProjectID = projectID
+        attachedActivationEpoch = activationEpoch
         activeVaultStore = store
         activeVaultURL = vaultURL
         self.ownership = ownership
@@ -773,10 +817,10 @@ public final class VaultWorkspaceRuntime {
             let conflictedIDs = Set(self.externalChanges.pendingConflicts.map(\.documentID))
             if outcome.usedIncrementalDocumentUpdate {
                 self.incrementalMirrorCount += 1
-                for (docID, hash) in outcome.syncedDocumentHashes where !conflictedIDs.contains(docID) {
+                self.lastIncrementalUpdatedHashCount = outcome.updatedDocumentHashes.count
+                for (docID, hash) in outcome.updatedDocumentHashes where !conflictedIDs.contains(docID) {
                     self.externalChanges.recordSyncedHash(hash, for: docID)
                 }
-                self.recordMirroredBaseline(for: snapshot)
             } else if let manifest = outcome.manifest {
                 self.fullMirrorCount += 1
                 self.externalChanges.recordSyncedHashes(from: manifest)
@@ -864,10 +908,18 @@ public final class VaultWorkspaceRuntime {
         preSyncProject: WritingProject? = nil,
         preSyncManifestEntries: [WritingDocumentID: VaultV2DocumentEntry] = [:]
     ) async {
-        guard let activeProject = session.activeProject, boundProjectID == activeProject.id else { return }
-        guard let updated = try? await store.load(), updated.id == activeProject.id else { return }
+        guard let initialProjectID = session.activeProject?.id, boundProjectID == initialProjectID else { return }
+        guard let updated = try? await store.load(), updated.id == initialProjectID else { return }
         guard let manifest = try? await store.manifest() else { return }
         let freshCatalog = try? await store.assetCatalog()
+
+        // Flush any uncommitted Hangul IME marked text typed before/during the sync await
+        // BEFORE reading `activeProject` for comparison or merge.
+        session.commitEditorCompositionBeforeRead()
+        guard let activeProject = session.activeProject,
+              activeProject.id == updated.id,
+              boundProjectID == activeProject.id
+        else { return }
 
         let (mergedUserData, hasLocalUserDataChanges) = Self.mergeUserData(
             base: preSyncProject?.userData,
@@ -1028,96 +1080,198 @@ public final class VaultWorkspaceRuntime {
                 await activePersistence?.clearBaseline()
             }
         } else {
-            // Perform a true 3-way merge across preSync, active local, and remote Vault documents + userData
-            // so neither concurrent local edits, remote deletions of edited scenes, nor remote userData are lost.
-            var mergedUpdated = updated
-            mergedUpdated.userData = mergedUserData
-            var preservedDirtyConcurrent = hasLocalUserDataChanges
-            var conflictsToPreserve = externalChanges.pendingConflicts.filter { $0.projectID == mergedUpdated.id }
-            var conflictedDocIDs = Set(conflictsToPreserve.map(\.documentID))
-
-            for index in mergedUpdated.documents.indices {
-                let remoteDoc = mergedUpdated.documents[index]
-                guard let liveDoc = activeProject.documents.first(where: { $0.id == remoteDoc.id }) else {
-                    continue
-                }
-                if let preSyncSources, let preSource = preSyncSources[remoteDoc.id] {
-                    if !liveDoc.source.isSameVersion(as: preSource) {
-                        let remoteChanged = !preSource.string.utf16.elementsEqual(remoteDoc.body.utf16)
-                        if remoteChanged && !liveDoc.body.utf16.elementsEqual(remoteDoc.body.utf16) {
-                            let externalHash = manifestEntryByID[remoteDoc.id]?.contentHash ?? ProjectDigest.hash(Data(remoteDoc.body.utf8))
-                            let conflict = VaultV2Conflict(
-                                projectID: updated.id,
-                                generation: generation,
-                                documentID: remoteDoc.id,
-                                relativePath: manifestEntryByID[remoteDoc.id]?.relativePath ?? "\(remoteDoc.title).md",
-                                localUnsavedBody: liveDoc.body,
-                                externalDiskBody: remoteDoc.body,
-                                baseContentHash: ProjectDigest.hash(Data(preSource.string.utf8)),
-                                externalContentHash: externalHash,
-                                isExternalDeletion: false
-                            )
-                            conflictsToPreserve.removeAll { $0.documentID == remoteDoc.id }
-                            conflictsToPreserve.append(conflict)
-                            conflictedDocIDs.insert(remoteDoc.id)
-                            mergedUpdated.documents[index].body = liveDoc.body
-                        } else {
-                            mergedUpdated.documents[index].body = liveDoc.body
-                            preservedDirtyConcurrent = true
-                        }
-                    }
-                }
-            }
-
-            // Preserve BOTH brand-new local documents AND concurrently edited documents deleted remotely during await.
-            let preDocsByID = Dictionary(uniqueKeysWithValues: (preSyncProject?.documents ?? []).map { ($0.id, $0) })
-            let mergedIDs = Set(mergedUpdated.documents.map(\.id))
-            for liveDoc in activeProject.documents where !mergedIDs.contains(liveDoc.id) {
-                if let preDoc = preDocsByID[liveDoc.id] {
-                    let preSource = preSyncSources?[liveDoc.id]
-                    let bodyEditedConcurrently = preSource.map { !liveDoc.source.isSameVersion(as: $0) }
-                        ?? !liveDoc.body.utf16.elementsEqual(preDoc.body.utf16)
-                    let metaEditedConcurrently = liveDoc.title != preDoc.title || liveDoc.kind != preDoc.kind
-                    if bodyEditedConcurrently || metaEditedConcurrently || conflictedDocIDs.contains(liveDoc.id) {
-                        mergedUpdated.documents.append(liveDoc)
-                        let baseBody = preSource?.string ?? preDoc.body
-                        let baseHash = ProjectDigest.hash(Data(baseBody.utf8))
-                        let relativePath = preSyncManifestEntries[liveDoc.id]?.relativePath ?? "\(liveDoc.title).md"
-                        let deletionConflict = VaultV2Conflict(
-                            projectID: updated.id,
-                            generation: generation,
-                            documentID: liveDoc.id,
-                            relativePath: relativePath,
-                            localUnsavedBody: liveDoc.body,
-                            externalDiskBody: "",
-                            baseContentHash: baseHash,
-                            externalContentHash: ProjectDigest.hash(Data()),
-                            isExternalDeletion: true
-                        )
-                        conflictsToPreserve.removeAll { $0.documentID == liveDoc.id }
-                        conflictsToPreserve.append(deletionConflict)
-                        conflictedDocIDs.insert(liveDoc.id)
-                    }
-                } else {
-                    // Brand-new local document created while sync was in flight.
-                    mergedUpdated.documents.append(liveDoc)
-                    preservedDirtyConcurrent = true
-                }
-            }
-
-            // Preserve exact persistent WritingDocumentIDs, titles, trash state, and ordering from Vault v2.
+            // Fence Hangul IME composition (`willTransition`) BEFORE building the 3-way merge so
+            // any marked text or structural edits (title, mode, rename, kind, reorder, trash,
+            // userData, brand-new docs, remote deletions of edited scenes) are preserved cleanly.
             clearMirroredBaseline()
             await activePersistence?.clearBaseline()
+            var conflictsToPreserve: [VaultV2Conflict] = []
+            var preservedDirtyConcurrent = false
             do {
-                try await session.reloadFromPrimaryPersistence(
-                    mergedUpdated,
-                    catalog: freshCatalog,
-                    saveFirst: preservedDirtyConcurrent,
-                    excludedConflictedDocumentIDs: conflictedDocIDs
-                )
-                if !preservedDirtyConcurrent && conflictsToPreserve.isEmpty,
+                try await session.performPrimaryPersistenceReload { liveProject in
+                    let (liveMergedUserData, liveHasLocalUserDataChanges) = Self.mergeUserData(
+                        base: preSyncProject?.userData,
+                        live: liveProject.userData,
+                        remote: updated.userData
+                    )
+                    var mergedUpdated = updated
+                    mergedUpdated.userData = liveMergedUserData
+                    var localDirty = liveHasLocalUserDataChanges
+                    var localConflicts = self.externalChanges.pendingConflicts.filter { $0.projectID == mergedUpdated.id }
+                    var conflictedDocIDs = Set(localConflicts.map(\.documentID))
+
+                    if let base = preSyncProject {
+                        if liveProject.title != base.title {
+                            mergedUpdated.title = liveProject.title
+                            localDirty = true
+                        }
+                        if liveProject.mode != base.mode {
+                            mergedUpdated.mode = liveProject.mode
+                            localDirty = true
+                        }
+                    }
+
+                    let preDocsByID = Dictionary(uniqueKeysWithValues: (preSyncProject?.documents ?? []).map { ($0.id, $0) })
+                    let liveDocsByID = Dictionary(uniqueKeysWithValues: liveProject.documents.map { ($0.id, $0) })
+                    let pendingPurgedIDs = session.snapshotPendingPurgedDocumentIDs()
+
+                    // Respect local permanent purges when remote did not concurrently modify the document.
+                    if !pendingPurgedIDs.isEmpty {
+                        var keptDocuments: [WritingDocument] = []
+                        keptDocuments.reserveCapacity(mergedUpdated.documents.count)
+                        for remoteDoc in mergedUpdated.documents {
+                            if pendingPurgedIDs.contains(remoteDoc.id),
+                               liveDocsByID[remoteDoc.id] == nil,
+                               let preDoc = preDocsByID[remoteDoc.id],
+                               remoteDoc.title == preDoc.title,
+                               remoteDoc.kind == preDoc.kind,
+                               remoteDoc.body.utf16.elementsEqual(preDoc.body.utf16) {
+                                localDirty = true
+                                continue
+                            }
+                            keptDocuments.append(remoteDoc)
+                        }
+                        mergedUpdated.documents = keptDocuments
+                    }
+
+                    for index in mergedUpdated.documents.indices {
+                        let remoteDoc = mergedUpdated.documents[index]
+                        guard let liveDoc = liveDocsByID[remoteDoc.id] else {
+                            continue
+                        }
+                        if let preDoc = preDocsByID[remoteDoc.id] {
+                            if liveDoc.title != preDoc.title {
+                                mergedUpdated.documents[index].title = liveDoc.title
+                                localDirty = true
+                            }
+                            if liveDoc.kind != preDoc.kind {
+                                mergedUpdated.documents[index].kind = liveDoc.kind
+                                localDirty = true
+                            }
+                        }
+                        if let preSource = preSyncSources?[remoteDoc.id] ?? preDocsByID[remoteDoc.id]?.source {
+                            if !liveDoc.source.isSameVersion(as: preSource) {
+                                let remoteChanged = !preSource.string.utf16.elementsEqual(remoteDoc.body.utf16)
+                                if remoteChanged && !liveDoc.body.utf16.elementsEqual(remoteDoc.body.utf16) {
+                                    let externalHash = manifestEntryByID[remoteDoc.id]?.contentHash
+                                        ?? ProjectDigest.hash(Data(remoteDoc.body.utf8))
+                                    let conflict = VaultV2Conflict(
+                                        projectID: updated.id,
+                                        generation: generation,
+                                        documentID: remoteDoc.id,
+                                        relativePath: manifestEntryByID[remoteDoc.id]?.relativePath ?? "\(remoteDoc.title).md",
+                                        localUnsavedBody: liveDoc.body,
+                                        externalDiskBody: remoteDoc.body,
+                                        baseContentHash: ProjectDigest.hash(Data(preSource.string.utf8)),
+                                        externalContentHash: externalHash,
+                                        isExternalDeletion: false
+                                    )
+                                    localConflicts.removeAll { $0.documentID == remoteDoc.id }
+                                    localConflicts.append(conflict)
+                                    conflictedDocIDs.insert(remoteDoc.id)
+                                    mergedUpdated.documents[index].body = liveDoc.body
+                                } else {
+                                    mergedUpdated.documents[index].body = liveDoc.body
+                                    localDirty = true
+                                }
+                            }
+                        }
+                    }
+
+                    // Preserve BOTH brand-new local documents AND concurrently edited documents deleted remotely during await.
+                    let mergedIDs = Set(mergedUpdated.documents.map(\.id))
+                    for liveDoc in liveProject.documents where !mergedIDs.contains(liveDoc.id) {
+                        if let preDoc = preDocsByID[liveDoc.id] {
+                            let preSource = preSyncSources?[liveDoc.id]
+                            let bodyEditedConcurrently = preSource.map { !liveDoc.source.isSameVersion(as: $0) }
+                                ?? !liveDoc.body.utf16.elementsEqual(preDoc.body.utf16)
+                            let metaEditedConcurrently = liveDoc.title != preDoc.title || liveDoc.kind != preDoc.kind
+                            if bodyEditedConcurrently || metaEditedConcurrently || conflictedDocIDs.contains(liveDoc.id) {
+                                mergedUpdated.documents.append(liveDoc)
+                                let baseBody = preSource?.string ?? preDoc.body
+                                let baseHash = ProjectDigest.hash(Data(baseBody.utf8))
+                                let relativePath = preSyncManifestEntries[liveDoc.id]?.relativePath ?? "\(liveDoc.title).md"
+                                let deletionConflict = VaultV2Conflict(
+                                    projectID: updated.id,
+                                    generation: generation,
+                                    documentID: liveDoc.id,
+                                    relativePath: relativePath,
+                                    localUnsavedBody: liveDoc.body,
+                                    externalDiskBody: "",
+                                    baseContentHash: baseHash,
+                                    externalContentHash: ProjectDigest.hash(Data()),
+                                    isExternalDeletion: true
+                                )
+                                localConflicts.removeAll { $0.documentID == liveDoc.id }
+                                localConflicts.append(deletionConflict)
+                                conflictedDocIDs.insert(liveDoc.id)
+                            }
+                        } else {
+                            // Brand-new local document created while sync was in flight.
+                            mergedUpdated.documents.append(liveDoc)
+                            localDirty = true
+                        }
+                    }
+
+                    // 3-way merge trashedDocumentIDs across base, live, and remote.
+                    let finalDocIDs = Set(mergedUpdated.documents.map(\.id))
+                    if let base = preSyncProject {
+                        var mergedTrashed: Set<WritingDocumentID> = []
+                        for docID in finalDocIDs {
+                            let inBase = base.trashedDocumentIDs.contains(docID)
+                            let inLive = liveProject.trashedDocumentIDs.contains(docID)
+                            let inRemote = updated.trashedDocumentIDs.contains(docID)
+                            if inLive != inBase {
+                                if inLive { mergedTrashed.insert(docID) }
+                                localDirty = true
+                            } else if inRemote {
+                                mergedTrashed.insert(docID)
+                            }
+                        }
+                        mergedUpdated.trashedDocumentIDs = mergedTrashed
+                    } else {
+                        mergedUpdated.trashedDocumentIDs = updated.trashedDocumentIDs.intersection(finalDocIDs)
+                    }
+
+                    // 3-way merge document ordering: preserve explicit local reordering while
+                    // appending brand-new remote documents in remote order.
+                    if let base = preSyncProject {
+                        let commonIDs = Set(base.documents.map(\.id)).intersection(liveProject.documents.map(\.id))
+                        let baseCommonOrder = base.documents.map(\.id).filter { commonIDs.contains($0) }
+                        let liveCommonOrder = liveProject.documents.map(\.id).filter { commonIDs.contains($0) }
+                        if liveCommonOrder != baseCommonOrder {
+                            let mergedByID = Dictionary(uniqueKeysWithValues: mergedUpdated.documents.map { ($0.id, $0) })
+                            var reordered: [WritingDocument] = []
+                            reordered.reserveCapacity(mergedUpdated.documents.count)
+                            var appendedIDs: Set<WritingDocumentID> = []
+                            for liveDoc in liveProject.documents {
+                                if let mergedDoc = mergedByID[liveDoc.id] {
+                                    reordered.append(mergedDoc)
+                                    appendedIDs.insert(liveDoc.id)
+                                }
+                            }
+                            for mergedDoc in mergedUpdated.documents where !appendedIDs.contains(mergedDoc.id) {
+                                reordered.append(mergedDoc)
+                            }
+                            mergedUpdated.documents = reordered
+                            localDirty = true
+                        }
+                    }
+
+                    conflictsToPreserve = localConflicts
+                    preservedDirtyConcurrent = localDirty
+                    return (
+                        project: mergedUpdated,
+                        catalog: freshCatalog,
+                        saveFirst: localDirty,
+                        excludedConflictedDocumentIDs: conflictedDocIDs
+                    )
+                }
+
+                attachedActivationEpoch = session.activationEpoch
+                if conflictsToPreserve.isEmpty,
                    let current = session.activeProject,
-                   current.id == mergedUpdated.id {
+                   current.id == updated.id {
                     recordMirroredBaseline(for: current)
                     if let freshManifest = try? await store.manifest() {
                         await activePersistence?.seedBaseline(project: current, manifest: freshManifest)
@@ -1126,8 +1280,8 @@ public final class VaultWorkspaceRuntime {
             } catch {
                 clearMirroredBaseline()
             }
-            if let identity = session.runtimeIdentity, identity.key.projectID == mergedUpdated.id {
-                externalChanges.bind(projectID: mergedUpdated.id, generation: identity.generation)
+            if let identity = session.runtimeIdentity, identity.key.projectID == updated.id {
+                externalChanges.bind(projectID: updated.id, generation: identity.generation)
                 let latestManifest = (try? await store.manifest()) ?? manifest
                 externalChanges.recordSyncedHashes(from: latestManifest)
                 if syncCoordinator?.policy.allowsExternalFolderSync == true {
@@ -1161,6 +1315,7 @@ public final class VaultWorkspaceRuntime {
                     }
                 }
             }
+            _ = preservedDirtyConcurrent
         }
     }
 

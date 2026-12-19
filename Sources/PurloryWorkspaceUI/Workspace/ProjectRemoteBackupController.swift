@@ -110,6 +110,10 @@ final class ProjectRemoteBackupController {
         credentialStore: any ProjectGitCredentialStore = KeychainGitCredentialStore(),
         transport: any ProjectGitHTTPTransport = URLSessionGitHTTPTransport()
     ) async throws -> ProjectGitRemoteConnectionStatus {
+        guard let targetProjectID = session.activeProject?.id else {
+            throw ProjectSessionError.staleRuntime
+        }
+        let targetEpoch = session.activationEpoch
         let hasNewToken = token?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
         let resolvedAuthMethod: ProjectGitAuthMethod = hasNewToken
             ? .personalAccessToken
@@ -134,40 +138,53 @@ final class ProjectRemoteBackupController {
             let resolvedToken: String?
             if let token, !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 resolvedToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
-            } else if let projectID = session.activeProject?.id {
-                resolvedToken = try? await credentialStore.loadCredentials(for: projectID)?.token
             } else {
-                resolvedToken = nil
+                resolvedToken = try? await credentialStore.loadCredentials(for: targetProjectID)?.token
             }
             try await Self.guardAgainstUnconfirmedPublicGitHubRepository(
                 validated: validated,
                 token: resolvedToken,
                 transport: transport
             )
+            guard session.activeProject?.id == targetProjectID,
+                  session.activationEpoch == targetEpoch else {
+                throw ProjectSessionError.staleRuntime
+            }
         }
 
         let status = try await ManuscriptVersionActions.testRemoteConnection(
             config: draft,
             token: token,
+            expectedProjectID: targetProjectID,
+            expectedActivationEpoch: targetEpoch,
             session: session,
             credentialStore: credentialStore,
             transport: transport
         )
+        guard session.activeProject?.id == targetProjectID,
+              session.activationEpoch == targetEpoch else {
+            throw ProjectSessionError.staleRuntime
+        }
         let saved = try await ManuscriptVersionActions.saveRemoteConfig(
             draft,
             token: token,
+            expectedProjectID: targetProjectID,
+            expectedActivationEpoch: targetEpoch,
             session: session,
             credentialStore: credentialStore
         )
+        let storedToken = await ManuscriptVersionActions.hasRemoteToken(
+            for: targetProjectID,
+            credentialStore: credentialStore
+        )
+        guard session.activeProject?.id == targetProjectID,
+              session.activationEpoch == targetEpoch else {
+            throw ProjectSessionError.staleRuntime
+        }
         config = saved
         divergedConflict = nil
-        if let projectID = session.activeProject?.id {
-            observedProjectID = projectID
-            hasStoredToken = await ManuscriptVersionActions.hasRemoteToken(
-                for: projectID,
-                credentialStore: credentialStore
-            )
-        }
+        observedProjectID = targetProjectID
+        hasStoredToken = storedToken
         lastStatusMessage = status.isEmptyRepository
             ? "원격 저장소에 연결되었습니다."
             : "원격 저장소에 연결되었습니다 (\(status.branch))."
@@ -188,6 +205,10 @@ final class ProjectRemoteBackupController {
         credentialStore: any ProjectGitCredentialStore = KeychainGitCredentialStore(),
         transport: any ProjectGitHTTPTransport = URLSessionGitHTTPTransport()
     ) async throws -> ProjectGitRemoteConfig {
+        guard let targetProjectID = session.activeProject?.id else {
+            throw ProjectSessionError.staleRuntime
+        }
+        let targetEpoch = session.activationEpoch
         guard repository.isPrivate || allowPublicRepository else {
             throw ProjectGitRemoteError.publicRepositoryConfirmationRequired(repository.fullName)
         }
@@ -222,27 +243,38 @@ final class ProjectRemoteBackupController {
             _ = try await ManuscriptVersionActions.testRemoteConnection(
                 config: draft,
                 token: trimmedToken,
+                expectedProjectID: targetProjectID,
+                expectedActivationEpoch: targetEpoch,
                 session: session,
                 credentialStore: credentialStore,
                 transport: transport
             )
+            guard session.activeProject?.id == targetProjectID,
+                  session.activationEpoch == targetEpoch else {
+                throw ProjectSessionError.staleRuntime
+            }
         }
 
         let saved = try await ManuscriptVersionActions.saveRemoteConfig(
             draft,
             token: trimmedToken,
+            expectedProjectID: targetProjectID,
+            expectedActivationEpoch: targetEpoch,
             session: session,
             credentialStore: credentialStore
         )
+        let storedToken = await ManuscriptVersionActions.hasRemoteToken(
+            for: targetProjectID,
+            credentialStore: credentialStore
+        )
+        guard session.activeProject?.id == targetProjectID,
+              session.activationEpoch == targetEpoch else {
+            throw ProjectSessionError.staleRuntime
+        }
         config = saved
         divergedConflict = nil
-        if let projectID = session.activeProject?.id {
-            observedProjectID = projectID
-            hasStoredToken = await ManuscriptVersionActions.hasRemoteToken(
-                for: projectID,
-                credentialStore: credentialStore
-            )
-        }
+        observedProjectID = targetProjectID
+        hasStoredToken = storedToken
         lastStatusMessage = "GitHub 저장소(\(repository.fullName))에 연결되었습니다 (\(saved.branch))."
         rescheduleAutoBackup()
         return saved
@@ -252,10 +284,19 @@ final class ProjectRemoteBackupController {
         _ policy: ProjectGitAutoBackupPolicy,
         session: ProjectSession
     ) async {
-        guard var current = config else { return }
+        guard var current = config, let targetProjectID = session.activeProject?.id else { return }
+        let targetEpoch = session.activationEpoch
         current.autoBackupPolicy = policy
         do {
-            let saved = try await ManuscriptVersionActions.saveRemoteConfig(current, token: nil, session: session)
+            let saved = try await ManuscriptVersionActions.saveRemoteConfig(
+                current,
+                token: nil,
+                expectedProjectID: targetProjectID,
+                expectedActivationEpoch: targetEpoch,
+                session: session
+            )
+            guard session.activeProject?.id == targetProjectID,
+                  session.activationEpoch == targetEpoch else { return }
             config = saved
             rescheduleAutoBackup()
         } catch {

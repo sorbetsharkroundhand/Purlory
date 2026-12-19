@@ -448,12 +448,21 @@ import PurloryIntelligence
     @discardableResult static func saveRemoteConfig(
         _ config: ProjectGitRemoteConfig,
         token: String? = nil,
+        expectedProjectID: WritingProjectID? = nil,
+        expectedActivationEpoch: UInt64? = nil,
         session: ProjectSession,
         credentialStore: any ProjectGitCredentialStore = KeychainGitCredentialStore()
     ) async throws -> ProjectGitRemoteConfig {
         guard let project = session.activeProject else {
             throw ProjectSessionError.staleRuntime
         }
+        if let expectedProjectID, project.id != expectedProjectID {
+            throw ProjectSessionError.staleRuntime
+        }
+        if let expectedActivationEpoch, session.activationEpoch != expectedActivationEpoch {
+            throw ProjectSessionError.staleRuntime
+        }
+        let targetEpoch = expectedActivationEpoch ?? session.activationEpoch
         let validated = try config.validated()
         let existing = loadRemoteConfig(in: project.userData)
         let normalizedConfig = ProjectGitRemoteConfig(
@@ -471,6 +480,10 @@ import PurloryIntelligence
         if let token {
             let trimmedToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmedToken.isEmpty {
+                guard session.activeProject?.id == project.id,
+                      session.activationEpoch == targetEpoch else {
+                    throw ProjectSessionError.staleRuntime
+                }
                 try await credentialStore.saveCredentials(
                     ProjectGitRemoteCredentials(username: validated.username, token: trimmedToken),
                     for: project.id
@@ -478,6 +491,10 @@ import PurloryIntelligence
             }
         }
 
+        guard session.activeProject?.id == project.id,
+              session.activationEpoch == targetEpoch else {
+            throw ProjectSessionError.staleRuntime
+        }
         let encoded = try JSONEncoder().encode(normalizedConfig)
         try session.updateProjectUserData([
             ProjectGitRemoteConfig.userDataKey: encoded
@@ -524,6 +541,8 @@ import PurloryIntelligence
     static func testRemoteConnection(
         config: ProjectGitRemoteConfig,
         token: String? = nil,
+        expectedProjectID: WritingProjectID? = nil,
+        expectedActivationEpoch: UInt64? = nil,
         session: ProjectSession,
         credentialStore: any ProjectGitCredentialStore = KeychainGitCredentialStore(),
         transport: any ProjectGitHTTPTransport = URLSessionGitHTTPTransport()
@@ -531,6 +550,13 @@ import PurloryIntelligence
         guard let project = session.activeProject else {
             throw ProjectSessionError.staleRuntime
         }
+        if let expectedProjectID, project.id != expectedProjectID {
+            throw ProjectSessionError.staleRuntime
+        }
+        if let expectedActivationEpoch, session.activationEpoch != expectedActivationEpoch {
+            throw ProjectSessionError.staleRuntime
+        }
+        let targetEpoch = expectedActivationEpoch ?? session.activationEpoch
         let validated = try config.validated()
         let resolvedCredentials: ProjectGitRemoteCredentials
         if let token, !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -543,6 +569,10 @@ import PurloryIntelligence
             resolvedCredentials = stored
         } else {
             throw ProjectGitRemoteError.missingCredentials
+        }
+        guard session.activeProject?.id == project.id,
+              session.activationEpoch == targetEpoch else {
+            throw ProjectSessionError.staleRuntime
         }
         return try await session.activePersistence.testGitRemoteConnection(
             config: config,
