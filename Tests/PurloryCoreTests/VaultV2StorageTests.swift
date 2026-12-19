@@ -694,9 +694,13 @@ final class VaultV2StorageTests: XCTestCase {
         XCTAssertEqual(session.selectedDocument?.body, "Reloaded cleanly\n")
         XCTAssertEqual(coordinator.lastReloadedDocumentID, docID)
 
-        // Make session dirty, then deliver conflict -> dirty buffer MUST remain intact
+        // Make session dirty and write conflicting external edit to disk -> dirty buffer MUST remain intact
         session.updateSelectedDocumentBody("Unsaved local text\n")
         XCTAssertEqual(session.savePhase, .dirty)
+        try Data("Conflicting disk text\n".utf8).write(
+            to: v2Store.vaultRoot.appendingPathComponent("Doc.md"),
+            options: .atomic
+        )
         let conflict = VaultV2Conflict(
             projectID: project.id,
             generation: currentGeneration,
@@ -751,6 +755,10 @@ final class VaultV2StorageTests: XCTestCase {
 
         session.selectDocument(docID)
         session.updateSelectedDocumentBody("Kept local C\n")
+        try Data("Rejected external D\n".utf8).write(
+            to: v2Store.vaultRoot.appendingPathComponent("Doc.md"),
+            options: .atomic
+        )
         let keepConflict = VaultV2Conflict(
             projectID: project.id,
             generation: currentGeneration,

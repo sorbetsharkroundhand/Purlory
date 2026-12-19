@@ -72,17 +72,20 @@ public final class ProjectSession {
     @ObservationIgnored package var persistenceBaselineProvider: (() -> [WritingDocumentID: String]?)?
     @ObservationIgnored package var conflictedDocumentIDsProvider: (() -> Set<WritingDocumentID>)?
     @ObservationIgnored package var didCommitPersistence: ((WritingProject, ProjectPersistenceSaveOutcome) -> Void)?
-    @ObservationIgnored package var didEncounterVaultConflict: ((WritingProject, VaultV2OptimisticConflictError) -> Void)?
-    @ObservationIgnored package var didSkipConflictedDocumentsOnSave: ((WritingProject, Set<WritingDocumentID>) async -> Void)?
+    @ObservationIgnored package var didRefreshPartialSyncedHashes: (([WritingDocumentID: String]) -> Void)?
+    @ObservationIgnored package var didEncounterVaultConflict: ((WritingProject, VaultV2OptimisticConflictError) async -> Void)?
+    @ObservationIgnored package var didSkipConflictedDocumentsOnSave: ((WritingProject, Set<WritingDocumentID>) async throws -> Void)?
     @ObservationIgnored private var generation: UInt64 = 0
     @ObservationIgnored private var dirtyGeneration: UInt64?
     @ObservationIgnored private var dirtyBodyDocumentIDs: Set<WritingDocumentID> = []
     @ObservationIgnored private var hasStructuralDirtyChanges = false
+    @ObservationIgnored private var activeFlushTask: Task<Void, any Error>?
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private var suspensionReleaseCheck: (() -> Bool)?
     @ObservationIgnored private var pendingPurgedDocumentIDs: Set<WritingDocumentID> = []
     @ObservationIgnored private var restoredConflictIDs: Set<WritingDocumentID> = []
     @ObservationIgnored private var activeVaultSecurityScopedURL: URL?
+    @ObservationIgnored package var securityScopeStopHandler: ((URL) -> Void)?
 
     package var vaultRegistry: VaultV2RegistryStore {
         VaultV2RegistryStore(root: store.root)
@@ -239,7 +242,7 @@ public final class ProjectSession {
                 await sourceSearchIndex.registerPersistence(loaded.persistence, for: loaded.project.id)
                 assetCatalog = loaded.catalog
                 adopt(loaded.project)
-                restoredConflictIDs = Set(loaded.persistedConflicts.map(\.documentID))
+                restoredConflictIDs = loaded.allConflictedDocumentIDs
                 hasLoadedActiveProject = true
                 phase = .ready
                 recordRecent(loaded.project)
@@ -309,7 +312,7 @@ public final class ProjectSession {
                 await sourceSearchIndex.registerPersistence(loaded.persistence, for: loaded.project.id)
                 assetCatalog = loaded.catalog
                 adopt(loaded.project)
-                restoredConflictIDs = Set(loaded.persistedConflicts.map(\.documentID))
+                restoredConflictIDs = loaded.allConflictedDocumentIDs
                 hasLoadedActiveProject = true
                 phase = .ready
                 savePhase = .saved
@@ -396,7 +399,7 @@ public final class ProjectSession {
                 assetCatalog = loaded.catalog
                 phase = .ready
                 adopt(loaded.project)
-                restoredConflictIDs = Set(loaded.persistedConflicts.map(\.documentID))
+                restoredConflictIDs = loaded.allConflictedDocumentIDs
                 suspensionReleaseCheck = nil
                 hasLoadedActiveProject = true
                 lastErrorMessage = nil
@@ -959,10 +962,36 @@ public final class ProjectSession {
         manager.setActionName("문서 정리")
     }
 
-    /// Persist every generation observed while the store actor hop is in flight. A save
-    /// only clears dirty state when its captured generation is still current.
+    /// Persist every generation observed while the store actor hop is in flight.
+    /// Overlapping callers join the single serialized in-flight flush instead of starting
+    /// a concurrent save that could clear `dirtyGeneration` while an earlier write fails.
     public func flush() async throws {
         cancelAutosave()
+        while true {
+            if let existing = activeFlushTask {
+                try await existing.value
+                if dirtyGeneration == nil {
+                    return
+                }
+                continue
+            }
+            guard dirtyGeneration != nil else { return }
+            let flushTask = Task { @MainActor [weak self] in
+                guard let self else { return }
+                try await self.performSerializedFlushLoop()
+            }
+            activeFlushTask = flushTask
+            defer {
+                if activeFlushTask == flushTask {
+                    activeFlushTask = nil
+                }
+            }
+            try await flushTask.value
+            return
+        }
+    }
+
+    private func performSerializedFlushLoop() async throws {
         while let targetGeneration = dirtyGeneration, let snapshot = activeProject {
             cancelAutosave()
             savePhase = .saving
@@ -990,13 +1019,21 @@ public final class ProjectSession {
             } catch let conflict as VaultV2OptimisticConflictError {
                 dirtyBodyDocumentIDs.formUnion(snapshotDirtyBodyIDs)
                 hasStructuralDirtyChanges = hasStructuralDirtyChanges || snapshotHasStructural
-                didEncounterVaultConflict?(snapshot, conflict)
+                if dirtyGeneration == nil { dirtyGeneration = targetGeneration }
+                if let partialHashes = await activePersistence.currentSyncedDocumentHashes() {
+                    didRefreshPartialSyncedHashes?(partialHashes)
+                }
+                await didEncounterVaultConflict?(snapshot, conflict)
                 savePhase = .failed
                 lastErrorMessage = conflict.localizedDescription
                 throw conflict
             } catch {
                 dirtyBodyDocumentIDs.formUnion(snapshotDirtyBodyIDs)
                 hasStructuralDirtyChanges = hasStructuralDirtyChanges || snapshotHasStructural
+                if dirtyGeneration == nil { dirtyGeneration = targetGeneration }
+                if let partialHashes = await activePersistence.currentSyncedDocumentHashes() {
+                    didRefreshPartialSyncedHashes?(partialHashes)
+                }
                 savePhase = .failed
                 lastErrorMessage = error.localizedDescription
                 throw error
@@ -1004,7 +1041,16 @@ public final class ProjectSession {
 
             didCommitPersistence?(snapshot, outcome)
             if !conflictedIDs.isEmpty {
-                await didSkipConflictedDocumentsOnSave?(snapshot, conflictedIDs)
+                do {
+                    try await didSkipConflictedDocumentsOnSave?(snapshot, conflictedIDs)
+                } catch {
+                    dirtyBodyDocumentIDs.formUnion(snapshotDirtyBodyIDs)
+                    hasStructuralDirtyChanges = hasStructuralDirtyChanges || snapshotHasStructural
+                    if dirtyGeneration == nil { dirtyGeneration = targetGeneration }
+                    savePhase = .failed
+                    lastErrorMessage = error.localizedDescription
+                    throw error
+                }
             }
 
             if dirtyGeneration == targetGeneration {
@@ -1154,11 +1200,17 @@ public final class ProjectSession {
         scheduleAutosave()
     }
 
-    private func replaceSecurityScopedURL(_ next: URL?) {
-        if activeVaultSecurityScopedURL != next {
-            activeVaultSecurityScopedURL?.stopAccessingSecurityScopedResource()
-            activeVaultSecurityScopedURL = next
+    package func replaceSecurityScopedURL(_ next: URL?) {
+        // Security-scoped resource access is reference-counted per acquisition; always balance
+        // the prior acquisition even when `next` refers to the same URL.
+        if let previous = activeVaultSecurityScopedURL {
+            if let handler = securityScopeStopHandler {
+                handler(previous)
+            } else {
+                previous.stopAccessingSecurityScopedResource()
+            }
         }
+        activeVaultSecurityScopedURL = next
     }
 
     private func loadRegisteredVault(_ entry: VaultV2RegisteredVault) async throws -> (
@@ -1166,6 +1218,7 @@ public final class ProjectSession {
         project: WritingProject,
         catalog: ProjectAssetCatalog,
         persistedConflicts: [VaultV2Conflict],
+        allConflictedDocumentIDs: Set<WritingDocumentID>,
         resolvedURL: URL,
         securityScopedURL: URL?
     ) {
@@ -1175,10 +1228,7 @@ public final class ProjectSession {
                 try? vaultRegistry.updateBookmark(refreshed, for: entry.projectID)
             }
             let vaultStore = VaultV2Store(vaultRoot: resolved.url)
-            let openResult = try await vaultStore.reconcileDiskBaselineOnOpen()
-            guard openResult.project.id == entry.projectID else {
-                throw ProjectStoreError.invalidManifest
-            }
+            let openResult = try await vaultStore.reconcileDiskBaselineOnOpen(expectedProjectID: entry.projectID)
             let persistence = VaultV2ProjectPersistence(store: vaultStore)
             await persistence.seedBaseline(project: openResult.project, manifest: openResult.manifest)
             let catalog = try await vaultStore.assetCatalog()
@@ -1187,6 +1237,7 @@ public final class ProjectSession {
                 openResult.project,
                 catalog,
                 openResult.persistedConflicts,
+                openResult.allConflictedDocumentIDs,
                 resolved.url,
                 resolved.securityScopedURL
             )

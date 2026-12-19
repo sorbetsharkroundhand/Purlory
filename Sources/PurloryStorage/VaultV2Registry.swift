@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import PurloryFoundation
 
@@ -186,6 +187,8 @@ public struct VaultV2RegistryStore: Sendable {
             ) {
                 let scoped = resolved.startAccessingSecurityScopedResource()
                 do {
+                    try Self.rejectAnySymlinkComponent(in: entry.vaultPath)
+                    try Self.rejectAnySymlinkComponent(in: resolved.standardizedFileURL.path)
                     let canonical = try Self.canonicalVaultURLPreservingLeaf(resolved)
                     if FileManager.default.fileExists(atPath: canonical.path) {
                         let refreshed = isStale ? Self.makeSecurityScopedBookmark(for: resolved) : nil
@@ -204,8 +207,15 @@ public struct VaultV2RegistryStore: Sendable {
             }
         }
 
-        let fallbackURL = URL(fileURLWithPath: entry.vaultPath, isDirectory: true).standardizedFileURL
+        let normalizedFallbackPath = Self.normalizeKernelPath(
+            URL(fileURLWithPath: entry.vaultPath, isDirectory: true).standardizedFileURL.path
+        )
+        try Self.rejectAnySymlinkComponent(in: normalizedFallbackPath)
+        let fallbackURL = URL(fileURLWithPath: normalizedFallbackPath, isDirectory: true)
         let canonical = try Self.canonicalVaultURLPreservingLeaf(fallbackURL)
+        guard canonical.path == fallbackURL.path else {
+            throw ProjectStoreError.unsafePath(entry.vaultPath)
+        }
         return VaultV2ResolvedLocation(
             url: canonical,
             securityScopedURL: nil,
@@ -214,12 +224,52 @@ public struct VaultV2RegistryStore: Sendable {
         )
     }
 
-    /// Resolves symlinks in ancestor path components while strictly rejecting a symlinked leaf vault directory.
+    private static func normalizeKernelPath(_ path: String) -> String {
+        for systemAlias in ["/var", "/tmp", "/etc"] {
+            if path == systemAlias || path.hasPrefix(systemAlias + "/") {
+                return "/private" + path
+            }
+        }
+        return path
+    }
+
+    /// Rejects any symbolic link in either the leaf directory OR any ancestor component of `path`.
+    /// Normalizes only macOS's standard kernel root aliases (`/var`, `/tmp`, `/etc` -> `/private/...`)
+    /// so every real ancestor symlink substitution is strictly rejected.
+    public static func rejectAnySymlinkComponent(in path: String) throws {
+        let normalized = normalizeKernelPath(path)
+        let components = (normalized as NSString).pathComponents
+        var current = ""
+        for component in components {
+            if component == "/" {
+                current = "/"
+                continue
+            }
+            current = current == "/" ? "/\(component)" : "\(current)/\(component)"
+            var info = stat()
+            if lstat(current, &info) == 0 {
+                if (info.st_mode & S_IFMT) == S_IFLNK {
+                    throw ProjectStoreError.unsafePath(path)
+                }
+            }
+        }
+    }
+
+    /// Resolves symlinks in ancestor path components using POSIX `realpath(3)` (retaining `/private`
+    /// on macOS) while strictly rejecting a symlinked leaf vault directory.
     public static func canonicalVaultURLPreservingLeaf(_ url: URL) throws -> URL {
         let standardized = url.standardizedFileURL
         try VaultV2PathSafety.rejectSymlink(standardized)
-        let parent = standardized.deletingLastPathComponent().resolvingSymlinksInPath()
-        let canonical = parent.appendingPathComponent(standardized.lastPathComponent, isDirectory: true)
+        let parent = standardized.deletingLastPathComponent()
+        let resolvedParentPath: String
+        if let real = realpath(parent.path, nil) {
+            resolvedParentPath = String(cString: real)
+            free(real)
+        } else {
+            resolvedParentPath = normalizeKernelPath(parent.resolvingSymlinksInPath().path)
+        }
+        let canonical = URL(fileURLWithPath: resolvedParentPath, isDirectory: true)
+            .appendingPathComponent(standardized.lastPathComponent, isDirectory: true)
         try VaultV2PathSafety.rejectSymlink(canonical)
         return canonical
     }
