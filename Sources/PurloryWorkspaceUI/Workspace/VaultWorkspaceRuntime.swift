@@ -476,25 +476,30 @@ public final class VaultWorkspaceRuntime {
             preSyncManifestEntries = [:]
         }
 
+        let purgeScope = session.beginSyncPurgeScope()
+        defer { session.endSyncPurgeScope(purgeScope) }
         await syncCoordinator.syncCloudKitNow()
         if let err = syncCoordinator.lastErrorMessage {
             lastErrorMessage = err
-        } else if !syncCoordinator.cloudKitConflicts.isEmpty {
-            lastStatusMessage = "다기기 동기화 충돌 \(syncCoordinator.cloudKitConflicts.count)건의 확인이 필요합니다."
         } else if let store = activeVaultStore {
             await reloadSessionFromVaultIfNeeded(
                 store: store,
                 session: session,
                 preSyncSources: preSyncSources,
                 preSyncProject: preSyncProject,
-                preSyncManifestEntries: preSyncManifestEntries
+                preSyncManifestEntries: preSyncManifestEntries,
+                syncPurgeScope: purgeScope
             )
-            if hasPendingConflicts {
+            if !syncCoordinator.cloudKitConflicts.isEmpty {
+                lastStatusMessage = "다기기 동기화 충돌 \(syncCoordinator.cloudKitConflicts.count)건의 확인이 필요합니다."
+            } else if hasPendingConflicts {
                 let total = pendingExternalConflictCount + pendingCloudKitConflictCount
                 lastStatusMessage = "동기화 중 편집한 내용과 충돌 \(total)건이 발생해 확인이 필요합니다."
             } else if lastErrorMessage == nil {
                 lastStatusMessage = "iCloud 동기화를 완료했습니다."
             }
+        } else if !syncCoordinator.cloudKitConflicts.isEmpty {
+            lastStatusMessage = "다기기 동기화 충돌 \(syncCoordinator.cloudKitConflicts.count)건의 확인이 필요합니다."
         }
     }
 
@@ -956,7 +961,8 @@ public final class VaultWorkspaceRuntime {
         session: ProjectSession,
         preSyncSources: [WritingDocumentID: DocumentSource]? = nil,
         preSyncProject: WritingProject? = nil,
-        preSyncManifestEntries: [WritingDocumentID: VaultV2DocumentEntry] = [:]
+        preSyncManifestEntries: [WritingDocumentID: VaultV2DocumentEntry] = [:],
+        syncPurgeScope: UUID? = nil
     ) async {
         guard let initialProjectID = session.activeProject?.id, boundProjectID == initialProjectID else { return }
         guard let updated = try? await store.load(), updated.id == initialProjectID else { return }
@@ -986,12 +992,17 @@ public final class VaultWorkspaceRuntime {
             && activeProject.documents.map(\.title) == updated.documents.map(\.title)
             && activeProject.documents.map(\.kind) == updated.documents.map(\.kind)
 
+        let ckConflictedDocIDs = Set((syncCoordinator?.cloudKitConflicts ?? []).compactMap(\.documentID))
         if sameStructure {
             var edits: [ProjectDocumentEdit] = []
             var skippedConcurrentEdits = false
             var recordedNewConflict = false
             for doc in updated.documents where !updated.trashedDocumentIDs.contains(doc.id) {
                 guard let existing = session.document(doc.id) else { continue }
+                if ckConflictedDocIDs.contains(doc.id) {
+                    skippedConcurrentEdits = true
+                    continue
+                }
                 if existing.body.utf16.elementsEqual(doc.body.utf16) {
                     if let hash = manifestEntryByID[doc.id]?.contentHash,
                        !externalChanges.pendingConflicts.contains(where: { $0.documentID == doc.id }) {
@@ -1159,7 +1170,7 @@ public final class VaultWorkspaceRuntime {
                     mergedUpdated.userData = liveMergedUserData
                     var localDirty = liveHasLocalUserDataChanges
                     var localConflicts = self.externalChanges.pendingConflicts.filter { $0.projectID == mergedUpdated.id }
-                    var conflictedDocIDs = Set(localConflicts.map(\.documentID))
+                    var conflictedDocIDs = Set(localConflicts.map(\.documentID)).union(ckConflictedDocIDs)
                     var verifiedPurgeIDs = Set<WritingDocumentID>()
 
                     if let base = preSyncProject {
@@ -1175,7 +1186,7 @@ public final class VaultWorkspaceRuntime {
 
                     let preDocsByID = Dictionary(uniqueKeysWithValues: (preSyncProject?.documents ?? []).map { ($0.id, $0) })
                     let liveDocsByID = Dictionary(uniqueKeysWithValues: liveProject.documents.map { ($0.id, $0) })
-                    let pendingPurgedIDs = session.snapshotPendingPurgedDocumentIDs()
+                    let pendingPurgedIDs = session.snapshotPendingPurgedDocumentIDs(syncScope: syncPurgeScope)
 
                     // Respect local permanent purges ONLY when remote did not concurrently modify the document.
                     // If remote modified a locally purged document, preserve the remote prose AND emit a
