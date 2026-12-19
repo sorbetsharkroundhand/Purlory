@@ -998,7 +998,15 @@ public actor VaultCloudKitSyncEngine {
             && state.lastSyncedHashes.isEmpty
             && state.engineStateData.isEmpty
 
-        let conflictedNames = Set(state.unresolvedConflicts.map(\.recordID.recordName))
+        var conflictedNames = Set(state.unresolvedConflicts.map(\.recordID.recordName))
+        // Never stage remote saves or deletions for documents with unresolved external conflicts
+        // or unfinished purge-recovery records on disk.
+        for extConflict in try await store.loadExternalConflicts() {
+            conflictedNames.insert("doc-\(extConflict.documentID.rawValue.uuidString.lowercased())")
+        }
+        for recoveryDocID in try await store.pendingPurgeRecoveryDocumentIDs() {
+            conflictedNames.insert("doc-\(recoveryDocID.rawValue.uuidString.lowercased())")
+        }
         let existingPendingByName = Dictionary(
             uniqueKeysWithValues: state.pendingChanges.map { ($0.recordID.recordName, $0) }
         )

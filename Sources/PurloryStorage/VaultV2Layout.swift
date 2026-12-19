@@ -14,6 +14,7 @@ public enum VaultV2Layout {
     public static let cacheDirectory = ".purlory/cache"
     public static let syncDirectory = ".purlory/sync"
     public static let externalConflictsRelativePath = ".purlory/sync/external-conflicts.json"
+    public static let purgeRecoveryDirectory = ".purlory/sync/purge-recovery"
     public static let knowledgeDatabaseRelativePath = ".purlory/knowledge.sqlite3"
     public static let knowledgeDatabaseCompanions = [
         ".purlory/knowledge.sqlite3-wal",
