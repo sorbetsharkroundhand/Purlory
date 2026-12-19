@@ -100,19 +100,41 @@ public actor VaultV2Store {
         }
     }
 
+    public enum ConflictJournalKind: String, Sendable, Hashable {
+        case external
+        case cloudKit
+    }
+
+    public struct ConflictJournalRequirement: Sendable, Hashable {
+        public let journal: ConflictJournalKind
+        public let conflictID: UUID
+        public let documentID: WritingDocumentID
+
+        public init(journal: ConflictJournalKind, conflictID: UUID, documentID: WritingDocumentID) {
+            self.journal = journal
+            self.conflictID = conflictID
+            self.documentID = documentID
+        }
+    }
+
     /// Durably updates `localUnsavedBody` / `localData` inside persisted external and CloudKit
     /// conflict journals so edits to conflicted documents survive restarts and `suspend`/`resume`
     /// regardless of whether a UI runtime is attached. Propagates all I/O, decode, and missing-journal errors.
+    /// When `requiredEntries` is non-empty, verifies each `(journal, conflictID, documentID)` tuple
+    /// individually so one intact journal can never mask a missing peer journal for the same document.
     public func updatePersistedConflictLocalBodies(
         _ bodiesByDocumentID: [WritingDocumentID: String],
-        requiredDocumentIDs: Set<WritingDocumentID> = []
+        requiredDocumentIDs: Set<WritingDocumentID> = [],
+        requiredEntries: Set<ConflictJournalRequirement> = []
     ) throws {
-        guard !bodiesByDocumentID.isEmpty || !requiredDocumentIDs.isEmpty else { return }
+        guard !bodiesByDocumentID.isEmpty || !requiredDocumentIDs.isEmpty || !requiredEntries.isEmpty else { return }
         try withVaultLock {
             var persistedDocumentIDs = Set<WritingDocumentID>()
+            var persistedEntries = Set<ConflictJournalRequirement>()
 
             // 1. Update persisted external conflicts (.purlory/sync/external-conflicts.json)
             let extURL = try vaultURL(VaultV2Layout.externalConflictsRelativePath)
+            var extConflictsToWrite: [VaultV2Conflict]?
             if files.fileExists(at: extURL) {
                 let data = try files.read(extURL)
                 var conflicts = try JSONDecoder().decode([VaultV2Conflict].self, from: data)
@@ -120,6 +142,11 @@ public actor VaultV2Store {
                 for idx in conflicts.indices {
                     let existing = conflicts[idx]
                     persistedDocumentIDs.insert(existing.documentID)
+                    persistedEntries.insert(ConflictJournalRequirement(
+                        journal: .external,
+                        conflictID: existing.id,
+                        documentID: existing.documentID
+                    ))
                     if let body = bodiesByDocumentID[existing.documentID],
                        existing.localUnsavedBody != body {
                         conflicts[idx] = VaultV2Conflict(
@@ -138,15 +165,13 @@ public actor VaultV2Store {
                     }
                 }
                 if changed {
-                    try files.createDirectory(at: try vaultURL(VaultV2Layout.syncDirectory))
-                    let encoder = JSONEncoder()
-                    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-                    try files.writeAtomically(try encoder.encode(conflicts), to: extURL)
+                    extConflictsToWrite = conflicts
                 }
             }
 
             // 2. Update persisted CloudKit conflicts (.purlory/sync/cloudkit-state.json)
             let ckURL = try vaultURL(VaultSyncExclusionRules.cloudKitStateRelativePath)
+            var ckStateToWrite: VaultCloudKitStateSerialization?
             if files.fileExists(at: ckURL) {
                 let data = try files.read(ckURL)
                 var state = try JSONDecoder().decode(VaultCloudKitStateSerialization.self, from: data)
@@ -155,6 +180,11 @@ public actor VaultV2Store {
                     let existing = state.unresolvedConflicts[idx]
                     if let docID = existing.documentID {
                         persistedDocumentIDs.insert(docID)
+                        persistedEntries.insert(ConflictJournalRequirement(
+                            journal: .cloudKit,
+                            conflictID: existing.id,
+                            documentID: docID
+                        ))
                         if let body = bodiesByDocumentID[docID] {
                             let newData = Data(body.utf8)
                             let newHash = ProjectDigest.hash(newData)
@@ -185,17 +215,37 @@ public actor VaultV2Store {
                     }
                 }
                 if changed {
-                    try files.createDirectory(at: try vaultURL(VaultSyncExclusionRules.syncStateDirectory))
-                    let encoder = JSONEncoder()
-                    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-                    try files.writeAtomically(try encoder.encode(state), to: ckURL)
+                    ckStateToWrite = state
                 }
+            }
+
+            // Validate BOTH journals BEFORE writing either file so a missing peer journal fails cleanly.
+            let missingEntries = requiredEntries.subtracting(persistedEntries)
+            if !missingEntries.isEmpty {
+                let names = missingEntries
+                    .map { "\($0.journal.rawValue):\($0.conflictID.uuidString.lowercased()):\($0.documentID.rawValue.uuidString.lowercased())" }
+                    .sorted()
+                    .joined(separator: ", ")
+                throw VaultSyncPolicyError.invalidSyncState("Missing persisted conflict journal entries: \(names)")
             }
 
             let missing = requiredDocumentIDs.subtracting(persistedDocumentIDs)
             if !missing.isEmpty {
                 let names = missing.map { $0.rawValue.uuidString.lowercased() }.sorted().joined(separator: ", ")
                 throw VaultSyncPolicyError.invalidSyncState("Missing persisted conflict journal entries for documents: \(names)")
+            }
+
+            if let extConflictsToWrite {
+                try files.createDirectory(at: try vaultURL(VaultV2Layout.syncDirectory))
+                let encoder = JSONEncoder()
+                encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+                try files.writeAtomically(try encoder.encode(extConflictsToWrite), to: extURL)
+            }
+            if let ckStateToWrite {
+                try files.createDirectory(at: try vaultURL(VaultSyncExclusionRules.syncStateDirectory))
+                let encoder = JSONEncoder()
+                encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+                try files.writeAtomically(try encoder.encode(ckStateToWrite), to: ckURL)
             }
         }
     }

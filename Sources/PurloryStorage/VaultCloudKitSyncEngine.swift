@@ -1271,30 +1271,29 @@ public actor VaultCloudKitSyncEngine {
 
         switch resolution {
         case .keepLocal:
+            // Apply latest local draft onto disk before queueing outbound push and clearing conflict
+            // so reload/re-sync/restart never revert to an earlier pre-edit disk file.
+            let rollbackSnapshot = try await captureLocalRollbackSnapshot(
+                for: conflict.recordID,
+                knownUserDataKey: conflict.userDataKey ?? state.userDataKeyByRecordName[recordName]
+            )
+            let appliedLocalRecord = try await applyConfirmedLocalDraft(for: conflict, zoneName: conflict.recordID.zoneName)
             if let tag = conflict.remoteChangeTag {
                 state.lastSyncedChangeTags[recordName] = tag
             }
-            let localRecord = VaultCloudKitRecord(
-                id: conflict.recordID,
-                relativePath: conflict.relativePath,
-                documentID: conflict.documentID,
-                title: conflict.title,
-                documentKind: conflict.documentKind,
-                folderPath: conflict.folderPath,
-                userDataKey: conflict.userDataKey,
-                assetReference: conflict.assetReference,
-                payload: conflict.localData,
-                contentHash: conflict.localContentHash,
-                serverChangeTag: conflict.remoteChangeTag,
-                modifiedAt: .now,
-                originDeviceID: deviceID,
-                isDeleted: false
-            )
             state.pendingChanges.removeAll { $0.recordID.recordName == recordName }
             state.pendingChanges.append(VaultCloudKitPendingChange(
-                kind: .save(localRecord),
-                baseContentHash: conflict.remoteContentHash
+                kind: .save(appliedLocalRecord),
+                baseContentHash: conflict.isRemoteDeletion ? nil : conflict.remoteContentHash
             ))
+            state.unresolvedConflicts.removeAll { $0.id == conflictID }
+            do {
+                try writePersistedState(state)
+            } catch {
+                try? await restoreLocalRollbackSnapshot(rollbackSnapshot)
+                throw error
+            }
+            return
 
         case .acceptRemote:
             if conflict.isRemoteDeletion {
@@ -1353,11 +1352,141 @@ public actor VaultCloudKitSyncEngine {
             }
 
         case .saveBothAsCopy(let explicitCopyTitle):
-            // 1. Preserve local version at the original record/document ID and re-queue for push
+            // 1. Apply latest local draft onto disk at the original record/document ID and re-queue for push.
+            let rollbackSnapshot = try await captureLocalRollbackSnapshot(
+                for: conflict.recordID,
+                knownUserDataKey: conflict.userDataKey ?? state.userDataKeyByRecordName[recordName]
+            )
+            let localRecord = try await applyConfirmedLocalDraft(for: conflict, zoneName: conflict.recordID.zoneName)
             if let tag = conflict.remoteChangeTag {
                 state.lastSyncedChangeTags[recordName] = tag
             }
-            let localRecord = VaultCloudKitRecord(
+            state.pendingChanges.removeAll { $0.recordID.recordName == recordName }
+            state.pendingChanges.append(VaultCloudKitPendingChange(
+                kind: .save(localRecord),
+                baseContentHash: conflict.isRemoteDeletion ? nil : conflict.remoteContentHash
+            ))
+
+            // 2. Preserve remote version as a brand-new durable copy when remote still has content
+            //    (skip creating an empty copy if the remote side was a deletion).
+            var createdCopyDocID: WritingDocumentID?
+            var createdUserDataCopyKey: (String, Data?)?
+            do {
+                if !conflict.isRemoteDeletion {
+                    switch conflict.recordID.recordType {
+                    case .document:
+                        let remoteBody = conflict.remoteText ?? String(decoding: conflict.remoteData, as: UTF8.self)
+                        let copyTitle = explicitCopyTitle?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+                            ? explicitCopyTitle!.trimmingCharacters(in: .whitespacesAndNewlines)
+                            : "\(conflict.title) (충돌 사본)"
+                        let copyDoc = WritingDocument(
+                            id: WritingDocumentID(),
+                            title: copyTitle,
+                            body: remoteBody,
+                            kind: conflict.documentKind ?? .manuscript
+                        )
+                        _ = try await store.createDocument(copyDoc, inFolder: conflict.folderPath)
+                        createdCopyDocID = copyDoc.id
+
+                    case .userData:
+                        if let key = conflict.userDataKey {
+                            var project = try await store.load()
+                            let copyKey = "\(key).conflict-\(String(conflict.id.uuidString.prefix(8)).lowercased())"
+                            createdUserDataCopyKey = (copyKey, project.userData[copyKey])
+                            project.userData[copyKey] = conflict.remoteData
+                            _ = try await store.save(project)
+                        }
+
+                    case .asset:
+                        if let ref = conflict.assetReference {
+                            let copyRef = "\(ref).conflict-\(String(conflict.id.uuidString.prefix(8)).lowercased())"
+                            try await store.addAsset(conflict.remoteData, reference: copyRef)
+                        }
+
+                    case .projectMetadata:
+                        break
+                    }
+                }
+                state.unresolvedConflicts.removeAll { $0.id == conflictID }
+                try writePersistedState(state)
+            } catch {
+                if let createdCopyDocID {
+                    try? await store.deleteDocument(id: createdCopyDocID, moveToTrash: false)
+                }
+                if let (copyKey, previous) = createdUserDataCopyKey, var project = try? await store.load() {
+                    project.userData[copyKey] = previous
+                    _ = try? await store.save(project)
+                }
+                try? await restoreLocalRollbackSnapshot(rollbackSnapshot)
+                throw error
+            }
+            return
+        }
+
+        state.unresolvedConflicts.removeAll { $0.id == conflictID }
+        try writePersistedState(state)
+    }
+
+    private func applyConfirmedLocalDraft(
+        for conflict: VaultCloudKitConflict,
+        zoneName: String
+    ) async throws -> VaultCloudKitRecord {
+        switch conflict.recordID.recordType {
+        case .document:
+            guard let docID = conflict.documentID else {
+                throw VaultSyncPolicyError.invalidSyncState("Missing documentID for conflict \(conflict.id.uuidString)")
+            }
+            let localBody = conflict.localText ?? String(decoding: conflict.localData, as: UTF8.self)
+            let entry: VaultV2DocumentEntry
+            if try await store.documentEntry(for: docID) != nil {
+                entry = try await store.updateDocument(
+                    id: docID,
+                    title: conflict.title.isEmpty ? nil : conflict.title,
+                    body: localBody,
+                    kind: conflict.documentKind,
+                    folderPath: conflict.folderPath
+                )
+            } else {
+                let doc = WritingDocument(
+                    id: docID,
+                    title: conflict.title.isEmpty ? VaultV2Layout.titleFromRelativePath(conflict.relativePath) : conflict.title,
+                    body: localBody,
+                    kind: conflict.documentKind ?? .manuscript
+                )
+                entry = try await store.createDocument(doc, inFolder: conflict.folderPath)
+            }
+            let payload = Data(localBody.utf8)
+            let revisionHash = Self.documentRevisionDigest(
+                payload: payload,
+                title: entry.title,
+                kind: entry.kind,
+                folderPath: entry.folderPath,
+                relativePath: entry.relativePath
+            )
+            return VaultCloudKitRecord(
+                id: conflict.recordID,
+                relativePath: entry.relativePath,
+                documentID: entry.id,
+                title: entry.title,
+                documentKind: entry.kind,
+                folderPath: entry.folderPath,
+                payload: payload,
+                contentHash: revisionHash,
+                serverChangeTag: conflict.remoteChangeTag,
+                modifiedAt: .now,
+                originDeviceID: deviceID,
+                isDeleted: false
+            )
+
+        case .userData:
+            if let key = conflict.userDataKey {
+                let manifest = try await store.manifest()
+                let folderMap = Dictionary(uniqueKeysWithValues: manifest.documents.map { ($0.id, $0.folderPath) })
+                var project = try await store.load()
+                project.userData[key] = conflict.localData
+                _ = try await store.save(project, folderPaths: folderMap)
+            }
+            return VaultCloudKitRecord(
                 id: conflict.recordID,
                 relativePath: conflict.relativePath,
                 documentID: conflict.documentID,
@@ -1373,69 +1502,25 @@ public actor VaultCloudKitSyncEngine {
                 originDeviceID: deviceID,
                 isDeleted: false
             )
-            state.pendingChanges.removeAll { $0.recordID.recordName == recordName }
-            state.pendingChanges.append(VaultCloudKitPendingChange(
-                kind: .save(localRecord),
-                baseContentHash: conflict.isRemoteDeletion ? nil : conflict.remoteContentHash
-            ))
 
-            // 2. Preserve remote version as a brand-new durable copy when remote still has content
-            //    (skip creating an empty copy if the remote side was a deletion).
-            var createdCopyDocID: WritingDocumentID?
-            var createdUserDataCopyKey: (String, Data?)?
-            if !conflict.isRemoteDeletion {
-                switch conflict.recordID.recordType {
-                case .document:
-                    let remoteBody = conflict.remoteText ?? String(decoding: conflict.remoteData, as: UTF8.self)
-                    let copyTitle = explicitCopyTitle?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
-                        ? explicitCopyTitle!.trimmingCharacters(in: .whitespacesAndNewlines)
-                        : "\(conflict.title) (충돌 사본)"
-                    let copyDoc = WritingDocument(
-                        id: WritingDocumentID(),
-                        title: copyTitle,
-                        body: remoteBody,
-                        kind: conflict.documentKind ?? .manuscript
-                    )
-                    _ = try await store.createDocument(copyDoc, inFolder: conflict.folderPath)
-                    createdCopyDocID = copyDoc.id
-
-                case .userData:
-                    if let key = conflict.userDataKey {
-                        var project = try await store.load()
-                        let copyKey = "\(key).conflict-\(String(conflict.id.uuidString.prefix(8)).lowercased())"
-                        createdUserDataCopyKey = (copyKey, project.userData[copyKey])
-                        project.userData[copyKey] = conflict.remoteData
-                        _ = try await store.save(project)
-                    }
-
-                case .asset:
-                    if let ref = conflict.assetReference {
-                        let copyRef = "\(ref).conflict-\(String(conflict.id.uuidString.prefix(8)).lowercased())"
-                        try await store.addAsset(conflict.remoteData, reference: copyRef)
-                    }
-
-                case .projectMetadata:
-                    break
-                }
-            }
-            state.unresolvedConflicts.removeAll { $0.id == conflictID }
-            do {
-                try writePersistedState(state)
-            } catch {
-                if let createdCopyDocID {
-                    try? await store.deleteDocument(id: createdCopyDocID, moveToTrash: false)
-                }
-                if let (copyKey, previous) = createdUserDataCopyKey, var project = try? await store.load() {
-                    project.userData[copyKey] = previous
-                    _ = try? await store.save(project)
-                }
-                throw error
-            }
-            return
+        case .asset, .projectMetadata:
+            return VaultCloudKitRecord(
+                id: conflict.recordID,
+                relativePath: conflict.relativePath,
+                documentID: conflict.documentID,
+                title: conflict.title,
+                documentKind: conflict.documentKind,
+                folderPath: conflict.folderPath,
+                userDataKey: conflict.userDataKey,
+                assetReference: conflict.assetReference,
+                payload: conflict.localData,
+                contentHash: conflict.localContentHash,
+                serverChangeTag: conflict.remoteChangeTag,
+                modifiedAt: .now,
+                originDeviceID: deviceID,
+                isDeleted: false
+            )
         }
-
-        state.unresolvedConflicts.removeAll { $0.id == conflictID }
-        try writePersistedState(state)
     }
 
     private enum LocalRollbackSnapshot {
