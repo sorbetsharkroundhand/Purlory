@@ -60,11 +60,23 @@ public actor VaultV2Store {
 
     /// Loads durably persisted unresolved external/sync conflicts from `.purlory/sync/external-conflicts.json`.
     public func loadExternalConflicts() throws -> [VaultV2Conflict] {
-        try withVaultLock {
+        try withVaultLock(readOnly: true) {
             let url = try vaultURL(VaultV2Layout.externalConflictsRelativePath)
             guard files.fileExists(at: url) else { return [] }
             let data = try files.read(url)
             return try JSONDecoder().decode([VaultV2Conflict].self, from: data)
+        }
+    }
+
+    /// Loads durably persisted unresolved CloudKit conflicts from `.purlory/sync/cloudkit-state.json`
+    /// without constructing a sync engine or network transport (read-only lock).
+    public func loadCloudKitConflicts() throws -> [VaultCloudKitConflict] {
+        try withVaultLock(readOnly: true) {
+            let ckURL = try vaultURL(VaultSyncExclusionRules.cloudKitStateRelativePath)
+            guard files.fileExists(at: ckURL) else { return [] }
+            let data = try files.read(ckURL)
+            let state = try JSONDecoder().decode(VaultCloudKitStateSerialization.self, from: data)
+            return state.unresolvedConflicts
         }
     }
 
@@ -90,12 +102,15 @@ public actor VaultV2Store {
 
     /// Durably updates `localUnsavedBody` / `localData` inside persisted external and CloudKit
     /// conflict journals so edits to conflicted documents survive restarts and `suspend`/`resume`
-    /// regardless of whether a UI runtime is attached. Propagates all I/O and decode errors.
+    /// regardless of whether a UI runtime is attached. Propagates all I/O, decode, and missing-journal errors.
     public func updatePersistedConflictLocalBodies(
-        _ bodiesByDocumentID: [WritingDocumentID: String]
+        _ bodiesByDocumentID: [WritingDocumentID: String],
+        requiredDocumentIDs: Set<WritingDocumentID> = []
     ) throws {
-        guard !bodiesByDocumentID.isEmpty else { return }
+        guard !bodiesByDocumentID.isEmpty || !requiredDocumentIDs.isEmpty else { return }
         try withVaultLock {
+            var persistedDocumentIDs = Set<WritingDocumentID>()
+
             // 1. Update persisted external conflicts (.purlory/sync/external-conflicts.json)
             let extURL = try vaultURL(VaultV2Layout.externalConflictsRelativePath)
             if files.fileExists(at: extURL) {
@@ -103,9 +118,10 @@ public actor VaultV2Store {
                 var conflicts = try JSONDecoder().decode([VaultV2Conflict].self, from: data)
                 var changed = false
                 for idx in conflicts.indices {
-                    if let body = bodiesByDocumentID[conflicts[idx].documentID],
-                       conflicts[idx].localUnsavedBody != body {
-                        let existing = conflicts[idx]
+                    let existing = conflicts[idx]
+                    persistedDocumentIDs.insert(existing.documentID)
+                    if let body = bodiesByDocumentID[existing.documentID],
+                       existing.localUnsavedBody != body {
                         conflicts[idx] = VaultV2Conflict(
                             id: existing.id,
                             projectID: existing.projectID,
@@ -137,32 +153,34 @@ public actor VaultV2Store {
                 var changed = false
                 for idx in state.unresolvedConflicts.indices {
                     let existing = state.unresolvedConflicts[idx]
-                    if let docID = existing.documentID,
-                       let body = bodiesByDocumentID[docID] {
-                        let newData = Data(body.utf8)
-                        let newHash = ProjectDigest.hash(newData)
-                        if existing.localData != newData || existing.localContentHash != newHash {
-                            state.unresolvedConflicts[idx] = VaultCloudKitConflict(
-                                id: existing.id,
-                                recordID: existing.recordID,
-                                documentID: existing.documentID,
-                                relativePath: existing.relativePath,
-                                title: existing.title,
-                                folderPath: existing.folderPath,
-                                documentKind: existing.documentKind,
-                                userDataKey: existing.userDataKey,
-                                assetReference: existing.assetReference,
-                                localData: newData,
-                                remoteData: existing.remoteData,
-                                localContentHash: newHash,
-                                remoteContentHash: existing.remoteContentHash,
-                                baseContentHash: existing.baseContentHash,
-                                remoteChangeTag: existing.remoteChangeTag,
-                                remoteDeviceID: existing.remoteDeviceID,
-                                detectedAt: existing.detectedAt,
-                                isRemoteDeletion: existing.isRemoteDeletion
-                            )
-                            changed = true
+                    if let docID = existing.documentID {
+                        persistedDocumentIDs.insert(docID)
+                        if let body = bodiesByDocumentID[docID] {
+                            let newData = Data(body.utf8)
+                            let newHash = ProjectDigest.hash(newData)
+                            if existing.localData != newData || existing.localContentHash != newHash {
+                                state.unresolvedConflicts[idx] = VaultCloudKitConflict(
+                                    id: existing.id,
+                                    recordID: existing.recordID,
+                                    documentID: existing.documentID,
+                                    relativePath: existing.relativePath,
+                                    title: existing.title,
+                                    folderPath: existing.folderPath,
+                                    documentKind: existing.documentKind,
+                                    userDataKey: existing.userDataKey,
+                                    assetReference: existing.assetReference,
+                                    localData: newData,
+                                    remoteData: existing.remoteData,
+                                    localContentHash: newHash,
+                                    remoteContentHash: existing.remoteContentHash,
+                                    baseContentHash: existing.baseContentHash,
+                                    remoteChangeTag: existing.remoteChangeTag,
+                                    remoteDeviceID: existing.remoteDeviceID,
+                                    detectedAt: existing.detectedAt,
+                                    isRemoteDeletion: existing.isRemoteDeletion
+                                )
+                                changed = true
+                            }
                         }
                     }
                 }
@@ -173,6 +191,12 @@ public actor VaultV2Store {
                     try files.writeAtomically(try encoder.encode(state), to: ckURL)
                 }
             }
+
+            let missing = requiredDocumentIDs.subtracting(persistedDocumentIDs)
+            if !missing.isEmpty {
+                let names = missing.map { $0.rawValue.uuidString.lowercased() }.sorted().joined(separator: ", ")
+                throw VaultSyncPolicyError.invalidSyncState("Missing persisted conflict journal entries for documents: \(names)")
+            }
         }
     }
 
@@ -180,7 +204,7 @@ public actor VaultV2Store {
     /// (or remains deleted if `conflict.isExternalDeletion`) before resolving a conflict.
     /// Throws `VaultV2OptimisticConflictError` carrying the newer on-disk body/hash if disk changed again.
     public func verifyDiskMatchesConflict(_ conflict: VaultV2Conflict) throws {
-        try withVaultLock {
+        try withVaultLock(readOnly: true) {
             let manifest = try readManifestUnlocked()
             let entry = manifest.documents.first { $0.id == conflict.documentID }
             let relativePath = entry?.relativePath ?? conflict.relativePath
@@ -234,7 +258,7 @@ public actor VaultV2Store {
     /// Strict load verifying exact SHA-256 content hashes on EVERY `.md` document and `.purlory/` record.
     /// Used for migration verification, integrity checks, and strict round-trip validation.
     public func loadStrict() throws -> WritingProject {
-        try withVaultLock {
+        try withVaultLock(readOnly: true) {
             let manifest = try readManifestUnlocked()
             return try materializeUnlocked(manifest, verifyDocumentHashes: true)
         }
@@ -243,22 +267,22 @@ public actor VaultV2Store {
     /// Opens the vault with strict verification of `.purlory/` durable records while accepting valid
     /// external UTF-8 edits to human-readable `.md` files (still rejecting symlinks/path escapes).
     public func load() throws -> WritingProject {
-        try withVaultLock {
+        try withVaultLock(readOnly: true) {
             let manifest = try readManifestUnlocked()
             return try materializeUnlocked(manifest, verifyDocumentHashes: false)
         }
     }
 
     public func manifest() throws -> VaultV2Manifest {
-        try withVaultLock { try readManifestUnlocked() }
+        try withVaultLock(readOnly: true) { try readManifestUnlocked() }
     }
 
     public func previousManifest() throws -> VaultV2Manifest {
-        try withVaultLock { try readManifestUnlocked(relativePath: VaultV2Layout.previousManifestRelativePath) }
+        try withVaultLock(readOnly: true) { try readManifestUnlocked(relativePath: VaultV2Layout.previousManifestRelativePath) }
     }
 
     public func documentEntry(for id: WritingDocumentID) throws -> VaultV2DocumentEntry? {
-        try withVaultLock {
+        try withVaultLock(readOnly: true) {
             try readManifestUnlocked().documents.first { $0.id == id }
         }
     }
@@ -328,14 +352,8 @@ public actor VaultV2Store {
                     return entry
                 }
 
-                let existingMatchesDisk: Bool
-                if files.fileExists(at: targetURL),
-                   let existingBytes = try? files.read(targetURL),
-                   existingBytes == data {
-                    existingMatchesDisk = true
-                } else {
-                    existingMatchesDisk = false
-                }
+                let previousDiskBytes: Data? = files.fileExists(at: targetURL) ? try files.read(targetURL) : nil
+                let existingMatchesDisk = previousDiskBytes == data
 
                 if !existingMatchesDisk {
                     try files.createDirectory(at: targetURL.deletingLastPathComponent())
@@ -343,15 +361,22 @@ public actor VaultV2Store {
                     try files.writeAtomically(data, to: targetURL)
                 }
 
-                let verifiedBytes = try files.read(targetURL)
-                guard verifiedBytes == data else {
-                    throw ProjectStoreError.damagedFile(entry.relativePath)
-                }
+                do {
+                    let verifiedBytes = try files.read(targetURL)
+                    guard verifiedBytes == data else {
+                        throw ProjectStoreError.damagedFile(entry.relativePath)
+                    }
 
-                entry.contentHash = contentHash
-                entry.fileIdentity = try? VaultV2FileIdentity.capture(at: targetURL)
-                currentManifest.documents[index] = entry
-                try commitManifestUnlocked(currentManifest)
+                    entry.contentHash = contentHash
+                    entry.fileIdentity = try? VaultV2FileIdentity.capture(at: targetURL)
+                    currentManifest.documents[index] = entry
+                    try commitManifestUnlocked(currentManifest)
+                } catch {
+                    if !existingMatchesDisk {
+                        rollbackFileUnlocked(at: targetURL, writtenBytes: data, previousBytes: previousDiskBytes)
+                    }
+                    throw error
+                }
                 return entry
             }
 
@@ -384,12 +409,78 @@ public actor VaultV2Store {
         }
     }
 
+    /// Restores a tracked document whose `.md` file was deleted externally on disk.
+    /// Rejects with `VaultV2OptimisticConflictError` if an external file reappeared at that path.
+    @discardableResult
+    public func restoreDeletedDocument(
+        id: WritingDocumentID,
+        title: String,
+        body: String,
+        kind: WritingDocument.Kind,
+        folderPath: String
+    ) throws -> VaultV2DocumentEntry {
+        try withVaultLock {
+            var currentManifest = try readManifestUnlocked()
+            guard let index = currentManifest.documents.firstIndex(where: { $0.id == id }) else {
+                var project = try materializeUnlocked(currentManifest, verifyDocumentHashes: false)
+                var folderMap = Dictionary(
+                    uniqueKeysWithValues: currentManifest.documents.map { ($0.id, $0.folderPath) }
+                )
+                folderMap[id] = folderPath
+                project.documents.append(WritingDocument(id: id, title: title, body: body, kind: kind))
+                let updated = try saveUnlocked(project, folderPaths: folderMap)
+                guard let entry = updated.documents.first(where: { $0.id == id }) else {
+                    throw ProjectStoreError.invalidManifest
+                }
+                return entry
+            }
+
+            var entry = currentManifest.documents[index]
+            let targetURL = try vaultURL(entry.relativePath)
+            if files.fileExists(at: targetURL) {
+                let diskBytes = try files.read(targetURL)
+                let diskBody = String(data: diskBytes, encoding: .utf8)
+                    ?? String(decoding: diskBytes, as: UTF8.self)
+                throw VaultV2OptimisticConflictError(
+                    documentID: id,
+                    relativePath: entry.relativePath,
+                    expectedBaseHash: ProjectDigest.hash(Data()),
+                    actualDiskHash: ProjectDigest.hash(diskBytes),
+                    diskBody: diskBody,
+                    isExternalDeletion: false
+                )
+            }
+
+            let data = Data(body.utf8)
+            let contentHash = ProjectDigest.hash(data)
+            try files.createDirectory(at: targetURL.deletingLastPathComponent())
+            recordSelfWrite(relativePath: entry.relativePath, contentHash: contentHash)
+            try files.writeAtomically(data, to: targetURL)
+            do {
+                let verifiedBytes = try files.read(targetURL)
+                guard verifiedBytes == data else {
+                    throw ProjectStoreError.damagedFile(entry.relativePath)
+                }
+                entry.contentHash = contentHash
+                entry.fileIdentity = try? VaultV2FileIdentity.capture(at: targetURL)
+                currentManifest.documents[index] = entry
+                try commitManifestUnlocked(currentManifest)
+            } catch {
+                rollbackFileUnlocked(at: targetURL, writtenBytes: data, previousBytes: nil)
+                throw error
+            }
+            return entry
+        }
+    }
+
     /// Accepts an external on-disk revision (or confirmed external deletion) without rewriting `.md` bytes.
+    /// Strictly distinguishes an empty on-disk file (`sha256("")`) from a deleted file (`expectDeletion`).
     /// Throws `ProjectStoreError.externalEditConflict(id)` if disk changed again since `expectedContentHash`.
     @discardableResult
     public func acceptExternalVersion(
         id: WritingDocumentID,
-        expectedContentHash: String
+        expectedContentHash: String,
+        expectDeletion: Bool = false
     ) throws -> VaultV2DocumentEntry? {
         try withVaultLock {
             var manifest = try readManifestUnlocked()
@@ -400,6 +491,9 @@ public actor VaultV2Store {
             let url = try vaultURL(entry.relativePath)
 
             if files.fileExists(at: url) {
+                guard !expectDeletion else {
+                    throw ProjectStoreError.externalEditConflict(id)
+                }
                 let bytes = try files.read(url)
                 guard String(data: bytes, encoding: .utf8) != nil else {
                     throw ProjectStoreError.damagedFile(entry.relativePath)
@@ -413,6 +507,9 @@ public actor VaultV2Store {
                 try commitManifestUnlocked(manifest)
                 return manifest.documents[index]
             } else {
+                guard expectDeletion else {
+                    throw ProjectStoreError.externalEditConflict(id)
+                }
                 let emptyHash = ProjectDigest.hash(Data())
                 guard expectedContentHash == emptyHash else {
                     throw ProjectStoreError.externalEditConflict(id)
@@ -481,7 +578,7 @@ public actor VaultV2Store {
     }
 
     public func assetData(reference: String) throws -> Data? {
-        try withVaultLock {
+        try withVaultLock(readOnly: true) {
             try VaultV2PathSafety.validateRelative(reference)
             let manifest = try readManifestUnlocked()
             guard let record = manifest.assets.first(where: { $0.reference == reference }) else {
@@ -492,7 +589,7 @@ public actor VaultV2Store {
     }
 
     public func assetCatalog() throws -> ProjectAssetCatalog {
-        try withVaultLock {
+        try withVaultLock(readOnly: true) {
             let manifest = try readManifestUnlocked()
             var verifiedAssets: [String: Data] = [:]
             for asset in manifest.assets {
@@ -504,7 +601,7 @@ public actor VaultV2Store {
     }
 
     public func legacySource() throws -> Data? {
-        try withVaultLock {
+        try withVaultLock(readOnly: true) {
             guard let record = try readManifestUnlocked().legacySource else { return nil }
             return try readVerifiedUnlocked(record)
         }
@@ -521,7 +618,7 @@ public actor VaultV2Store {
     }
 
     public func readIntelligence(documentID: WritingDocumentID) throws -> Data? {
-        try withVaultLock {
+        try withVaultLock(readOnly: true) {
             try validateDocumentExistsUnlocked(documentID)
             let url = try vaultURL(VaultV2Layout.intelligenceCacheRelativePath(documentID: documentID))
             guard files.fileExists(at: url) else { return nil }
@@ -660,7 +757,8 @@ public actor VaultV2Store {
                         events: &events
                     )
                     updatedEntriesByID[entry.id] = updatedEntry
-                } else if scan.unreadablePaths[entry.relativePath] != nil {
+                } else if let protectedReason = Self.unreadableReason(for: entry.relativePath, in: scan) {
+                    _ = protectedReason
                     matchedEntryIDs.insert(entry.id)
                     updatedEntriesByID[entry.id] = entry
                 } else {
@@ -831,12 +929,22 @@ public actor VaultV2Store {
 
         // Strict decode: corrupt conflict journals MUST throw instead of silently discarding conflicts.
         let persisted = try loadExternalConflicts()
-        let persistedCloudKitConflicts: [VaultCloudKitConflict] = try withVaultLock {
-            let ckURL = try vaultURL(VaultSyncExclusionRules.cloudKitStateRelativePath)
-            guard files.fileExists(at: ckURL) else { return [] }
-            let data = try files.read(ckURL)
-            let state = try JSONDecoder().decode(VaultCloudKitStateSerialization.self, from: data)
-            return state.unresolvedConflicts
+        let persistedCloudKitConflicts = try loadCloudKitConflicts()
+
+        // Pre-flight disk scan read-only: refuse to mutate manifest or create lock if any tracked
+        // document (or an ancestor folder of a tracked document) is unreadable, symlinked, or replaced
+        // by a directory/special file.
+        try withVaultLock(readOnly: true) {
+            let preScan = try scanMarkdownFilesUnlocked()
+            for entry in initialManifest.documents where !initialManifest.trashedDocumentIDs.contains(entry.id) {
+                if let reason = Self.unreadableReason(for: entry.relativePath, in: preScan) {
+                    if reason.localizedCaseInsensitiveContains("symbolic link")
+                        || reason.localizedCaseInsensitiveContains("unsafe") {
+                        throw ProjectStoreError.unsafePath(entry.relativePath)
+                    }
+                    throw ProjectStoreError.damagedFile(entry.relativePath)
+                }
+            }
         }
 
         var editorBuffers: [WritingDocumentID: VaultV2EditorBufferState] = [:]
@@ -984,6 +1092,19 @@ public actor VaultV2Store {
         let files: [ScannedMarkdownFile]
         let securityViolations: [(path: String, reason: String)]
         let unreadablePaths: [String: String]
+        let unreadablePrefixes: [String: String]
+    }
+
+    private static func unreadableReason(for relativePath: String, in scan: ScanOutput) -> String? {
+        if let exact = scan.unreadablePaths[relativePath] {
+            return exact
+        }
+        for (prefix, reason) in scan.unreadablePrefixes {
+            if relativePath == prefix || relativePath.hasPrefix(prefix + "/") {
+                return reason
+            }
+        }
+        return nil
     }
 
     private func reconcileMatchedEntry(
@@ -1105,6 +1226,7 @@ public actor VaultV2Store {
         var scanned: [ScannedMarkdownFile] = []
         var violations: [(path: String, reason: String)] = []
         var unreadablePaths: [String: String] = [:]
+        var unreadablePrefixes: [String: String] = [:]
         var pendingDirs: [String] = [""]
 
         while let parent = pendingDirs.popLast() {
@@ -1120,6 +1242,14 @@ public actor VaultV2Store {
             } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
                 continue
             } catch let error as POSIXError where error.code == .ENOENT {
+                continue
+            } catch {
+                if parent.isEmpty {
+                    throw error
+                }
+                let reason = "Unreadable directory: \(error.localizedDescription)"
+                violations.append((parent, reason))
+                unreadablePrefixes[parent] = reason
                 continue
             }
 
@@ -1140,14 +1270,14 @@ public actor VaultV2Store {
                     }
                     let reason = "Unable to inspect file (errno \(errno))"
                     violations.append((relative, reason))
-                    unreadablePaths[relative] = reason
+                    unreadablePrefixes[relative] = reason
                     continue
                 }
                 let modeType = info.st_mode & S_IFMT
                 if modeType == S_IFLNK {
                     let reason = "Symbolic link rejected inside vault"
                     violations.append((relative, reason))
-                    unreadablePaths[relative] = reason
+                    unreadablePrefixes[relative] = reason
                     continue
                 }
 
@@ -1157,11 +1287,18 @@ public actor VaultV2Store {
                 } catch {
                     let reason = "Unsafe relative path rejected"
                     violations.append((relative, reason))
-                    unreadablePaths[relative] = reason
+                    unreadablePrefixes[relative] = reason
                     continue
                 }
 
                 if modeType == S_IFDIR {
+                    if VaultV2Layout.isMarkdownDocumentPath(relative) {
+                        let reason = "Markdown file replaced by directory"
+                        violations.append((relative, reason))
+                        unreadablePaths[relative] = reason
+                        unreadablePrefixes[relative] = reason
+                        continue
+                    }
                     pendingDirs.append(relative)
                 } else if modeType == S_IFREG, VaultV2Layout.isMarkdownDocumentPath(relative) {
                     let bytes: Data
@@ -1196,11 +1333,20 @@ public actor VaultV2Store {
                         contentHash: ProjectDigest.hash(bytes),
                         fileIdentity: identity
                     ))
+                } else if VaultV2Layout.isMarkdownDocumentPath(relative) {
+                    let reason = "Markdown file replaced by non-regular file"
+                    violations.append((relative, reason))
+                    unreadablePaths[relative] = reason
                 }
             }
         }
 
-        return ScanOutput(files: scanned, securityViolations: violations, unreadablePaths: unreadablePaths)
+        return ScanOutput(
+            files: scanned,
+            securityViolations: violations,
+            unreadablePaths: unreadablePaths,
+            unreadablePrefixes: unreadablePrefixes
+        )
     }
 
     /// Lists relative paths of non-symlink `.md` files inside the vault WITHOUT reading file contents.
@@ -1414,35 +1560,67 @@ public actor VaultV2Store {
         var newEntries: [VaultV2DocumentEntry] = []
         var writtenPaths = Set<String>()
         var verifiedUnchangedDocumentIDs = Set<WritingDocumentID>()
+        var rollbackRecords: [(url: URL, writtenBytes: Data, previousBytes: Data?)] = []
 
-        for document in project.documents {
-            try Task.checkCancellation()
-            if skipOverwriteDocumentIDs.contains(document.id) {
-                if let previous = previousEntriesByID[document.id],
-                   let previousURL = try? vaultURL(previous.relativePath),
-                   files.fileExists(at: previousURL) {
-                    newEntries.append(previous)
-                    writtenPaths.insert(previous.relativePath.lowercased())
-                    verifiedUnchangedDocumentIDs.insert(previous.id)
+        do {
+            for document in project.documents {
+                try Task.checkCancellation()
+                if skipOverwriteDocumentIDs.contains(document.id) {
+                    if let previous = previousEntriesByID[document.id],
+                       let previousURL = try? vaultURL(previous.relativePath),
+                       files.fileExists(at: previousURL) {
+                        newEntries.append(previous)
+                        writtenPaths.insert(previous.relativePath.lowercased())
+                        verifiedUnchangedDocumentIDs.insert(previous.id)
+                    }
+                    continue
                 }
-                continue
-            }
-            guard let planned = plannedPaths[document.id],
-                  let encoded = encodedByID[document.id] else {
-                throw ProjectStoreError.invalidManifest
-            }
-            let targetURL = try vaultURL(planned.relativePath)
-            let data = encoded.data
-            let contentHash = encoded.contentHash
+                guard let planned = plannedPaths[document.id],
+                      let encoded = encodedByID[document.id] else {
+                    throw ProjectStoreError.invalidManifest
+                }
+                let targetURL = try vaultURL(planned.relativePath)
+                let data = encoded.data
+                let contentHash = encoded.contentHash
 
-            if let previous = previousEntriesByID[document.id],
-               previous.relativePath == planned.relativePath,
-               previous.contentHash == contentHash,
-               let previousIdentity = previous.fileIdentity,
-               files.fileExists(at: targetURL),
-               let diskIdentity = try? VaultV2FileIdentity.capture(at: targetURL),
-               diskIdentity == previousIdentity,
-               diskIdentity.size == Int64(data.count) {
+                if let previous = previousEntriesByID[document.id],
+                   previous.relativePath == planned.relativePath,
+                   previous.contentHash == contentHash,
+                   let previousIdentity = previous.fileIdentity,
+                   files.fileExists(at: targetURL),
+                   let diskIdentity = try? VaultV2FileIdentity.capture(at: targetURL),
+                   diskIdentity == previousIdentity,
+                   diskIdentity.size == Int64(data.count) {
+                    newEntries.append(VaultV2DocumentEntry(
+                        id: document.id,
+                        title: document.title,
+                        kind: document.kind,
+                        relativePath: planned.relativePath,
+                        folderPath: planned.folderPath,
+                        contentHash: contentHash,
+                        fileIdentity: diskIdentity
+                    ))
+                    writtenPaths.insert(planned.relativePath.lowercased())
+                    verifiedUnchangedDocumentIDs.insert(document.id)
+                    continue
+                }
+
+                let previousBytes: Data? = files.fileExists(at: targetURL) ? try? files.read(targetURL) : nil
+                let existingMatchesDisk = previousBytes == data
+
+                if !existingMatchesDisk {
+                    try files.createDirectory(at: targetURL.deletingLastPathComponent())
+                    recordSelfWrite(relativePath: planned.relativePath, contentHash: contentHash)
+                    try files.writeAtomically(data, to: targetURL)
+                    rollbackRecords.append((targetURL, data, previousBytes))
+                }
+
+                let verifiedBytes = try files.read(targetURL)
+                guard verifiedBytes == data else {
+                    throw ProjectStoreError.damagedFile(planned.relativePath)
+                }
+
+                let fileIdentity = try? VaultV2FileIdentity.capture(at: targetURL)
                 newEntries.append(VaultV2DocumentEntry(
                     id: document.id,
                     title: document.title,
@@ -1450,132 +1628,103 @@ public actor VaultV2Store {
                     relativePath: planned.relativePath,
                     folderPath: planned.folderPath,
                     contentHash: contentHash,
-                    fileIdentity: diskIdentity
+                    fileIdentity: fileIdentity
                 ))
                 writtenPaths.insert(planned.relativePath.lowercased())
-                verifiedUnchangedDocumentIDs.insert(document.id)
-                continue
             }
 
-            let existingMatchesDisk: Bool
-            if files.fileExists(at: targetURL),
-               let existingBytes = try? files.read(targetURL),
-               existingBytes == data {
-                existingMatchesDisk = true
-            } else {
-                existingMatchesDisk = false
+            for preserved in preservedEntries {
+                newEntries.append(preserved)
+                writtenPaths.insert(preserved.relativePath.lowercased())
+                // Keep preserved manifest hashes intact so any un-reconciled external edits remain detectable.
+                let preservedURL = try vaultURL(preserved.relativePath)
+                let bytes = try files.read(preservedURL)
+                guard String(data: bytes, encoding: .utf8) != nil else {
+                    throw ProjectStoreError.damagedFile(preserved.relativePath)
+                }
+                verifiedUnchangedDocumentIDs.insert(preserved.id)
             }
 
-            if !existingMatchesDisk {
-                try files.createDirectory(at: targetURL.deletingLastPathComponent())
-                recordSelfWrite(relativePath: planned.relativePath, contentHash: contentHash)
-                try files.writeAtomically(data, to: targetURL)
+            // Durable userData records inside .purlory/user-data/
+            var userDataRecords: [String: ProjectFileRecord] = [:]
+            for (key, data) in project.userData.sorted(by: { $0.key < $1.key }) {
+                let hash = ProjectDigest.hash(data)
+                let path = try VaultV2Layout.userDataRelativePath(key: key, contentHash: hash)
+                try writeImmutableUnlocked(data, relativePath: path)
+                userDataRecords[key] = ProjectFileRecord(relativePath: path, contentHash: hash)
             }
 
-            let verifiedBytes = try files.read(targetURL)
-            guard verifiedBytes == data else {
-                throw ProjectStoreError.damagedFile(planned.relativePath)
-            }
-
-            let fileIdentity = try? VaultV2FileIdentity.capture(at: targetURL)
-            newEntries.append(VaultV2DocumentEntry(
-                id: document.id,
-                title: document.title,
-                kind: document.kind,
-                relativePath: planned.relativePath,
-                folderPath: planned.folderPath,
-                contentHash: contentHash,
-                fileIdentity: fileIdentity
-            ))
-            writtenPaths.insert(planned.relativePath.lowercased())
-        }
-
-        for preserved in preservedEntries {
-            newEntries.append(preserved)
-            writtenPaths.insert(preserved.relativePath.lowercased())
-            // Keep preserved manifest hashes intact so any un-reconciled external edits remain detectable.
-            let preservedURL = try vaultURL(preserved.relativePath)
-            let bytes = try files.read(preservedURL)
-            guard String(data: bytes, encoding: .utf8) != nil else {
-                throw ProjectStoreError.damagedFile(preserved.relativePath)
-            }
-            verifiedUnchangedDocumentIDs.insert(preserved.id)
-        }
-
-        // Durable userData records inside .purlory/user-data/
-        var userDataRecords: [String: ProjectFileRecord] = [:]
-        for (key, data) in project.userData.sorted(by: { $0.key < $1.key }) {
-            let hash = ProjectDigest.hash(data)
-            let path = try VaultV2Layout.userDataRelativePath(key: key, contentHash: hash)
-            try writeImmutableUnlocked(data, relativePath: path)
-            userDataRecords[key] = ProjectFileRecord(relativePath: path, contentHash: hash)
-        }
-
-        // Durable assets inside .purlory/assets/
-        var assets = oldManifest?.assets ?? []
-        for (reference, data) in importedAssets.sorted(by: { $0.key < $1.key }) {
-            try VaultV2PathSafety.validateRelative(reference)
-            let hash = ProjectDigest.hash(data)
-            let path = try VaultV2Layout.assetRelativePath(contentHash: hash)
-            try writeImmutableUnlocked(data, relativePath: path)
-            let record = ProjectAssetRecord(
-                reference: reference,
-                file: ProjectFileRecord(relativePath: path, contentHash: hash)
-            )
-            if let index = assets.firstIndex(where: { $0.reference == reference }) {
-                assets[index] = record
-            } else {
-                assets.append(record)
-            }
-        }
-
-        // Durable legacySource archive inside .purlory/
-        var legacyRecord = oldManifest?.legacySource
-        if let legacySource {
-            let hash = ProjectDigest.hash(legacySource)
-            let path = try VaultV2Layout.legacySourceRelativePath(contentHash: hash)
-            try writeImmutableUnlocked(legacySource, relativePath: path)
-            legacyRecord = ProjectFileRecord(relativePath: path, contentHash: hash)
-        }
-
-        let persistedDocIDs = Set(newEntries.map(\.id))
-        let manifest = VaultV2Manifest(
-            schemaVersion: VaultV2Manifest.currentSchemaVersion,
-            vaultFormat: VaultV2Layout.manifestFormatIdentifier,
-            id: project.id,
-            title: project.title,
-            mode: project.mode,
-            documents: newEntries,
-            trashedDocumentIDs: project.trashedDocumentIDs.union(preservedTrashedIDs).intersection(persistedDocIDs),
-            assets: assets,
-            legacySource: legacyRecord,
-            userData: userDataRecords
-        )
-
-        // Verify all durable files before committing manifest (skipping unchanged docs already verified via lstat identity + contentHash)
-        _ = try materializeUnlocked(
-            manifest,
-            verifyDocumentHashes: true,
-            skippingVerifiedDocumentIDs: verifiedUnchangedDocumentIDs
-        )
-        try commitManifestUnlocked(manifest)
-
-        // Remove ONLY obsolete `.md` files belonging to renamed/moved/trashed incoming documents or explicit purges.
-        if let oldManifest {
-            for oldEntry in oldManifest.documents {
-                guard !skipOverwriteDocumentIDs.contains(oldEntry.id) else { continue }
-                let explicitlyRemoved = allowDocumentRemovalIDs.contains(oldEntry.id)
-                let vacatedByRenameOrMove = incomingIDs.contains(oldEntry.id)
-                    && !writtenPaths.contains(oldEntry.relativePath.lowercased())
-                if (explicitlyRemoved || vacatedByRenameOrMove),
-                   let obsoleteURL = try? vaultURL(oldEntry.relativePath),
-                   FileManager.default.fileExists(atPath: obsoleteURL.path) {
-                    try? FileManager.default.removeItem(at: obsoleteURL)
+            // Durable assets inside .purlory/assets/
+            var assets = oldManifest?.assets ?? []
+            for (reference, data) in importedAssets.sorted(by: { $0.key < $1.key }) {
+                try VaultV2PathSafety.validateRelative(reference)
+                let hash = ProjectDigest.hash(data)
+                let path = try VaultV2Layout.assetRelativePath(contentHash: hash)
+                try writeImmutableUnlocked(data, relativePath: path)
+                let record = ProjectAssetRecord(
+                    reference: reference,
+                    file: ProjectFileRecord(relativePath: path, contentHash: hash)
+                )
+                if let index = assets.firstIndex(where: { $0.reference == reference }) {
+                    assets[index] = record
+                } else {
+                    assets.append(record)
                 }
             }
-        }
 
-        return manifest
+            // Durable legacySource archive inside .purlory/
+            var legacyRecord = oldManifest?.legacySource
+            if let legacySource {
+                let hash = ProjectDigest.hash(legacySource)
+                let path = try VaultV2Layout.legacySourceRelativePath(contentHash: hash)
+                try writeImmutableUnlocked(legacySource, relativePath: path)
+                legacyRecord = ProjectFileRecord(relativePath: path, contentHash: hash)
+            }
+
+            let persistedDocIDs = Set(newEntries.map(\.id))
+            let manifest = VaultV2Manifest(
+                schemaVersion: VaultV2Manifest.currentSchemaVersion,
+                vaultFormat: VaultV2Layout.manifestFormatIdentifier,
+                id: project.id,
+                title: project.title,
+                mode: project.mode,
+                documents: newEntries,
+                trashedDocumentIDs: project.trashedDocumentIDs.union(preservedTrashedIDs).intersection(persistedDocIDs),
+                assets: assets,
+                legacySource: legacyRecord,
+                userData: userDataRecords
+            )
+
+            // Verify all durable files before committing manifest (skipping unchanged docs already verified via lstat identity + contentHash)
+            _ = try materializeUnlocked(
+                manifest,
+                verifyDocumentHashes: true,
+                skippingVerifiedDocumentIDs: verifiedUnchangedDocumentIDs
+            )
+            try commitManifestUnlocked(manifest)
+
+            // Remove ONLY obsolete `.md` files belonging to renamed/moved/trashed incoming documents or explicit purges.
+            if let oldManifest {
+                for oldEntry in oldManifest.documents {
+                    guard !skipOverwriteDocumentIDs.contains(oldEntry.id) else { continue }
+                    let explicitlyRemoved = allowDocumentRemovalIDs.contains(oldEntry.id)
+                    let vacatedByRenameOrMove = incomingIDs.contains(oldEntry.id)
+                        && !writtenPaths.contains(oldEntry.relativePath.lowercased())
+                    if (explicitlyRemoved || vacatedByRenameOrMove),
+                       let obsoleteURL = try? vaultURL(oldEntry.relativePath),
+                       FileManager.default.fileExists(atPath: obsoleteURL.path) {
+                        try? FileManager.default.removeItem(at: obsoleteURL)
+                    }
+                }
+            }
+
+            return manifest
+        } catch {
+            for record in rollbackRecords.reversed() {
+                rollbackFileUnlocked(at: record.url, writtenBytes: record.writtenBytes, previousBytes: record.previousBytes)
+            }
+            throw error
+        }
     }
 
     private func commitManifestUnlocked(_ manifest: VaultV2Manifest) throws {
@@ -1743,11 +1892,34 @@ public actor VaultV2Store {
         try VaultV2PathSafety.checked(relativePath, under: vaultRoot)
     }
 
-    private func withVaultLock<T>(createIfMissing: Bool = false, _ operation: () throws -> T) throws -> T {
+    private func rollbackFileUnlocked(
+        at url: URL,
+        writtenBytes: Data,
+        previousBytes: Data?
+    ) {
+        // Only roll back if the on-disk bytes still match what we wrote so a concurrent external edit
+        // is never clobbered.
+        guard files.fileExists(at: url),
+              let currentBytes = try? files.read(url),
+              currentBytes == writtenBytes
+        else { return }
+        if let previousBytes {
+            try? files.writeAtomically(previousBytes, to: url)
+        } else {
+            try? VaultV2PathSafety.rejectSymlink(url)
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
+
+    private func withVaultLock<T>(
+        createIfMissing: Bool = false,
+        readOnly: Bool = false,
+        _ operation: () throws -> T
+    ) throws -> T {
         try Task.checkCancellation()
         try VaultV2PathSafety.rejectSymlink(vaultRoot)
         let sidecarDir = try vaultURL(VaultV2Layout.sidecarDirectory)
-        if createIfMissing {
+        if createIfMissing && !readOnly {
             try files.createDirectory(at: vaultRoot)
             try files.createDirectory(at: sidecarDir)
         } else {
@@ -1757,6 +1929,23 @@ public actor VaultV2Store {
             try VaultV2PathSafety.rejectSymlink(sidecarDir)
         }
         let lockURL = try vaultURL(VaultV2Layout.lockRelativePath)
+        if readOnly {
+            let descriptor = open(lockURL.path, O_RDONLY | O_NOFOLLOW)
+            if descriptor < 0 {
+                if errno == ENOENT {
+                    try Task.checkCancellation()
+                    return try operation()
+                }
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+            defer { close(descriptor) }
+            guard flock(descriptor, LOCK_SH) == 0 else {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+            defer { flock(descriptor, LOCK_UN) }
+            try Task.checkCancellation()
+            return try operation()
+        }
         let descriptor = open(lockURL.path, O_CREAT | O_RDWR | O_NOFOLLOW, S_IRUSR | S_IWUSR)
         guard descriptor >= 0 else {
             throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)

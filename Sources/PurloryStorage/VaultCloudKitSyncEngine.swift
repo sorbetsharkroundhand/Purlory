@@ -337,7 +337,15 @@ public struct VaultCloudKitStateSerialization: Codable, Equatable, Sendable {
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        version = try container.decodeIfPresent(Int.self, forKey: .version) ?? Self.currentVersion
+        let decodedVersion = try container.decode(Int.self, forKey: .version)
+        guard decodedVersion == Self.currentVersion else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .version,
+                in: container,
+                debugDescription: "Unsupported VaultCloudKitStateSerialization version \(decodedVersion)"
+            )
+        }
+        version = decodedVersion
         engineStateData = try container.decodeIfPresent(Data.self, forKey: .engineStateData) ?? Data()
         lastSyncDate = try container.decodeIfPresent(Date.self, forKey: .lastSyncDate)
         pendingChanges = try container.decodeIfPresent([VaultCloudKitPendingChange].self, forKey: .pendingChanges) ?? []
@@ -477,6 +485,28 @@ public final class AppleCKSyncEngineTransport: VaultCloudKitSyncTransport, @unch
         }
         // Backward compatibility: earlier persisted state stored raw CKSyncEngine.State.Serialization JSON.
         return (data, [:])
+    }
+
+    package static func stripDeletedSystemFields(
+        from data: Data,
+        deletedRecordNames: Set<String>
+    ) -> Data {
+        guard !data.isEmpty, !deletedRecordNames.isEmpty else { return data }
+        guard var envelope = try? JSONDecoder().decode(PersistedTransportState.self, from: data),
+              envelope.version == PersistedTransportState.currentVersion else {
+            return data
+        }
+        var changed = false
+        for name in deletedRecordNames {
+            if envelope.recordSystemFieldsByName.removeValue(forKey: name) != nil {
+                changed = true
+            }
+        }
+        guard changed else { return data }
+        return encodeTransportState(
+            engineStateData: envelope.engineStateData,
+            systemFields: envelope.recordSystemFieldsByName
+        )
     }
 
     package static func archiveSystemFields(of record: CKRecord) -> Data {
@@ -1036,12 +1066,20 @@ public actor VaultCloudKitSyncEngine {
                 }
             }
 
+            var deletedRecordNamesInBatch = Set<String>()
             for deletedID in sendResult.deletedRecordIDs {
                 deletedCount += 1
                 remainingByName.removeValue(forKey: deletedID.recordName)
                 state.lastSyncedHashes.removeValue(forKey: deletedID.recordName)
                 state.lastSyncedChangeTags.removeValue(forKey: deletedID.recordName)
                 state.userDataKeyByRecordName.removeValue(forKey: deletedID.recordName)
+                deletedRecordNamesInBatch.insert(deletedID.recordName)
+            }
+            if !deletedRecordNamesInBatch.isEmpty && !state.engineStateData.isEmpty {
+                state.engineStateData = AppleCKSyncEngineTransport.stripDeletedSystemFields(
+                    from: state.engineStateData,
+                    deletedRecordNames: deletedRecordNamesInBatch
+                )
             }
 
             for serverConflict in sendResult.conflicts {
@@ -1260,6 +1298,7 @@ public actor VaultCloudKitSyncEngine {
 
         case .acceptRemote:
             if conflict.isRemoteDeletion {
+                let rollbackSnapshot = try await captureLocalRollbackSnapshot(for: conflict.recordID, knownUserDataKey: conflict.userDataKey ?? state.userDataKeyByRecordName[recordName])
                 try await applyRemoteDeletion(
                     conflict.recordID,
                     knownUserDataKey: conflict.userDataKey ?? state.userDataKeyByRecordName[recordName]
@@ -1268,7 +1307,19 @@ public actor VaultCloudKitSyncEngine {
                 state.lastSyncedChangeTags.removeValue(forKey: recordName)
                 state.userDataKeyByRecordName.removeValue(forKey: recordName)
                 state.pendingChanges.removeAll { $0.recordID.recordName == recordName }
+                state.unresolvedConflicts.removeAll { $0.id == conflictID }
+                do {
+                    try writePersistedState(state)
+                } catch {
+                    try? await restoreLocalRollbackSnapshot(rollbackSnapshot)
+                    throw error
+                }
+                return
             } else {
+                let rollbackSnapshot = try await captureLocalRollbackSnapshot(
+                    for: conflict.recordID,
+                    knownUserDataKey: conflict.userDataKey ?? state.userDataKeyByRecordName[recordName]
+                )
                 let remoteRecord = VaultCloudKitRecord(
                     id: conflict.recordID,
                     relativePath: conflict.relativePath,
@@ -1291,6 +1342,14 @@ public actor VaultCloudKitSyncEngine {
                     state.lastSyncedChangeTags[recordName] = tag
                 }
                 state.pendingChanges.removeAll { $0.recordID.recordName == recordName }
+                state.unresolvedConflicts.removeAll { $0.id == conflictID }
+                do {
+                    try writePersistedState(state)
+                } catch {
+                    try? await restoreLocalRollbackSnapshot(rollbackSnapshot)
+                    throw error
+                }
+                return
             }
 
         case .saveBothAsCopy(let explicitCopyTitle):
@@ -1322,6 +1381,8 @@ public actor VaultCloudKitSyncEngine {
 
             // 2. Preserve remote version as a brand-new durable copy when remote still has content
             //    (skip creating an empty copy if the remote side was a deletion).
+            var createdCopyDocID: WritingDocumentID?
+            var createdUserDataCopyKey: (String, Data?)?
             if !conflict.isRemoteDeletion {
                 switch conflict.recordID.recordType {
                 case .document:
@@ -1336,11 +1397,13 @@ public actor VaultCloudKitSyncEngine {
                         kind: conflict.documentKind ?? .manuscript
                     )
                     _ = try await store.createDocument(copyDoc, inFolder: conflict.folderPath)
+                    createdCopyDocID = copyDoc.id
 
                 case .userData:
                     if let key = conflict.userDataKey {
                         var project = try await store.load()
                         let copyKey = "\(key).conflict-\(String(conflict.id.uuidString.prefix(8)).lowercased())"
+                        createdUserDataCopyKey = (copyKey, project.userData[copyKey])
                         project.userData[copyKey] = conflict.remoteData
                         _ = try await store.save(project)
                     }
@@ -1355,10 +1418,110 @@ public actor VaultCloudKitSyncEngine {
                     break
                 }
             }
+            state.unresolvedConflicts.removeAll { $0.id == conflictID }
+            do {
+                try writePersistedState(state)
+            } catch {
+                if let createdCopyDocID {
+                    try? await store.deleteDocument(id: createdCopyDocID, moveToTrash: false)
+                }
+                if let (copyKey, previous) = createdUserDataCopyKey, var project = try? await store.load() {
+                    project.userData[copyKey] = previous
+                    _ = try? await store.save(project)
+                }
+                throw error
+            }
+            return
         }
 
         state.unresolvedConflicts.removeAll { $0.id == conflictID }
         try writePersistedState(state)
+    }
+
+    private enum LocalRollbackSnapshot {
+        case none
+        case document(id: WritingDocumentID, previous: WritingDocument?, folderPath: String)
+        case userData(key: String, previous: Data?)
+        case metadata(title: String, mode: WritingMode, order: [WritingDocumentID], trashed: Set<WritingDocumentID>)
+    }
+
+    private func captureLocalRollbackSnapshot(
+        for recordID: VaultCloudKitRecordID,
+        knownUserDataKey: String?
+    ) async throws -> LocalRollbackSnapshot {
+        switch recordID.recordType {
+        case .document:
+            let prefix = "doc-"
+            guard recordID.recordName.hasPrefix(prefix),
+                  let uuid = UUID(uuidString: String(recordID.recordName.dropFirst(prefix.count))) else {
+                return .none
+            }
+            let docID = WritingDocumentID(rawValue: uuid)
+            let manifest = try await store.manifest()
+            let entry = manifest.documents.first { $0.id == docID }
+            let project = try await store.load()
+            let doc = project.documents.first { $0.id == docID }
+            return .document(id: docID, previous: doc, folderPath: entry?.folderPath ?? "")
+        case .userData:
+            let project = try await store.load()
+            let targetKey = knownUserDataKey ?? project.userData.keys.first {
+                Self.userDataRecordName(for: $0) == recordID.recordName
+            }
+            guard let targetKey else { return .none }
+            return .userData(key: targetKey, previous: project.userData[targetKey])
+        case .projectMetadata:
+            let manifest = try await store.manifest()
+            return .metadata(
+                title: manifest.title,
+                mode: manifest.mode,
+                order: manifest.documents.map(\.id),
+                trashed: manifest.trashedDocumentIDs
+            )
+        case .asset:
+            return .none
+        }
+    }
+
+    private func restoreLocalRollbackSnapshot(_ snapshot: LocalRollbackSnapshot) async throws {
+        switch snapshot {
+        case .none:
+            return
+        case .document(let id, let previous, let folderPath):
+            if let previous {
+                if try await store.documentEntry(for: id) != nil {
+                    _ = try await store.updateDocument(
+                        id: id,
+                        title: previous.title,
+                        body: previous.body,
+                        kind: previous.kind,
+                        folderPath: folderPath
+                    )
+                } else {
+                    _ = try await store.createDocument(previous, inFolder: folderPath)
+                }
+            } else if try await store.documentEntry(for: id) != nil {
+                try await store.deleteDocument(id: id, moveToTrash: false)
+            }
+        case .userData(let key, let previous):
+            let manifest = try await store.manifest()
+            let folderMap = Dictionary(uniqueKeysWithValues: manifest.documents.map { ($0.id, $0.folderPath) })
+            var project = try await store.load()
+            project.userData[key] = previous
+            _ = try await store.save(project, folderPaths: folderMap)
+        case .metadata(let title, let mode, let order, let trashed):
+            let manifest = try await store.manifest()
+            let folderMap = Dictionary(uniqueKeysWithValues: manifest.documents.map { ($0.id, $0.folderPath) })
+            var project = try await store.load()
+            project.title = title
+            project.mode = mode
+            let byID = Dictionary(uniqueKeysWithValues: project.documents.map { ($0.id, $0) })
+            var reordered = order.compactMap { byID[$0] }
+            let seen = Set(reordered.map(\.id))
+            reordered.append(contentsOf: project.documents.filter { !seen.contains($0.id) })
+            project.documents = reordered
+            project.trashedDocumentIDs = trashed.intersection(Set(project.documents.map(\.id)))
+            _ = try await store.save(project, folderPaths: folderMap)
+        }
     }
 
     // MARK: - Durable Record Mapping & Filtering
