@@ -58,6 +58,155 @@ public actor VaultV2Store {
         }
     }
 
+    public struct PurgeRecoveryRecord: Codable, Sendable, Equatable {
+        public let id: UUID
+        public let documentID: WritingDocumentID
+        public let relativePath: String
+        public let expectedContentHash: String
+        public let actualContentHash: String
+        public let recoveryFileName: String
+        public let createdAt: Date
+    }
+
+    /// Returns document IDs referenced by unfinished purge-recovery slots under `.purlory/sync/purge-recovery/`
+    /// so sync never sends a remote deletion before recovery is resolved.
+    public func pendingPurgeRecoveryDocumentIDs() throws -> Set<WritingDocumentID> {
+        try withVaultLock(readOnly: true) {
+            let recoveryRoot = try vaultURL(VaultV2Layout.purgeRecoveryDirectory)
+            guard files.fileExists(at: recoveryRoot) else { return [] }
+            let slots = try FileManager.default.contentsOfDirectory(
+                at: recoveryRoot,
+                includingPropertiesForKeys: nil,
+                options: [.skipsHiddenFiles]
+            )
+            var ids = Set<WritingDocumentID>()
+            let decoder = JSONDecoder()
+            for slot in slots {
+                let recordURL = slot.appendingPathComponent("record.json")
+                guard files.fileExists(at: recordURL),
+                      let data = try? files.read(recordURL),
+                      let record = try? decoder.decode(PurgeRecoveryRecord.self, from: data) else {
+                    continue
+                }
+                ids.insert(record.documentID)
+            }
+            return ids
+        }
+    }
+
+    private func appendExternalConflictUnlocked(_ conflict: VaultV2Conflict) throws {
+        let url = try vaultURL(VaultV2Layout.externalConflictsRelativePath)
+        var existing: [VaultV2Conflict] = []
+        if files.fileExists(at: url) {
+            let data = try files.read(url)
+            existing = try JSONDecoder().decode([VaultV2Conflict].self, from: data)
+        }
+        existing.removeAll { $0.documentID == conflict.documentID }
+        existing.append(conflict)
+        try files.createDirectory(at: try vaultURL(VaultV2Layout.syncDirectory))
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try files.writeAtomically(try encoder.encode(existing), to: url)
+    }
+
+    private enum ObsoleteRetirementResult {
+        case missing
+        case retired
+        case externalEditDetected(documentID: WritingDocumentID, relativePath: String, expectedHash: String, actualHash: String, diskBody: String)
+        case unsafeEntry(documentID: WritingDocumentID, relativePath: String, expectedHash: String)
+    }
+
+    /// Atomically moves an obsolete `.md` file into a unique `.purlory/sync/purge-recovery/` slot,
+    /// verifies its exact moved bytes against `entry.contentHash`, and never overwrites or deletes
+    /// unexpected external edits.
+    private func safelyRetireObsoleteFileUnlocked(
+        entry: VaultV2DocumentEntry,
+        projectID: WritingProjectID
+    ) throws -> ObsoleteRetirementResult {
+        let obsoleteURL = try vaultURL(entry.relativePath)
+        var info = stat()
+        if lstat(obsoleteURL.path, &info) != 0 {
+            if errno == ENOENT { return .missing }
+            return .unsafeEntry(documentID: entry.id, relativePath: entry.relativePath, expectedHash: entry.contentHash)
+        }
+        let modeType = info.st_mode & S_IFMT
+        guard modeType == S_IFREG else {
+            return .unsafeEntry(documentID: entry.id, relativePath: entry.relativePath, expectedHash: entry.contentHash)
+        }
+        try VaultV2PathSafety.rejectSymlink(obsoleteURL.deletingLastPathComponent())
+
+        let opID = UUID()
+        let recoveryRoot = try vaultURL(VaultV2Layout.purgeRecoveryDirectory)
+        let slotURL = recoveryRoot.appendingPathComponent(opID.uuidString, isDirectory: true)
+        try files.createDirectory(at: slotURL)
+        chmod(slotURL.path, 0o700)
+
+        let fileName = obsoleteURL.lastPathComponent
+        let stagedURL = slotURL.appendingPathComponent(fileName)
+        if Darwin.rename(obsoleteURL.path, stagedURL.path) != 0 {
+            let err = errno
+            try? FileManager.default.removeItem(at: slotURL)
+            if err == ENOENT { return .missing }
+            throw POSIXError(POSIXErrorCode(rawValue: err) ?? .EIO)
+        }
+
+        var stagedInfo = stat()
+        guard lstat(stagedURL.path, &stagedInfo) == 0,
+              (stagedInfo.st_mode & S_IFMT) == S_IFREG else {
+            return .unsafeEntry(documentID: entry.id, relativePath: entry.relativePath, expectedHash: entry.contentHash)
+        }
+        let movedBytes = try files.read(stagedURL)
+        let actualHash = ProjectDigest.hash(movedBytes)
+
+        if actualHash == entry.contentHash {
+            try? FileManager.default.removeItem(at: stagedURL)
+            try? FileManager.default.removeItem(at: slotURL)
+            return .retired
+        }
+
+        // External edit happened before or during commit: persist recovery metadata BEFORE restoring.
+        let record = PurgeRecoveryRecord(
+            id: opID,
+            documentID: entry.id,
+            relativePath: entry.relativePath,
+            expectedContentHash: entry.contentHash,
+            actualContentHash: actualHash,
+            recoveryFileName: fileName,
+            createdAt: .now
+        )
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try files.writeAtomically(try encoder.encode(record), to: slotURL.appendingPathComponent("record.json"))
+
+        // Restore without overwriting only when the original path is still empty (`RENAME_EXCL`).
+        // If a second external file appeared at `obsoleteURL`, leave both versions intact.
+        let restored = Darwin.renamex_np(stagedURL.path, obsoleteURL.path, UInt32(RENAME_EXCL)) == 0
+        let externalBody = String(decoding: movedBytes, as: UTF8.self)
+        let conflict = VaultV2Conflict(
+            projectID: projectID,
+            generation: 0,
+            documentID: entry.id,
+            relativePath: entry.relativePath,
+            localUnsavedBody: "",
+            externalDiskBody: externalBody,
+            baseContentHash: entry.contentHash,
+            externalContentHash: actualHash,
+            isExternalDeletion: false
+        )
+        try appendExternalConflictUnlocked(conflict)
+        if restored {
+            try? FileManager.default.removeItem(at: slotURL.appendingPathComponent("record.json"))
+            try? FileManager.default.removeItem(at: slotURL)
+        }
+        return .externalEditDetected(
+            documentID: entry.id,
+            relativePath: entry.relativePath,
+            expectedHash: entry.contentHash,
+            actualHash: actualHash,
+            diskBody: externalBody
+        )
+    }
+
     /// Loads durably persisted unresolved external/sync conflicts from `.purlory/sync/external-conflicts.json`.
     public func loadExternalConflicts() throws -> [VaultV2Conflict] {
         try withVaultLock(readOnly: true) {
@@ -772,7 +921,7 @@ public actor VaultV2Store {
             var manifest = try readManifestUnlocked()
             let projectID = manifest.id
 
-            let scan = try scanMarkdownFilesUnlocked()
+            let scan = try scanMarkdownFilesUnlocked(trackedRelativePaths: manifest.documents.map(\.relativePath))
             var events: [VaultV2ExternalChangeEvent] = scan.securityViolations.map {
                 .securityViolation(path: $0.path, reason: $0.reason)
             }
@@ -985,7 +1134,7 @@ public actor VaultV2Store {
         // document (or an ancestor folder of a tracked document) is unreadable, symlinked, or replaced
         // by a directory/special file.
         try withVaultLock(readOnly: true) {
-            let preScan = try scanMarkdownFilesUnlocked()
+            let preScan = try scanMarkdownFilesUnlocked(trackedRelativePaths: initialManifest.documents.map(\.relativePath))
             for entry in initialManifest.documents where !initialManifest.trashedDocumentIDs.contains(entry.id) {
                 if let reason = Self.unreadableReason(for: entry.relativePath, in: preScan) {
                     if reason.localizedCaseInsensitiveContains("symbolic link")
@@ -1271,13 +1420,67 @@ public actor VaultV2Store {
         return movedEntry
     }
 
-    private func scanMarkdownFilesUnlocked() throws -> ScanOutput {
+    private func scanMarkdownFilesUnlocked(trackedRelativePaths: [String] = []) throws -> ScanOutput {
         try VaultV2PathSafety.rejectSymlink(vaultRoot)
         var scanned: [ScannedMarkdownFile] = []
         var violations: [(path: String, reason: String)] = []
         var unreadablePaths: [String: String] = [:]
         var unreadablePrefixes: [String: String] = [:]
         var pendingDirs: [String] = [""]
+
+        // Inspect every ancestor directory derived from tracked manifest paths via lstat so
+        // replacing a parent folder with a regular file, symlink, or unreadable entry blocks
+        // deletion propagation identically across direct sync and reopen.
+        var checkedAncestors = Set<String>()
+        var ancestors: [String] = []
+        for relative in trackedRelativePaths {
+            var components = relative.split(separator: "/").map(String.init)
+            if components.count > 1 {
+                components.removeLast()
+                var current = ""
+                for component in components {
+                    current = current.isEmpty ? component : "\(current)/\(component)"
+                    if checkedAncestors.insert(current).inserted {
+                        ancestors.append(current)
+                    }
+                }
+            }
+        }
+        ancestors.sort()
+        for ancestor in ancestors {
+            try Task.checkCancellation()
+            let probe = ScanOutput(files: [], securityViolations: [], unreadablePaths: unreadablePaths, unreadablePrefixes: unreadablePrefixes)
+            if Self.unreadableReason(for: ancestor, in: probe) != nil {
+                continue
+            }
+            if (try? VaultV2PathSafety.validateRelative(ancestor)) == nil {
+                let reason = "Unsafe ancestor path rejected"
+                violations.append((ancestor, reason))
+                unreadablePrefixes[ancestor] = reason
+                continue
+            }
+            let ancestorURL = vaultRoot.appendingPathComponent(ancestor)
+            var info = stat()
+            if lstat(ancestorURL.path, &info) != 0 {
+                if errno == ENOENT {
+                    continue
+                }
+                let reason = "Unable to inspect parent directory (errno \(errno))"
+                violations.append((ancestor, reason))
+                unreadablePrefixes[ancestor] = reason
+                continue
+            }
+            let modeType = info.st_mode & S_IFMT
+            if modeType == S_IFLNK {
+                let reason = "Symbolic link rejected inside vault"
+                violations.append((ancestor, reason))
+                unreadablePrefixes[ancestor] = reason
+            } else if modeType != S_IFDIR {
+                let reason = "Tracked parent directory replaced by non-directory"
+                violations.append((ancestor, reason))
+                unreadablePrefixes[ancestor] = reason
+            }
+        }
 
         while let parent = pendingDirs.popLast() {
             try Task.checkCancellation()
@@ -1752,29 +1955,72 @@ public actor VaultV2Store {
                 skippingVerifiedDocumentIDs: verifiedUnchangedDocumentIDs
             )
             try commitManifestUnlocked(manifest)
-
-            // Remove ONLY obsolete `.md` files belonging to renamed/moved/trashed incoming documents or explicit purges.
-            if let oldManifest {
-                for oldEntry in oldManifest.documents {
-                    guard !skipOverwriteDocumentIDs.contains(oldEntry.id) else { continue }
-                    let explicitlyRemoved = allowDocumentRemovalIDs.contains(oldEntry.id)
-                    let vacatedByRenameOrMove = incomingIDs.contains(oldEntry.id)
-                        && !writtenPaths.contains(oldEntry.relativePath.lowercased())
-                    if (explicitlyRemoved || vacatedByRenameOrMove),
-                       let obsoleteURL = try? vaultURL(oldEntry.relativePath),
-                       FileManager.default.fileExists(atPath: obsoleteURL.path) {
-                        try? FileManager.default.removeItem(at: obsoleteURL)
-                    }
-                }
-            }
-
-            return manifest
+            return try finalizeObsoleteRetirements(
+                oldManifest: oldManifest,
+                manifest: manifest,
+                projectID: project.id,
+                incomingIDs: incomingIDs,
+                writtenPaths: writtenPaths,
+                skipOverwriteDocumentIDs: skipOverwriteDocumentIDs,
+                allowDocumentRemovalIDs: allowDocumentRemovalIDs
+            )
         } catch {
             for record in rollbackRecords.reversed() {
                 rollbackFileUnlocked(at: record.url, writtenBytes: record.writtenBytes, previousBytes: record.previousBytes)
             }
             throw error
         }
+    }
+
+    private func finalizeObsoleteRetirements(
+        oldManifest: VaultV2Manifest?,
+        manifest: VaultV2Manifest,
+        projectID: WritingProjectID,
+        incomingIDs: Set<WritingDocumentID>,
+        writtenPaths: Set<String>,
+        skipOverwriteDocumentIDs: Set<WritingDocumentID>,
+        allowDocumentRemovalIDs: Set<WritingDocumentID>
+    ) throws -> VaultV2Manifest {
+        guard let oldManifest else { return manifest }
+        var firstConflict: VaultV2OptimisticConflictError?
+        for oldEntry in oldManifest.documents {
+            guard !skipOverwriteDocumentIDs.contains(oldEntry.id) else { continue }
+            let explicitlyRemoved = allowDocumentRemovalIDs.contains(oldEntry.id)
+            let vacatedByRenameOrMove = incomingIDs.contains(oldEntry.id)
+                && !writtenPaths.contains(oldEntry.relativePath.lowercased())
+            guard explicitlyRemoved || vacatedByRenameOrMove else { continue }
+            let result = try safelyRetireObsoleteFileUnlocked(entry: oldEntry, projectID: projectID)
+            switch result {
+            case .missing, .retired:
+                break
+            case .externalEditDetected(let docID, let relPath, let expectedHash, let actualHash, let diskBody):
+                if firstConflict == nil {
+                    firstConflict = VaultV2OptimisticConflictError(
+                        documentID: docID,
+                        relativePath: relPath,
+                        expectedBaseHash: expectedHash,
+                        actualDiskHash: actualHash,
+                        diskBody: diskBody,
+                        isExternalDeletion: false
+                    )
+                }
+            case .unsafeEntry(let docID, let relPath, let expectedHash):
+                if firstConflict == nil {
+                    firstConflict = VaultV2OptimisticConflictError(
+                        documentID: docID,
+                        relativePath: relPath,
+                        expectedBaseHash: expectedHash,
+                        actualDiskHash: "",
+                        diskBody: "",
+                        isExternalDeletion: false
+                    )
+                }
+            }
+        }
+        if let firstConflict {
+            throw firstConflict
+        }
+        return manifest
     }
 
     private func commitManifestUnlocked(_ manifest: VaultV2Manifest) throws {
