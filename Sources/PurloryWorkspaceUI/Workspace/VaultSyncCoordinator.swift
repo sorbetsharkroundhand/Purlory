@@ -146,6 +146,11 @@ public final class VaultSyncCoordinator {
         cloudKitStatus = cloudKitConflicts.isEmpty ? .idle : .needsConflictResolution(cloudKitConflicts.count)
     }
 
+    package func refreshCloudKitConflictsFromStore() async {
+        guard let engine = cloudKitEngine else { return }
+        cloudKitConflicts = await engine.unresolvedConflicts()
+    }
+
     // MARK: - External Folder FSEvents Sync (External Folders Only)
 
     public func startExternalFolderWatcher(

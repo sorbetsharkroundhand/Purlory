@@ -307,6 +307,7 @@ public struct VaultCloudKitStateSerialization: Codable, Equatable, Sendable {
     public var lastSyncedHashes: [String: String]
     public var lastSyncedChangeTags: [String: String]
     public var unresolvedConflicts: [VaultCloudKitConflict]
+    public var userDataKeyByRecordName: [String: String]
 
     public init(
         version: Int = currentVersion,
@@ -315,7 +316,8 @@ public struct VaultCloudKitStateSerialization: Codable, Equatable, Sendable {
         pendingChanges: [VaultCloudKitPendingChange] = [],
         lastSyncedHashes: [String: String] = [:],
         lastSyncedChangeTags: [String: String] = [:],
-        unresolvedConflicts: [VaultCloudKitConflict] = []
+        unresolvedConflicts: [VaultCloudKitConflict] = [],
+        userDataKeyByRecordName: [String: String] = [:]
     ) {
         self.version = version
         self.engineStateData = engineStateData
@@ -324,6 +326,25 @@ public struct VaultCloudKitStateSerialization: Codable, Equatable, Sendable {
         self.lastSyncedHashes = lastSyncedHashes
         self.lastSyncedChangeTags = lastSyncedChangeTags
         self.unresolvedConflicts = unresolvedConflicts
+        self.userDataKeyByRecordName = userDataKeyByRecordName
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case version, engineStateData, lastSyncDate, pendingChanges
+        case lastSyncedHashes, lastSyncedChangeTags, unresolvedConflicts
+        case userDataKeyByRecordName
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        version = try container.decodeIfPresent(Int.self, forKey: .version) ?? Self.currentVersion
+        engineStateData = try container.decodeIfPresent(Data.self, forKey: .engineStateData) ?? Data()
+        lastSyncDate = try container.decodeIfPresent(Date.self, forKey: .lastSyncDate)
+        pendingChanges = try container.decodeIfPresent([VaultCloudKitPendingChange].self, forKey: .pendingChanges) ?? []
+        lastSyncedHashes = try container.decodeIfPresent([String: String].self, forKey: .lastSyncedHashes) ?? [:]
+        lastSyncedChangeTags = try container.decodeIfPresent([String: String].self, forKey: .lastSyncedChangeTags) ?? [:]
+        unresolvedConflicts = try container.decodeIfPresent([VaultCloudKitConflict].self, forKey: .unresolvedConflicts) ?? []
+        userDataKeyByRecordName = try container.decodeIfPresent([String: String].self, forKey: .userDataKeyByRecordName) ?? [:]
     }
 }
 
@@ -398,8 +419,10 @@ public final class AppleCKSyncEngineTransport: VaultCloudKitSyncTransport, @unch
     private struct State: @unchecked Sendable {
         var engine: CKSyncEngine?
         var delegate: DelegateBridge?
+        var hasHydratedInitialState = false
         var latestEngineStateData: Data = Data()
         var recordSystemFieldsByName: [String: Data] = [:]
+        var deletedRecordNames: Set<String> = []
         var pendingOutbound: [String: VaultCloudKitPendingChange] = [:]
         var savedRecords: [VaultCloudKitRecord] = []
         var deletedRecordIDs: [VaultCloudKitRecordID] = []
@@ -501,26 +524,64 @@ public final class AppleCKSyncEngineTransport: VaultCloudKitSyncTransport, @unch
         return ckRecord
     }
 
+    private static func hydrateStateOnce(
+        _ state: inout State,
+        initialStateData: Data?
+    ) {
+        guard !state.hasHydratedInitialState else { return }
+        state.hasHydratedInitialState = true
+        let decoded = decodeTransportState(initialStateData)
+        if !decoded.systemFields.isEmpty {
+            for (name, fields) in decoded.systemFields
+            where !state.deletedRecordNames.contains(name) && state.recordSystemFieldsByName[name] == nil {
+                state.recordSystemFieldsByName[name] = fields
+            }
+        }
+        if state.latestEngineStateData.isEmpty && !decoded.engineStateData.isEmpty {
+            state.latestEngineStateData = decoded.engineStateData
+        }
+    }
+
+    package func simulateSeedRecord(_ record: CKRecord) {
+        lock.withLock { state in
+            state.deletedRecordNames.remove(record.recordID.recordName)
+            state.recordSystemFieldsByName[record.recordID.recordName] = Self.archiveSystemFields(of: record)
+        }
+    }
+
+    package func simulateSentDeletion(recordName: String) {
+        lock.withLock { state in
+            state.recordSystemFieldsByName.removeValue(forKey: recordName)
+            state.deletedRecordNames.insert(recordName)
+        }
+    }
+
+    package func simulateHydrate(initialStateData: Data?) {
+        lock.withLock { state in
+            Self.hydrateStateOnce(&state, initialStateData: initialStateData)
+        }
+    }
+
+    package func cachedSystemFieldRecordNames() -> Set<String> {
+        lock.withLock { Set($0.recordSystemFieldsByName.keys) }
+    }
+
+    package func currentPersistedStateData() -> Data {
+        lock.withLock { $0.persistedStateData }
+    }
+
     private func ensureEngine(initialStateData: Data?) -> CKSyncEngine {
         lock.withLock { state in
-            let decoded = Self.decodeTransportState(initialStateData)
-            if !decoded.systemFields.isEmpty {
-                for (name, fields) in decoded.systemFields where state.recordSystemFieldsByName[name] == nil {
-                    state.recordSystemFieldsByName[name] = fields
-                }
-            }
-            if state.latestEngineStateData.isEmpty && !decoded.engineStateData.isEmpty {
-                state.latestEngineStateData = decoded.engineStateData
-            }
             if let existing = state.engine {
                 return existing
             }
+            Self.hydrateStateOnce(&state, initialStateData: initialStateData)
             let container = CKContainer(identifier: containerIdentifier)
             let deserializedState: CKSyncEngine.State.Serialization?
-            if !decoded.engineStateData.isEmpty {
+            if !state.latestEngineStateData.isEmpty {
                 deserializedState = try? JSONDecoder().decode(
                     CKSyncEngine.State.Serialization.self,
-                    from: decoded.engineStateData
+                    from: state.latestEngineStateData
                 )
             } else {
                 deserializedState = nil
@@ -640,6 +701,7 @@ public final class AppleCKSyncEngineTransport: VaultCloudKitSyncTransport, @unch
                 owner.lock.withLock { state in
                     for modification in fetched.modifications {
                         let ckRecord = modification.record
+                        state.deletedRecordNames.remove(ckRecord.recordID.recordName)
                         state.recordSystemFieldsByName[ckRecord.recordID.recordName] =
                             AppleCKSyncEngineTransport.archiveSystemFields(of: ckRecord)
                         if let mapped = Self.decodeCKRecord(ckRecord) {
@@ -648,6 +710,7 @@ public final class AppleCKSyncEngineTransport: VaultCloudKitSyncTransport, @unch
                     }
                     for deletion in fetched.deletions {
                         state.recordSystemFieldsByName.removeValue(forKey: deletion.recordID.recordName)
+                        state.deletedRecordNames.insert(deletion.recordID.recordName)
                         let type = VaultCloudKitRecordType(rawValue: deletion.recordType) ?? .document
                         let id = VaultCloudKitRecordID(
                             zoneName: deletion.recordID.zoneID.zoneName,
@@ -661,6 +724,7 @@ public final class AppleCKSyncEngineTransport: VaultCloudKitSyncTransport, @unch
             case .sentRecordZoneChanges(let sent):
                 owner.lock.withLock { state in
                     for saved in sent.savedRecords {
+                        state.deletedRecordNames.remove(saved.recordID.recordName)
                         state.recordSystemFieldsByName[saved.recordID.recordName] =
                             AppleCKSyncEngineTransport.archiveSystemFields(of: saved)
                         if let mapped = Self.decodeCKRecord(saved) {
@@ -669,6 +733,7 @@ public final class AppleCKSyncEngineTransport: VaultCloudKitSyncTransport, @unch
                     }
                     for deletedID in sent.deletedRecordIDs {
                         state.recordSystemFieldsByName.removeValue(forKey: deletedID.recordName)
+                        state.deletedRecordNames.insert(deletedID.recordName)
                         let type = state.pendingOutbound[deletedID.recordName]?.recordID.recordType ?? .document
                         state.deletedRecordIDs.append(VaultCloudKitRecordID(
                             zoneName: deletedID.zoneID.zoneName,
@@ -683,6 +748,7 @@ public final class AppleCKSyncEngineTransport: VaultCloudKitSyncTransport, @unch
                            let serverCK = failed.error.serverRecord,
                            let serverRecord = Self.decodeCKRecord(serverCK),
                            case .save(let localRecord) = original.kind {
+                            state.deletedRecordNames.remove(serverCK.recordID.recordName)
                             state.recordSystemFieldsByName[serverCK.recordID.recordName] =
                                 AppleCKSyncEngineTransport.archiveSystemFields(of: serverCK)
                             state.conflicts.append(VaultCloudKitServerConflict(
@@ -910,6 +976,9 @@ public actor VaultCloudKitSyncEngine {
 
         // Stage newly added or locally modified durable records
         for (recordName, record) in localRecords.sorted(by: { $0.key < $1.key }) {
+            if let userDataKey = record.userDataKey {
+                state.userDataKeyByRecordName[recordName] = userDataKey
+            }
             if isBootstrapEmptyProject && record.id.recordType == .projectMetadata { continue }
             if conflictedNames.contains(recordName) { continue }
             let syncedHash = state.lastSyncedHashes[recordName]
@@ -972,6 +1041,7 @@ public actor VaultCloudKitSyncEngine {
                 remainingByName.removeValue(forKey: deletedID.recordName)
                 state.lastSyncedHashes.removeValue(forKey: deletedID.recordName)
                 state.lastSyncedChangeTags.removeValue(forKey: deletedID.recordName)
+                state.userDataKeyByRecordName.removeValue(forKey: deletedID.recordName)
             }
 
             for serverConflict in sendResult.conflicts {
@@ -1077,6 +1147,9 @@ public actor VaultCloudKitSyncEngine {
 
             try await applyRemoteRecord(remoteRecord)
             state.lastSyncedHashes[recordName] = remoteRecord.contentHash
+            if let userDataKey = remoteRecord.userDataKey {
+                state.userDataKeyByRecordName[recordName] = userDataKey
+            }
             fetchedCount += 1
         }
 
@@ -1120,9 +1193,13 @@ public actor VaultCloudKitSyncEngine {
                 continue
             }
 
-            try await applyRemoteDeletion(deletedID)
+            try await applyRemoteDeletion(
+                deletedID,
+                knownUserDataKey: state.userDataKeyByRecordName[recordName]
+            )
             state.lastSyncedHashes.removeValue(forKey: recordName)
             state.lastSyncedChangeTags.removeValue(forKey: recordName)
+            state.userDataKeyByRecordName.removeValue(forKey: recordName)
             fetchedCount += 1
         }
 
@@ -1183,9 +1260,13 @@ public actor VaultCloudKitSyncEngine {
 
         case .acceptRemote:
             if conflict.isRemoteDeletion {
-                try await applyRemoteDeletion(conflict.recordID)
+                try await applyRemoteDeletion(
+                    conflict.recordID,
+                    knownUserDataKey: conflict.userDataKey ?? state.userDataKeyByRecordName[recordName]
+                )
                 state.lastSyncedHashes.removeValue(forKey: recordName)
                 state.lastSyncedChangeTags.removeValue(forKey: recordName)
+                state.userDataKeyByRecordName.removeValue(forKey: recordName)
                 state.pendingChanges.removeAll { $0.recordID.recordName == recordName }
             } else {
                 let remoteRecord = VaultCloudKitRecord(
@@ -1348,8 +1429,7 @@ public actor VaultCloudKitSyncEngine {
         for (key, record) in manifest.userData.sorted(by: { $0.key < $1.key }) {
             try VaultSyncExclusionRules.validateCloudKitSyncPath(record.relativePath)
             guard let bytes = project.userData[key] else { continue }
-            let keyHash = ProjectDigest.hash(Data(key.utf8))
-            let recordName = "userdata-\(keyHash)"
+            let recordName = Self.userDataRecordName(for: key)
             result[recordName] = VaultCloudKitRecord(
                 id: VaultCloudKitRecordID(zoneName: zoneName, recordName: recordName, recordType: .userData),
                 relativePath: record.relativePath,
@@ -1469,7 +1549,14 @@ public actor VaultCloudKitSyncEngine {
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
-    private func applyRemoteDeletion(_ recordID: VaultCloudKitRecordID) async throws {
+    private static func userDataRecordName(for key: String) -> String {
+        "userdata-\(ProjectDigest.hash(Data(key.utf8)))"
+    }
+
+    private func applyRemoteDeletion(
+        _ recordID: VaultCloudKitRecordID,
+        knownUserDataKey: String? = nil
+    ) async throws {
         switch recordID.recordType {
         case .document:
             let prefix = "doc-"
@@ -1481,7 +1568,17 @@ public actor VaultCloudKitSyncEngine {
             if try await store.documentEntry(for: docID) != nil {
                 try await store.deleteDocument(id: docID, moveToTrash: false)
             }
-        case .projectMetadata, .userData, .asset:
+        case .userData:
+            let manifest = try await store.manifest()
+            let folderMap = Dictionary(uniqueKeysWithValues: manifest.documents.map { ($0.id, $0.folderPath) })
+            var project = try await store.load()
+            let targetKey = knownUserDataKey ?? project.userData.keys.first {
+                Self.userDataRecordName(for: $0) == recordID.recordName
+            }
+            if let targetKey, project.userData.removeValue(forKey: targetKey) != nil {
+                _ = try await store.save(project, folderPaths: folderMap)
+            }
+        case .projectMetadata, .asset:
             break
         }
     }

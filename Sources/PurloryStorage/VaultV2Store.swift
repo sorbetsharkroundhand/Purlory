@@ -45,7 +45,7 @@ public actor VaultV2Store {
         allowDocumentRemovalIDs: Set<WritingDocumentID> = [],
         skipOverwriteDocumentIDs: Set<WritingDocumentID> = []
     ) throws -> VaultV2Manifest {
-        try withVaultLock {
+        try withVaultLock(createIfMissing: true) {
             try saveUnlocked(
                 project,
                 folderPaths: folderPaths,
@@ -85,6 +85,149 @@ public actor VaultV2Store {
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             let encoded = try encoder.encode(conflicts)
             try files.writeAtomically(encoded, to: url)
+        }
+    }
+
+    /// Durably updates `localUnsavedBody` / `localData` inside persisted external and CloudKit
+    /// conflict journals so edits to conflicted documents survive restarts and `suspend`/`resume`
+    /// regardless of whether a UI runtime is attached. Propagates all I/O and decode errors.
+    public func updatePersistedConflictLocalBodies(
+        _ bodiesByDocumentID: [WritingDocumentID: String]
+    ) throws {
+        guard !bodiesByDocumentID.isEmpty else { return }
+        try withVaultLock {
+            // 1. Update persisted external conflicts (.purlory/sync/external-conflicts.json)
+            let extURL = try vaultURL(VaultV2Layout.externalConflictsRelativePath)
+            if files.fileExists(at: extURL) {
+                let data = try files.read(extURL)
+                var conflicts = try JSONDecoder().decode([VaultV2Conflict].self, from: data)
+                var changed = false
+                for idx in conflicts.indices {
+                    if let body = bodiesByDocumentID[conflicts[idx].documentID],
+                       conflicts[idx].localUnsavedBody != body {
+                        let existing = conflicts[idx]
+                        conflicts[idx] = VaultV2Conflict(
+                            id: existing.id,
+                            projectID: existing.projectID,
+                            generation: existing.generation,
+                            documentID: existing.documentID,
+                            relativePath: existing.relativePath,
+                            localUnsavedBody: body,
+                            externalDiskBody: existing.externalDiskBody,
+                            baseContentHash: existing.baseContentHash,
+                            externalContentHash: existing.externalContentHash,
+                            isExternalDeletion: existing.isExternalDeletion
+                        )
+                        changed = true
+                    }
+                }
+                if changed {
+                    try files.createDirectory(at: try vaultURL(VaultV2Layout.syncDirectory))
+                    let encoder = JSONEncoder()
+                    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+                    try files.writeAtomically(try encoder.encode(conflicts), to: extURL)
+                }
+            }
+
+            // 2. Update persisted CloudKit conflicts (.purlory/sync/cloudkit-state.json)
+            let ckURL = try vaultURL(VaultSyncExclusionRules.cloudKitStateRelativePath)
+            if files.fileExists(at: ckURL) {
+                let data = try files.read(ckURL)
+                var state = try JSONDecoder().decode(VaultCloudKitStateSerialization.self, from: data)
+                var changed = false
+                for idx in state.unresolvedConflicts.indices {
+                    let existing = state.unresolvedConflicts[idx]
+                    if let docID = existing.documentID,
+                       let body = bodiesByDocumentID[docID] {
+                        let newData = Data(body.utf8)
+                        let newHash = ProjectDigest.hash(newData)
+                        if existing.localData != newData || existing.localContentHash != newHash {
+                            state.unresolvedConflicts[idx] = VaultCloudKitConflict(
+                                id: existing.id,
+                                recordID: existing.recordID,
+                                documentID: existing.documentID,
+                                relativePath: existing.relativePath,
+                                title: existing.title,
+                                folderPath: existing.folderPath,
+                                documentKind: existing.documentKind,
+                                userDataKey: existing.userDataKey,
+                                assetReference: existing.assetReference,
+                                localData: newData,
+                                remoteData: existing.remoteData,
+                                localContentHash: newHash,
+                                remoteContentHash: existing.remoteContentHash,
+                                baseContentHash: existing.baseContentHash,
+                                remoteChangeTag: existing.remoteChangeTag,
+                                remoteDeviceID: existing.remoteDeviceID,
+                                detectedAt: existing.detectedAt,
+                                isRemoteDeletion: existing.isRemoteDeletion
+                            )
+                            changed = true
+                        }
+                    }
+                }
+                if changed {
+                    try files.createDirectory(at: try vaultURL(VaultSyncExclusionRules.syncStateDirectory))
+                    let encoder = JSONEncoder()
+                    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+                    try files.writeAtomically(try encoder.encode(state), to: ckURL)
+                }
+            }
+        }
+    }
+
+    /// Verifies that the on-disk `.md` state still matches `conflict.externalContentHash`
+    /// (or remains deleted if `conflict.isExternalDeletion`) before resolving a conflict.
+    /// Throws `VaultV2OptimisticConflictError` carrying the newer on-disk body/hash if disk changed again.
+    public func verifyDiskMatchesConflict(_ conflict: VaultV2Conflict) throws {
+        try withVaultLock {
+            let manifest = try readManifestUnlocked()
+            let entry = manifest.documents.first { $0.id == conflict.documentID }
+            let relativePath = entry?.relativePath ?? conflict.relativePath
+            let url = try vaultURL(relativePath)
+            if conflict.isExternalDeletion {
+                if files.fileExists(at: url) {
+                    let bytes = try files.read(url)
+                    guard let diskBody = String(data: bytes, encoding: .utf8) else {
+                        throw ProjectStoreError.damagedFile(relativePath)
+                    }
+                    throw VaultV2OptimisticConflictError(
+                        documentID: conflict.documentID,
+                        relativePath: relativePath,
+                        expectedBaseHash: conflict.externalContentHash,
+                        actualDiskHash: ProjectDigest.hash(bytes),
+                        diskBody: diskBody,
+                        isExternalDeletion: false
+                    )
+                }
+                return
+            }
+
+            guard files.fileExists(at: url) else {
+                throw VaultV2OptimisticConflictError(
+                    documentID: conflict.documentID,
+                    relativePath: relativePath,
+                    expectedBaseHash: conflict.externalContentHash,
+                    actualDiskHash: ProjectDigest.hash(Data()),
+                    diskBody: "",
+                    isExternalDeletion: true
+                )
+            }
+            let bytes = try files.read(url)
+            guard let diskBody = String(data: bytes, encoding: .utf8) else {
+                throw ProjectStoreError.damagedFile(relativePath)
+            }
+            let actualHash = ProjectDigest.hash(bytes)
+            guard actualHash == conflict.externalContentHash else {
+                throw VaultV2OptimisticConflictError(
+                    documentID: conflict.documentID,
+                    relativePath: relativePath,
+                    expectedBaseHash: conflict.externalContentHash,
+                    actualDiskHash: actualHash,
+                    diskBody: diskBody,
+                    isExternalDeletion: false
+                )
+            }
         }
     }
 
@@ -503,7 +646,8 @@ public actor VaultV2Store {
             var updatedEntriesByID: [WritingDocumentID: VaultV2DocumentEntry] = [:]
             var missingEntries: [VaultV2DocumentEntry] = []
 
-            // Pass 1: Exact relativePath match
+            // Pass 1: Exact relativePath match (preserving unreadable/non-UTF-8/symlinked tracked files
+            // so encoding or security violations are NEVER misclassified as external deletions).
             for entry in activeEntries {
                 if let diskFile = diskByPath.removeValue(forKey: entry.relativePath) {
                     matchedEntryIDs.insert(entry.id)
@@ -516,6 +660,9 @@ public actor VaultV2Store {
                         events: &events
                     )
                     updatedEntriesByID[entry.id] = updatedEntry
+                } else if scan.unreadablePaths[entry.relativePath] != nil {
+                    matchedEntryIDs.insert(entry.id)
+                    updatedEntriesByID[entry.id] = entry
                 } else {
                     missingEntries.append(entry)
                 }
@@ -667,14 +814,40 @@ public actor VaultV2Store {
 
     /// Reconciles offline external `.md` edits, moves, additions, and deletions on Vault open so the
     /// manifest baseline matches current disk state before the first local edit, while preserving any
-    /// durably persisted unresolved conflicts untouched until explicitly resolved by the writer.
-    public func reconcileDiskBaselineOnOpen() throws -> (
+    /// durably persisted unresolved external and CloudKit conflicts untouched until explicitly resolved.
+    /// When `expectedProjectID` is provided, verifies manifest identity read-only BEFORE mutating disk.
+    public func reconcileDiskBaselineOnOpen(
+        expectedProjectID: WritingProjectID? = nil
+    ) throws -> (
         manifest: VaultV2Manifest,
         project: WritingProject,
-        persistedConflicts: [VaultV2Conflict]
+        persistedConflicts: [VaultV2Conflict],
+        allConflictedDocumentIDs: Set<WritingDocumentID>
     ) {
-        let persisted = (try? loadExternalConflicts()) ?? []
+        let initialManifest = try manifest()
+        if let expectedProjectID, initialManifest.id != expectedProjectID {
+            throw ProjectStoreError.invalidManifest
+        }
+
+        // Strict decode: corrupt conflict journals MUST throw instead of silently discarding conflicts.
+        let persisted = try loadExternalConflicts()
+        let persistedCloudKitConflicts: [VaultCloudKitConflict] = try withVaultLock {
+            let ckURL = try vaultURL(VaultSyncExclusionRules.cloudKitStateRelativePath)
+            guard files.fileExists(at: ckURL) else { return [] }
+            let data = try files.read(ckURL)
+            let state = try JSONDecoder().decode(VaultCloudKitStateSerialization.self, from: data)
+            return state.unresolvedConflicts
+        }
+
         var editorBuffers: [WritingDocumentID: VaultV2EditorBufferState] = [:]
+        for ckConflict in persistedCloudKitConflicts {
+            if let docID = ckConflict.documentID, let localText = ckConflict.localText {
+                editorBuffers[docID] = .dirty(
+                    unsavedBody: localText,
+                    baseContentHash: ckConflict.baseContentHash ?? ckConflict.localContentHash
+                )
+            }
+        }
         for conflict in persisted {
             editorBuffers[conflict.documentID] = .dirty(
                 unsavedBody: conflict.localUnsavedBody,
@@ -692,8 +865,17 @@ public actor VaultV2Store {
             }
             mergedConflictsByDocID[conflict.documentID] = conflict
         }
+        let ckConflictedDocIDs = Set(persistedCloudKitConflicts.compactMap(\.documentID))
         for event in reconciled.events {
             if case .conflict(let fresh) = event {
+                // Skip emitting a duplicate external conflict if this doc is purely tracked by a CloudKit conflict
+                // whose on-disk copy still matches the CloudKit baseline.
+                if mergedConflictsByDocID[fresh.documentID] == nil,
+                   ckConflictedDocIDs.contains(fresh.documentID),
+                   let ckConflict = persistedCloudKitConflicts.first(where: { $0.documentID == fresh.documentID }),
+                   fresh.externalContentHash == ckConflict.localContentHash {
+                    continue
+                }
                 if let existing = mergedConflictsByDocID[fresh.documentID] {
                     mergedConflictsByDocID[fresh.documentID] = VaultV2Conflict(
                         id: existing.id,
@@ -715,9 +897,27 @@ public actor VaultV2Store {
         }
         let remainingConflicts = orderedConflictDocIDs.compactMap { mergedConflictsByDocID[$0] }
 
-        // Keep any unsaved local prose for unresolved conflicts visible in the loaded session snapshot
-        // so reopening never silently discards unresolved local edits while disk retains the remote copy.
+        // Keep any unsaved local prose for unresolved external AND CloudKit conflicts visible in the
+        // loaded session snapshot so reopening or suspend/resume never silently discards local edits.
         var project = reconciled.project
+        for ckConflict in persistedCloudKitConflicts {
+            guard let docID = ckConflict.documentID, let localText = ckConflict.localText else { continue }
+            if let idx = project.documents.firstIndex(where: { $0.id == docID }) {
+                project.documents[idx].body = localText
+            } else if ckConflict.isRemoteDeletion {
+                let title = ckConflict.title.isEmpty
+                    ? VaultV2Layout.titleFromRelativePath(ckConflict.relativePath)
+                    : ckConflict.title
+                let kind = ckConflict.documentKind
+                    ?? VaultV2Layout.inferDocumentKind(forRelativePath: ckConflict.relativePath)
+                project.documents.append(WritingDocument(
+                    id: docID,
+                    title: title,
+                    body: localText,
+                    kind: kind
+                ))
+            }
+        }
         for conflict in remainingConflicts {
             if let idx = project.documents.firstIndex(where: { $0.id == conflict.documentID }) {
                 project.documents[idx].body = conflict.localUnsavedBody
@@ -734,9 +934,10 @@ public actor VaultV2Store {
         }
 
         if remainingConflicts != persisted {
-            try? saveExternalConflicts(remainingConflicts)
+            try saveExternalConflicts(remainingConflicts)
         }
-        return (reconciled.manifest, project, remainingConflicts)
+        let allConflictedIDs = Set(remainingConflicts.map(\.documentID)).union(ckConflictedDocIDs)
+        return (reconciled.manifest, project, remainingConflicts, allConflictedIDs)
     }
 
     // MARK: - Self-Write Tracking
@@ -782,6 +983,7 @@ public actor VaultV2Store {
     private struct ScanOutput {
         let files: [ScannedMarkdownFile]
         let securityViolations: [(path: String, reason: String)]
+        let unreadablePaths: [String: String]
     }
 
     private func reconcileMatchedEntry(
@@ -902,6 +1104,7 @@ public actor VaultV2Store {
         try VaultV2PathSafety.rejectSymlink(vaultRoot)
         var scanned: [ScannedMarkdownFile] = []
         var violations: [(path: String, reason: String)] = []
+        var unreadablePaths: [String: String] = [:]
         var pendingDirs: [String] = [""]
 
         while let parent = pendingDirs.popLast() {
@@ -931,10 +1134,20 @@ public actor VaultV2Store {
 
                 // Always inspect with lstat first — never follow symbolic links!
                 var info = stat()
-                guard lstat(child.path, &info) == 0 else { continue }
+                if lstat(child.path, &info) != 0 {
+                    if errno == ENOENT {
+                        continue
+                    }
+                    let reason = "Unable to inspect file (errno \(errno))"
+                    violations.append((relative, reason))
+                    unreadablePaths[relative] = reason
+                    continue
+                }
                 let modeType = info.st_mode & S_IFMT
                 if modeType == S_IFLNK {
-                    violations.append((relative, "Symbolic link rejected inside vault"))
+                    let reason = "Symbolic link rejected inside vault"
+                    violations.append((relative, reason))
+                    unreadablePaths[relative] = reason
                     continue
                 }
 
@@ -942,16 +1155,32 @@ public actor VaultV2Store {
                     try VaultV2PathSafety.validateRelative(relative)
                     _ = try VaultV2PathSafety.checked(relative, under: vaultRoot)
                 } catch {
-                    violations.append((relative, "Unsafe relative path rejected"))
+                    let reason = "Unsafe relative path rejected"
+                    violations.append((relative, reason))
+                    unreadablePaths[relative] = reason
                     continue
                 }
 
                 if modeType == S_IFDIR {
                     pendingDirs.append(relative)
                 } else if modeType == S_IFREG, VaultV2Layout.isMarkdownDocumentPath(relative) {
-                    let bytes = try files.read(child)
+                    let bytes: Data
+                    do {
+                        bytes = try files.read(child)
+                    } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+                        continue
+                    } catch let error as POSIXError where error.code == .ENOENT {
+                        continue
+                    } catch {
+                        let reason = "Unreadable Markdown file: \(error.localizedDescription)"
+                        violations.append((relative, reason))
+                        unreadablePaths[relative] = reason
+                        continue
+                    }
                     guard let body = String(data: bytes, encoding: .utf8) else {
-                        violations.append((relative, "Non-UTF-8 Markdown file"))
+                        let reason = "Non-UTF-8 Markdown file"
+                        violations.append((relative, reason))
+                        unreadablePaths[relative] = reason
                         continue
                     }
                     let identity = VaultV2FileIdentity(
@@ -971,7 +1200,7 @@ public actor VaultV2Store {
             }
         }
 
-        return ScanOutput(files: scanned, securityViolations: violations)
+        return ScanOutput(files: scanned, securityViolations: violations, unreadablePaths: unreadablePaths)
     }
 
     /// Lists relative paths of non-symlink `.md` files inside the vault WITHOUT reading file contents.
@@ -1514,12 +1743,19 @@ public actor VaultV2Store {
         try VaultV2PathSafety.checked(relativePath, under: vaultRoot)
     }
 
-    private func withVaultLock<T>(_ operation: () throws -> T) throws -> T {
+    private func withVaultLock<T>(createIfMissing: Bool = false, _ operation: () throws -> T) throws -> T {
         try Task.checkCancellation()
         try VaultV2PathSafety.rejectSymlink(vaultRoot)
-        try files.createDirectory(at: vaultRoot)
         let sidecarDir = try vaultURL(VaultV2Layout.sidecarDirectory)
-        try files.createDirectory(at: sidecarDir)
+        if createIfMissing {
+            try files.createDirectory(at: vaultRoot)
+            try files.createDirectory(at: sidecarDir)
+        } else {
+            guard files.fileExists(at: vaultRoot), files.fileExists(at: sidecarDir) else {
+                throw CocoaError(.fileReadNoSuchFile)
+            }
+            try VaultV2PathSafety.rejectSymlink(sidecarDir)
+        }
         let lockURL = try vaultURL(VaultV2Layout.lockRelativePath)
         let descriptor = open(lockURL.path, O_CREAT | O_RDWR | O_NOFOLLOW, S_IRUSR | S_IWUSR)
         guard descriptor >= 0 else {

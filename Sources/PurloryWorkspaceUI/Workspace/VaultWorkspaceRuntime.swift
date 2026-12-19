@@ -160,7 +160,7 @@ public final class VaultWorkspaceRuntime {
                   case .vaultV2(let liveURL) = session.activePersistence.kind,
                   liveURL == store.vaultRoot
             else { return }
-            let persistedConflicts = (try? await store.loadExternalConflicts()) ?? []
+            let persistedConflicts = try await store.loadExternalConflicts()
             await knowledgeSidecars?.registerPersistence(vaultPersistence, for: project.id)
             let resolvedOwnership = inferredOwnership(for: store.vaultRoot)
             let initialPolicy: VaultSyncPolicy = resolvedOwnership == .externalFolder
@@ -656,6 +656,7 @@ public final class VaultWorkspaceRuntime {
         boundSession?.persistenceBaselineProvider = nil
         boundSession?.conflictedDocumentIDsProvider = nil
         boundSession?.didCommitPersistence = nil
+        boundSession?.didRefreshPartialSyncedHashes = nil
         boundSession?.didEncounterVaultConflict = nil
         boundSession?.didSkipConflictedDocumentsOnSave = nil
         boundSession = nil
@@ -720,14 +721,27 @@ public final class VaultWorkspaceRuntime {
         session.didSkipConflictedDocumentsOnSave = { [weak self] snapshot, _ in
             guard let self, self.boundProjectID == snapshot.id, let activeStore = self.activeVaultStore else { return }
             self.externalChanges.refreshConflictedLocalBodies(from: snapshot)
-            await self.externalChanges.persistPendingConflicts(to: activeStore)
+            if !self.externalChanges.pendingConflicts.isEmpty {
+                try await self.externalChanges.persistPendingConflicts(to: activeStore)
+            }
+            if let syncCoordinator = self.syncCoordinator {
+                await syncCoordinator.refreshCloudKitConflictsFromStore()
+            }
+        }
+
+        session.didRefreshPartialSyncedHashes = { [weak self] partialHashes in
+            guard let self, self.boundProjectID == projectID else { return }
+            let conflictedIDs = Set(self.externalChanges.pendingConflicts.map(\.documentID))
+            for (docID, hash) in partialHashes where !conflictedIDs.contains(docID) {
+                self.externalChanges.recordSyncedHash(hash, for: docID)
+            }
         }
 
         session.didEncounterVaultConflict = { [weak self, weak session, weak persistence] snapshot, conflictError in
             guard let self, self.boundProjectID == snapshot.id else { return }
             self.clearMirroredBaseline()
             if let persistence {
-                Task { await persistence.clearBaseline() }
+                await persistence.clearBaseline()
             }
             self.lastErrorMessage = conflictError.localizedDescription
             let localUnsaved = session?.document(conflictError.documentID)?.body
@@ -747,7 +761,11 @@ public final class VaultWorkspaceRuntime {
             )
             self.externalChanges.recordConflict(conflict)
             let snapshotConflicts = self.externalChanges.pendingConflicts
-            Task { try? await store.saveExternalConflicts(snapshotConflicts) }
+            do {
+                try await store.saveExternalConflicts(snapshotConflicts)
+            } catch {
+                self.lastErrorMessage = error.localizedDescription
+            }
         }
 
         session.didCommitPersistence = { [weak self, weak session, weak persistence] snapshot, outcome in
@@ -947,7 +965,11 @@ public final class VaultWorkspaceRuntime {
             }
 
             if recordedNewConflict {
-                await externalChanges.persistPendingConflicts(to: store)
+                do {
+                    try await externalChanges.persistPendingConflicts(to: store)
+                } catch {
+                    lastErrorMessage = error.localizedDescription
+                }
             }
 
             let metadataChanged = mergedUserData != activeProject.userData || freshCatalog != session.assetCatalog
@@ -1132,7 +1154,11 @@ public final class VaultWorkspaceRuntime {
                     ))
                 }
                 if !conflictsToPreserve.isEmpty {
-                    await externalChanges.persistPendingConflicts(to: store)
+                    do {
+                        try await externalChanges.persistPendingConflicts(to: store)
+                    } catch {
+                        lastErrorMessage = error.localizedDescription
+                    }
                 }
             }
         }
