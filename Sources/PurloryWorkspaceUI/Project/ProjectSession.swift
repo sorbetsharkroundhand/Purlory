@@ -530,16 +530,20 @@ public final class ProjectSession {
 
     /// Switches the session onto an explicit primary `ProjectPersistence` (e.g. `VaultV2ProjectPersistence`)
     /// after flushing any pending edits on the previous store, eliminating duplicate dual-store writes.
+    /// When `beforeAdoption` is supplied (e.g. durable registry write), failure aborts BEFORE switching
+    /// the active project or persistence so the previous project remains intact.
     public func adoptPersistence(
         _ persistence: any ProjectPersistence,
         project: WritingProject,
-        catalog: ProjectAssetCatalog
+        catalog: ProjectAssetCatalog,
+        beforeAdoption: (() throws -> Void)? = nil
     ) async throws {
         try beginTransition()
         defer { finishTransition() }
         cancelAutosave()
         do {
             try await flush()
+            try beforeAdoption?()
             replaceSecurityScopedURL(nil)
             activePersistence = persistence
             await sourceSearchIndex.registerPersistence(persistence, for: project.id)
@@ -551,6 +555,64 @@ public final class ProjectSession {
             lastErrorMessage = nil
             recordRecent(project)
             mergeRecentSummary(project)
+        } catch {
+            phase = activeProject == nil ? .failed : .ready
+            lastErrorMessage = error.localizedDescription
+            if let snapshot = selectedDocumentSnapshot { documentDidChange?(snapshot) }
+            throw error
+        }
+    }
+
+    /// Commits any uncommitted Hangul IME marked text from the active native editor into `activeProject`
+    /// before reading a snapshot for sync merge, then reconnects the current snapshot if no adoption occurs.
+    package func commitEditorCompositionBeforeRead() {
+        guard !isTransitioning, phase == .ready else { return }
+        willTransition?()
+        if let snapshot = selectedDocumentSnapshot {
+            documentDidChange?(snapshot)
+        }
+    }
+
+    /// Fences editing and commits any active Hangul IME composition (`willTransition`) BEFORE invoking
+    /// `buildMerged` with the post-commit live project, eliminating the window where marked text
+    /// committed during transition would be overwritten by a pre-transition merge snapshot.
+    package func performPrimaryPersistenceReload(
+        buildMerged: (_ liveProject: WritingProject) throws -> (
+            project: WritingProject,
+            catalog: ProjectAssetCatalog?,
+            saveFirst: Bool,
+            excludedConflictedDocumentIDs: Set<WritingDocumentID>
+        )
+    ) async throws {
+        try beginTransition()
+        defer { finishTransition() }
+        cancelAutosave()
+        do {
+            guard let liveProject = activeProject else {
+                throw ProjectSessionError.staleRuntime
+            }
+            let plan = try buildMerged(liveProject)
+            if plan.saveFirst {
+                let purgedIDs = snapshotPendingPurgedDocumentIDs()
+                let outcome = try await activePersistence.save(
+                    plan.project,
+                    expectedDocumentHashes: nil,
+                    allowDocumentRemovalIDs: purgedIDs,
+                    excludedConflictedDocumentIDs: plan.excludedConflictedDocumentIDs
+                )
+                clearPendingPurgedDocumentIDs(purgedIDs)
+                didCommitPersistence?(plan.project, outcome)
+            }
+            if let catalog = plan.catalog {
+                assetCatalog = catalog
+            }
+            adopt(plan.project)
+            hasLoadedActiveProject = true
+            phase = .ready
+            savePhase = .saved
+            lastErrorMessage = nil
+            recordRecent(plan.project)
+            mergeRecentSummary(plan.project)
         } catch {
             phase = activeProject == nil ? .failed : .ready
             lastErrorMessage = error.localizedDescription
