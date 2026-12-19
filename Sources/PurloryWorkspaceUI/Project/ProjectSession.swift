@@ -70,8 +70,10 @@ public final class ProjectSession {
     private let autosaveDelay: Duration
     private let prepareProject: (@Sendable (WritingProject, ProjectStore) async throws -> WritingProject)?
     @ObservationIgnored package var persistenceBaselineProvider: (() -> [WritingDocumentID: String]?)?
+    @ObservationIgnored package var conflictedDocumentIDsProvider: (() -> Set<WritingDocumentID>)?
     @ObservationIgnored package var didCommitPersistence: ((WritingProject, ProjectPersistenceSaveOutcome) -> Void)?
     @ObservationIgnored package var didEncounterVaultConflict: ((WritingProject, VaultV2OptimisticConflictError) -> Void)?
+    @ObservationIgnored package var didSkipConflictedDocumentsOnSave: ((WritingProject, Set<WritingDocumentID>) async -> Void)?
     @ObservationIgnored private var generation: UInt64 = 0
     @ObservationIgnored private var dirtyGeneration: UInt64?
     @ObservationIgnored private var saveTask: Task<Void, Never>?
@@ -452,7 +454,8 @@ public final class ProjectSession {
     package func reloadFromPrimaryPersistence(
         _ project: WritingProject,
         catalog: ProjectAssetCatalog?,
-        saveFirst: Bool
+        saveFirst: Bool,
+        excludedConflictedDocumentIDs: Set<WritingDocumentID> = []
     ) async throws {
         try beginTransition()
         defer { finishTransition() }
@@ -463,7 +466,8 @@ public final class ProjectSession {
                 let outcome = try await activePersistence.save(
                     project,
                     expectedDocumentHashes: nil,
-                    allowDocumentRemovalIDs: purgedIDs
+                    allowDocumentRemovalIDs: purgedIDs,
+                    excludedConflictedDocumentIDs: excludedConflictedDocumentIDs
                 )
                 clearPendingPurgedDocumentIDs(purgedIDs)
                 didCommitPersistence?(project, outcome)
@@ -483,6 +487,33 @@ public final class ProjectSession {
             lastErrorMessage = error.localizedDescription
             if let snapshot = selectedDocumentSnapshot { documentDidChange?(snapshot) }
             throw error
+        }
+    }
+
+    /// Adopts remote `userData` and/or refreshed `assetCatalog` into the active session without
+    /// disturbing editor selection or undo state.
+    package func adoptRemoteMetadata(
+        userData: [String: Data]?,
+        assetCatalog freshCatalog: ProjectAssetCatalog?,
+        projectID: WritingProjectID,
+        markDirtyIfLocallyModified: Bool = false
+    ) {
+        guard !isTransitioning, var project = activeProject, project.id == projectID else { return }
+        var changed = false
+        if let userData, project.userData != userData {
+            project.userData = userData
+            activeProject = project
+            changed = true
+        }
+        if let freshCatalog, assetCatalog != freshCatalog {
+            assetCatalog = freshCatalog
+            changed = true
+        }
+        if changed {
+            noteDocumentChange()
+        }
+        if markDirtyIfLocallyModified {
+            markDirty()
         }
     }
 
@@ -828,6 +859,7 @@ public final class ProjectSession {
         while let targetGeneration = dirtyGeneration, let snapshot = activeProject {
             cancelAutosave()
             savePhase = .saving
+            let conflictedIDs = conflictedDocumentIDsProvider?() ?? []
             let outcome: ProjectPersistenceSaveOutcome
             do {
                 let purgedIDs = snapshotPendingPurgedDocumentIDs()
@@ -835,7 +867,8 @@ public final class ProjectSession {
                 outcome = try await activePersistence.save(
                     snapshot,
                     expectedDocumentHashes: expectedHashes,
-                    allowDocumentRemovalIDs: purgedIDs
+                    allowDocumentRemovalIDs: purgedIDs,
+                    excludedConflictedDocumentIDs: conflictedIDs
                 )
                 clearPendingPurgedDocumentIDs(purgedIDs)
             } catch let conflict as VaultV2OptimisticConflictError {
@@ -850,6 +883,9 @@ public final class ProjectSession {
             }
 
             didCommitPersistence?(snapshot, outcome)
+            if !conflictedIDs.isEmpty {
+                await didSkipConflictedDocumentsOnSave?(snapshot, conflictedIDs)
+            }
 
             if dirtyGeneration == targetGeneration {
                 dirtyGeneration = nil
@@ -868,6 +904,14 @@ public final class ProjectSession {
         do {
             do {
                 try await flush()
+                if let snapshot = activeProject,
+                   let conflictedIDs = conflictedDocumentIDsProvider?(),
+                   !conflictedIDs.isEmpty {
+                    try await activePersistence.preserveUnresolvedConflictCopiesOnTermination(
+                        for: conflictedIDs,
+                        in: snapshot
+                    )
+                }
             } catch let conflict as VaultV2OptimisticConflictError {
                 guard let snapshot = activeProject else { throw conflict }
                 try await activePersistence.preserveConflictCopyOnTermination(for: conflict, in: snapshot)

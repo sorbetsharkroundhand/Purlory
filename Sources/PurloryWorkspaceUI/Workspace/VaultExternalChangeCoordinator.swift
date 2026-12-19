@@ -59,11 +59,50 @@ public final class VaultExternalChangeCoordinator {
         upsertConflict(conflict)
     }
 
-    /// Records the last known synced disk hashes from a verified Vault v2 manifest.
+    /// Refreshes `localUnsavedBody` on unresolved conflicts from the latest in-memory project snapshot.
+    package func refreshConflictedLocalBodies(from project: WritingProject) {
+        var updated = false
+        for idx in pendingConflicts.indices where pendingConflicts[idx].projectID == project.id {
+            let existing = pendingConflicts[idx]
+            guard let liveDoc = project.documents.first(where: { $0.id == existing.documentID }),
+                  liveDoc.body != existing.localUnsavedBody
+            else { continue }
+            pendingConflicts[idx] = VaultV2Conflict(
+                id: existing.id,
+                projectID: existing.projectID,
+                generation: existing.generation,
+                documentID: existing.documentID,
+                relativePath: existing.relativePath,
+                localUnsavedBody: liveDoc.body,
+                externalDiskBody: existing.externalDiskBody,
+                baseContentHash: existing.baseContentHash,
+                externalContentHash: existing.externalContentHash,
+                isExternalDeletion: existing.isExternalDeletion
+            )
+            updated = true
+        }
+        _ = updated
+    }
+
+    /// Persists unresolved conflicts durably into the Vault's `.purlory/sync/external-conflicts.json`.
+    package func persistPendingConflicts(to vaultStore: VaultV2Store) async {
+        try? await vaultStore.saveExternalConflicts(pendingConflicts)
+    }
+
+    /// Records the last known synced disk hashes from a verified Vault v2 manifest, preserving
+    /// pre-conflict ancestor hashes for any currently unresolved conflicted documents.
     public func recordSyncedHashes(from manifest: VaultV2Manifest) {
-        syncedDiskHashes = Dictionary(
+        let conflictedByID = Dictionary(
+            pendingConflicts.map { ($0.documentID, $0.baseContentHash) },
+            uniquingKeysWith: { _, latest in latest }
+        )
+        var next = Dictionary(
             uniqueKeysWithValues: manifest.documents.map { ($0.id, $0.contentHash) }
         )
+        for (docID, baseHash) in conflictedByID {
+            next[docID] = baseHash
+        }
+        syncedDiskHashes = next
     }
 
     /// Records a single document's last known synced disk hash.
@@ -253,7 +292,8 @@ public final class VaultExternalChangeCoordinator {
                         localUnsavedBody: current.body,
                         externalDiskBody: "",
                         baseContentHash: syncedHash ?? currentHash,
-                        externalContentHash: ProjectDigest.hash(Data())
+                        externalContentHash: ProjectDigest.hash(Data()),
+                        isExternalDeletion: true
                     ))
                     return
                 }
@@ -292,51 +332,91 @@ public final class VaultExternalChangeCoordinator {
         switch resolution {
         case .keepLocal:
             let localBody = session.document(conflict.documentID)?.body ?? conflict.localUnsavedBody
-            let saved = try await vaultStore.updateDocument(id: conflict.documentID, body: localBody)
-            syncedDiskHashes[conflict.documentID] = saved.contentHash
+            if try await vaultStore.documentEntry(for: conflict.documentID) != nil {
+                let saved = try await vaultStore.updateDocument(id: conflict.documentID, body: localBody)
+                syncedDiskHashes[conflict.documentID] = saved.contentHash
+            } else {
+                let title = session.document(conflict.documentID)?.title
+                    ?? VaultV2Layout.titleFromRelativePath(conflict.relativePath)
+                let kind = session.document(conflict.documentID)?.kind
+                    ?? VaultV2Layout.inferDocumentKind(forRelativePath: conflict.relativePath)
+                let folderPath = VaultV2Layout.folderPath(forRelativePath: conflict.relativePath)
+                let restoredDoc = WritingDocument(
+                    id: conflict.documentID,
+                    title: title,
+                    body: localBody,
+                    kind: kind
+                )
+                let saved = try await vaultStore.createDocument(restoredDoc, inFolder: folderPath)
+                syncedDiskHashes[conflict.documentID] = saved.contentHash
+            }
 
         case .acceptExternal:
-            // Verify disk still matches the conflict's external hash before adopting, never rewriting disk bytes.
-            let accepted = try await vaultStore.acceptExternalVersion(
-                id: conflict.documentID,
-                expectedContentHash: conflict.externalContentHash
-            )
-            if let accepted {
-                try session.applyDocumentEdits([
-                    ProjectDocumentEdit(key: key, expectedBody: nil, body: conflict.externalDiskBody),
-                ])
-                syncedDiskHashes[conflict.documentID] = accepted.contentHash
-            } else {
+            if conflict.isExternalDeletion, try await vaultStore.documentEntry(for: conflict.documentID) == nil {
                 syncedDiskHashes.removeValue(forKey: conflict.documentID)
+                session.removeExternallyDeletedDocument(conflict.documentID, projectID: conflict.projectID)
+            } else {
+                // Verify disk still matches the conflict's external hash before adopting, never rewriting disk bytes.
+                let accepted = try await vaultStore.acceptExternalVersion(
+                    id: conflict.documentID,
+                    expectedContentHash: conflict.externalContentHash
+                )
+                if let accepted {
+                    try session.applyDocumentEdits([
+                        ProjectDocumentEdit(key: key, expectedBody: nil, body: conflict.externalDiskBody),
+                    ])
+                    syncedDiskHashes[conflict.documentID] = accepted.contentHash
+                } else {
+                    syncedDiskHashes.removeValue(forKey: conflict.documentID)
+                    session.removeExternallyDeletedDocument(conflict.documentID, projectID: conflict.projectID)
+                }
             }
 
         case .saveBothAsCopy(let copyTitle):
             let localBody = session.document(conflict.documentID)?.body ?? conflict.localUnsavedBody
             let kind = session.document(conflict.documentID)?.kind ?? .manuscript
-            let sanitizedTitle = copyTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                ? "Conflict Copy"
-                : copyTitle
-            if let copyID = session.createDocument(title: sanitizedTitle, kind: kind) {
-                let copyKey = ProjectDocumentKey(projectID: conflict.projectID, documentID: copyID)
-                try session.applyDocumentEdits([
-                    ProjectDocumentEdit(key: copyKey, expectedBody: nil, body: conflict.externalDiskBody),
-                ])
-                let savedLocal = try await vaultStore.updateDocument(id: conflict.documentID, body: localBody)
-                syncedDiskHashes[conflict.documentID] = savedLocal.contentHash
-                let copyDoc = WritingDocument(
-                    id: copyID,
-                    title: sanitizedTitle,
-                    body: conflict.externalDiskBody,
-                    kind: kind
-                )
-                let savedCopy = try await vaultStore.createDocument(copyDoc)
-                syncedDiskHashes[copyID] = savedCopy.contentHash
+            if conflict.isExternalDeletion {
+                // External side was deleted (no remote body to duplicate); restore local version cleanly.
+                if try await vaultStore.documentEntry(for: conflict.documentID) != nil {
+                    let savedLocal = try await vaultStore.updateDocument(id: conflict.documentID, body: localBody)
+                    syncedDiskHashes[conflict.documentID] = savedLocal.contentHash
+                } else {
+                    let title = session.document(conflict.documentID)?.title
+                        ?? VaultV2Layout.titleFromRelativePath(conflict.relativePath)
+                    let folderPath = VaultV2Layout.folderPath(forRelativePath: conflict.relativePath)
+                    let savedLocal = try await vaultStore.createDocument(
+                        WritingDocument(id: conflict.documentID, title: title, body: localBody, kind: kind),
+                        inFolder: folderPath
+                    )
+                    syncedDiskHashes[conflict.documentID] = savedLocal.contentHash
+                }
+            } else {
+                let sanitizedTitle = copyTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    ? "Conflict Copy"
+                    : copyTitle
+                if let copyID = session.createDocument(title: sanitizedTitle, kind: kind) {
+                    let copyKey = ProjectDocumentKey(projectID: conflict.projectID, documentID: copyID)
+                    try session.applyDocumentEdits([
+                        ProjectDocumentEdit(key: copyKey, expectedBody: nil, body: conflict.externalDiskBody),
+                    ])
+                    let savedLocal = try await vaultStore.updateDocument(id: conflict.documentID, body: localBody)
+                    syncedDiskHashes[conflict.documentID] = savedLocal.contentHash
+                    let copyDoc = WritingDocument(
+                        id: copyID,
+                        title: sanitizedTitle,
+                        body: conflict.externalDiskBody,
+                        kind: kind
+                    )
+                    let savedCopy = try await vaultStore.createDocument(copyDoc)
+                    syncedDiskHashes[copyID] = savedCopy.contentHash
+                }
             }
         }
 
         if let currentIndex = pendingConflicts.firstIndex(where: { $0.id == conflictID }) {
             pendingConflicts.remove(at: currentIndex)
         }
+        try? await vaultStore.saveExternalConflicts(pendingConflicts)
     }
 
     // MARK: - Helpers

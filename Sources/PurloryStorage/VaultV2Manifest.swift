@@ -222,7 +222,7 @@ public struct VaultV2ReloadPayload: Equatable, Sendable {
     }
 }
 
-public struct VaultV2Conflict: Equatable, Sendable, Identifiable {
+public struct VaultV2Conflict: Codable, Equatable, Sendable, Identifiable {
     public let id: UUID
     public let projectID: WritingProjectID
     public let generation: UInt64
@@ -232,6 +232,7 @@ public struct VaultV2Conflict: Equatable, Sendable, Identifiable {
     public let externalDiskBody: String
     public let baseContentHash: String
     public let externalContentHash: String
+    public let isExternalDeletion: Bool
 
     public init(
         id: UUID = UUID(),
@@ -242,7 +243,8 @@ public struct VaultV2Conflict: Equatable, Sendable, Identifiable {
         localUnsavedBody: String,
         externalDiskBody: String,
         baseContentHash: String,
-        externalContentHash: String
+        externalContentHash: String,
+        isExternalDeletion: Bool = false
     ) {
         self.id = id
         self.projectID = projectID
@@ -253,6 +255,25 @@ public struct VaultV2Conflict: Equatable, Sendable, Identifiable {
         self.externalDiskBody = externalDiskBody
         self.baseContentHash = baseContentHash
         self.externalContentHash = externalContentHash
+        self.isExternalDeletion = isExternalDeletion
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, projectID, generation, documentID, relativePath, localUnsavedBody, externalDiskBody, baseContentHash, externalContentHash, isExternalDeletion
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        projectID = try container.decode(WritingProjectID.self, forKey: .projectID)
+        generation = try container.decode(UInt64.self, forKey: .generation)
+        documentID = try container.decode(WritingDocumentID.self, forKey: .documentID)
+        relativePath = try container.decode(String.self, forKey: .relativePath)
+        localUnsavedBody = try container.decode(String.self, forKey: .localUnsavedBody)
+        externalDiskBody = try container.decode(String.self, forKey: .externalDiskBody)
+        baseContentHash = try container.decode(String.self, forKey: .baseContentHash)
+        externalContentHash = try container.decode(String.self, forKey: .externalContentHash)
+        isExternalDeletion = try container.decodeIfPresent(Bool.self, forKey: .isExternalDeletion) ?? false
     }
 }
 
