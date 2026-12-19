@@ -70,6 +70,7 @@ public final class VaultWorkspaceRuntime {
     @ObservationIgnored private var lastMirroredSources: [WritingDocumentID: DocumentSource] = [:]
     @ObservationIgnored internal private(set) var fullMirrorCount = 0
     @ObservationIgnored internal private(set) var incrementalMirrorCount = 0
+    @ObservationIgnored package private(set) var lastRuntimeConflictLookupCount = 0
     @ObservationIgnored internal private(set) var mirroredBaselineBuildCount = 0
     @ObservationIgnored internal private(set) var lastIncrementalUpdatedHashCount = 0
 
@@ -866,6 +867,17 @@ public final class VaultWorkspaceRuntime {
 
         session.didCommitPersistence = { [weak self, weak session, weak persistence] snapshot, outcome in
             guard let self, self.boundProjectID == snapshot.id else { return }
+            if let session, self.attachedActivationEpoch != session.activationEpoch {
+                return
+            }
+            if !outcome.refreshedConflictBodies.isEmpty {
+                self.externalChanges.refreshConflictedLocalBodies(projectID: snapshot.id) {
+                    outcome.refreshedConflictBodies[$0]
+                }
+                self.lastRuntimeConflictLookupCount = self.externalChanges.lastConflictBodyLookupCount
+            } else {
+                self.lastRuntimeConflictLookupCount = 0
+            }
             let conflictedIDs = Set(self.externalChanges.pendingConflicts.map(\.documentID))
             if outcome.usedIncrementalDocumentUpdate {
                 self.incrementalMirrorCount += 1

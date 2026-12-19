@@ -59,6 +59,8 @@ public final class VaultExternalChangeCoordinator {
         upsertConflict(conflict)
     }
 
+    package private(set) var lastConflictBodyLookupCount: Int = 0
+
     /// Refreshes `localUnsavedBody` on unresolved conflicts from the latest in-memory project snapshot
     /// using a single-pass ID index when conflicts exist (avoiding O(conflicts * documents) scans).
     package func refreshConflictedLocalBodies(from project: WritingProject) {
@@ -78,8 +80,10 @@ public final class VaultExternalChangeCoordinator {
         projectID: WritingProjectID,
         bodyLookup: (WritingDocumentID) -> String?
     ) {
+        var lookups = 0
         for idx in pendingConflicts.indices where pendingConflicts[idx].projectID == projectID {
             let existing = pendingConflicts[idx]
+            lookups += 1
             guard let liveBody = bodyLookup(existing.documentID),
                   liveBody != existing.localUnsavedBody
             else { continue }
@@ -96,6 +100,7 @@ public final class VaultExternalChangeCoordinator {
                 isExternalDeletion: existing.isExternalDeletion
             )
         }
+        lastConflictBodyLookupCount = lookups
     }
 
     /// Persists unresolved conflicts durably into the Vault's `.purlory/sync/external-conflicts.json`.
