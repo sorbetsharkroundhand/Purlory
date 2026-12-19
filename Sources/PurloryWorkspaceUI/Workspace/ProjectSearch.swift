@@ -52,7 +52,9 @@ public struct ProjectSearchPage: Equatable, Sendable {
     package let materializedResultCount: Int
 
     public var nextOffset: Int? {
-        hasMore ? offset + results.count : nil
+        guard hasMore, !results.isEmpty else { return nil }
+        let (next, overflow) = offset.addingReportingOverflow(results.count)
+        return overflow ? nil : next
     }
 
     public init(
@@ -150,7 +152,7 @@ public enum ProjectSearch {
 
         let total = session.uniqueDocumentReferences.count
         let start = min(offset, total)
-        let end = min(start + limit, total)
+        let end = start + min(limit, total - start)
         let sliceHits = SourceSearch.materializeUniqueDocumentSlice(
             from: session,
             in: project,

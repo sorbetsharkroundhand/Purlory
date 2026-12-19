@@ -1081,6 +1081,141 @@ final class KoreanSearchOverhaulTests: XCTestCase {
         XCTAssertEqual(hitsAfterPages, 2)
     }
 
+    // MARK: - 10. Pagination Boundary Safety: limit<=0 & Int.max Overflow (#374)
+
+    func testSearchZeroLimitAndNegativeOffsetExitEarlyWithoutLooping() async throws {
+        let root = try temporaryProjectRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ProjectStore(root: root)
+
+        let docs = [
+            WritingDocument(id: WritingDocumentID(), title: "1장", body: "나침반이 북쪽을 가리켰다. 나침반을 잡았다.", kind: .manuscript),
+            WritingDocument(id: WritingDocumentID(), title: "2장", body: "낡은 나침반이 반짝였다.", kind: .manuscript),
+        ]
+        let project = WritingProject(id: WritingProjectID(), title: "경계 검증", mode: .fiction, documents: docs)
+        try await store.save(project)
+        let index = ProjectSourceIndex(store: store)
+
+        // Sync limit: 0 must not return hasMore: true or self-pointing nextOffset == 0
+        let syncZero = try SourceSearch.search(
+            query: "나침반",
+            in: project,
+            origin: docs[0].id,
+            cursor: 0,
+            options: SourceSearchOptions(scope: .project, offset: 0, limit: 0)
+        )
+        XCTAssertTrue(syncZero.hits.isEmpty)
+        XCTAssertEqual(syncZero.totalCount, 0)
+        XCTAssertFalse(syncZero.hasMore)
+        XCTAssertNil(syncZero.nextOffset)
+        XCTAssertEqual(syncZero.materializedHitCount, 0)
+
+        // Indexed async limit: 0 and negative offset must exit BEFORE ranking / cache miss
+        let asyncZero = try await SourceSearch.search(
+            query: "나침반",
+            in: project,
+            origin: docs[0].id,
+            cursor: 0,
+            options: SourceSearchOptions(scope: .project, offset: 0, limit: 0),
+            index: index
+        )
+        XCTAssertTrue(asyncZero.hits.isEmpty)
+        XCTAssertEqual(asyncZero.totalCount, 0)
+        XCTAssertFalse(asyncZero.hasMore)
+        XCTAssertNil(asyncZero.nextOffset)
+        let missesAfterZero = await index.searchSessionCacheMissCount
+        XCTAssertEqual(missesAfterZero, 0, "Invalid limit: 0 must exit before building/caching ranked session")
+
+        let asyncNeg = try await SourceSearch.search(
+            query: "나침반",
+            in: project,
+            origin: docs[0].id,
+            cursor: 0,
+            options: SourceSearchOptions(scope: .project, offset: -5, limit: 10),
+            index: index
+        )
+        XCTAssertTrue(asyncNeg.hits.isEmpty)
+        XCTAssertFalse(asyncNeg.hasMore)
+        XCTAssertNil(asyncNeg.nextOffset)
+        let missesAfterNeg = await index.searchSessionCacheMissCount
+        XCTAssertEqual(missesAfterNeg, 0, "Invalid negative offset must exit before building/caching ranked session")
+
+        // Defensive nextOffset invariant even on synthetic empty page with hasMore: true
+        let synthetic = SourceSearchPage(
+            query: SearchQueryParser.parse("나침반"),
+            hits: [],
+            offset: 0,
+            limit: 0,
+            totalCount: 3,
+            hasMore: true,
+            usedIndex: false,
+            usedLemmatization: false
+        )
+        XCTAssertNil(synthetic.nextOffset)
+        let syntheticProject = ProjectSearchPage(
+            query: SearchQueryParser.parse("나침반"),
+            results: [],
+            offset: 0,
+            limit: 0,
+            totalCount: 2,
+            hasMore: true,
+            usedIndex: false,
+            usedLemmatization: false
+        )
+        XCTAssertNil(syntheticProject.nextOffset)
+    }
+
+    func testSearchPositiveOffsetWithIntMaxLimitDoesNotOverflow() async throws {
+        let root = try temporaryProjectRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ProjectStore(root: root)
+
+        let docs = [
+            WritingDocument(id: WritingDocumentID(), title: "1장", body: "나침반 하나, 나침반 둘, 나침반 셋.", kind: .manuscript),
+            WritingDocument(id: WritingDocumentID(), title: "2장", body: "나침반 넷.", kind: .manuscript),
+        ]
+        let project = WritingProject(id: WritingProjectID(), title: "오버플로 검증", mode: .fiction, documents: docs)
+        try await store.save(project)
+        let index = ProjectSourceIndex(store: store)
+
+        let syncOverflowSafe = try SourceSearch.search(
+            query: "나침반",
+            in: project,
+            origin: docs[0].id,
+            cursor: 0,
+            options: SourceSearchOptions(scope: .project, offset: 1, limit: Int.max)
+        )
+        XCTAssertEqual(syncOverflowSafe.totalCount, 4)
+        XCTAssertEqual(syncOverflowSafe.hits.count, 3)
+        XCTAssertFalse(syncOverflowSafe.hasMore)
+        XCTAssertNil(syncOverflowSafe.nextOffset)
+
+        let asyncOverflowSafe = try await SourceSearch.search(
+            query: "나침반",
+            in: project,
+            origin: docs[0].id,
+            cursor: 0,
+            options: SourceSearchOptions(scope: .project, offset: 2, limit: Int.max),
+            index: index
+        )
+        XCTAssertEqual(asyncOverflowSafe.totalCount, 4)
+        XCTAssertEqual(asyncOverflowSafe.hits.count, 2)
+        XCTAssertFalse(asyncOverflowSafe.hasMore)
+        XCTAssertNil(asyncOverflowSafe.nextOffset)
+
+        let projectOverflowSafe = try await ProjectSearch.search(
+            query: "나침반",
+            in: project,
+            offset: 1,
+            limit: Int.max,
+            index: index
+        )
+        XCTAssertEqual(projectOverflowSafe.totalCount, 2)
+        XCTAssertEqual(projectOverflowSafe.results.count, 1)
+        XCTAssertFalse(projectOverflowSafe.hasMore)
+        XCTAssertNil(projectOverflowSafe.nextOffset)
+    }
+
     // MARK: - SQLite Helpers
 
     private func executeSQLite(at url: URL, _ body: (OpaquePointer) throws -> Void) throws {

@@ -43,7 +43,9 @@ public struct SourceSearchPage: Equatable, Sendable {
     package let materializedHitCount: Int
 
     public var nextOffset: Int? {
-        hasMore ? offset + hits.count : nil
+        guard hasMore, !hits.isEmpty else { return nil }
+        let (next, overflow) = offset.addingReportingOverflow(hits.count)
+        return overflow ? nil : next
     }
 
     public init(
@@ -295,6 +297,19 @@ public enum SourceSearch {
         options: SourceSearchOptions = SourceSearchOptions()
     ) throws -> SourceSearchPage {
         try Task.checkCancellation()
+        guard options.offset >= 0, options.limit > 0 else {
+            return SourceSearchPage(
+                query: SearchQueryParser.parse(raw),
+                hits: [],
+                offset: max(0, options.offset),
+                limit: max(0, options.limit),
+                totalCount: 0,
+                hasMore: false,
+                usedIndex: false,
+                usedLemmatization: false,
+                materializedHitCount: 0
+            )
+        }
         let session = try buildRankedSession(
             query: raw,
             in: project,
@@ -321,6 +336,19 @@ public enum SourceSearch {
         index: ProjectSourceIndex
     ) async throws -> SourceSearchPage {
         try Task.checkCancellation()
+        guard options.offset >= 0, options.limit > 0 else {
+            return SourceSearchPage(
+                query: SearchQueryParser.parse(raw),
+                hits: [],
+                offset: max(0, options.offset),
+                limit: max(0, options.limit),
+                totalCount: 0,
+                hasMore: false,
+                usedIndex: false,
+                usedLemmatization: false,
+                materializedHitCount: 0
+            )
+        }
         let session = try await index.rankedSearchSession(
             query: raw,
             in: project,
@@ -721,14 +749,14 @@ public enum SourceSearch {
     ) -> SourceSearchPage {
         let clampedOffset = max(0, options.offset)
         let clampedLimit = max(0, options.limit)
-        guard clampedLimit > 0 else {
+        guard options.offset >= 0, clampedLimit > 0 else {
             return SourceSearchPage(
                 query: session.query,
                 hits: [],
                 offset: clampedOffset,
                 limit: clampedLimit,
                 totalCount: session.rankedReferences.count,
-                hasMore: clampedOffset < session.rankedReferences.count,
+                hasMore: false,
                 usedIndex: session.usedIndex,
                 usedLemmatization: session.usedLemmatization,
                 materializedHitCount: 0
@@ -737,7 +765,7 @@ public enum SourceSearch {
 
         let totalCount = session.rankedReferences.count
         let startIndex = min(clampedOffset, totalCount)
-        let endIndex = min(startIndex + clampedLimit, totalCount)
+        let endIndex = startIndex + min(clampedLimit, totalCount - startIndex)
         let pageHits = materializeHits(
             session.rankedReferences[startIndex..<endIndex],
             from: session,
@@ -771,7 +799,7 @@ public enum SourceSearch {
         guard limit > 0, offset >= 0 else { return [] }
         let total = session.uniqueDocumentReferences.count
         let start = min(offset, total)
-        let end = min(start + limit, total)
+        let end = start + min(limit, total - start)
         return materializeHits(
             session.uniqueDocumentReferences[start..<end],
             from: session,
