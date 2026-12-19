@@ -85,6 +85,7 @@ public final class ProjectSession {
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private var suspensionReleaseCheck: (() -> Bool)?
     @ObservationIgnored private var pendingPurgedDocumentIDs: Set<WritingDocumentID> = []
+    @ObservationIgnored private var activeSyncPurgeScopes: [UUID: Set<WritingDocumentID>] = [:]
     @ObservationIgnored private var restoredConflictIDs: Set<WritingDocumentID> = []
     @ObservationIgnored private var activeVaultSecurityScopedURL: URL?
     @ObservationIgnored package var securityScopeStopHandler: ((URL) -> Void)?
@@ -660,6 +661,11 @@ public final class ProjectSession {
                     throw error
                 }
             }
+            if !plan.excludedConflictedDocumentIDs.isEmpty {
+                // Immediately revoke delete authorization across both local queue and active sync scopes
+                // once conflicts are durably persisted, even if a sibling document save fails next.
+                clearPendingPurgedDocumentIDs(plan.excludedConflictedDocumentIDs, includeSyncScopes: true)
+            }
             if plan.saveFirst {
                 let outcome = try await activePersistence.save(
                     plan.project,
@@ -669,10 +675,6 @@ public final class ProjectSession {
                 )
                 clearPendingPurgedDocumentIDs(plan.allowDocumentRemovalIDs)
                 didCommitPersistence?(plan.project, outcome)
-            }
-            if !plan.excludedConflictedDocumentIDs.isEmpty {
-                // Any document escalated into a conflict must no longer remain queued for unconditional purge.
-                clearPendingPurgedDocumentIDs(plan.excludedConflictedDocumentIDs)
             }
             if let catalog = plan.catalog {
                 assetCatalog = catalog
@@ -963,7 +965,8 @@ public final class ProjectSession {
         if case .purge = edit {
             let beforeIDs = Set(before.documents.map(\.id))
             let afterIDs = Set(project.documents.map(\.id))
-            pendingPurgedDocumentIDs.formUnion(beforeIDs.subtracting(afterIDs))
+            let purged = beforeIDs.subtracting(afterIDs)
+            recordPendingPurgedDocumentIDs(purged)
         }
         let previousSelection = selectedDocumentID
         activeProject = project
@@ -975,12 +978,38 @@ public final class ProjectSession {
         registerNavigationUndo(before: before, after: project, selection: previousSelection, manager: undoManager)
     }
 
-    package func snapshotPendingPurgedDocumentIDs() -> Set<WritingDocumentID> {
-        pendingPurgedDocumentIDs
+    private func recordPendingPurgedDocumentIDs(_ ids: Set<WritingDocumentID>) {
+        guard !ids.isEmpty else { return }
+        pendingPurgedDocumentIDs.formUnion(ids)
+        for token in activeSyncPurgeScopes.keys {
+            activeSyncPurgeScopes[token]?.formUnion(ids)
+        }
     }
 
-    package func clearPendingPurgedDocumentIDs(_ ids: Set<WritingDocumentID>) {
+    package func beginSyncPurgeScope() -> UUID {
+        let token = UUID()
+        activeSyncPurgeScopes[token] = []
+        return token
+    }
+
+    package func endSyncPurgeScope(_ token: UUID) {
+        activeSyncPurgeScopes.removeValue(forKey: token)
+    }
+
+    package func snapshotPendingPurgedDocumentIDs(syncScope: UUID? = nil) -> Set<WritingDocumentID> {
+        guard let syncScope, let scoped = activeSyncPurgeScopes[syncScope], !scoped.isEmpty else {
+            return pendingPurgedDocumentIDs
+        }
+        return pendingPurgedDocumentIDs.union(scoped)
+    }
+
+    package func clearPendingPurgedDocumentIDs(_ ids: Set<WritingDocumentID>, includeSyncScopes: Bool = false) {
         pendingPurgedDocumentIDs.subtract(ids)
+        if includeSyncScopes {
+            for token in activeSyncPurgeScopes.keys {
+                activeSyncPurgeScopes[token]?.subtract(ids)
+            }
+        }
     }
 
     /// Adopts a document discovered externally (e.g., created on disk in an external Vault v2 folder)
@@ -1032,6 +1061,9 @@ public final class ProjectSession {
         project.documents.removeAll { $0.id == id }
         project.trashedDocumentIDs.remove(id)
         pendingPurgedDocumentIDs.insert(id)
+        for token in activeSyncPurgeScopes.keys {
+            activeSyncPurgeScopes[token]?.insert(id)
+        }
 
         if var navigation = try? ProjectNavigation.read(project) {
             navigation.documentFolders.removeValue(forKey: id)
@@ -1288,6 +1320,7 @@ public final class ProjectSession {
         dirtyBodyDocumentIDs.removeAll(keepingCapacity: true)
         hasStructuralDirtyChanges = false
         pendingPurgedDocumentIDs.removeAll()
+        activeSyncPurgeScopes.removeAll()
         restoredConflictIDs.removeAll()
         activeProject = project
 
