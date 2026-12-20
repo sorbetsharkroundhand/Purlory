@@ -19,15 +19,20 @@ public struct SettingsView: View {
     @AppStorage(PurloryUserDefaultsKeys.appearance) private var appearance = ""
     @Environment(\.colorScheme) private var colorScheme
     @StateObject private var palette = PaletteSettings.shared
-    @State private var advancedPredictionSettingsExpanded = false
     @State private var modelIDDraft = ""
     @State private var modelIDError: String?
     @State private var modelFileError: String?
     @State private var ownedModelIDs: [String] = []
     @State private var isChangingModel = false
-    @State private var selectedSection: SettingsSection = .writingAndAppearance
+    @State private var navigation = Navigation()
 
-    private enum SettingsSection: String, CaseIterable, Identifiable {
+    @Observable
+    final class Navigation {
+        var selection: SettingsSection = .writingAndAppearance
+        var advancedExpanded = false
+    }
+
+    enum SettingsSection: String, CaseIterable, Identifiable {
         case writingAndAppearance
         case predictionAndAdvanced
         case vaultAndBackup
@@ -90,6 +95,17 @@ public struct SettingsView: View {
         self.vaultRuntime = vaultRuntime
     }
 
+    init(settings: CompletionSettings, navigation: Navigation, projectSession: ProjectSession? = nil,
+         editorRequests: ProjectEditorRequests? = nil, vaultRuntime: VaultWorkspaceRuntime? = nil) {
+        self.init(
+            settings: settings,
+            projectSession: projectSession,
+            editorRequests: editorRequests,
+            vaultRuntime: vaultRuntime
+        )
+        _navigation = State(initialValue: navigation)
+    }
+
     private var activeVaultRuntime: VaultWorkspaceRuntime {
         vaultRuntime ?? fallbackVaultRuntime
     }
@@ -99,7 +115,7 @@ public struct SettingsView: View {
         VStack(spacing: 0) {
             // Top bar mirroring Stitch 19.png header.
             HStack {
-                Text("PURLORY  ·  PREFERENCES  —  \(selectedSection.eyebrow)")
+                Text("PURLORY  ·  PREFERENCES  —  \(navigation.selection.eyebrow)")
                     .font(PurloryFonts.monoUI(9.5, .medium))
                     .foregroundStyle(theme.workspaceMutedC)
                 Spacer()
@@ -182,10 +198,10 @@ public struct SettingsView: View {
             .padding(.bottom, 18)
 
             ForEach(SettingsSection.allCases) { section in
-                let active = selectedSection == section
+                let active = navigation.selection == section
                 Button {
                     withAnimation(WorkspaceHTMLStyle.animation(WorkspaceHTMLStyle.railSelectionDuration)) {
-                        selectedSection = section
+                        navigation.selection = section
                     }
                 } label: {
                     HStack(spacing: 10) {
@@ -203,6 +219,7 @@ public struct SettingsView: View {
                     .contentShape(Capsule())
                 }
                 .buttonStyle(WorkspacePillButtonStyle(theme: theme))
+                .accessibilityAddTraits(active ? .isSelected : [])
                 .accessibilityIdentifier("purlory.settings.nav.\(section.rawValue)")
             }
 
@@ -228,15 +245,15 @@ public struct SettingsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(selectedSection.eyebrow)
+                    Text(navigation.selection.eyebrow)
                         .font(PurloryFonts.monoUI(9.5, .medium))
                         .foregroundStyle(theme.workspaceMutedC)
-                    Text(selectedSection.heading)
+                    Text(navigation.selection.heading)
                         .purloryUIFont(18, .semibold)
                         .foregroundStyle(theme.inkC)
                 }
 
-                switch selectedSection {
+                switch navigation.selection {
                 case .writingAndAppearance:
                     writingAndAppearanceContent(theme: theme)
                 case .predictionAndAdvanced:
@@ -249,7 +266,7 @@ public struct SettingsView: View {
             }
             .padding(.top, 6)
             .padding(.bottom, 16)
-            .id(selectedSection)
+            .id(navigation.selection)
             .stitchAppear(offsetY: 4, duration: WorkspaceHTMLStyle.appearDuration)
         }
     }
@@ -284,6 +301,21 @@ public struct SettingsView: View {
                             settings.lineHeightMultiple = CompletionSettings.stepLineHeightMultiple(lh, delta: 0)
                         }
                     }
+                    Stepper(
+                        "줄 간격",
+                        value: Binding(
+                            get: { settings.lineHeightMultiple },
+                            set: { value in
+                                let normalized = CompletionSettings.stepLineHeightMultiple(value, delta: 0)
+                                guard normalized != settings.lineHeightMultiple else { return }
+                                settings.lineHeightMultiple = normalized
+                            }
+                        ),
+                        in: CompletionSettings.minLineHeightMultiple ... CompletionSettings.maxLineHeightMultiple,
+                        step: CompletionSettings.lineHeightMultipleStep
+                    )
+                    .labelsHidden()
+                    .accessibilityIdentifier("purlory.settings.line-spacing.stepper")
                     Button("기본값") { settings.resetLineHeightMultiple() }
                         .buttonStyle(.plain)
                         .purloryUIFont(11)
@@ -292,7 +324,6 @@ public struct SettingsView: View {
                         .padding(.leading, 4)
                         .accessibilityIdentifier("purlory.settings.line-spacing.reset")
                 }
-                .accessibilityIdentifier("purlory.settings.line-spacing.stepper")
             }
 
             settingsRow("작가 필명 (EPUB 연동)", theme: theme) {
@@ -462,7 +493,7 @@ public struct SettingsView: View {
                 .background(theme.hoverC.opacity(0.6), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
 
-            DisclosureGroup("고급 설정 · 문맥 범위 · 품질 지표", isExpanded: $advancedPredictionSettingsExpanded) {
+            DisclosureGroup("고급 설정 · 문맥 범위 · 품질 지표", isExpanded: $navigation.advancedExpanded) {
                 VStack(alignment: .leading, spacing: 14) {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("모델 저장소").purloryUIFont(12, .semibold).foregroundStyle(theme.inkC)
@@ -496,8 +527,9 @@ public struct SettingsView: View {
                         }.labelsHidden().frame(width: 140)
                     }
                     settingsRow("소설 컨텍스트: \(settings.novelContextCharacters)자", theme: theme) {
-                        Stepper("", value: $settings.novelContextCharacters, in: 1200 ... 12000, step: 400)
+                        Stepper("소설 컨텍스트", value: $settings.novelContextCharacters, in: 1200 ... 12000, step: 400)
                             .labelsHidden()
+                            .accessibilityIdentifier("purlory.settings.context")
                     }
                     settingsRow("제안 대기: \(settings.debounceMilliseconds)ms", theme: theme) {
                         Stepper("", value: $settings.debounceMilliseconds, in: 150 ... 1000, step: 50).labelsHidden()
@@ -704,7 +736,7 @@ public struct SettingsView: View {
                 Spacer(minLength: 4)
                 Button("열기 →") {
                     withAnimation(WorkspaceHTMLStyle.animation(WorkspaceHTMLStyle.railSelectionDuration)) {
-                        selectedSection = .helpAndShortcuts
+                        navigation.selection = .helpAndShortcuts
                     }
                 }
                 .buttonStyle(WorkspacePillButtonStyle(theme: theme))
