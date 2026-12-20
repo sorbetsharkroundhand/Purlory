@@ -637,7 +637,12 @@ import PurloryIntelligence
                 }
             }
             if previousCredentials != nil {
-                try await credentialStore.deleteCredentials(for: targetProjectID)
+                do {
+                    try await credentialStore.deleteCredentials(for: targetProjectID)
+                } catch {
+                    await restorePreviousIfEmpty()
+                    throw error
+                }
             }
             guard session.activeProject?.id == targetProjectID,
                   session.activationEpoch == targetEpoch else {

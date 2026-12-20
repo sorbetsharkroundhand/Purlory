@@ -1821,6 +1821,18 @@ public actor VaultCloudKitSyncEngine {
                                 copyKey = Self.allocateUniqueUserDataKey(baseCandidate: baseCandidate, in: project.userData)
                                 plannedUserDataKey = copyKey
                             }
+                            let intentSnapshot = VaultCloudKitResolutionIntent(
+                                conflictID: conflictID,
+                                plannedCopyDocumentID: deterministicDocID,
+                                plannedUserDataCopyKey: copyKey,
+                                plannedAssetCopyRef: plannedAssetRef,
+                                preResolutionDiskHash: conflict.diskBaselineHash
+                            )
+                            // Persist the allocated key BEFORE creating the copy so retries reuse it
+                            // without generating duplicate userData keys if a later write fails.
+                            try await store.updateCloudKitStateAtomically { diskState in
+                                diskState.resolutionIntents[intentKey] = intentSnapshot
+                            }
                             if let existingVal = project.userData[copyKey] {
                                 guard existingVal == conflict.remoteData else {
                                     throw VaultSyncPolicyError.invalidSyncState(
@@ -1851,6 +1863,17 @@ public actor VaultCloudKitSyncEngine {
                                 }
                                 copyRef = candidate
                                 plannedAssetRef = copyRef
+                            }
+                            let intentSnapshot = VaultCloudKitResolutionIntent(
+                                conflictID: conflictID,
+                                plannedCopyDocumentID: deterministicDocID,
+                                plannedUserDataCopyKey: plannedUserDataKey,
+                                plannedAssetCopyRef: copyRef,
+                                preResolutionDiskHash: conflict.diskBaselineHash
+                            )
+                            // Persist the allocated asset reference BEFORE creating the copy so retries reuse it.
+                            try await store.updateCloudKitStateAtomically { diskState in
+                                diskState.resolutionIntents[intentKey] = intentSnapshot
                             }
                             let remoteHash = ProjectDigest.hash(conflict.remoteData)
                             if let existing = manifest.assets.first(where: { $0.reference == copyRef }) {
