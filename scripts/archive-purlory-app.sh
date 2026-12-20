@@ -12,6 +12,7 @@ PURLORY_SOURCE_REVISION=$(git rev-parse HEAD)
 PURLORY_SOURCE_DIRTY=false
 [ -z "$(git status --porcelain --untracked-files=normal)" ] || PURLORY_SOURCE_DIRTY=true
 
+# Xcode suppresses package warnings by default, conflicting with Purlory's -warnings-as-errors.
 xcodebuild archive \
     -project Distribution/Purlory.xcodeproj -scheme Purlory -configuration Release \
     -destination 'generic/platform=macOS' \
@@ -19,6 +20,7 @@ xcodebuild archive \
     -derivedDataPath "$PWD/.build/archive-dd" \
     -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile \
     -skipMacroValidation \
+    SWIFT_SUPPRESS_WARNINGS=NO \
     ARCHS=arm64 CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=
 
 # The archive is unsigned. Record provenance before validation/any owner signing.

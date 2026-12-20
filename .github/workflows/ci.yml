@@ -40,10 +40,20 @@ jobs:
 
       - name: Install SwiftFormat and SwiftLint
         run: |
-          command -v swiftformat >/dev/null 2>&1 || brew install swiftformat
-          command -v swiftlint >/dev/null 2>&1 || brew install swiftlint
-          swiftformat --version
-          swiftlint version
+          # Match the repository formatting baseline even when the runner image changes.
+          tools="$(mktemp -d "$RUNNER_TEMP/swift-tools.XXXXXX")"
+          cd "$tools"
+          curl -fsSL --retry 3 -o swiftformat.zip https://github.com/nicklockwood/SwiftFormat/releases/download/0.61.1/swiftformat.zip
+          curl -fsSL --retry 3 -o swiftlint.zip https://github.com/realm/SwiftLint/releases/download/0.64.1/portable_swiftlint.zip
+          shasum -a 256 -c <<'CHECKSUMS'
+          b990400779aceb7d7020796eb9ba814d4480543f671d38fc0ff48cb72f04c584  swiftformat.zip
+          a624aa080e825b6987ff3d54505324b42ff35953ba9b824bb608d9dd5bd80c3a  swiftlint.zip
+          CHECKSUMS
+          unzip -q swiftformat.zip swiftformat
+          unzip -q swiftlint.zip swiftlint
+          ./swiftformat --version
+          ./swiftlint version
+          echo "$tools" >> "$GITHUB_PATH"
 
       - name: Verify Swift formatting and lint rules
         run: |
