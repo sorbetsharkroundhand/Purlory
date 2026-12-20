@@ -5,6 +5,23 @@ import AppKit
 import XCTest
 
 @MainActor final class SpatialManilaTests: XCTestCase {
+    func testSingleDocumentBreadcrumbProvidesNativeDragTarget() async throws {
+        let h = try await FramedWorkspaceHarness(reduceMotion: true)
+        defer { h.close() }
+        let id = try XCTUnwrap(h.fixture.session.selectedDocumentID)
+        let model = try XCTUnwrap(h.requests.spatialWorkspace)
+        model.setLayout(SpatialWorkspaceLayout(documents: [id], selected: id, navigatorVisible: false))
+        await h.layout()
+        let host = try XCTUnwrap(model.canvas?.hosts[.document(id)])
+        let button = try XCTUnwrap(find(
+            "purlory.binder.tab.\(id.rawValue.uuidString)",
+            in: host
+        ) as? SpatialManilaTabButton)
+        XCTAssertEqual(button.documentID, id)
+        XCTAssertFalse(button.mouseDownCanMoveWindow)
+        XCTAssertGreaterThan(button.bounds.width, 0)
+    }
+
     func testTabSwitchRetainsEditorSelectionScrollAndUndo() async throws {
         let h = try await FramedWorkspaceHarness(reduceMotion: true)
         defer { h.close() }
