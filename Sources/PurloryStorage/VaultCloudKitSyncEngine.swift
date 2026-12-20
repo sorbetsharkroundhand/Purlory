@@ -1620,7 +1620,7 @@ public actor VaultCloudKitSyncEngine {
         }
 
         // CAS pre-check against the disk baseline captured when the conflict was recorded.
-        try await verifyPreResolutionDiskBaseline(for: conflict, knownUserDataKey: knownUserDataKey)
+        let verifiedBaseline = try await verifyPreResolutionDiskBaseline(for: conflict, knownUserDataKey: knownUserDataKey)
 
         switch resolution {
         case .keepLocal:
@@ -1628,7 +1628,11 @@ public actor VaultCloudKitSyncEngine {
                 for: conflict.recordID,
                 knownUserDataKey: knownUserDataKey
             )
-            let appliedLocalRecord = try await applyConfirmedLocalDraft(for: conflict, zoneName: conflict.recordID.zoneName)
+            let appliedLocalRecord = try await applyConfirmedLocalDraft(
+                for: conflict,
+                zoneName: conflict.recordID.zoneName,
+                baseline: verifiedBaseline
+            )
             rollbackSnapshot = rollbackSnapshot.withPostWriteHash(
                 conflict.recordID.recordType == .document || conflict.recordID.recordType == .userData
                     ? ProjectDigest.hash(appliedLocalRecord.payload)
@@ -1663,7 +1667,8 @@ public actor VaultCloudKitSyncEngine {
                 )
                 try await applyRemoteDeletion(
                     conflict.recordID,
-                    knownUserDataKey: knownUserDataKey
+                    knownUserDataKey: knownUserDataKey,
+                    baseline: verifiedBaseline
                 )
                 do {
                     try await store.updateCloudKitStateAtomically { diskState in
@@ -1700,7 +1705,7 @@ public actor VaultCloudKitSyncEngine {
                     originDeviceID: conflict.remoteDeviceID,
                     isDeleted: false
                 )
-                try await applyRemoteRecord(remoteRecord)
+                try await applyRemoteRecord(remoteRecord, baseline: verifiedBaseline)
                 rollbackSnapshot = rollbackSnapshot.withPostWriteHash(
                     conflict.recordID.recordType == .document || conflict.recordID.recordType == .userData
                         ? ProjectDigest.hash(conflict.remoteData)
@@ -1736,7 +1741,11 @@ public actor VaultCloudKitSyncEngine {
                 for: conflict.recordID,
                 knownUserDataKey: knownUserDataKey
             )
-            let localRecord = try await applyConfirmedLocalDraft(for: conflict, zoneName: conflict.recordID.zoneName)
+            let localRecord = try await applyConfirmedLocalDraft(
+                for: conflict,
+                zoneName: conflict.recordID.zoneName,
+                baseline: verifiedBaseline
+            )
             rollbackSnapshot = rollbackSnapshot.withPostWriteHash(
                 conflict.recordID.recordType == .document || conflict.recordID.recordType == .userData
                     ? ProjectDigest.hash(localRecord.payload)
@@ -1922,10 +1931,15 @@ public actor VaultCloudKitSyncEngine {
         return "\(baseCandidate)-\(suffix)"
     }
 
+    private struct VerifiedDiskBaseline: Sendable {
+        let documentExpectation: VaultV2Store.DocumentCASExpectation?
+        let userDataExpectedHash: String?
+    }
+
     private func verifyPreResolutionDiskBaseline(
         for conflict: VaultCloudKitConflict,
         knownUserDataKey: String?
-    ) async throws {
+    ) async throws -> VerifiedDiskBaseline {
         switch conflict.recordID.recordType {
         case .document:
             guard let expectedHash = conflict.diskBaselineHash else {
@@ -1938,7 +1952,12 @@ public actor VaultCloudKitSyncEngine {
             }
             guard let entry = try await store.documentEntry(for: docID) else {
                 // Only valid if diskBaselineHash was empty (missing file originally).
-                if expectedHash.isEmpty { return }
+                if expectedHash.isEmpty {
+                    return VerifiedDiskBaseline(
+                        documentExpectation: .init(relativePath: nil, fileIdentity: nil, contentHash: ""),
+                        userDataExpectedHash: nil
+                    )
+                }
                 throw VaultSyncPolicyError.invalidSyncState(
                     "Document \(conflict.relativePath) changed or was removed after conflict detection."
                 )
@@ -1966,13 +1985,24 @@ public actor VaultCloudKitSyncEngine {
                     isExternalDeletion: false
                 )
             }
+            let capturedIdentity = try? VaultV2FileIdentity.capture(at: url)
+            return VerifiedDiskBaseline(
+                documentExpectation: .init(
+                    relativePath: entry.relativePath,
+                    fileIdentity: capturedIdentity,
+                    contentHash: expectedHash
+                ),
+                userDataExpectedHash: nil
+            )
         case .userData:
             guard let expectedHash = conflict.diskBaselineHash else {
                 throw VaultSyncPolicyError.invalidSyncState(
                     "Legacy userData conflict \(conflict.id.uuidString) lacks a recorded baseline hash."
                 )
             }
-            guard let key = knownUserDataKey else { return }
+            guard let key = knownUserDataKey else {
+                return VerifiedDiskBaseline(documentExpectation: nil, userDataExpectedHash: expectedHash)
+            }
             let project = try await store.load()
             let currentHash = project.userData[key].map { ProjectDigest.hash($0) } ?? ""
             guard currentHash == expectedHash else {
@@ -1980,8 +2010,9 @@ public actor VaultCloudKitSyncEngine {
                     "userData key '\(key)' changed after conflict detection; preserving current value."
                 )
             }
+            return VerifiedDiskBaseline(documentExpectation: nil, userDataExpectedHash: expectedHash)
         case .asset, .projectMetadata:
-            break
+            return VerifiedDiskBaseline(documentExpectation: nil, userDataExpectedHash: nil)
         }
     }
 
@@ -1998,7 +2029,8 @@ public actor VaultCloudKitSyncEngine {
 
     private func applyConfirmedLocalDraft(
         for conflict: VaultCloudKitConflict,
-        zoneName: String
+        zoneName: String,
+        baseline: VerifiedDiskBaseline? = nil
     ) async throws -> VaultCloudKitRecord {
         switch conflict.recordID.recordType {
         case .document:
@@ -2006,8 +2038,21 @@ public actor VaultCloudKitSyncEngine {
                 throw VaultSyncPolicyError.invalidSyncState("Missing documentID for conflict \(conflict.id.uuidString)")
             }
             let localBody = conflict.localText ?? String(decoding: conflict.localData, as: UTF8.self)
+            let resolvedTitle = conflict.title.isEmpty
+                ? VaultV2Layout.titleFromRelativePath(conflict.relativePath)
+                : conflict.title
+            let resolvedKind = conflict.documentKind ?? .manuscript
             let entry: VaultV2DocumentEntry
-            if try await store.documentEntry(for: docID) != nil {
+            if let expectation = baseline?.documentExpectation {
+                entry = try await store.upsertDocumentIfMatches(
+                    id: docID,
+                    title: resolvedTitle,
+                    body: localBody,
+                    kind: resolvedKind,
+                    folderPath: conflict.folderPath,
+                    expectation: expectation
+                )
+            } else if try await store.documentEntry(for: docID) != nil {
                 entry = try await store.updateDocument(
                     id: docID,
                     title: conflict.title.isEmpty ? nil : conflict.title,
@@ -2018,9 +2063,9 @@ public actor VaultCloudKitSyncEngine {
             } else {
                 let doc = WritingDocument(
                     id: docID,
-                    title: conflict.title.isEmpty ? VaultV2Layout.titleFromRelativePath(conflict.relativePath) : conflict.title,
+                    title: resolvedTitle,
                     body: localBody,
-                    kind: conflict.documentKind ?? .manuscript
+                    kind: resolvedKind
                 )
                 entry = try await store.createDocument(doc, inFolder: conflict.folderPath)
             }
@@ -2049,11 +2094,19 @@ public actor VaultCloudKitSyncEngine {
 
         case .userData:
             if let key = conflict.userDataKey {
-                let manifest = try await store.manifest()
-                let folderMap = Dictionary(uniqueKeysWithValues: manifest.documents.map { ($0.id, $0.folderPath) })
-                var project = try await store.load()
-                project.userData[key] = conflict.localData
-                _ = try await store.save(project, folderPaths: folderMap)
+                if let expectedHash = baseline?.userDataExpectedHash {
+                    try await store.updateUserDataIfMatches(
+                        key: key,
+                        newData: conflict.localData,
+                        expectedBaseHash: expectedHash
+                    )
+                } else {
+                    let manifest = try await store.manifest()
+                    let folderMap = Dictionary(uniqueKeysWithValues: manifest.documents.map { ($0.id, $0.folderPath) })
+                    var project = try await store.load()
+                    project.userData[key] = conflict.localData
+                    _ = try await store.save(project, folderPaths: folderMap)
+                }
             }
             return VaultCloudKitRecord(
                 id: conflict.recordID,
@@ -2362,7 +2415,10 @@ public actor VaultCloudKitSyncEngine {
         return result
     }
 
-    private func applyRemoteRecord(_ record: VaultCloudKitRecord) async throws {
+    private func applyRemoteRecord(
+        _ record: VaultCloudKitRecord,
+        baseline: VerifiedDiskBaseline? = nil
+    ) async throws {
         try VaultSyncExclusionRules.validateCloudKitSyncPath(record.relativePath)
 
         switch record.id.recordType {
@@ -2375,7 +2431,16 @@ public actor VaultCloudKitSyncEngine {
             let folderPath = record.folderPath ?? VaultV2Layout.folderPath(forRelativePath: record.relativePath)
             let kind = record.documentKind ?? VaultV2Layout.inferDocumentKind(forRelativePath: record.relativePath)
 
-            if try await store.documentEntry(for: docID) != nil {
+            if let expectation = baseline?.documentExpectation {
+                _ = try await store.upsertDocumentIfMatches(
+                    id: docID,
+                    title: title,
+                    body: body,
+                    kind: kind,
+                    folderPath: folderPath,
+                    expectation: expectation
+                )
+            } else if try await store.documentEntry(for: docID) != nil {
                 _ = try await store.updateDocument(
                     id: docID,
                     title: title,
@@ -2420,11 +2485,19 @@ public actor VaultCloudKitSyncEngine {
 
         case .userData:
             guard let key = record.userDataKey else { return }
-            let manifest = try await store.manifest()
-            let folderMap = Dictionary(uniqueKeysWithValues: manifest.documents.map { ($0.id, $0.folderPath) })
-            var project = try await store.load()
-            project.userData[key] = record.payload
-            _ = try await store.save(project, folderPaths: folderMap)
+            if let expectedHash = baseline?.userDataExpectedHash {
+                try await store.updateUserDataIfMatches(
+                    key: key,
+                    newData: record.payload,
+                    expectedBaseHash: expectedHash
+                )
+            } else {
+                let manifest = try await store.manifest()
+                let folderMap = Dictionary(uniqueKeysWithValues: manifest.documents.map { ($0.id, $0.folderPath) })
+                var project = try await store.load()
+                project.userData[key] = record.payload
+                _ = try await store.save(project, folderPaths: folderMap)
+            }
 
         case .asset:
             guard let reference = record.assetReference else { return }
@@ -2454,7 +2527,8 @@ public actor VaultCloudKitSyncEngine {
 
     private func applyRemoteDeletion(
         _ recordID: VaultCloudKitRecordID,
-        knownUserDataKey: String? = nil
+        knownUserDataKey: String? = nil,
+        baseline: VerifiedDiskBaseline? = nil
     ) async throws {
         switch recordID.recordType {
         case .document:
@@ -2464,18 +2538,30 @@ public actor VaultCloudKitSyncEngine {
                 return
             }
             let docID = WritingDocumentID(rawValue: uuid)
-            if try await store.documentEntry(for: docID) != nil {
+            if let expectation = baseline?.documentExpectation {
+                try await store.deleteDocumentIfMatches(id: docID, expectation: expectation)
+            } else if try await store.documentEntry(for: docID) != nil {
                 try await store.deleteDocument(id: docID, moveToTrash: false)
             }
         case .userData:
             let manifest = try await store.manifest()
-            let folderMap = Dictionary(uniqueKeysWithValues: manifest.documents.map { ($0.id, $0.folderPath) })
-            var project = try await store.load()
-            let targetKey = knownUserDataKey ?? project.userData.keys.first {
-                Self.userDataRecordName(for: $0) == recordID.recordName
-            }
-            if let targetKey, project.userData.removeValue(forKey: targetKey) != nil {
-                _ = try await store.save(project, folderPaths: folderMap)
+            let targetKey = knownUserDataKey ?? {
+                manifest.userData.keys.first { Self.userDataRecordName(for: $0) == recordID.recordName }
+            }()
+            if let targetKey {
+                if let expectedHash = baseline?.userDataExpectedHash {
+                    try await store.updateUserDataIfMatches(
+                        key: targetKey,
+                        newData: nil,
+                        expectedBaseHash: expectedHash
+                    )
+                } else {
+                    let folderMap = Dictionary(uniqueKeysWithValues: manifest.documents.map { ($0.id, $0.folderPath) })
+                    var project = try await store.load()
+                    if project.userData.removeValue(forKey: targetKey) != nil {
+                        _ = try await store.save(project, folderPaths: folderMap)
+                    }
+                }
             }
         case .projectMetadata, .asset:
             break
