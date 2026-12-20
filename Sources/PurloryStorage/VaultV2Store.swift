@@ -43,7 +43,8 @@ public actor VaultV2Store {
         legacySource: Data? = nil,
         expectedContentHashes: [WritingDocumentID: String]? = nil,
         allowDocumentRemovalIDs: Set<WritingDocumentID> = [],
-        skipOverwriteDocumentIDs: Set<WritingDocumentID> = []
+        skipOverwriteDocumentIDs: Set<WritingDocumentID> = [],
+        syncConflictDrafts: Bool = false
     ) throws -> VaultV2Manifest {
         try withVaultLock(createIfMissing: true) {
             try saveUnlocked(
@@ -53,7 +54,8 @@ public actor VaultV2Store {
                 legacySource: legacySource,
                 expectedContentHashes: expectedContentHashes,
                 allowDocumentRemovalIDs: allowDocumentRemovalIDs,
-                skipOverwriteDocumentIDs: skipOverwriteDocumentIDs
+                skipOverwriteDocumentIDs: skipOverwriteDocumentIDs,
+                syncConflictDrafts: syncConflictDrafts
             )
         }
     }
@@ -942,7 +944,8 @@ public actor VaultV2Store {
         body: String? = nil,
         kind: WritingDocument.Kind? = nil,
         folderPath: String? = nil,
-        expectedBaseContentHash: String? = nil
+        expectedBaseContentHash: String? = nil,
+        syncConflictDrafts: Bool = false
     ) throws -> VaultV2DocumentEntry {
         try withVaultLock {
             var currentManifest = try readManifestUnlocked()
@@ -993,6 +996,9 @@ public actor VaultV2Store {
                     entry.fileIdentity = try? VaultV2FileIdentity.capture(at: targetURL)
                     currentManifest.documents[index] = entry
                     try commitManifestUnlocked(currentManifest)
+                    if syncConflictDrafts && !existingMatchesDisk {
+                        try syncCloudKitConflictDraftsUnlocked(updatedBodies: [id: (data, contentHash)])
+                    }
                 } catch {
                     if !existingMatchesDisk {
                         rollbackFileUnlocked(at: targetURL, writtenBytes: data, previousBytes: previousDiskBytes)
@@ -1022,7 +1028,8 @@ public actor VaultV2Store {
             let updated = try saveUnlocked(
                 project,
                 folderPaths: folderMap,
-                expectedContentHashes: expectedHashes
+                expectedContentHashes: expectedHashes,
+                syncConflictDrafts: syncConflictDrafts
             )
             guard let entry = updated.documents.first(where: { $0.id == id }) else {
                 throw ProjectStoreError.invalidManifest
@@ -2356,7 +2363,8 @@ public actor VaultV2Store {
         legacySource: Data? = nil,
         expectedContentHashes: [WritingDocumentID: String]? = nil,
         allowDocumentRemovalIDs: Set<WritingDocumentID> = [],
-        skipOverwriteDocumentIDs: Set<WritingDocumentID> = []
+        skipOverwriteDocumentIDs: Set<WritingDocumentID> = [],
+        syncConflictDrafts: Bool = false
     ) throws -> VaultV2Manifest {
         let incomingIDs = Set(project.documents.map(\.id))
         guard incomingIDs.count == project.documents.count,
@@ -2481,6 +2489,7 @@ public actor VaultV2Store {
         var writtenPaths = Set<String>()
         var verifiedUnchangedDocumentIDs = Set<WritingDocumentID>()
         var rollbackRecords: [(url: URL, writtenBytes: Data, previousBytes: Data?)] = []
+        var updatedBodies: [WritingDocumentID: (data: Data, contentHash: String)] = [:]
 
         let committedManifest: VaultV2Manifest
         do {
@@ -2560,6 +2569,7 @@ public actor VaultV2Store {
                     recordSelfWrite(relativePath: planned.relativePath, contentHash: contentHash)
                     try files.writeAtomically(data, to: targetURL)
                     rollbackRecords.append((targetURL, data, previousBytes))
+                    updatedBodies[document.id] = (data, contentHash)
                 }
 
                 let verifiedBytes = try files.read(targetURL)
@@ -2649,6 +2659,9 @@ public actor VaultV2Store {
                 skippingVerifiedDocumentIDs: verifiedUnchangedDocumentIDs
             )
             try commitManifestUnlocked(manifest)
+            if syncConflictDrafts && !updatedBodies.isEmpty {
+                try syncCloudKitConflictDraftsUnlocked(updatedBodies: updatedBodies)
+            }
             committedManifest = manifest
         } catch {
             for record in rollbackRecords.reversed() {
@@ -2718,6 +2731,55 @@ public actor VaultV2Store {
             throw firstConflict
         }
         return manifest
+    }
+
+    private func syncCloudKitConflictDraftsUnlocked(
+        updatedBodies: [WritingDocumentID: (data: Data, contentHash: String)]
+    ) throws {
+        guard !updatedBodies.isEmpty else { return }
+        let ckURL = try vaultURL(VaultSyncExclusionRules.cloudKitStateRelativePath)
+        guard files.fileExists(at: ckURL) else { return }
+        let data = try files.read(ckURL)
+        guard var state = try? JSONDecoder().decode(VaultCloudKitStateSerialization.self, from: data),
+              !state.unresolvedConflicts.isEmpty
+        else { return }
+        var changed = false
+        for idx in state.unresolvedConflicts.indices {
+            let existing = state.unresolvedConflicts[idx]
+            guard let docID = existing.documentID,
+                  let updated = updatedBodies[docID]
+            else { continue }
+            if existing.localData != updated.data
+                || existing.localContentHash != updated.contentHash
+                || existing.diskBaselineHash != updated.contentHash {
+                state.unresolvedConflicts[idx] = VaultCloudKitConflict(
+                    id: existing.id,
+                    recordID: existing.recordID,
+                    documentID: existing.documentID,
+                    relativePath: existing.relativePath,
+                    title: existing.title,
+                    folderPath: existing.folderPath,
+                    documentKind: existing.documentKind,
+                    userDataKey: existing.userDataKey,
+                    assetReference: existing.assetReference,
+                    localData: updated.data,
+                    remoteData: existing.remoteData,
+                    localContentHash: updated.contentHash,
+                    remoteContentHash: existing.remoteContentHash,
+                    baseContentHash: existing.baseContentHash,
+                    remoteChangeTag: existing.remoteChangeTag,
+                    remoteDeviceID: existing.remoteDeviceID,
+                    detectedAt: existing.detectedAt,
+                    isRemoteDeletion: existing.isRemoteDeletion,
+                    diskBaselineHash: updated.contentHash
+                )
+                changed = true
+            }
+        }
+        guard changed else { return }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try files.writeAtomically(try encoder.encode(state), to: ckURL)
     }
 
     private func commitManifestUnlocked(_ manifest: VaultV2Manifest) throws {

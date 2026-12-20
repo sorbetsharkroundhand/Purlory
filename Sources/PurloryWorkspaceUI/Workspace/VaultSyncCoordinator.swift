@@ -430,7 +430,7 @@ struct VaultCloudKitConflictSheet: View {
                     }
                     .buttonStyle(EditorialSecondaryButtonStyle(theme: theme))
 
-                    if !conflict.isRemoteDeletion {
+                    if !conflict.isRemoteDeletion && conflict.recordID.recordType != .projectMetadata {
                         Button("둘 다 사본으로 보존") {
                             resolve(conflict, with: .saveBothAsCopy(copyTitle: "\(conflict.title) (충돌 사본)"))
                         }
@@ -439,6 +439,11 @@ struct VaultCloudKitConflictSheet: View {
                     }
                 }
                 .disabled(resolvingID == conflict.id)
+                if !conflict.isRemoteDeletion && conflict.recordID.recordType == .projectMetadata {
+                    Text("프로젝트 메타데이터 충돌은 사본 복제를 지원하지 않으므로 ‘이 기기 내용 유지’ 또는 ‘다른 기기 내용 적용’을 선택하세요.")
+                        .purloryUIFont(11)
+                        .foregroundStyle(theme.ink3C)
+                }
             }
         }
         .padding(14)
