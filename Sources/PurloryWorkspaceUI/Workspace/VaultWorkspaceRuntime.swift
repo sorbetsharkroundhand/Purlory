@@ -66,6 +66,7 @@ public final class VaultWorkspaceRuntime {
     @ObservationIgnored private var activeSecurityScopedURL: URL?
     @ObservationIgnored private var attachedActivationEpoch: UInt64?
     @ObservationIgnored private var attachTask: Task<Void, Never>?
+    @TaskLocal private static var activeSyncRuntimeID: ObjectIdentifier?
     @ObservationIgnored private var activeCloudKitSyncTask: Task<Void, Never>?
     @ObservationIgnored private var followUpCloudKitSyncSession: ProjectSession?
     @ObservationIgnored private var lastCommitConflictBodies: (projectID: WritingProjectID, epoch: UInt64, persistenceID: ObjectIdentifier)?
@@ -452,18 +453,27 @@ public final class VaultWorkspaceRuntime {
     /// Completely inert in `.localOnly` mode. Concurrent calls coalesce onto the active sync and schedule
     /// a follow-up pass so newly flushed/purged changes are re-evaluated after in-flight reconciliation.
     public func syncCloudKitNow(session: ProjectSession) async {
+        // Avoid self-deadlock when a hook or nested observer re-enters syncCloudKitNow
+        // on the same runtime; schedule a follow-up reconciliation pass instead.
+        if Self.activeSyncRuntimeID == ObjectIdentifier(self) {
+            followUpCloudKitSyncSession = session
+            return
+        }
         if let activeTask = activeCloudKitSyncTask {
             followUpCloudKitSyncSession = session
             await activeTask.value
             return
         }
+        let runtimeID = ObjectIdentifier(self)
         let task = Task { @MainActor [weak self] in
-            var nextSession: ProjectSession? = session
-            while let current = nextSession {
-                guard let self else { break }
-                self.followUpCloudKitSyncSession = nil
-                await self.performCloudKitSyncPass(session: current)
-                nextSession = self.followUpCloudKitSyncSession
+            await Self.$activeSyncRuntimeID.withValue(runtimeID) {
+                var nextSession: ProjectSession? = session
+                while let current = nextSession {
+                    guard let self else { break }
+                    self.followUpCloudKitSyncSession = nil
+                    await self.performCloudKitSyncPass(session: current)
+                    nextSession = self.followUpCloudKitSyncSession
+                }
             }
         }
         activeCloudKitSyncTask = task
