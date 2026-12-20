@@ -66,6 +66,8 @@ public final class VaultWorkspaceRuntime {
     @ObservationIgnored private var activeSecurityScopedURL: URL?
     @ObservationIgnored private var attachedActivationEpoch: UInt64?
     @ObservationIgnored private var attachTask: Task<Void, Never>?
+    @ObservationIgnored private var activeCloudKitSyncTask: Task<Void, Never>?
+    @ObservationIgnored private var followUpCloudKitSyncSession: ProjectSession?
     @ObservationIgnored private var lastMirroredMetadata: MirroredMetadataSignature?
     @ObservationIgnored private var lastMirroredSources: [WritingDocumentID: DocumentSource] = [:]
     @ObservationIgnored internal private(set) var fullMirrorCount = 0
@@ -441,8 +443,31 @@ public final class VaultWorkspaceRuntime {
     }
 
     /// Runs an explicit CloudKit sync pass for Purlory-managed vaults when `.managedCloudKit` is enabled.
-    /// Completely inert in `.localOnly` mode.
+    /// Completely inert in `.localOnly` mode. Concurrent calls coalesce onto the active sync and schedule
+    /// a follow-up pass so newly flushed/purged changes are re-evaluated after in-flight reconciliation.
     public func syncCloudKitNow(session: ProjectSession) async {
+        if let activeTask = activeCloudKitSyncTask {
+            followUpCloudKitSyncSession = session
+            await activeTask.value
+            return
+        }
+        let task = Task { @MainActor [weak self] in
+            var nextSession: ProjectSession? = session
+            while let current = nextSession {
+                guard let self else { break }
+                self.followUpCloudKitSyncSession = nil
+                await self.performCloudKitSyncPass(session: current)
+                nextSession = self.followUpCloudKitSyncSession
+            }
+        }
+        activeCloudKitSyncTask = task
+        await task.value
+        if activeCloudKitSyncTask == task {
+            activeCloudKitSyncTask = nil
+        }
+    }
+
+    private func performCloudKitSyncPass(session: ProjectSession) async {
         guard let syncCoordinator else { return }
         guard syncCoordinator.policy.allowsCloudKitSync else {
             await syncCoordinator.syncCloudKitNow()
@@ -779,6 +804,7 @@ public final class VaultWorkspaceRuntime {
     }
 
     public func detach() {
+        followUpCloudKitSyncSession = nil
         detachVaultOnly()
         boundProjectID = nil
         remoteBackup.stopAutoBackup()
