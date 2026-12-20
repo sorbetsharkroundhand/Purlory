@@ -174,6 +174,11 @@ public final class VaultWorkspaceRuntime {
                   (session.activePersistence as? VaultV2ProjectPersistence) === vaultPersistence
             else { return }
             let persistedConflicts = try await store.loadExternalConflicts()
+            do {
+                try await externalChanges.reconcileCompletedExternalIntents(vaultStore: store)
+            } catch {
+                lastErrorMessage = error.localizedDescription
+            }
             guard !Task.isCancelled,
                   session.activationEpoch == expectedEpoch,
                   session.activeProject?.id == project.id,

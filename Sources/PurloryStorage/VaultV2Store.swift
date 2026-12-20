@@ -430,6 +430,7 @@ public actor VaultV2Store {
         public let plannedCopyFolderPath: String
         public let expectedExternalContentHash: String
         public let createdAt: Date
+        public let completedStage: String?
 
         public init(
             conflictID: UUID,
@@ -438,7 +439,8 @@ public actor VaultV2Store {
             plannedCopyTitle: String,
             plannedCopyFolderPath: String,
             expectedExternalContentHash: String,
-            createdAt: Date = .now
+            createdAt: Date = .now,
+            completedStage: String? = nil
         ) {
             self.conflictID = conflictID
             self.documentID = documentID
@@ -447,6 +449,7 @@ public actor VaultV2Store {
             self.plannedCopyFolderPath = plannedCopyFolderPath
             self.expectedExternalContentHash = expectedExternalContentHash
             self.createdAt = createdAt
+            self.completedStage = completedStage
         }
     }
 
@@ -530,21 +533,31 @@ public actor VaultV2Store {
                 return false
             }
 
-            var project = try materializeUnlocked(currentManifest, verifyDocumentHashes: false)
-            guard let index = project.documents.firstIndex(where: { $0.id == id }) else {
+            var updatedManifest = currentManifest
+            updatedManifest.documents.removeAll { $0.id == id }
+            updatedManifest.trashedDocumentIDs.remove(id)
+            try commitManifestUnlocked(updatedManifest)
+
+            // Re-verify the exact file node inside the lock before unlinking so rollback of an
+            // unmodified temporary conflict copy works even when `.purlory/sync/` is read-only.
+            var postInfo = stat()
+            guard lstat(url.path, &postInfo) == 0,
+                  (postInfo.st_mode & S_IFMT) == S_IFREG else {
                 return true
             }
-            project.documents.remove(at: index)
-            project.trashedDocumentIDs.remove(id)
-            let folderMap = Dictionary(
-                uniqueKeysWithValues: currentManifest.documents.map { ($0.id, $0.folderPath) }
-            )
-            _ = try saveUnlocked(
-                project,
-                folderPaths: folderMap,
-                expectedContentHashes: [id: expectedContentHash],
-                allowDocumentRemovalIDs: [id]
-            )
+            if let expectedFileIdentity {
+                guard let currentIdentity = try? VaultV2FileIdentity.capture(at: url),
+                      currentIdentity.matchesFileNode(expectedFileIdentity) else {
+                    return false
+                }
+            }
+            let postBytes = try files.read(url)
+            guard ProjectDigest.hash(postBytes) == expectedContentHash else {
+                return false
+            }
+            if Darwin.unlink(url.path) != 0 && errno != ENOENT {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
             return true
         }
     }
