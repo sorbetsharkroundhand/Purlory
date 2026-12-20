@@ -228,20 +228,21 @@ import XCTest
         let other = try XCTUnwrap(owner.createFolder())
         await h.layout()
         let root = try XCTUnwrap(h.requests.spatialWorkspace?.canvas?.hosts[.navigator])
-        func destination(_ source: UUID, _ target: UUID, _ y: CGFloat) throws -> ProjectNavigationDrop? {
+        func destination(_ source: UUID, _ target: UUID, at fraction: CGFloat) throws -> ProjectNavigationDrop? {
             let row = try XCTUnwrap(h.element("purlory.navigator.drag.folder.\(target.uuidString)") as? NSView)
+            let point = CGPoint(x: 50, y: row.bounds.minY + fraction * row.bounds.height)
             return ProjectNavigatorController.destination(for: .folder(source),
-                                                          at: row.convert(CGPoint(x: 50, y: y), to: nil), in: root)?.1
+                                                          at: row.convert(point, to: nil), in: root)?.1
         }
         XCTAssertEqual(
-            try destination(other, outer, 33),
+            try destination(other, outer, at: 0.9),
             .inside(.folder(outer)),
             "Expanded folder bottom leads into its children"
         )
-        XCTAssertNil(try destination(outer, inner, 17), "Cannot move an ancestor into its descendant")
+        XCTAssertNil(try destination(outer, inner, at: 0.5), "Cannot move an ancestor into its descendant")
         owner.toggle(outer)
         await h.layout()
-        XCTAssertEqual(try destination(other, outer, 33), .after(.folder(outer)))
+        XCTAssertEqual(try destination(other, outer, at: 0.9), .after(.folder(outer)))
         owner.performDrop(
             .folder(other),
             destination: .inside(.folder(outer)),

@@ -1227,14 +1227,12 @@ struct SpatialDocumentTile: View {
                 .lineLimit(1)
                 .opacity(model.whisperTyping ? 0.25 : 0.92)
                 .animation(WorkspaceHTMLStyle.animation(WorkspaceHTMLStyle.quickDuration), value: model.whisperTyping)
-                .background(
-                    WorkspaceAccessibilityProbe(
-                        identifier: "purlory.binder.tab.\(documentID.rawValue.uuidString)",
-                        label: docTitle.isEmpty ? "제목 없음" : docTitle,
-                        value: "1",
-                        role: .radioButton
-                    )
-                )
+                .overlay {
+                    SpatialBreadcrumbButton(documentID: documentID, title: docTitle.isEmpty ? "제목 없음" : docTitle) {
+                        model.open(documentID)
+                    }
+                    .id(documentID)
+                }
 
                 Spacer(minLength: 12)
 

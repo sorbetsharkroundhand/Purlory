@@ -263,10 +263,7 @@ final class VaultAndSyncUIWiringTests: XCTestCase {
         runtime.detach()
     }
 
-    func testSettingsViewExposesVaultAndBackupTabWhilePreservingExistingTabs() async throws {
-        guard #available(macOS 15.0, *) else {
-            throw XCTSkip("Grouped native tab navigation requires macOS 15")
-        }
+    func testSettingsViewExposesVaultAndBackupAlongsideWritingPredictionAndHelp() async throws {
         let fixture = try await makeFixture()
         defer { fixture.defaults.removePersistentDomain(forName: fixture.suite) }
 
@@ -276,14 +273,15 @@ final class VaultAndSyncUIWiringTests: XCTestCase {
         let requests = ProjectEditorRequests()
         let runtime = VaultWorkspaceRuntime(storageLocation: fixture.location)
 
+        let navigation = SettingsView.Navigation()
         let content = SettingsView(
             settings: settings,
+            navigation: navigation,
             projectSession: fixture.session,
             editorRequests: requests,
             vaultRuntime: runtime
         )
         .defaultAppStorage(fixture.defaults)
-        .tabViewStyle(.grouped)
 
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 540, height: 560),
@@ -305,24 +303,20 @@ final class VaultAndSyncUIWiringTests: XCTestCase {
             await Task.yield()
         }
 
-        func findTabView(_ view: NSView) -> NSTabView? {
-            (view as? NSTabView) ?? view.subviews.compactMap(findTabView).first
+        XCTAssertEqual(navigation.selection, .writingAndAppearance)
+        XCTAssertEqual(SettingsView.SettingsSection.allCases.map(\.label),
+                       ["글쓰기 · 모양", "자동완성 · 고급", "보관함 · 백업", "사용 방법 · 단축키"])
+        func scrollViews(in view: NSView) -> Int {
+            (view is NSScrollView ? 1 : 0) + view.subviews.reduce(0) { $0 + scrollViews(in: $1) }
         }
-
-        let tabView = try XCTUnwrap(findTabView(controller.view))
-        let labels = tabView.tabViewItems.map(\.label)
-        XCTAssertEqual(labels.first, "글쓰기", "Initial Settings pane must remain Writing")
-        for expected in ["글쓰기", "모양", "자동완성", "보관함·백업", "사용 방법", "고급"] {
-            XCTAssertTrue(labels.contains(expected), "Missing Settings tab: \(expected)")
-        }
-
-        let syncTab = try XCTUnwrap(tabView.tabViewItems.first { $0.label == "보관함·백업" })
-        tabView.selectTabViewItem(syncTab)
+        let writingScrollViews = scrollViews(in: controller.view)
+        navigation.selection = .vaultAndBackup
         for _ in 0 ..< 20 {
             controller.view.layoutSubtreeIfNeeded()
             await Task.yield()
         }
 
+        XCTAssertGreaterThan(scrollViews(in: controller.view), writingScrollViews, "Expected the nested vault form")
         XCTAssertFalse(runtime.remoteBackup.isConfigured)
         XCTAssertNil(runtime.syncCoordinator)
     }

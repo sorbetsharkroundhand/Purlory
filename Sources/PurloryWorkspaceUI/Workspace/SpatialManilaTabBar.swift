@@ -360,6 +360,27 @@ final class SpatialManilaTabBarView: NSView {
     }
 }
 
+/// SwiftUI draws the breadcrumb. Reuse the tab's native drag, cancellation and activation handling.
+struct SpatialBreadcrumbButton: NSViewRepresentable {
+    let documentID: WritingDocumentID
+    let title: String
+    let activate: () -> Void
+
+    func makeNSView(context: Context) -> SpatialManilaTabButton {
+        SpatialManilaTabButton(documentID: documentID, breadcrumb: true)
+    }
+
+    func updateNSView(_ view: SpatialManilaTabButton, context: Context) {
+        view.activate = activate
+        view.setAccessibilityLabel(title)
+        view.setAccessibilityValue(NSNumber(value: true))
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: SpatialManilaTabButton, context: Context) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions()
+    }
+}
+
 final class SpatialManilaTabButton: NSButton {
     let documentID: WritingDocumentID
     var active = false
@@ -386,7 +407,10 @@ final class SpatialManilaTabButton: NSButton {
         true
     }
 
-    init(documentID: WritingDocumentID) {
+    private let breadcrumb: Bool
+
+    init(documentID: WritingDocumentID, breadcrumb: Bool = false) {
+        self.breadcrumb = breadcrumb
         self.documentID = documentID
         super.init(frame: .zero)
         isBordered = false
@@ -395,6 +419,7 @@ final class SpatialManilaTabButton: NSButton {
         action = #selector(selectTab)
         setAccessibilityRole(.radioButton)
         setAccessibilityIdentifier("purlory.binder.tab.\(documentID.rawValue.uuidString)")
+        guard !breadcrumb else { return }
         closeButton.isBordered = false
         closeButton.draggable = false
         closeButton.refusesFirstResponder = true
@@ -496,6 +521,7 @@ final class SpatialManilaTabButton: NSButton {
     }
 
     override func draw(_ dirtyRect: NSRect) {
+        guard !breadcrumb else { return }
         let bodyMidY = bounds.height / 2
         let tileSurface = isActiveTile ? theme.editorSurface : theme.inactiveEditorSurface
         let increaseContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast

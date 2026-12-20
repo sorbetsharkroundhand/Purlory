@@ -30,25 +30,23 @@ final class SettingsPresentationTests: XCTestCase {
     }
 
     func testAdvancedContextEditSurvivesPaneSwitches() async throws {
-        guard #available(macOS 15.0, *) else {
-            throw XCTSkip("Grouped native tab navigation requires macOS 15")
-        }
-        let h = SettingsPresentationHarness(navigableTabs: true)
+        let h = SettingsPresentationHarness()
         defer { h.close() }
         await h.layout()
-        let tabs = try XCTUnwrap(h.tabs())
         let modelID = h.settings.modelID
-        let advanced = try XCTUnwrap(tabs.tabViewItems.first { $0.label == "고급" })
-        tabs.selectTabViewItem(advanced)
+        h.navigation.selection = .predictionAndAdvanced
+        h.navigation.advancedExpanded = true
         await h.layout()
-        let context = try XCTUnwrap(h.elements().first { $0.accessibilityRole() == .incrementor })
+        let steppers = h.steppers(in: h.host)
+        XCTAssertEqual(steppers.count, 3, "Token limit, novel context and delay")
+        let context = try XCTUnwrap(steppers.dropFirst().first?.cell as? any NSAccessibilityProtocol)
         _ = context.accessibilityPerformIncrement()
         await h.layout()
         XCTAssertEqual(h.settings.novelContextCharacters, 5200)
         XCTAssertEqual(h.defaults.integer(forKey: "completion.novelContextCharacters"), 5200)
 
-        for label in ["모양", "자동완성", "사용 방법", "글쓰기", "고급"] {
-            tabs.selectTabViewItem(try XCTUnwrap(tabs.tabViewItems.first { $0.label == label }))
+        for section in SettingsView.SettingsSection.allCases + [.predictionAndAdvanced] {
+            h.navigation.selection = section
             await h.layout()
             XCTAssertEqual(h.settings.novelContextCharacters, 5200)
             XCTAssertEqual(h.settings.authorName, "Saved pen name")
@@ -57,7 +55,7 @@ final class SettingsPresentationTests: XCTestCase {
             XCTAssertEqual(h.defaults.string(forKey: "purlory.appearance"), "dark")
             XCTAssertFalse(h.settings.autocompleteEnabled)
             XCTAssertEqual(h.settings.modelID, modelID)
-            if label == "글쓰기" {
+            if section == .writingAndAppearance {
                 XCTAssertNotNil(h.field(value: "Saved pen name"))
             }
         }
@@ -72,8 +70,9 @@ private final class SettingsPresentationHarness {
     let settings: CompletionSettings
     let window: NSWindow
     let host: NSView
+    let navigation = SettingsView.Navigation()
 
-    init(navigableTabs: Bool = false) {
+    init() {
         _ = NSApplication.shared
         defaults = UserDefaults(suiteName: suite)!
         defaults.set("Saved pen name", forKey: "purlory.authorName")
@@ -87,15 +86,8 @@ private final class SettingsPresentationHarness {
                           styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.title = "Synthetic Settings"
-        let content = SettingsView(settings: settings).defaultAppStorage(defaults)
-        let root: AnyView = if #available(macOS 15.0, *), navigableTabs {
-            // A grouped bar exposes native tabs outside a SwiftUI Settings scene.
-            // The production scene keeps its automatic style.
-            AnyView(content.tabViewStyle(.grouped))
-        } else {
-            AnyView(content)
-        }
-        let controller = NSHostingController(rootView: root)
+        let content = SettingsView(settings: settings, navigation: navigation).defaultAppStorage(defaults)
+        let controller = NSHostingController(rootView: content)
         host = controller.view
         window.contentViewController = controller
         window.makeKeyAndOrderFront(nil)
@@ -119,33 +111,14 @@ private final class SettingsPresentationHarness {
         return find(host)
     }
 
-    func tabs() -> NSTabView? {
-        func find(_ view: NSView) -> NSTabView? {
-            (view as? NSTabView) ?? view.subviews.compactMap(find).first
-        }
-        return find(host)
+    func steppers(in view: NSView) -> [NSStepper] {
+        if let stepper = view as? NSStepper { return [stepper] }
+        return view.subviews.flatMap { steppers(in: $0) }
     }
 
     func close() {
         window.contentViewController = nil
         window.close()
         defaults.removePersistentDomain(forName: suite)
-    }
-
-    func elements() -> [any NSAccessibilityProtocol] {
-        var seen = Set<ObjectIdentifier>()
-        func walk(_ object: AnyObject) -> [any NSAccessibilityProtocol] {
-            guard seen.insert(ObjectIdentifier(object)).inserted else { return [] }
-            var result: [any NSAccessibilityProtocol] = []
-            if let element = object as? any NSAccessibilityProtocol {
-                result.append(element)
-                result += (element.accessibilityChildren() ?? []).flatMap { walk($0 as AnyObject) }
-            }
-            if let view = object as? NSView {
-                result += view.subviews.flatMap { walk($0) }
-            }
-            return result
-        }
-        return walk(window) + walk(host)
     }
 }
