@@ -68,30 +68,79 @@ public actor VaultV2Store {
         public let createdAt: Date
     }
 
-    /// Returns document IDs referenced by unfinished purge-recovery slots under `.purlory/sync/purge-recovery/`
-    /// so sync never sends a remote deletion before recovery is resolved.
-    public func pendingPurgeRecoveryDocumentIDs() throws -> Set<WritingDocumentID> {
+    public struct PurgeRecoveryState: Sendable, Equatable {
+        public let documentIDs: Set<WritingDocumentID>
+        public let hasOpaqueRecoverySlot: Bool
+
+        public init(documentIDs: Set<WritingDocumentID>, hasOpaqueRecoverySlot: Bool) {
+            self.documentIDs = documentIDs
+            self.hasOpaqueRecoverySlot = hasOpaqueRecoverySlot
+        }
+    }
+
+    /// Inspects `.purlory/sync/purge-recovery/` conservatively: checks `record.json` and write-ahead
+    /// `intent.json`, and flags any non-empty or corrupt/unreadable slot as an opaque recovery blocker
+    /// so sync never propagates a remote document deletion until recovery finishes.
+    public func purgeRecoveryState() throws -> PurgeRecoveryState {
         try withVaultLock(readOnly: true) {
             let recoveryRoot = try vaultURL(VaultV2Layout.purgeRecoveryDirectory)
-            guard files.fileExists(at: recoveryRoot) else { return [] }
+            guard files.fileExists(at: recoveryRoot) else {
+                return PurgeRecoveryState(documentIDs: [], hasOpaqueRecoverySlot: false)
+            }
             let slots = try FileManager.default.contentsOfDirectory(
                 at: recoveryRoot,
                 includingPropertiesForKeys: nil,
-                options: [.skipsHiddenFiles]
+                options: []
             )
             var ids = Set<WritingDocumentID>()
+            var hasOpaque = false
             let decoder = JSONDecoder()
             for slot in slots {
-                let recordURL = slot.appendingPathComponent("record.json")
-                guard files.fileExists(at: recordURL),
-                      let data = try? files.read(recordURL),
-                      let record = try? decoder.decode(PurgeRecoveryRecord.self, from: data) else {
+                if slot.lastPathComponent == ".DS_Store" { continue }
+                var info = stat()
+                guard lstat(slot.path, &info) == 0 else {
+                    hasOpaque = true
                     continue
                 }
-                ids.insert(record.documentID)
+                let isDir = (info.st_mode & S_IFMT) == S_IFDIR
+                if !isDir {
+                    hasOpaque = true
+                    continue
+                }
+                let recordURL = slot.appendingPathComponent("record.json")
+                if files.fileExists(at: recordURL),
+                   let data = try? files.read(recordURL),
+                   let record = try? decoder.decode(PurgeRecoveryRecord.self, from: data) {
+                    ids.insert(record.documentID)
+                    continue
+                }
+                let intentURL = slot.appendingPathComponent("intent.json")
+                if files.fileExists(at: intentURL),
+                   let data = try? files.read(intentURL),
+                   let intent = try? decoder.decode(PurgeRecoveryRecord.self, from: data) {
+                    ids.insert(intent.documentID)
+                    continue
+                }
+                guard let rawChildren = try? FileManager.default.contentsOfDirectory(
+                    at: slot,
+                    includingPropertiesForKeys: nil,
+                    options: []
+                ) else {
+                    hasOpaque = true
+                    continue
+                }
+                if rawChildren.contains(where: { $0.lastPathComponent != ".DS_Store" }) {
+                    hasOpaque = true
+                }
             }
-            return ids
+            return PurgeRecoveryState(documentIDs: ids, hasOpaqueRecoverySlot: hasOpaque)
         }
+    }
+
+    /// Returns document IDs referenced by unfinished purge-recovery slots under `.purlory/sync/purge-recovery/`
+    /// so sync never sends a remote deletion before recovery is resolved.
+    public func pendingPurgeRecoveryDocumentIDs() throws -> Set<WritingDocumentID> {
+        try purgeRecoveryState().documentIDs
     }
 
     private func appendExternalConflictUnlocked(_ conflict: VaultV2Conflict) throws {
@@ -142,9 +191,33 @@ public actor VaultV2Store {
         chmod(slotURL.path, 0o700)
 
         let fileName = obsoleteURL.lastPathComponent
+        let intentURL = slotURL.appendingPathComponent("intent.json")
+        let recordURL = slotURL.appendingPathComponent("record.json")
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+
+        // Write durable purge-recovery intent BEFORE moving the file so a crash or failure
+        // between rename and post-move verification still blocks remote deletion on cold restart.
+        let intent = PurgeRecoveryRecord(
+            id: opID,
+            documentID: entry.id,
+            relativePath: entry.relativePath,
+            expectedContentHash: entry.contentHash,
+            actualContentHash: "",
+            recoveryFileName: fileName,
+            createdAt: .now
+        )
+        do {
+            try files.writeAtomically(try encoder.encode(intent), to: intentURL)
+        } catch {
+            try? FileManager.default.removeItem(at: slotURL)
+            throw error
+        }
+
         let stagedURL = slotURL.appendingPathComponent(fileName)
         if Darwin.rename(obsoleteURL.path, stagedURL.path) != 0 {
             let err = errno
+            try? FileManager.default.removeItem(at: intentURL)
             try? FileManager.default.removeItem(at: slotURL)
             if err == ENOENT { return .missing }
             throw POSIXError(POSIXErrorCode(rawValue: err) ?? .EIO)
@@ -158,10 +231,54 @@ public actor VaultV2Store {
         let movedBytes = try files.read(stagedURL)
         let actualHash = ProjectDigest.hash(movedBytes)
 
-        if actualHash == entry.contentHash {
+        var replacementInfo = stat()
+        let replacementAppeared = lstat(obsoleteURL.path, &replacementInfo) == 0
+        if actualHash == entry.contentHash && !replacementAppeared {
             try? FileManager.default.removeItem(at: stagedURL)
+            try? FileManager.default.removeItem(at: intentURL)
             try? FileManager.default.removeItem(at: slotURL)
             return .retired
+        }
+
+        if actualHash == entry.contentHash && replacementAppeared {
+            // A fresh file appeared at the original path after rename; keep intent/record and emit a
+            // conflict so remote deletion stays blocked until the new file is reconciled.
+            let isRegular = (replacementInfo.st_mode & S_IFMT) == S_IFREG
+            let replacementBytes = isRegular ? (try? files.read(obsoleteURL)) : nil
+            let replacementHash = replacementBytes.map { ProjectDigest.hash($0) } ?? ""
+            let replacementBody = replacementBytes.map { String(decoding: $0, as: UTF8.self) } ?? ""
+            let record = PurgeRecoveryRecord(
+                id: opID,
+                documentID: entry.id,
+                relativePath: entry.relativePath,
+                expectedContentHash: entry.contentHash,
+                actualContentHash: replacementHash,
+                recoveryFileName: fileName,
+                createdAt: .now
+            )
+            try files.writeAtomically(try encoder.encode(record), to: recordURL)
+            if isRegular {
+                let conflict = VaultV2Conflict(
+                    projectID: projectID,
+                    generation: 0,
+                    documentID: entry.id,
+                    relativePath: entry.relativePath,
+                    localUnsavedBody: "",
+                    externalDiskBody: replacementBody,
+                    baseContentHash: entry.contentHash,
+                    externalContentHash: replacementHash,
+                    isExternalDeletion: false
+                )
+                try appendExternalConflictUnlocked(conflict)
+                return .externalEditDetected(
+                    documentID: entry.id,
+                    relativePath: entry.relativePath,
+                    expectedHash: entry.contentHash,
+                    actualHash: replacementHash,
+                    diskBody: replacementBody
+                )
+            }
+            return .unsafeEntry(documentID: entry.id, relativePath: entry.relativePath, expectedHash: entry.contentHash)
         }
 
         // External edit happened before or during commit: persist recovery metadata BEFORE restoring.
@@ -174,9 +291,7 @@ public actor VaultV2Store {
             recoveryFileName: fileName,
             createdAt: .now
         )
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try files.writeAtomically(try encoder.encode(record), to: slotURL.appendingPathComponent("record.json"))
+        try files.writeAtomically(try encoder.encode(record), to: recordURL)
 
         // Restore without overwriting only when the original path is still empty (`RENAME_EXCL`).
         // If a second external file appeared at `obsoleteURL`, leave both versions intact.
@@ -195,7 +310,8 @@ public actor VaultV2Store {
         )
         try appendExternalConflictUnlocked(conflict)
         if restored {
-            try? FileManager.default.removeItem(at: slotURL.appendingPathComponent("record.json"))
+            try? FileManager.default.removeItem(at: recordURL)
+            try? FileManager.default.removeItem(at: intentURL)
             try? FileManager.default.removeItem(at: slotURL)
         }
         return .externalEditDetected(

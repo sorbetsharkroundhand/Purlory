@@ -1071,7 +1071,8 @@ public actor VaultCloudKitSyncEngine {
         for extConflict in try await store.loadExternalConflicts() {
             conflictedNames.insert("doc-\(extConflict.documentID.rawValue.uuidString.lowercased())")
         }
-        for recoveryDocID in try await store.pendingPurgeRecoveryDocumentIDs() {
+        let initialRecoveryState = try await store.purgeRecoveryState()
+        for recoveryDocID in initialRecoveryState.documentIDs {
             conflictedNames.insert("doc-\(recoveryDocID.rawValue.uuidString.lowercased())")
         }
         let existingPendingByName = Dictionary(
@@ -1100,6 +1101,9 @@ public actor VaultCloudKitSyncEngine {
             if conflictedNames.contains(syncedName) { continue }
             if localRecords[syncedName] == nil, nextPendingByName[syncedName] == nil {
                 if let inferredID = inferRecordID(recordName: syncedName, zoneName: zoneName) {
+                    if initialRecoveryState.hasOpaqueRecoverySlot && inferredID.recordType == .document {
+                        continue
+                    }
                     nextPendingByName[syncedName] = VaultCloudKitPendingChange(
                         kind: .delete(inferredID),
                         baseContentHash: state.lastSyncedHashes[syncedName]
@@ -1125,13 +1129,33 @@ public actor VaultCloudKitSyncEngine {
         var pushedCount = 0
         var deletedCount = 0
 
-        // 4. Flush pending queue to CloudKit
+        // 4. Revalidate the ENTIRE queued batch (including pre-queued deletions from earlier runs)
+        //    against fresh conflict and purge-recovery state immediately before sending.
+        //    Blocked entries stay queued (deferred), never discarded or sent.
         if !state.pendingChanges.isEmpty {
-            let batchToSend = state.pendingChanges
-            let sendResult = try await transport.sendChanges(
-                batchToSend,
-                stateData: fetchTokenBeforeSend
-            )
+            var sendProtectedNames = Set(state.unresolvedConflicts.map(\.recordID.recordName))
+            for extConflict in try await store.loadExternalConflicts() {
+                sendProtectedNames.insert("doc-\(extConflict.documentID.rawValue.uuidString.lowercased())")
+            }
+            let freshRecoveryState = try await store.purgeRecoveryState()
+            for recoveryDocID in freshRecoveryState.documentIDs {
+                sendProtectedNames.insert("doc-\(recoveryDocID.rawValue.uuidString.lowercased())")
+            }
+            let batchToSend = state.pendingChanges.filter { change in
+                let name = change.recordID.recordName
+                if sendProtectedNames.contains(name) { return false }
+                if case .delete(let recID) = change.kind,
+                   freshRecoveryState.hasOpaqueRecoverySlot,
+                   recID.recordType == .document {
+                    return false
+                }
+                return true
+            }
+            if !batchToSend.isEmpty {
+                let sendResult = try await transport.sendChanges(
+                    batchToSend,
+                    stateData: fetchTokenBeforeSend
+                )
             let manifestDocsByID = Dictionary(uniqueKeysWithValues: manifest.documents.map { ($0.id, $0.contentHash) })
             let updatedSent = try await store.updateCloudKitStateAtomically { diskState -> (VaultCloudKitStateSerialization, Int, Int) in
                 var remainingByName = Dictionary(
@@ -1226,6 +1250,7 @@ public actor VaultCloudKitSyncEngine {
             state = updatedSent.0
             pushedCount = updatedSent.1
             deletedCount = updatedSent.2
+            }
         }
 
         // 5. Fetch remote changes using the pre-send token so unseen remote records are never skipped
