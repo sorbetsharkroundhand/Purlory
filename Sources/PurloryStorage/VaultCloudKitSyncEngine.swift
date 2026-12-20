@@ -263,6 +263,36 @@ public enum VaultCloudKitConflictResolution: Equatable, Sendable {
     case saveBothAsCopy(copyTitle: String?)
 }
 
+/// Three-way snapshot presented to the writer before re-baselining a legacy or double-fault conflict
+/// whose `diskBaselineHash` is missing or stale.
+public struct VaultCloudKitRebaselinePreview: Equatable, Sendable {
+    public let conflictID: UUID
+    public let localDraftText: String
+    public let currentDiskText: String
+    public let currentDiskHash: String?
+    public let remoteText: String
+    public let isRemoteDeletion: Bool
+    public let diskExists: Bool
+
+    public init(
+        conflictID: UUID,
+        localDraftText: String,
+        currentDiskText: String,
+        currentDiskHash: String?,
+        remoteText: String,
+        isRemoteDeletion: Bool,
+        diskExists: Bool
+    ) {
+        self.conflictID = conflictID
+        self.localDraftText = localDraftText
+        self.currentDiskText = currentDiskText
+        self.currentDiskHash = currentDiskHash
+        self.remoteText = remoteText
+        self.isRemoteDeletion = isRemoteDeletion
+        self.diskExists = diskExists
+    }
+}
+
 public struct VaultCloudKitSendBatchResult: Equatable, Sendable {
     public let savedRecords: [VaultCloudKitRecord]
     public let deletedRecordIDs: [VaultCloudKitRecordID]
@@ -987,16 +1017,16 @@ public actor VaultCloudKitSyncEngine {
         }
     }
 
-    public func persistedState() throws -> VaultCloudKitStateSerialization {
-        try readPersistedState()
+    public func persistedState() async throws -> VaultCloudKitStateSerialization {
+        try await readPersistedState()
     }
 
-    public func pendingChangeCount() -> Int {
-        (try? readPersistedState().pendingChanges.count) ?? 0
+    public func pendingChangeCount() async -> Int {
+        (try? await readPersistedState().pendingChanges.count) ?? 0
     }
 
-    public func unresolvedConflicts() -> [VaultCloudKitConflict] {
-        (try? readPersistedState().unresolvedConflicts) ?? []
+    public func unresolvedConflicts() async -> [VaultCloudKitConflict] {
+        (try? await readPersistedState().unresolvedConflicts) ?? []
     }
 
     /// Executes a full sync pass: stage durable local edits -> persist queue -> push pending -> fetch remote -> reconcile.
@@ -1015,7 +1045,7 @@ public actor VaultCloudKitSyncEngine {
 
         // 2. Load persisted sync state and stage durable local vault changes to disk first
         //    so offline failures preserve every queued edit across restarts.
-        var state = try readPersistedState()
+        var state = try await readPersistedState()
         let manifest = try await store.manifest()
         let project = try await store.load()
         let assets = try await store.assetCatalog()
@@ -1078,10 +1108,15 @@ public actor VaultCloudKitSyncEngine {
             }
         }
 
-        state.pendingChanges = nextPendingByName.values.sorted {
+        let stagedPending = nextPendingByName.values.sorted {
             $0.recordID.recordName < $1.recordID.recordName
         }
-        try writePersistedState(state)
+        let stagedUserDataKeys = state.userDataKeyByRecordName
+        state = try await store.updateCloudKitStateAtomically { diskState in
+            for (k, v) in stagedUserDataKeys { diskState.userDataKeyByRecordName[k] = v }
+            diskState.pendingChanges = stagedPending
+            return diskState
+        }
 
         // 3. Lazily construct transport ONLY after policy validation & durable staging succeed.
         // Preserve the pre-send fetch token so pushing local edits never skips unseen remote records.
@@ -1097,70 +1132,109 @@ public actor VaultCloudKitSyncEngine {
                 batchToSend,
                 stateData: fetchTokenBeforeSend
             )
-
-            var remainingByName = Dictionary(
-                uniqueKeysWithValues: state.pendingChanges.map { ($0.recordID.recordName, $0) }
-            )
-
-            for saved in sendResult.savedRecords {
-                pushedCount += 1
-                remainingByName.removeValue(forKey: saved.id.recordName)
-                state.lastSyncedHashes[saved.id.recordName] = saved.contentHash
-                if let tag = saved.serverChangeTag {
-                    state.lastSyncedChangeTags[saved.id.recordName] = tag
-                }
-            }
-
-            var deletedRecordNamesInBatch = Set<String>()
-            for deletedID in sendResult.deletedRecordIDs {
-                deletedCount += 1
-                remainingByName.removeValue(forKey: deletedID.recordName)
-                state.lastSyncedHashes.removeValue(forKey: deletedID.recordName)
-                state.lastSyncedChangeTags.removeValue(forKey: deletedID.recordName)
-                state.userDataKeyByRecordName.removeValue(forKey: deletedID.recordName)
-                deletedRecordNamesInBatch.insert(deletedID.recordName)
-            }
-            if !deletedRecordNamesInBatch.isEmpty && !state.engineStateData.isEmpty {
-                state.engineStateData = AppleCKSyncEngineTransport.stripDeletedSystemFields(
-                    from: state.engineStateData,
-                    deletedRecordNames: deletedRecordNamesInBatch
+            let manifestDocsByID = Dictionary(uniqueKeysWithValues: manifest.documents.map { ($0.id, $0.contentHash) })
+            let updatedSent = try await store.updateCloudKitStateAtomically { diskState -> (VaultCloudKitStateSerialization, Int, Int) in
+                var remainingByName = Dictionary(
+                    uniqueKeysWithValues: diskState.pendingChanges.map { ($0.recordID.recordName, $0) }
                 )
-            }
-
-            for serverConflict in sendResult.conflicts {
-                remainingByName.removeValue(forKey: serverConflict.localRecord.id.recordName)
-                let diskHash: String?
-                if let docID = serverConflict.localRecord.documentID {
-                    diskHash = manifest.documents.first(where: { $0.id == docID })?.contentHash
-                        ?? ProjectDigest.hash(serverConflict.localRecord.payload)
-                } else {
-                    diskHash = ProjectDigest.hash(serverConflict.localRecord.payload)
+                var sentSaved = 0
+                var sentDeleted = 0
+                for saved in sendResult.savedRecords {
+                    sentSaved += 1
+                    remainingByName.removeValue(forKey: saved.id.recordName)
+                    if !diskState.unresolvedConflicts.contains(where: { $0.recordID.recordName == saved.id.recordName }) {
+                        diskState.lastSyncedHashes[saved.id.recordName] = saved.contentHash
+                    }
+                    if let tag = saved.serverChangeTag {
+                        diskState.lastSyncedChangeTags[saved.id.recordName] = tag
+                    }
                 }
-                upsertConflict(
-                    makeConflict(
-                        localRecord: serverConflict.localRecord,
-                        remoteRecord: serverConflict.serverRecord,
-                        baseHash: serverConflict.ancestorContentHash,
-                        diskBaselineHash: diskHash
-                    ),
-                    in: &state
-                )
+                var deletedRecordNamesInBatch = Set<String>()
+                for deletedID in sendResult.deletedRecordIDs {
+                    sentDeleted += 1
+                    remainingByName.removeValue(forKey: deletedID.recordName)
+                    diskState.lastSyncedHashes.removeValue(forKey: deletedID.recordName)
+                    diskState.lastSyncedChangeTags.removeValue(forKey: deletedID.recordName)
+                    diskState.userDataKeyByRecordName.removeValue(forKey: deletedID.recordName)
+                    deletedRecordNamesInBatch.insert(deletedID.recordName)
+                }
+                if !deletedRecordNamesInBatch.isEmpty && !diskState.engineStateData.isEmpty {
+                    diskState.engineStateData = AppleCKSyncEngineTransport.stripDeletedSystemFields(
+                        from: diskState.engineStateData,
+                        deletedRecordNames: deletedRecordNamesInBatch
+                    )
+                }
+                for serverConflict in sendResult.conflicts {
+                    let recName = serverConflict.localRecord.id.recordName
+                    remainingByName.removeValue(forKey: recName)
+                    // Preserve newer local draft fields already persisted to diskState while sending.
+                    if let existingIdx = diskState.unresolvedConflicts.firstIndex(where: { $0.recordID.recordName == recName }) {
+                        let existing = diskState.unresolvedConflicts[existingIdx]
+                        diskState.unresolvedConflicts[existingIdx] = VaultCloudKitConflict(
+                            id: existing.id,
+                            recordID: existing.recordID,
+                            documentID: existing.documentID ?? serverConflict.serverRecord.documentID,
+                            relativePath: existing.relativePath,
+                            title: existing.title,
+                            folderPath: existing.folderPath,
+                            documentKind: existing.documentKind,
+                            userDataKey: existing.userDataKey,
+                            assetReference: existing.assetReference,
+                            localData: existing.localData,
+                            remoteData: serverConflict.serverRecord.payload,
+                            localContentHash: existing.localContentHash,
+                            remoteContentHash: serverConflict.serverRecord.contentHash,
+                            baseContentHash: existing.baseContentHash ?? serverConflict.ancestorContentHash,
+                            remoteChangeTag: serverConflict.serverRecord.serverChangeTag,
+                            remoteDeviceID: serverConflict.serverRecord.originDeviceID,
+                            detectedAt: existing.detectedAt,
+                            isRemoteDeletion: serverConflict.serverRecord.isDeleted,
+                            diskBaselineHash: existing.diskBaselineHash
+                        )
+                    } else {
+                        let diskHash = serverConflict.localRecord.documentID.flatMap { manifestDocsByID[$0] }
+                            ?? ProjectDigest.hash(serverConflict.localRecord.payload)
+                        diskState.unresolvedConflicts.append(VaultCloudKitConflict(
+                            recordID: serverConflict.localRecord.id,
+                            documentID: serverConflict.localRecord.documentID ?? serverConflict.serverRecord.documentID,
+                            relativePath: serverConflict.localRecord.relativePath,
+                            title: serverConflict.localRecord.title ?? serverConflict.serverRecord.title ?? VaultV2Layout.titleFromRelativePath(serverConflict.localRecord.relativePath),
+                            folderPath: serverConflict.localRecord.folderPath ?? serverConflict.serverRecord.folderPath ?? "",
+                            documentKind: serverConflict.localRecord.documentKind ?? serverConflict.serverRecord.documentKind,
+                            userDataKey: serverConflict.localRecord.userDataKey ?? serverConflict.serverRecord.userDataKey,
+                            assetReference: serverConflict.localRecord.assetReference ?? serverConflict.serverRecord.assetReference,
+                            localData: serverConflict.localRecord.payload,
+                            remoteData: serverConflict.serverRecord.payload,
+                            localContentHash: serverConflict.localRecord.contentHash,
+                            remoteContentHash: serverConflict.serverRecord.contentHash,
+                            baseContentHash: serverConflict.ancestorContentHash,
+                            remoteChangeTag: serverConflict.serverRecord.serverChangeTag,
+                            remoteDeviceID: serverConflict.serverRecord.originDeviceID,
+                            isRemoteDeletion: serverConflict.serverRecord.isDeleted,
+                            diskBaselineHash: diskHash
+                        ))
+                    }
+                }
+                for retryable in sendResult.failedRetryable {
+                    remainingByName[retryable.recordID.recordName] = retryable
+                }
+                diskState.pendingChanges = remainingByName.values.sorted {
+                    $0.recordID.recordName < $1.recordID.recordName
+                }
+                return (diskState, sentSaved, sentDeleted)
             }
-
-            for retryable in sendResult.failedRetryable {
-                remainingByName[retryable.recordID.recordName] = retryable
-            }
-
-            state.pendingChanges = remainingByName.values.sorted {
-                $0.recordID.recordName < $1.recordID.recordName
-            }
-            try writePersistedState(state)
+            state = updatedSent.0
+            pushedCount = updatedSent.1
+            deletedCount = updatedSent.2
         }
 
         // 5. Fetch remote changes using the pre-send token so unseen remote records are never skipped
         let fetchResult = try await transport.fetchChanges(
             stateData: fetchTokenBeforeSend
         )
+        // Re-read the latest persisted state right after the network await so concurrent local draft
+        // updates written to cloudkit-state.json are NEVER overwritten by a stale in-memory snapshot.
+        state = try await store.readCloudKitStateAtomically()
         if !fetchResult.updatedStateData.isEmpty {
             state.engineStateData = fetchResult.updatedStateData
         }
@@ -1185,36 +1259,53 @@ public actor VaultCloudKitSyncEngine {
             return lhs.id.recordName < rhs.id.recordName
         }
 
+        var refreshedRemoteConflicts: [VaultCloudKitConflict] = []
+        var newRemoteConflicts: [VaultCloudKitConflict] = []
+        var updatedSyncedHashes: [String: String] = [:]
+        var updatedChangeTags: [String: String] = [:]
+        var updatedUserDataKeys: [String: String] = [:]
+        var removedRecordNames = Set<String>()
+
         for remoteRecord in orderedFetchedRecords {
             try Task.checkCancellation()
             try VaultSyncExclusionRules.validateCloudKitSyncPath(remoteRecord.relativePath)
 
             let recordName = remoteRecord.id.recordName
             if let existingTag = remoteRecord.serverChangeTag {
-                state.lastSyncedChangeTags[recordName] = existingTag
+                updatedChangeTags[recordName] = existingTag
             }
 
-            // 1. Never overwrite a record that already has an unresolved conflict; refresh remote side only.
+            // 1. Never overwrite a record that already has an unresolved conflict; refresh remote side ONLY,
+            //    preserving existing local draft fields and diskBaselineHash verbatim.
             if let existingConflict = state.unresolvedConflicts.first(where: { $0.recordID.recordName == recordName }) {
-                if let local = currentLocalRecords[recordName] {
-                    upsertConflict(
-                        makeConflict(
-                            id: existingConflict.id,
-                            localRecord: local,
-                            remoteRecord: remoteRecord,
-                            baseHash: existingConflict.baseContentHash ?? state.lastSyncedHashes[recordName],
-                            diskBaselineHash: existingConflict.diskBaselineHash
-                        ),
-                        in: &state
-                    )
-                }
+                refreshedRemoteConflicts.append(VaultCloudKitConflict(
+                    id: existingConflict.id,
+                    recordID: existingConflict.recordID,
+                    documentID: existingConflict.documentID ?? remoteRecord.documentID,
+                    relativePath: existingConflict.relativePath,
+                    title: existingConflict.title,
+                    folderPath: existingConflict.folderPath,
+                    documentKind: existingConflict.documentKind,
+                    userDataKey: existingConflict.userDataKey,
+                    assetReference: existingConflict.assetReference,
+                    localData: existingConflict.localData,
+                    remoteData: remoteRecord.payload,
+                    localContentHash: existingConflict.localContentHash,
+                    remoteContentHash: remoteRecord.contentHash,
+                    baseContentHash: existingConflict.baseContentHash ?? state.lastSyncedHashes[recordName],
+                    remoteChangeTag: remoteRecord.serverChangeTag,
+                    remoteDeviceID: remoteRecord.originDeviceID,
+                    detectedAt: existingConflict.detectedAt,
+                    isRemoteDeletion: remoteRecord.isDeleted,
+                    diskBaselineHash: existingConflict.diskBaselineHash
+                ))
                 continue
             }
 
             // 2. Skip echoed records already identical locally.
             if let local = currentLocalRecords[recordName] {
                 if local.contentHash == remoteRecord.contentHash {
-                    state.lastSyncedHashes[recordName] = remoteRecord.contentHash
+                    updatedSyncedHashes[recordName] = remoteRecord.contentHash
                     continue
                 }
 
@@ -1232,23 +1323,20 @@ public actor VaultCloudKitSyncEngine {
                     let diskHash = local.documentID.flatMap { id in
                         refreshedManifest.documents.first(where: { $0.id == id })?.contentHash
                     } ?? ProjectDigest.hash(local.payload)
-                    upsertConflict(
-                        makeConflict(
-                            localRecord: local,
-                            remoteRecord: remoteRecord,
-                            baseHash: baseHash,
-                            diskBaselineHash: diskHash
-                        ),
-                        in: &state
-                    )
+                    newRemoteConflicts.append(makeConflict(
+                        localRecord: local,
+                        remoteRecord: remoteRecord,
+                        baseHash: baseHash,
+                        diskBaselineHash: diskHash
+                    ))
                     continue
                 }
             }
 
             try await applyRemoteRecord(remoteRecord)
-            state.lastSyncedHashes[recordName] = remoteRecord.contentHash
+            updatedSyncedHashes[recordName] = remoteRecord.contentHash
             if let userDataKey = remoteRecord.userDataKey {
-                state.userDataKeyByRecordName[recordName] = userDataKey
+                updatedUserDataKeys[recordName] = userDataKey
             }
             fetchedCount += 1
         }
@@ -1258,10 +1346,34 @@ public actor VaultCloudKitSyncEngine {
             let recordName = deletedID.recordName
             let existingConflict = state.unresolvedConflicts.first { $0.recordID.recordName == recordName }
 
+            if let existingConflict {
+                refreshedRemoteConflicts.append(VaultCloudKitConflict(
+                    id: existingConflict.id,
+                    recordID: existingConflict.recordID,
+                    documentID: existingConflict.documentID,
+                    relativePath: existingConflict.relativePath,
+                    title: existingConflict.title,
+                    folderPath: existingConflict.folderPath,
+                    documentKind: existingConflict.documentKind,
+                    userDataKey: existingConflict.userDataKey,
+                    assetReference: existingConflict.assetReference,
+                    localData: existingConflict.localData,
+                    remoteData: Data(),
+                    localContentHash: existingConflict.localContentHash,
+                    remoteContentHash: ProjectDigest.hash(Data()),
+                    baseContentHash: existingConflict.baseContentHash ?? state.lastSyncedHashes[recordName],
+                    remoteChangeTag: nil,
+                    remoteDeviceID: "remote",
+                    detectedAt: existingConflict.detectedAt,
+                    isRemoteDeletion: true,
+                    diskBaselineHash: existingConflict.diskBaselineHash
+                ))
+                continue
+            }
+
             if let local = currentLocalRecords[recordName] {
-                let baseHash = existingConflict?.baseContentHash ?? state.lastSyncedHashes[recordName]
-                if existingConflict != nil || baseHash == nil || local.contentHash != baseHash {
-                    // Local edits or initial unbaselined local file vs remote deletion -> preserve local as conflict!
+                let baseHash = state.lastSyncedHashes[recordName]
+                if baseHash == nil || local.contentHash != baseHash {
                     let emptyRemote = VaultCloudKitRecord(
                         id: deletedID,
                         relativePath: local.relativePath,
@@ -1278,51 +1390,212 @@ public actor VaultCloudKitSyncEngine {
                         originDeviceID: "remote",
                         isDeleted: true
                     )
-                    let diskHash = existingConflict?.diskBaselineHash
-                        ?? local.documentID.flatMap { id in
-                            refreshedManifest.documents.first(where: { $0.id == id })?.contentHash
-                        }
-                        ?? ProjectDigest.hash(local.payload)
-                    upsertConflict(
-                        makeConflict(
-                            id: existingConflict?.id ?? UUID(),
-                            localRecord: local,
-                            remoteRecord: emptyRemote,
-                            baseHash: baseHash,
-                            diskBaselineHash: diskHash
-                        ),
-                        in: &state
-                    )
+                    let diskHash = local.documentID.flatMap { id in
+                        refreshedManifest.documents.first(where: { $0.id == id })?.contentHash
+                    } ?? ProjectDigest.hash(local.payload)
+                    newRemoteConflicts.append(makeConflict(
+                        localRecord: local,
+                        remoteRecord: emptyRemote,
+                        baseHash: baseHash,
+                        diskBaselineHash: diskHash
+                    ))
                     continue
                 }
-            } else if existingConflict != nil {
-                continue
             }
 
             try await applyRemoteDeletion(
                 deletedID,
                 knownUserDataKey: state.userDataKeyByRecordName[recordName]
             )
-            state.lastSyncedHashes.removeValue(forKey: recordName)
-            state.lastSyncedChangeTags.removeValue(forKey: recordName)
-            state.userDataKeyByRecordName.removeValue(forKey: recordName)
+            removedRecordNames.insert(recordName)
             fetchedCount += 1
         }
 
         let now = Date()
-        state.lastSyncDate = now
-        try writePersistedState(state)
+        let deltaEngineState = fetchResult.updatedStateData
+        let finalRefreshed = refreshedRemoteConflicts
+        let finalNew = newRemoteConflicts
+        let finalSynced = updatedSyncedHashes
+        let finalTags = updatedChangeTags
+        let finalUserDataKeys = updatedUserDataKeys
+        let finalRemoved = removedRecordNames
+        let finalConflictCount = try await store.updateCloudKitStateAtomically { diskState -> Int in
+            if !deltaEngineState.isEmpty {
+                diskState.engineStateData = deltaEngineState
+            }
+            for (k, v) in finalTags { diskState.lastSyncedChangeTags[k] = v }
+            for (k, v) in finalSynced where !diskState.unresolvedConflicts.contains(where: { $0.recordID.recordName == k }) {
+                diskState.lastSyncedHashes[k] = v
+            }
+            for (k, v) in finalUserDataKeys { diskState.userDataKeyByRecordName[k] = v }
+            for name in finalRemoved {
+                diskState.lastSyncedHashes.removeValue(forKey: name)
+                diskState.lastSyncedChangeTags.removeValue(forKey: name)
+                diskState.userDataKeyByRecordName.removeValue(forKey: name)
+            }
+            for refreshed in finalRefreshed {
+                if let idx = diskState.unresolvedConflicts.firstIndex(where: { $0.recordID.recordName == refreshed.recordID.recordName }) {
+                    let current = diskState.unresolvedConflicts[idx]
+                    // Always keep latest local draft written to diskState while updating remote fields only.
+                    diskState.unresolvedConflicts[idx] = VaultCloudKitConflict(
+                        id: current.id,
+                        recordID: current.recordID,
+                        documentID: current.documentID ?? refreshed.documentID,
+                        relativePath: current.relativePath,
+                        title: current.title,
+                        folderPath: current.folderPath,
+                        documentKind: current.documentKind,
+                        userDataKey: current.userDataKey,
+                        assetReference: current.assetReference,
+                        localData: current.localData,
+                        remoteData: refreshed.remoteData,
+                        localContentHash: current.localContentHash,
+                        remoteContentHash: refreshed.remoteContentHash,
+                        baseContentHash: current.baseContentHash ?? refreshed.baseContentHash,
+                        remoteChangeTag: refreshed.remoteChangeTag,
+                        remoteDeviceID: refreshed.remoteDeviceID,
+                        detectedAt: current.detectedAt,
+                        isRemoteDeletion: refreshed.isRemoteDeletion,
+                        diskBaselineHash: current.diskBaselineHash
+                    )
+                }
+            }
+            for created in finalNew {
+                if let idx = diskState.unresolvedConflicts.firstIndex(where: { $0.recordID.recordName == created.recordID.recordName }) {
+                    let current = diskState.unresolvedConflicts[idx]
+                    diskState.unresolvedConflicts[idx] = VaultCloudKitConflict(
+                        id: current.id,
+                        recordID: current.recordID,
+                        documentID: current.documentID ?? created.documentID,
+                        relativePath: current.relativePath,
+                        title: current.title,
+                        folderPath: current.folderPath,
+                        documentKind: current.documentKind,
+                        userDataKey: current.userDataKey,
+                        assetReference: current.assetReference,
+                        localData: current.localData,
+                        remoteData: created.remoteData,
+                        localContentHash: current.localContentHash,
+                        remoteContentHash: created.remoteContentHash,
+                        baseContentHash: current.baseContentHash ?? created.baseContentHash,
+                        remoteChangeTag: created.remoteChangeTag,
+                        remoteDeviceID: created.remoteDeviceID,
+                        detectedAt: current.detectedAt,
+                        isRemoteDeletion: created.isRemoteDeletion,
+                        diskBaselineHash: current.diskBaselineHash
+                    )
+                } else {
+                    diskState.unresolvedConflicts.append(created)
+                }
+            }
+            diskState.lastSyncDate = now
+            return diskState.unresolvedConflicts.count
+        }
 
         let summary = VaultCloudKitSyncSummary(
             pushedRecordCount: pushedCount,
             deletedRecordCount: deletedCount,
             fetchedRecordCount: fetchedCount,
-            conflictCount: state.unresolvedConflicts.count,
+            conflictCount: finalConflictCount,
             syncedAt: now
         )
-        return state.unresolvedConflicts.isEmpty
+        return finalConflictCount == 0
             ? .synced(summary)
             : .syncedWithConflicts(summary)
+    }
+
+    /// Reads the current on-disk file alongside the preserved local and remote conflict payloads
+    /// without mutating disk or state, so the writer can explicitly confirm a new baseline hash.
+    public func inspectConflictForRebaseline(id conflictID: UUID) async throws -> VaultCloudKitRebaselinePreview {
+        let state = try await readPersistedState()
+        guard let conflict = state.unresolvedConflicts.first(where: { $0.id == conflictID }) else {
+            throw VaultSyncPolicyError.invalidSyncState("Unknown conflict id \(conflictID.uuidString)")
+        }
+        let knownUserDataKey = conflict.userDataKey ?? state.userDataKeyByRecordName[conflict.recordID.recordName]
+        var diskExists = false
+        var diskText = ""
+        var diskHash: String?
+        switch conflict.recordID.recordType {
+        case .document:
+            if let docID = conflict.documentID, let entry = try await store.documentEntry(for: docID) {
+                let url = try VaultV2PathSafety.checked(entry.relativePath, under: store.vaultRoot)
+                if store.files.fileExists(at: url) {
+                    let bytes = try store.files.read(url)
+                    diskExists = true
+                    diskText = String(decoding: bytes, as: UTF8.self)
+                    diskHash = ProjectDigest.hash(bytes)
+                } else {
+                    diskHash = ProjectDigest.hash(Data())
+                }
+            } else {
+                diskHash = ""
+            }
+        case .userData:
+            if let key = knownUserDataKey {
+                let project = try await store.load()
+                if let data = project.userData[key] {
+                    diskExists = true
+                    diskText = String(decoding: data, as: UTF8.self)
+                    diskHash = ProjectDigest.hash(data)
+                } else {
+                    diskHash = ""
+                }
+            }
+        case .asset, .projectMetadata:
+            diskHash = conflict.diskBaselineHash
+        }
+        return VaultCloudKitRebaselinePreview(
+            conflictID: conflictID,
+            localDraftText: conflict.localText ?? "(바이너리 데이터)",
+            currentDiskText: diskExists ? diskText : "(파일 없음)",
+            currentDiskHash: diskHash,
+            remoteText: conflict.isRemoteDeletion ? "(다른 기기에서 삭제됨)" : (conflict.remoteText ?? "(바이너리 데이터)"),
+            isRemoteDeletion: conflict.isRemoteDeletion,
+            diskExists: diskExists
+        )
+    }
+
+    /// Explicitly sets a conflict's `diskBaselineHash` after verifying disk still matches the
+    /// user-reviewed `confirmedDiskHash`, then resolves the conflict immediately.
+    public func confirmRebaselineAndResolve(
+        id conflictID: UUID,
+        confirmedDiskHash: String?,
+        resolution: VaultCloudKitConflictResolution
+    ) async throws {
+        let currentPreview = try await inspectConflictForRebaseline(id: conflictID)
+        guard currentPreview.currentDiskHash == confirmedDiskHash else {
+            throw VaultSyncPolicyError.invalidSyncState(
+                "Disk content changed while reviewing conflict \(conflictID.uuidString); re-inspect before resolving."
+            )
+        }
+        try await store.updateCloudKitStateAtomically { diskState in
+            guard let idx = diskState.unresolvedConflicts.firstIndex(where: { $0.id == conflictID }) else {
+                throw VaultSyncPolicyError.invalidSyncState("Unknown conflict id \(conflictID.uuidString)")
+            }
+            let existing = diskState.unresolvedConflicts[idx]
+            diskState.unresolvedConflicts[idx] = VaultCloudKitConflict(
+                id: existing.id,
+                recordID: existing.recordID,
+                documentID: existing.documentID,
+                relativePath: existing.relativePath,
+                title: existing.title,
+                folderPath: existing.folderPath,
+                documentKind: existing.documentKind,
+                userDataKey: existing.userDataKey,
+                assetReference: existing.assetReference,
+                localData: existing.localData,
+                remoteData: existing.remoteData,
+                localContentHash: existing.localContentHash,
+                remoteContentHash: existing.remoteContentHash,
+                baseContentHash: existing.baseContentHash,
+                remoteChangeTag: existing.remoteChangeTag,
+                remoteDeviceID: existing.remoteDeviceID,
+                detectedAt: existing.detectedAt,
+                isRemoteDeletion: existing.isRemoteDeletion,
+                diskBaselineHash: confirmedDiskHash
+            )
+        }
+        try await resolveConflict(id: conflictID, resolution: resolution)
     }
 
     /// Resolves a recorded multi-device conflict explicitly without data loss.
@@ -1330,7 +1603,7 @@ public actor VaultCloudKitSyncEngine {
         id conflictID: UUID,
         resolution: VaultCloudKitConflictResolution
     ) async throws {
-        var state = try readPersistedState()
+        let state = try await readPersistedState()
         guard let index = state.unresolvedConflicts.firstIndex(where: { $0.id == conflictID }) else {
             throw VaultSyncPolicyError.invalidSyncState("Unknown conflict id \(conflictID.uuidString)")
         }
@@ -1361,18 +1634,22 @@ public actor VaultCloudKitSyncEngine {
                     ? ProjectDigest.hash(appliedLocalRecord.payload)
                     : nil
             )
-            if let tag = conflict.remoteChangeTag {
-                state.lastSyncedChangeTags[recordName] = tag
-            }
-            state.pendingChanges.removeAll { $0.recordID.recordName == recordName }
-            state.pendingChanges.append(VaultCloudKitPendingChange(
-                kind: .save(appliedLocalRecord),
-                baseContentHash: conflict.isRemoteDeletion ? nil : conflict.remoteContentHash
-            ))
-            state.unresolvedConflicts.removeAll { $0.id == conflictID }
-            state.resolutionIntents.removeValue(forKey: intentKey)
+            let appliedTag = conflict.remoteChangeTag
+            let appliedBaseHash = conflict.isRemoteDeletion ? nil : conflict.remoteContentHash
             do {
-                try writePersistedState(state)
+                try await store.updateCloudKitStateAtomically { diskState in
+                    try Self.verifyUnchangedConflict(conflict, in: diskState)
+                    if let tag = appliedTag {
+                        diskState.lastSyncedChangeTags[recordName] = tag
+                    }
+                    diskState.pendingChanges.removeAll { $0.recordID.recordName == recordName }
+                    diskState.pendingChanges.append(VaultCloudKitPendingChange(
+                        kind: .save(appliedLocalRecord),
+                        baseContentHash: appliedBaseHash
+                    ))
+                    diskState.unresolvedConflicts.removeAll { $0.id == conflictID }
+                    diskState.resolutionIntents.removeValue(forKey: intentKey)
+                }
             } catch {
                 try await throwWithRollback(primary: error, snapshot: rollbackSnapshot)
             }
@@ -1388,14 +1665,16 @@ public actor VaultCloudKitSyncEngine {
                     conflict.recordID,
                     knownUserDataKey: knownUserDataKey
                 )
-                state.lastSyncedHashes.removeValue(forKey: recordName)
-                state.lastSyncedChangeTags.removeValue(forKey: recordName)
-                state.userDataKeyByRecordName.removeValue(forKey: recordName)
-                state.pendingChanges.removeAll { $0.recordID.recordName == recordName }
-                state.unresolvedConflicts.removeAll { $0.id == conflictID }
-                state.resolutionIntents.removeValue(forKey: intentKey)
                 do {
-                    try writePersistedState(state)
+                    try await store.updateCloudKitStateAtomically { diskState in
+                        try Self.verifyUnchangedConflict(conflict, in: diskState)
+                        diskState.lastSyncedHashes.removeValue(forKey: recordName)
+                        diskState.lastSyncedChangeTags.removeValue(forKey: recordName)
+                        diskState.userDataKeyByRecordName.removeValue(forKey: recordName)
+                        diskState.pendingChanges.removeAll { $0.recordID.recordName == recordName }
+                        diskState.unresolvedConflicts.removeAll { $0.id == conflictID }
+                        diskState.resolutionIntents.removeValue(forKey: intentKey)
+                    }
                 } catch {
                     try await throwWithRollback(primary: error, snapshot: rollbackSnapshot)
                 }
@@ -1427,15 +1706,19 @@ public actor VaultCloudKitSyncEngine {
                         ? ProjectDigest.hash(conflict.remoteData)
                         : nil
                 )
-                state.lastSyncedHashes[recordName] = conflict.remoteContentHash
-                if let tag = conflict.remoteChangeTag {
-                    state.lastSyncedChangeTags[recordName] = tag
-                }
-                state.pendingChanges.removeAll { $0.recordID.recordName == recordName }
-                state.unresolvedConflicts.removeAll { $0.id == conflictID }
-                state.resolutionIntents.removeValue(forKey: intentKey)
+                let appliedRemoteHash = conflict.remoteContentHash
+                let appliedRemoteTag = conflict.remoteChangeTag
                 do {
-                    try writePersistedState(state)
+                    try await store.updateCloudKitStateAtomically { diskState in
+                        try Self.verifyUnchangedConflict(conflict, in: diskState)
+                        diskState.lastSyncedHashes[recordName] = appliedRemoteHash
+                        if let tag = appliedRemoteTag {
+                            diskState.lastSyncedChangeTags[recordName] = tag
+                        }
+                        diskState.pendingChanges.removeAll { $0.recordID.recordName == recordName }
+                        diskState.unresolvedConflicts.removeAll { $0.id == conflictID }
+                        diskState.resolutionIntents.removeValue(forKey: intentKey)
+                    }
                 } catch {
                     try await throwWithRollback(primary: error, snapshot: rollbackSnapshot)
                 }
@@ -1459,14 +1742,8 @@ public actor VaultCloudKitSyncEngine {
                     ? ProjectDigest.hash(localRecord.payload)
                     : nil
             )
-            if let tag = conflict.remoteChangeTag {
-                state.lastSyncedChangeTags[recordName] = tag
-            }
-            state.pendingChanges.removeAll { $0.recordID.recordName == recordName }
-            state.pendingChanges.append(VaultCloudKitPendingChange(
-                kind: .save(localRecord),
-                baseContentHash: conflict.isRemoteDeletion ? nil : conflict.remoteContentHash
-            ))
+            let appliedBothTag = conflict.remoteChangeTag
+            let appliedBothBaseHash = conflict.isRemoteDeletion ? nil : conflict.remoteContentHash
 
             var createdCopyEntry: VaultV2DocumentEntry?
             var createdUserDataCopyKey: (key: String, written: Data)?
@@ -1560,16 +1837,19 @@ public actor VaultCloudKitSyncEngine {
                         )
                     }
                 }
-                state.resolutionIntents[intentKey] = VaultCloudKitResolutionIntent(
-                    conflictID: conflictID,
-                    plannedCopyDocumentID: deterministicDocID,
-                    plannedUserDataCopyKey: plannedUserDataKey,
-                    plannedAssetCopyRef: plannedAssetRef,
-                    preResolutionDiskHash: conflict.diskBaselineHash
-                )
-                state.unresolvedConflicts.removeAll { $0.id == conflictID }
-                state.resolutionIntents.removeValue(forKey: intentKey)
-                try writePersistedState(state)
+                try await store.updateCloudKitStateAtomically { diskState in
+                    try Self.verifyUnchangedConflict(conflict, in: diskState)
+                    if let tag = appliedBothTag {
+                        diskState.lastSyncedChangeTags[recordName] = tag
+                    }
+                    diskState.pendingChanges.removeAll { $0.recordID.recordName == recordName }
+                    diskState.pendingChanges.append(VaultCloudKitPendingChange(
+                        kind: .save(localRecord),
+                        baseContentHash: appliedBothBaseHash
+                    ))
+                    diskState.unresolvedConflicts.removeAll { $0.id == conflictID }
+                    diskState.resolutionIntents.removeValue(forKey: intentKey)
+                }
             } catch {
                 var rollbackErrors: [String] = []
                 if let copyEntry = createdCopyEntry {
@@ -2271,31 +2551,22 @@ public actor VaultCloudKitSyncEngine {
 
     // MARK: - Durable Local State File (.purlory/sync/cloudkit-state.json)
 
-    private func readPersistedState() throws -> VaultCloudKitStateSerialization {
-        let stateURL = try VaultV2PathSafety.checked(
-            VaultSyncExclusionRules.cloudKitStateRelativePath,
-            under: store.vaultRoot
-        )
-        guard store.files.fileExists(at: stateURL) else {
-            return VaultCloudKitStateSerialization()
+    private static func verifyUnchangedConflict(
+        _ expected: VaultCloudKitConflict,
+        in diskState: VaultCloudKitStateSerialization
+    ) throws {
+        guard let current = diskState.unresolvedConflicts.first(where: { $0.id == expected.id }),
+              current.localContentHash == expected.localContentHash,
+              current.diskBaselineHash == expected.diskBaselineHash,
+              current.remoteContentHash == expected.remoteContentHash,
+              current.isRemoteDeletion == expected.isRemoteDeletion else {
+            throw VaultSyncPolicyError.invalidSyncState(
+                "Conflict \(expected.id.uuidString) changed concurrently during resolution."
+            )
         }
-        let data = try store.files.read(stateURL)
-        return try JSONDecoder().decode(VaultCloudKitStateSerialization.self, from: data)
     }
 
-    private func writePersistedState(_ state: VaultCloudKitStateSerialization) throws {
-        let syncDir = try VaultV2PathSafety.checked(
-            VaultSyncExclusionRules.syncStateDirectory,
-            under: store.vaultRoot
-        )
-        try store.files.createDirectory(at: syncDir)
-        let stateURL = try VaultV2PathSafety.checked(
-            VaultSyncExclusionRules.cloudKitStateRelativePath,
-            under: store.vaultRoot
-        )
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let encoded = try encoder.encode(state)
-        try store.files.writeAtomically(encoded, to: stateURL)
+    private func readPersistedState() async throws -> VaultCloudKitStateSerialization {
+        try await store.readCloudKitStateAtomically()
     }
 }

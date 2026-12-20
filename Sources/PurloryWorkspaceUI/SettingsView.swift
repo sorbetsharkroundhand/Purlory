@@ -1,4 +1,5 @@
 import SwiftUI
+import PurloryFoundation
 import PurloryDocumentEngine
 import PurloryInference
 
@@ -486,10 +487,25 @@ public struct SettingsView: View {
                     coordinator: coordinator,
                     theme: activeTheme,
                     close: { cloudKitConflictSheetVisible = false },
-                    onResolved: {
-                        if let projectSession {
-                            await runtime.reloadFromAttachedVault(session: projectSession)
+                    onResolve: { conflict, resolution in
+                        guard let projectSession else {
+                            throw VaultSyncPolicyError.invalidSyncState("No active project session.")
                         }
+                        try await runtime.resolveCloudKitConflict(conflict.id, resolution: resolution, session: projectSession)
+                    },
+                    onInspectRebaseline: { id in
+                        try await runtime.inspectCloudKitConflictForRebaseline(id: id)
+                    },
+                    onConfirmRebaseline: { id, hash, resolution in
+                        guard let projectSession else {
+                            throw VaultSyncPolicyError.invalidSyncState("No active project session.")
+                        }
+                        try await runtime.confirmCloudKitRebaselineAndResolve(
+                            id: id,
+                            confirmedDiskHash: hash,
+                            resolution: resolution,
+                            session: projectSession
+                        )
                     }
                 )
             }

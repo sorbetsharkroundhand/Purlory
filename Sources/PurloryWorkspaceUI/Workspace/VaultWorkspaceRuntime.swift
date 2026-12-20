@@ -532,7 +532,8 @@ public final class VaultWorkspaceRuntime {
         lastStatusMessage = "외부 파일 충돌을 해결했습니다."
     }
 
-    /// Resolves a pending CloudKit multi-device conflict non-destructively and refreshes `session`.
+    /// Resolves a pending CloudKit multi-device conflict non-destructively after committing IME
+    /// composition and persisting the latest local draft into conflict journals, then refreshes `session`.
     public func resolveCloudKitConflict(
         _ conflictID: UUID,
         resolution: VaultCloudKitConflictResolution,
@@ -542,17 +543,112 @@ public final class VaultWorkspaceRuntime {
             throw VaultSyncPolicyError.missingVaultManifest
         }
         lastErrorMessage = nil
+        session.commitEditorCompositionBeforeRead()
+        guard let preResolveProject = session.activeProject,
+              boundProjectID == preResolveProject.id else {
+            throw ProjectSessionError.staleRuntime
+        }
+        let preResolveEpoch = session.activationEpoch
         let targetDocID = syncCoordinator.cloudKitConflicts.first(where: { $0.id == conflictID })?.documentID
+
+        // Ensure unsaved edits (including latest local prose on the conflicted document) are durably
+        // persisted into the conflict journal BEFORE the engine resolves from disk state.
+        if session.phase == .ready, !session.isTransitioning, session.savePhase != .saved {
+            try await session.saveNow()
+        }
+        guard session.activeProject?.id == preResolveProject.id,
+              session.activationEpoch == preResolveEpoch else {
+            throw ProjectSessionError.staleRuntime
+        }
+        let refreshedProject = session.activeProject
+        let preResolveSources = Dictionary(
+            uniqueKeysWithValues: (refreshedProject?.documents ?? []).map { ($0.id, $0.source) }
+        )
+        let preResolveManifestEntries: [WritingDocumentID: VaultV2DocumentEntry]
+        if let store = activeVaultStore, let preManifest = try? await store.manifest() {
+            preResolveManifestEntries = Dictionary(uniqueKeysWithValues: preManifest.documents.map { ($0.id, $0) })
+        } else {
+            preResolveManifestEntries = [:]
+        }
+
         try await syncCoordinator.resolveCloudKitConflict(id: conflictID, resolution: resolution)
         if let targetDocID,
            !externalChanges.pendingConflicts.contains(where: { $0.documentID == targetDocID }),
            !syncCoordinator.cloudKitConflicts.contains(where: { $0.documentID == targetDocID }) {
             session.clearRestoredConflictDocumentID(targetDocID)
         }
+        clearMirroredBaseline()
+        await activePersistence?.clearBaseline()
         if let store = activeVaultStore {
-            await reloadSessionFromVaultIfNeeded(store: store, session: session)
+            await reloadSessionFromVaultIfNeeded(
+                store: store,
+                session: session,
+                preSyncSources: preResolveSources,
+                preSyncProject: refreshedProject,
+                preSyncManifestEntries: preResolveManifestEntries
+            )
         }
         lastStatusMessage = "동기화 충돌을 해결했습니다."
+    }
+
+    public func inspectCloudKitConflictForRebaseline(
+        id conflictID: UUID
+    ) async throws -> VaultCloudKitRebaselinePreview {
+        guard let syncCoordinator else {
+            throw VaultSyncPolicyError.missingVaultManifest
+        }
+        return try await syncCoordinator.inspectCloudKitConflictForRebaseline(id: conflictID)
+    }
+
+    public func confirmCloudKitRebaselineAndResolve(
+        id conflictID: UUID,
+        confirmedDiskHash: String?,
+        resolution: VaultCloudKitConflictResolution,
+        session: ProjectSession
+    ) async throws {
+        guard let syncCoordinator else {
+            throw VaultSyncPolicyError.missingVaultManifest
+        }
+        lastErrorMessage = nil
+        session.commitEditorCompositionBeforeRead()
+        guard let preResolveProject = session.activeProject,
+              boundProjectID == preResolveProject.id else {
+            throw ProjectSessionError.staleRuntime
+        }
+        let preResolveEpoch = session.activationEpoch
+        if session.phase == .ready, !session.isTransitioning, session.savePhase != .saved {
+            try await session.saveNow()
+        }
+        guard session.activeProject?.id == preResolveProject.id,
+              session.activationEpoch == preResolveEpoch else {
+            throw ProjectSessionError.staleRuntime
+        }
+        let refreshedProject = session.activeProject
+        let preResolveSources = Dictionary(
+            uniqueKeysWithValues: (refreshedProject?.documents ?? []).map { ($0.id, $0.source) }
+        )
+        let targetDocID = syncCoordinator.cloudKitConflicts.first(where: { $0.id == conflictID })?.documentID
+        try await syncCoordinator.confirmRebaselineAndResolve(
+            id: conflictID,
+            confirmedDiskHash: confirmedDiskHash,
+            resolution: resolution
+        )
+        if let targetDocID,
+           !externalChanges.pendingConflicts.contains(where: { $0.documentID == targetDocID }),
+           !syncCoordinator.cloudKitConflicts.contains(where: { $0.documentID == targetDocID }) {
+            session.clearRestoredConflictDocumentID(targetDocID)
+        }
+        clearMirroredBaseline()
+        await activePersistence?.clearBaseline()
+        if let store = activeVaultStore {
+            await reloadSessionFromVaultIfNeeded(
+                store: store,
+                session: session,
+                preSyncSources: preResolveSources,
+                preSyncProject: refreshedProject
+            )
+        }
+        lastStatusMessage = "기준 버전을 다시 확인하고 동기화 충돌을 해결했습니다."
     }
 
     /// Mirrors a freshly saved project snapshot from `session` into the attached Vault v2 plain-text folder
@@ -1161,9 +1257,16 @@ public final class VaultWorkspaceRuntime {
             var conflictsToPreserve: [VaultV2Conflict] = []
             var preservedDirtyConcurrent = false
             var reloadFailed = false
+            let expectedReloadProjectID = updated.id
+            let expectedReloadEpoch = session.activationEpoch
             do {
                 try await session.performPrimaryPersistenceReload(
                     beforeSave: { _ in
+                        guard self.boundProjectID == expectedReloadProjectID,
+                              session.activeProject?.id == expectedReloadProjectID,
+                              session.activationEpoch == expectedReloadEpoch else {
+                            throw ProjectSessionError.staleRuntime
+                        }
                         if !conflictsToPreserve.isEmpty {
                             try await store.saveExternalConflicts(conflictsToPreserve)
                             for conflict in conflictsToPreserve {
