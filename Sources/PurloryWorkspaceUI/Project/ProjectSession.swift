@@ -72,7 +72,15 @@ public final class ProjectSession {
     @ObservationIgnored package var persistenceBaselineProvider: (() -> [WritingDocumentID: String]?)?
     @ObservationIgnored package var conflictedDocumentIDsProvider: (() -> Set<WritingDocumentID>)?
     @ObservationIgnored package var requiredConflictEntriesProvider: (() -> Set<VaultV2Store.ConflictJournalRequirement>)?
-    @ObservationIgnored private var pendingConflictJournalCommit: (() async throws -> Void)?
+    private struct ScopedPendingJournalCommit {
+        let projectID: WritingProjectID
+        let activationEpoch: UInt64
+        let persistenceID: ObjectIdentifier
+        let commit: () async throws -> Void
+    }
+
+    @ObservationIgnored private var pendingConflictJournalCommit: ScopedPendingJournalCommit?
+    @ObservationIgnored private var restoredRequiredConflictEntries: Set<VaultV2Store.ConflictJournalRequirement> = []
     @ObservationIgnored package var didCommitPersistence: ((WritingProject, ProjectPersistenceSaveOutcome) -> Void)?
     @ObservationIgnored package var didRefreshPartialSyncedHashes: (([WritingDocumentID: String]) -> Void)?
     @ObservationIgnored package var didEncounterVaultConflict: ((WritingProject, VaultV2OptimisticConflictError) async -> Void)?
@@ -246,6 +254,7 @@ public final class ProjectSession {
                 assetCatalog = loaded.catalog
                 adopt(loaded.project)
                 restoredConflictIDs = loaded.allConflictedDocumentIDs
+                restoredRequiredConflictEntries = loaded.requiredConflictEntries
                 hasLoadedActiveProject = true
                 phase = .ready
                 recordRecent(loaded.project)
@@ -578,6 +587,7 @@ public final class ProjectSession {
 
     package func clearRestoredConflictDocumentID(_ documentID: WritingDocumentID) {
         restoredConflictIDs.remove(documentID)
+        restoredRequiredConflictEntries = restoredRequiredConflictEntries.filter { $0.documentID != documentID }
     }
 
     /// Performs a single-transition flush -> load -> optional registry write -> adopt cycle so only
@@ -649,9 +659,14 @@ public final class ProjectSession {
                     pendingConflictJournalCommit = nil
                 } catch {
                     if let beforeSave {
-                        pendingConflictJournalCommit = {
-                            try await beforeSave(plan.excludedConflictedDocumentIDs)
-                        }
+                        pendingConflictJournalCommit = ScopedPendingJournalCommit(
+                            projectID: liveProject.id,
+                            activationEpoch: activationEpoch,
+                            persistenceID: ObjectIdentifier(activePersistence as AnyObject),
+                            commit: {
+                                try await beforeSave(plan.excludedConflictedDocumentIDs)
+                            }
+                        )
                     }
                     if dirtyGeneration == nil {
                         dirtyGeneration = generation
@@ -1178,9 +1193,12 @@ public final class ProjectSession {
         while let targetGeneration = dirtyGeneration, let snapshot = activeProject {
             cancelAutosave()
             savePhase = .saving
-            if let pendingJournalCommit = pendingConflictJournalCommit {
+            if let pendingJournalCommit = pendingConflictJournalCommit,
+               pendingJournalCommit.projectID == snapshot.id,
+               pendingJournalCommit.activationEpoch == activationEpoch,
+               pendingJournalCommit.persistenceID == ObjectIdentifier(activePersistence as AnyObject) {
                 do {
-                    try await pendingJournalCommit()
+                    try await pendingJournalCommit.commit()
                     pendingConflictJournalCommit = nil
                 } catch {
                     if dirtyGeneration == nil { dirtyGeneration = targetGeneration }
@@ -1191,7 +1209,7 @@ public final class ProjectSession {
             }
             let providerIDs = conflictedDocumentIDsProvider?() ?? []
             let conflictedIDs = providerIDs.union(restoredConflictIDs)
-            let requiredEntries = requiredConflictEntriesProvider?() ?? []
+            let requiredEntries = (requiredConflictEntriesProvider?() ?? []).union(restoredRequiredConflictEntries)
             let snapshotDirtyBodyIDs = dirtyBodyDocumentIDs
             let snapshotHasStructural = hasStructuralDirtyChanges
             let dirtyHint = ProjectPersistenceDirtyHint(
@@ -1339,6 +1357,7 @@ public final class ProjectSession {
         pendingPurgedDocumentIDs.removeAll()
         activeSyncPurgeScopes.removeAll()
         restoredConflictIDs.removeAll()
+        restoredRequiredConflictEntries.removeAll()
         activeProject = project
 
         guard let project else {
@@ -1428,6 +1447,7 @@ public final class ProjectSession {
         catalog: ProjectAssetCatalog,
         persistedConflicts: [VaultV2Conflict],
         allConflictedDocumentIDs: Set<WritingDocumentID>,
+        requiredConflictEntries: Set<VaultV2Store.ConflictJournalRequirement>,
         resolvedURL: URL,
         securityScopedURL: URL?
     ) {
@@ -1438,6 +1458,7 @@ public final class ProjectSession {
             }
             let vaultStore = VaultV2Store(vaultRoot: resolved.url)
             let openResult = try await vaultStore.reconcileDiskBaselineOnOpen(expectedProjectID: entry.projectID)
+            let requiredEntries = try await vaultStore.loadRequiredConflictJournalEntries()
             let persistence = VaultV2ProjectPersistence(store: vaultStore)
             await persistence.seedBaseline(project: openResult.project, manifest: openResult.manifest)
             let catalog = try await vaultStore.assetCatalog()
@@ -1447,6 +1468,7 @@ public final class ProjectSession {
                 catalog,
                 openResult.persistedConflicts,
                 openResult.allConflictedDocumentIDs,
+                requiredEntries,
                 resolved.url,
                 resolved.securityScopedURL
             )

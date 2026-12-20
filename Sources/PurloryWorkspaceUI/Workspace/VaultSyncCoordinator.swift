@@ -146,6 +146,35 @@ public final class VaultSyncCoordinator {
         cloudKitStatus = cloudKitConflicts.isEmpty ? .idle : .needsConflictResolution(cloudKitConflicts.count)
     }
 
+    public func inspectCloudKitConflictForRebaseline(
+        id conflictID: UUID
+    ) async throws -> VaultCloudKitRebaselinePreview {
+        guard policy.allowsCloudKitSync else {
+            throw VaultSyncPolicyError.cloudKitDisabledInLocalOnlyMode
+        }
+        let engine = resolveCloudKitEngine()
+        return try await engine.inspectConflictForRebaseline(id: conflictID)
+    }
+
+    public func confirmRebaselineAndResolve(
+        id conflictID: UUID,
+        confirmedDiskHash: String?,
+        resolution: VaultCloudKitConflictResolution
+    ) async throws {
+        guard policy.allowsCloudKitSync else {
+            throw VaultSyncPolicyError.cloudKitDisabledInLocalOnlyMode
+        }
+        let engine = resolveCloudKitEngine()
+        try await engine.confirmRebaselineAndResolve(
+            id: conflictID,
+            confirmedDiskHash: confirmedDiskHash,
+            resolution: resolution
+        )
+        pendingCloudKitUploadCount = await engine.pendingChangeCount()
+        cloudKitConflicts = await engine.unresolvedConflicts()
+        cloudKitStatus = cloudKitConflicts.isEmpty ? .idle : .needsConflictResolution(cloudKitConflicts.count)
+    }
+
     package func seedUnresolvedCloudKitConflicts(_ conflicts: [VaultCloudKitConflict]) {
         cloudKitConflicts = conflicts
         if policy.allowsCloudKitSync {
@@ -268,10 +297,14 @@ struct VaultCloudKitConflictSheet: View {
     @Bindable var coordinator: VaultSyncCoordinator
     let theme: PurloryTheme
     let close: () -> Void
+    var onResolve: ((VaultCloudKitConflict, VaultCloudKitConflictResolution) async throws -> Void)? = nil
+    var onInspectRebaseline: ((UUID) async throws -> VaultCloudKitRebaselinePreview)? = nil
+    var onConfirmRebaseline: ((UUID, String?, VaultCloudKitConflictResolution) async throws -> Void)? = nil
     var onResolved: (() async -> Void)? = nil
 
     @State private var resolvingID: UUID?
     @State private var errorMessage: String?
+    @State private var rebaselinePreview: VaultCloudKitRebaselinePreview?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -345,26 +378,68 @@ struct VaultCloudKitConflictSheet: View {
                 )
             }
 
-            HStack(spacing: 8) {
-                Button("이 기기 내용 유지") {
-                    resolve(conflict, with: .keepLocal)
-                }
-                .buttonStyle(EditorialSecondaryButtonStyle(theme: theme))
-
-                Button(conflict.isRemoteDeletion ? "삭제 반영" : "다른 기기 내용 적용") {
-                    resolve(conflict, with: .acceptRemote)
-                }
-                .buttonStyle(EditorialSecondaryButtonStyle(theme: theme))
-
-                if !conflict.isRemoteDeletion {
-                    Button("둘 다 사본으로 보존") {
-                        resolve(conflict, with: .saveBothAsCopy(copyTitle: "\(conflict.title) (충돌 사본)"))
+            if conflict.diskBaselineHash == nil || rebaselinePreview?.conflictID == conflict.id {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("기준 파일 해시가 없거나 변경되어 3개 버전을 직접 확인해야 합니다.")
+                        .purloryUIFont(11, .medium)
+                        .foregroundStyle(theme.warningC)
+                    if let preview = rebaselinePreview, preview.conflictID == conflict.id {
+                        HStack(alignment: .top, spacing: 10) {
+                            previewColumn("보존된 로컬 초안", text: preview.localDraftText)
+                            previewColumn("현재 디스크 파일", text: preview.currentDiskText)
+                            previewColumn("다른 기기 원고", text: preview.remoteText)
+                        }
+                        HStack(spacing: 8) {
+                            Button("확인 후 이 기기 유지") {
+                                confirmRebaseline(conflict, preview: preview, resolution: .keepLocal)
+                            }
+                            .buttonStyle(EditorialSecondaryButtonStyle(theme: theme))
+                            Button(conflict.isRemoteDeletion ? "확인 후 삭제 반영" : "확인 후 다른 기기 적용") {
+                                confirmRebaseline(conflict, preview: preview, resolution: .acceptRemote)
+                            }
+                            .buttonStyle(EditorialSecondaryButtonStyle(theme: theme))
+                            if !conflict.isRemoteDeletion && conflict.recordID.recordType != .projectMetadata {
+                                Button("확인 후 둘 다 보존") {
+                                    confirmRebaseline(
+                                        conflict,
+                                        preview: preview,
+                                        resolution: .saveBothAsCopy(copyTitle: "\(conflict.title) (충돌 사본)")
+                                    )
+                                }
+                                .buttonStyle(EditorialPrimaryButtonStyle(theme: theme))
+                            }
+                        }
+                        .disabled(resolvingID == conflict.id)
+                    } else {
+                        Button("현재 디스크 파일과 3자 비교하기") {
+                            loadRebaselinePreview(for: conflict)
+                        }
+                        .buttonStyle(EditorialSecondaryButtonStyle(theme: theme))
+                        .disabled(resolvingID == conflict.id)
                     }
-                    .buttonStyle(EditorialPrimaryButtonStyle(theme: theme))
-                    .padding(.horizontal, 10)
                 }
+            } else {
+                HStack(spacing: 8) {
+                    Button("이 기기 내용 유지") {
+                        resolve(conflict, with: .keepLocal)
+                    }
+                    .buttonStyle(EditorialSecondaryButtonStyle(theme: theme))
+
+                    Button(conflict.isRemoteDeletion ? "삭제 반영" : "다른 기기 내용 적용") {
+                        resolve(conflict, with: .acceptRemote)
+                    }
+                    .buttonStyle(EditorialSecondaryButtonStyle(theme: theme))
+
+                    if !conflict.isRemoteDeletion {
+                        Button("둘 다 사본으로 보존") {
+                            resolve(conflict, with: .saveBothAsCopy(copyTitle: "\(conflict.title) (충돌 사본)"))
+                        }
+                        .buttonStyle(EditorialPrimaryButtonStyle(theme: theme))
+                        .padding(.horizontal, 10)
+                    }
+                }
+                .disabled(resolvingID == conflict.id)
             }
-            .disabled(resolvingID == conflict.id)
         }
         .padding(14)
         .background(theme.cardSurfaceC, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -396,7 +471,55 @@ struct VaultCloudKitConflictSheet: View {
         Task { @MainActor in
             defer { resolvingID = nil }
             do {
-                try await coordinator.resolveCloudKitConflict(id: conflict.id, resolution: resolution)
+                if let onResolve {
+                    try await onResolve(conflict, resolution)
+                } else {
+                    try await coordinator.resolveCloudKitConflict(id: conflict.id, resolution: resolution)
+                }
+                await onResolved?()
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private func loadRebaselinePreview(for conflict: VaultCloudKitConflict) {
+        resolvingID = conflict.id
+        errorMessage = nil
+        Task { @MainActor in
+            defer { resolvingID = nil }
+            do {
+                if let onInspectRebaseline {
+                    rebaselinePreview = try await onInspectRebaseline(conflict.id)
+                } else {
+                    rebaselinePreview = try await coordinator.inspectCloudKitConflictForRebaseline(id: conflict.id)
+                }
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private func confirmRebaseline(
+        _ conflict: VaultCloudKitConflict,
+        preview: VaultCloudKitRebaselinePreview,
+        resolution: VaultCloudKitConflictResolution
+    ) {
+        resolvingID = conflict.id
+        errorMessage = nil
+        Task { @MainActor in
+            defer { resolvingID = nil }
+            do {
+                if let onConfirmRebaseline {
+                    try await onConfirmRebaseline(conflict.id, preview.currentDiskHash, resolution)
+                } else {
+                    try await coordinator.confirmRebaselineAndResolve(
+                        id: conflict.id,
+                        confirmedDiskHash: preview.currentDiskHash,
+                        resolution: resolution
+                    )
+                }
+                rebaselinePreview = nil
                 await onResolved?()
             } catch {
                 errorMessage = error.localizedDescription

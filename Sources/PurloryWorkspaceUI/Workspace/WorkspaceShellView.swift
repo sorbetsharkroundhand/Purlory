@@ -306,8 +306,23 @@ struct WorkspaceSurface: View {
                     coordinator: coordinator,
                     theme: theme,
                     close: { cloudKitConflictVisible = false },
-                    onResolved: {
-                        await activeVaultRuntime.reloadFromAttachedVault(session: projectSession)
+                    onResolve: { conflict, resolution in
+                        try await activeVaultRuntime.resolveCloudKitConflict(
+                            conflict.id,
+                            resolution: resolution,
+                            session: projectSession
+                        )
+                    },
+                    onInspectRebaseline: { id in
+                        try await activeVaultRuntime.inspectCloudKitConflictForRebaseline(id: id)
+                    },
+                    onConfirmRebaseline: { id, hash, resolution in
+                        try await activeVaultRuntime.confirmCloudKitRebaselineAndResolve(
+                            id: id,
+                            confirmedDiskHash: hash,
+                            resolution: resolution,
+                            session: projectSession
+                        )
                     }
                 )
             }

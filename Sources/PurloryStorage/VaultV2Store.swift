@@ -217,6 +217,83 @@ public actor VaultV2Store {
         }
     }
 
+    /// Loads the required per-journal `(journal, conflictID, documentID)` entries from both
+    /// persisted conflict journals under a read-only Vault lock (usable before runtime attach).
+    public func loadRequiredConflictJournalEntries() throws -> Set<ConflictJournalRequirement> {
+        try withVaultLock(readOnly: true) {
+            var entries = Set<ConflictJournalRequirement>()
+            let extURL = try vaultURL(VaultV2Layout.externalConflictsRelativePath)
+            if files.fileExists(at: extURL) {
+                let conflicts = try JSONDecoder().decode([VaultV2Conflict].self, from: files.read(extURL))
+                for conflict in conflicts {
+                    entries.insert(ConflictJournalRequirement(
+                        journal: .external,
+                        conflictID: conflict.id,
+                        documentID: conflict.documentID
+                    ))
+                }
+            }
+            let ckURL = try vaultURL(VaultSyncExclusionRules.cloudKitStateRelativePath)
+            if files.fileExists(at: ckURL) {
+                let state = try JSONDecoder().decode(VaultCloudKitStateSerialization.self, from: files.read(ckURL))
+                for conflict in state.unresolvedConflicts {
+                    if let docID = conflict.documentID {
+                        entries.insert(ConflictJournalRequirement(
+                            journal: .cloudKit,
+                            conflictID: conflict.id,
+                            documentID: docID
+                        ))
+                    }
+                }
+            }
+            return entries
+        }
+    }
+
+    package func readCloudKitStateAtomically() throws -> VaultCloudKitStateSerialization {
+        try withVaultLock(readOnly: true) {
+            let ckURL = try vaultURL(VaultSyncExclusionRules.cloudKitStateRelativePath)
+            guard files.fileExists(at: ckURL) else {
+                return VaultCloudKitStateSerialization()
+            }
+            let data = try files.read(ckURL)
+            return try JSONDecoder().decode(VaultCloudKitStateSerialization.self, from: data)
+        }
+    }
+
+    @discardableResult
+    package func updateCloudKitStateAtomically<T: Sendable>(
+        _ transform: @Sendable (inout VaultCloudKitStateSerialization) throws -> T
+    ) throws -> T {
+        try withVaultLock {
+            let syncDir = try VaultV2PathSafety.checked(
+                VaultSyncExclusionRules.syncStateDirectory,
+                under: vaultRoot
+            )
+            let ckURL = try VaultV2PathSafety.checked(
+                VaultSyncExclusionRules.cloudKitStateRelativePath,
+                under: vaultRoot
+            )
+            var state: VaultCloudKitStateSerialization
+            if files.fileExists(at: ckURL) {
+                let data = try files.read(ckURL)
+                state = try JSONDecoder().decode(VaultCloudKitStateSerialization.self, from: data)
+            } else {
+                state = VaultCloudKitStateSerialization()
+            }
+            let previousState = state
+            let result = try transform(&state)
+            if state != previousState {
+                try files.createDirectory(at: syncDir)
+                let encoder = JSONEncoder()
+                encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+                let encoded = try encoder.encode(state)
+                try files.writeAtomically(encoded, to: ckURL)
+            }
+            return result
+        }
+    }
+
     /// Loads durably persisted unresolved CloudKit conflicts from `.purlory/sync/cloudkit-state.json`
     /// without constructing a sync engine or network transport (read-only lock).
     public func loadCloudKitConflicts() throws -> [VaultCloudKitConflict] {
@@ -574,17 +651,44 @@ public actor VaultV2Store {
                 throw VaultSyncPolicyError.invalidSyncState("Missing persisted conflict journal entries for documents: \(names)")
             }
 
+            var writtenExtBytes: Data?
+            var previousExtBytes: Data?
             if let extConflictsToWrite {
+                previousExtBytes = files.fileExists(at: extURL) ? (try? files.read(extURL)) : nil
                 try files.createDirectory(at: try vaultURL(VaultV2Layout.syncDirectory))
                 let encoder = JSONEncoder()
                 encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-                try files.writeAtomically(try encoder.encode(extConflictsToWrite), to: extURL)
+                let encoded = try encoder.encode(extConflictsToWrite)
+                try files.writeAtomically(encoded, to: extURL)
+                writtenExtBytes = encoded
             }
             if let ckStateToWrite {
-                try files.createDirectory(at: try vaultURL(VaultSyncExclusionRules.syncStateDirectory))
-                let encoder = JSONEncoder()
-                encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-                try files.writeAtomically(try encoder.encode(ckStateToWrite), to: ckURL)
+                do {
+                    try files.createDirectory(at: try vaultURL(VaultSyncExclusionRules.syncStateDirectory))
+                    let encoder = JSONEncoder()
+                    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+                    try files.writeAtomically(try encoder.encode(ckStateToWrite), to: ckURL)
+                } catch {
+                    // Roll back the first journal write when the second write fails so both journals stay consistent.
+                    if let writtenExtBytes {
+                        let currentBytes = files.fileExists(at: extURL) ? (try? files.read(extURL)) : nil
+                        if currentBytes == writtenExtBytes {
+                            do {
+                                if let previousExtBytes {
+                                    try files.writeAtomically(previousExtBytes, to: extURL)
+                                } else {
+                                    try VaultV2PathSafety.rejectSymlink(extURL)
+                                    try FileManager.default.removeItem(at: extURL)
+                                }
+                            } catch let rollbackError {
+                                throw VaultSyncPolicyError.invalidSyncState(
+                                    "\(error.localizedDescription) | External journal rollback failed: \(rollbackError.localizedDescription)"
+                                )
+                            }
+                        }
+                    }
+                    throw error
+                }
             }
         }
     }
