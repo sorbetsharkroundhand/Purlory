@@ -1,11 +1,11 @@
 import CloudKit
 import Foundation
 import os
-import XCTest
 @testable import PurloryCore
 @testable import PurloryFoundation
 @testable import PurloryStorage
 @testable import PurloryWorkspaceUI
+import XCTest
 
 @MainActor
 final class AuditPR1StorageHardeningTests: XCTestCase {
@@ -32,17 +32,19 @@ final class AuditPR1StorageHardeningTests: XCTestCase {
         return dir
     }
 
+    private struct SessionFixture {
+        let root: URL
+        let location: PurloryStorageLocation
+        let store: ProjectStore
+        let session: ProjectSession
+        let project: WritingProject
+        let defaults: UserDefaults
+        let suite: String
+    }
+
     private func makeSessionFixture(
         documents: [WritingDocument]? = nil
-    ) async throws -> (
-        root: URL,
-        location: PurloryStorageLocation,
-        store: ProjectStore,
-        session: ProjectSession,
-        project: WritingProject,
-        defaults: UserDefaults,
-        suite: String
-    ) {
+    ) async throws -> SessionFixture {
         let root = try makeTempDir("fixture")
         let location = PurloryStorageLocation(rootDirectory: root)
         let store = ProjectStore(root: location.projectsDirectory)
@@ -50,11 +52,19 @@ final class AuditPR1StorageHardeningTests: XCTestCase {
         let defaults = UserDefaults(suiteName: suite)!
         let session = ProjectSession(store: store, defaults: defaults, autosaveDelay: .seconds(3600))
         let docs = documents ?? [
-            WritingDocument(id: WritingDocumentID(), title: "1장", body: "baseA\n", kind: .manuscript),
+            WritingDocument(id: WritingDocumentID(), title: "1장", body: "baseA\n", kind: .manuscript)
         ]
         let project = WritingProject(id: WritingProjectID(), title: "감사 소설", mode: .fiction, documents: docs)
         try await session.saveAndActivate(project)
-        return (root, location, store, session, project, defaults, suite)
+        return SessionFixture(
+            root: root,
+            location: location,
+            store: store,
+            session: session,
+            project: project,
+            defaults: defaults,
+            suite: suite
+        )
     }
 
     // MARK: - P0-1: Overlapping flush + first failure must not lose prose
@@ -77,7 +87,7 @@ final class AuditPR1StorageHardeningTests: XCTestCase {
         let docID = try XCTUnwrap(fixture.project.documents.first?.id)
         let key = ProjectDocumentKey(projectID: fixture.project.id, documentID: docID)
         try fixture.session.applyDocumentEdits([
-            ProjectDocumentEdit(key: key, expectedBody: "baseA\n", body: "one\n"),
+            ProjectDocumentEdit(key: key, expectedBody: "baseA\n", body: "one\n")
         ])
 
         await gate.armFirstSavePauseAndFail()
@@ -143,7 +153,11 @@ final class AuditPR1StorageHardeningTests: XCTestCase {
         try Data([0xFF, 0xFE, 0x80, 0xC0]).write(to: mdURL, options: .atomic)
 
         // Reopen must report an encoding/damaged-file error instead of dropping the document.
-        let reopenedSession = ProjectSession(store: fixture.store, defaults: fixture.defaults, autosaveDelay: .seconds(3600))
+        let reopenedSession = ProjectSession(
+            store: fixture.store,
+            defaults: fixture.defaults,
+            autosaveDelay: .seconds(3600)
+        )
         let reopenedRuntime = VaultWorkspaceRuntime(
             storageLocation: fixture.location,
             cloudKitTransportFactory: { AuditPR1MockCloudKitTransport(server: server) }
@@ -177,7 +191,11 @@ final class AuditPR1StorageHardeningTests: XCTestCase {
             // Expected error
         }
         let remoteBodyAfter = await server.documentBody(recordName: recordName)
-        XCTAssertEqual(remoteBodyAfter, "baseA\n", "Remote CloudKit document must NOT be deleted when local file has invalid UTF-8")
+        XCTAssertEqual(
+            remoteBodyAfter,
+            "baseA\n",
+            "Remote CloudKit document must NOT be deleted when local file has invalid UTF-8"
+        )
         reopenedRuntime.detach()
     }
 
@@ -188,7 +206,10 @@ final class AuditPR1StorageHardeningTests: XCTestCase {
         defer { fixture.defaults.removePersistentDomain(forName: fixture.suite) }
 
         let runtime = VaultWorkspaceRuntime(storageLocation: fixture.location)
-        let vaultDest = fixture.location.vaultsDirectory.appendingPathComponent("PreAttachConflictVault", isDirectory: true)
+        let vaultDest = fixture.location.vaultsDirectory.appendingPathComponent(
+            "PreAttachConflictVault",
+            isDirectory: true
+        )
         _ = try await runtime.migrateActiveProjectToVaultV2(session: fixture.session, destinationURL: vaultDest)
 
         let docID = try XCTUnwrap(fixture.project.documents.first?.id)
@@ -205,7 +226,7 @@ final class AuditPR1StorageHardeningTests: XCTestCase {
                 externalDiskBody: "remote1\n",
                 baseContentHash: ProjectDigest.hash(Data("baseA\n".utf8)),
                 externalContentHash: ProjectDigest.hash(Data("remote1\n".utf8))
-            ),
+            )
         ])
         runtime.detach()
 
@@ -216,14 +237,18 @@ final class AuditPR1StorageHardeningTests: XCTestCase {
 
         let key = ProjectDocumentKey(projectID: fixture.project.id, documentID: docID)
         try restarted.applyDocumentEdits([
-            ProjectDocumentEdit(key: key, expectedBody: "local1\n", body: "beforeAttach\n"),
+            ProjectDocumentEdit(key: key, expectedBody: "local1\n", body: "beforeAttach\n")
         ])
         try await restarted.saveNow()
 
         // Remote .md on disk must remain untouched, AND post-restart edit must survive a second restart!
         XCTAssertEqual(try String(contentsOf: mdURL, encoding: .utf8), "remote1\n")
 
-        let restartedAgain = ProjectSession(store: fixture.store, defaults: fixture.defaults, autosaveDelay: .seconds(3600))
+        let restartedAgain = ProjectSession(
+            store: fixture.store,
+            defaults: fixture.defaults,
+            autosaveDelay: .seconds(3600)
+        )
         try await restartedAgain.loadActiveProject()
         XCTAssertEqual(
             restartedAgain.activeProject?.documents.first?.body,
@@ -243,7 +268,10 @@ final class AuditPR1StorageHardeningTests: XCTestCase {
             storageLocation: fixture.location,
             cloudKitTransportFactory: { AuditPR1MockCloudKitTransport(server: server) }
         )
-        let vaultDest = fixture.location.vaultsDirectory.appendingPathComponent("CKConflictPostEditVault", isDirectory: true)
+        let vaultDest = fixture.location.vaultsDirectory.appendingPathComponent(
+            "CKConflictPostEditVault",
+            isDirectory: true
+        )
         _ = try await runtime.migrateActiveProjectToVaultV2(session: fixture.session, destinationURL: vaultDest)
         try runtime.updateSyncPolicy(.managedCloudKit(), session: fixture.session)
         await runtime.syncCloudKitNow(session: fixture.session)
@@ -254,7 +282,12 @@ final class AuditPR1StorageHardeningTests: XCTestCase {
         // Device B updates the same document on server.
         let deviceBRoot = try makeTempDir("ck-post-b").appendingPathComponent("VaultB", isDirectory: true)
         let storeB = VaultV2Store(vaultRoot: deviceBRoot)
-        _ = try await storeB.save(WritingProject(id: fixture.project.id, title: fixture.project.title, mode: .fiction, documents: []))
+        _ = try await storeB.save(WritingProject(
+            id: fixture.project.id,
+            title: fixture.project.title,
+            mode: .fiction,
+            documents: []
+        ))
         let engineB = VaultCloudKitSyncEngine(
             store: storeB,
             policy: .managedCloudKit(),
@@ -267,14 +300,14 @@ final class AuditPR1StorageHardeningTests: XCTestCase {
 
         // Device A edits locally to "localBefore\n" and syncs -> triggers real CloudKit server conflict!
         try fixture.session.applyDocumentEdits([
-            ProjectDocumentEdit(key: key, expectedBody: "baseA\n", body: "localBefore\n"),
+            ProjectDocumentEdit(key: key, expectedBody: "baseA\n", body: "localBefore\n")
         ])
         await runtime.syncCloudKitNow(session: fixture.session)
         XCTAssertGreaterThan(runtime.pendingCloudKitConflictCount, 0, "Expected CloudKit server conflict")
 
         // User continues writing after conflict ("localAfter\n") and saves.
         try fixture.session.applyDocumentEdits([
-            ProjectDocumentEdit(key: key, expectedBody: "localBefore\n", body: "localAfter\n"),
+            ProjectDocumentEdit(key: key, expectedBody: "localBefore\n", body: "localAfter\n")
         ])
         try await fixture.session.saveNow()
 
@@ -295,7 +328,10 @@ final class AuditPR1StorageHardeningTests: XCTestCase {
         let fixture = try await makeSessionFixture()
         defer { fixture.defaults.removePersistentDomain(forName: fixture.suite) }
 
-        let vaultDest = fixture.location.vaultsDirectory.appendingPathComponent("ConflictJournalFailVault", isDirectory: true)
+        let vaultDest = fixture.location.vaultsDirectory.appendingPathComponent(
+            "ConflictJournalFailVault",
+            isDirectory: true
+        )
         let runtime = VaultWorkspaceRuntime(storageLocation: fixture.location)
         _ = try await runtime.migrateActiveProjectToVaultV2(session: fixture.session, destinationURL: vaultDest)
 
@@ -323,7 +359,7 @@ final class AuditPR1StorageHardeningTests: XCTestCase {
 
         let key = ProjectDocumentKey(projectID: fixture.project.id, documentID: docID)
         try fixture.session.applyDocumentEdits([
-            ProjectDocumentEdit(key: key, expectedBody: "baseA\n", body: "localUpdatedUnwritable\n"),
+            ProjectDocumentEdit(key: key, expectedBody: "baseA\n", body: "localUpdatedUnwritable\n")
         ])
         do {
             try await fixture.session.saveNow()
@@ -345,16 +381,23 @@ final class AuditPR1StorageHardeningTests: XCTestCase {
             // Expected error
         }
 
-        // Restore write permission, then corrupt external-conflicts.json -> opening MUST fail, not silently drop conflicts.
+        // Restore write permission, then corrupt external-conflicts.json -> opening MUST fail, not silently drop
+        // conflicts.
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: syncDir.path)
         let conflictsFile = vaultDest.appendingPathComponent(VaultV2Layout.externalConflictsRelativePath)
         try Data("{corrupt-json".utf8).write(to: conflictsFile, options: .atomic)
         runtime.detach()
 
-        let reopenedSession = ProjectSession(store: fixture.store, defaults: fixture.defaults, autosaveDelay: .seconds(3600))
+        let reopenedSession = ProjectSession(
+            store: fixture.store,
+            defaults: fixture.defaults,
+            autosaveDelay: .seconds(3600)
+        )
         do {
             try await reopenedSession.loadActiveProject()
-            XCTFail("Opening a Vault with corrupt external-conflicts.json must throw instead of silently discarding conflicts")
+            XCTFail(
+                "Opening a Vault with corrupt external-conflicts.json must throw instead of silently discarding conflicts"
+            )
         } catch {
             // Expected error
         }
@@ -367,7 +410,10 @@ final class AuditPR1StorageHardeningTests: XCTestCase {
         let fixture = try await makeSessionFixture()
         defer { fixture.defaults.removePersistentDomain(forName: fixture.suite) }
 
-        let vaultDest = fixture.location.vaultsDirectory.appendingPathComponent("SecondEditGuardVault", isDirectory: true)
+        let vaultDest = fixture.location.vaultsDirectory.appendingPathComponent(
+            "SecondEditGuardVault",
+            isDirectory: true
+        )
         let faultFS = AuditPR1FaultFileSystem()
         let vaultStore = VaultV2Store(vaultRoot: vaultDest, fileSystem: faultFS)
         let manifest = try await vaultStore.save(fixture.project)
@@ -379,7 +425,7 @@ final class AuditPR1StorageHardeningTests: XCTestCase {
         let docID = try XCTUnwrap(fixture.project.documents.first?.id)
         let key = ProjectDocumentKey(projectID: fixture.project.id, documentID: docID)
         try fixture.session.applyDocumentEdits([
-            ProjectDocumentEdit(key: key, expectedBody: "baseA\n", body: "localDraft\n"),
+            ProjectDocumentEdit(key: key, expectedBody: "baseA\n", body: "localDraft\n")
         ])
 
         let mdURL = vaultDest.appendingPathComponent("1장.md")
@@ -472,7 +518,7 @@ final class AuditPR1StorageHardeningTests: XCTestCase {
             documents: [doc],
             userData: [
                 "key-a": Data("val-a".utf8),
-                "key-d": Data("val-d".utf8),
+                "key-d": Data("val-d".utf8)
             ]
         )
 
@@ -528,7 +574,10 @@ final class AuditPR1StorageHardeningTests: XCTestCase {
         defer { fixture.defaults.removePersistentDomain(forName: fixture.suite) }
 
         let faultFS = AuditPR1FaultFileSystem()
-        let vaultDest = fixture.location.vaultsDirectory.appendingPathComponent("PartialMultiDocVault", isDirectory: true)
+        let vaultDest = fixture.location.vaultsDirectory.appendingPathComponent(
+            "PartialMultiDocVault",
+            isDirectory: true
+        )
         let vaultStore = VaultV2Store(vaultRoot: vaultDest, fileSystem: faultFS)
         let manifest = try await vaultStore.save(fixture.project)
         let persistence = VaultV2ProjectPersistence(store: vaultStore)
@@ -540,7 +589,7 @@ final class AuditPR1StorageHardeningTests: XCTestCase {
         let keyB = ProjectDocumentKey(projectID: fixture.project.id, documentID: docB.id)
         try fixture.session.applyDocumentEdits([
             ProjectDocumentEdit(key: keyA, expectedBody: "baseA\n", body: "editA1\n"),
-            ProjectDocumentEdit(key: keyB, expectedBody: "baseB\n", body: "editB1\n"),
+            ProjectDocumentEdit(key: keyB, expectedBody: "baseB\n", body: "editB1\n")
         ])
 
         // Fail ONLY the write to 장B.md while 장A.md succeeds!
@@ -558,7 +607,7 @@ final class AuditPR1StorageHardeningTests: XCTestCase {
 
         // Subsequent edit on 장A MUST NOT hit a false VaultV2OptimisticConflictError!
         try fixture.session.applyDocumentEdits([
-            ProjectDocumentEdit(key: keyA, expectedBody: "editA1\n", body: "editA2\n"),
+            ProjectDocumentEdit(key: keyA, expectedBody: "editA1\n", body: "editA2\n")
         ])
         try await fixture.session.saveNow()
         XCTAssertEqual(try String(contentsOf: vaultDest.appendingPathComponent("장A.md"), encoding: .utf8), "editA2\n")
@@ -617,7 +666,7 @@ final class AuditPR1StorageHardeningTests: XCTestCase {
             documents: [
                 WritingDocument(id: WritingDocumentID(), title: "외부1", body: "a\n", kind: .manuscript),
                 WritingDocument(id: WritingDocumentID(), title: "외부2", body: "b\n", kind: .manuscript),
-                WritingDocument(id: WritingDocumentID(), title: "외부3", body: "c\n", kind: .manuscript),
+                WritingDocument(id: WritingDocumentID(), title: "외부3", body: "c\n", kind: .manuscript)
             ]
         )
         let foreignStore = VaultV2Store(vaultRoot: vaultDest)
@@ -673,7 +722,7 @@ final class AuditPR1StorageHardeningTests: XCTestCase {
 
     // MARK: - P2-1: CloudKit deleted record system fields must not be re-injected from pre-send state
 
-    func testP2_1_AppleCKSyncEngineDeletedRecordFieldsAreNotReinjectedFromPreSendState() throws {
+    func testP2_1_AppleCKSyncEngineDeletedRecordFieldsAreNotReinjectedFromPreSendState() {
         let zoneID = CKRecordZone.ID(zoneName: "PurloryVault-p2-1", ownerName: CKCurrentUserDefaultName)
         let ckID = CKRecord.ID(recordName: "doc-deleted-1", zoneID: zoneID)
         let record = CKRecord(recordType: VaultCloudKitRecordType.document.rawValue, recordID: ckID)
@@ -776,7 +825,7 @@ private actor AuditPR1GatedPersistence: ProjectPersistence {
 
     init(wrapping wrapped: VaultV2ProjectPersistence, gate: AuditPR1SaveGate) {
         self.wrapped = wrapped
-        self.kind = wrapped.kind
+        kind = wrapped.kind
         self.gate = gate
     }
 
@@ -939,7 +988,7 @@ private actor AuditPR1MockCloudKitServer {
 
     func documentBody(recordName: String) -> String? {
         guard let record = records[recordName] else { return nil }
-        return String(data: record.payload, encoding: .utf8)
+        return String(bytes: record.payload, encoding: .utf8)
     }
 
     func sendChanges(_ changes: [VaultCloudKitPendingChange]) -> VaultCloudKitSendBatchResult {
@@ -986,7 +1035,7 @@ private actor AuditPR1MockCloudKitServer {
     func fetchChanges(stateData: Data?) -> VaultCloudKitFetchChangesResult {
         let since: Int = {
             guard let stateData,
-                  let text = String(data: stateData, encoding: .utf8),
+                  let text = String(bytes: stateData, encoding: .utf8),
                   text.hasPrefix("tok-"),
                   let n = Int(text.dropFirst(4))
             else { return 0 }
@@ -1016,7 +1065,8 @@ private actor AuditPR1MockCloudKitServer {
 private struct AuditPR1MockCloudKitTransport: VaultCloudKitSyncTransport {
     let server: AuditPR1MockCloudKitServer
 
-    func sendChanges(_ changes: [VaultCloudKitPendingChange], stateData: Data?) async throws -> VaultCloudKitSendBatchResult {
+    func sendChanges(_ changes: [VaultCloudKitPendingChange],
+                     stateData: Data?) async throws -> VaultCloudKitSendBatchResult {
         await server.sendChanges(changes)
     }
 

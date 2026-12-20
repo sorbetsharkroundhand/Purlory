@@ -1,10 +1,9 @@
 import Observation
+@testable import PurloryCore
 @testable import PurloryIntelligence
 @_spi(Benchmark) @testable import PurloryInference
-import XCTest
-
-@testable import PurloryCore
 @testable import PurloryWorkspaceUI
+import XCTest
 
 /// 동일 값 `@Published` 쓰기 가드 (이슈 #51 / #65 Phase 4).
 ///
@@ -13,8 +12,7 @@ import XCTest
 /// ModelChip 애니메이션을 잘못 진동시키지 않게 한다.
 @MainActor
 final class PublishedWriteGuardTests: XCTestCase {
-
-    func test유휴상태선점은published변화를만들지않는다() throws {
+    func test유휴상태선점은published변화를만들지않는다() {
         let settings = CompletionSettings()
         settings.autocompleteEnabled = false
         let projectID = WritingProjectID()
@@ -34,8 +32,11 @@ final class PublishedWriteGuardTests: XCTestCase {
 
         let change = ObservationFlag()
         withObservationTracking {
-            _ = indexer.isIndexing; _ = indexer.warnings; _ = indexer.snapshotGeneration
-            _ = indexer.manualPhase; _ = indexer.continuityCandidates
+            _ = indexer.isIndexing
+            _ = indexer.warnings
+            _ = indexer.snapshotGeneration
+            _ = indexer.manualPhase
+            _ = indexer.continuityCandidates
         } onChange: { change.mark() }
 
         // 패스가 도는 중이 아닐 때의 연속 선점 — 상태 변화가 없어야 한다.
@@ -51,7 +52,6 @@ final class PublishedWriteGuardTests: XCTestCase {
 /// PurloryTheme Equatable과 팔레트 파생 캐시 (이슈 #54).
 @MainActor
 final class ThemeEquatabilityTests: XCTestCase {
-
     func test같은입력은동등하고다른팔레트는비동등이다() {
         XCTAssertEqual(PurloryTheme.of(.light), PurloryTheme.of(.light))
         XCTAssertNotEqual(PurloryTheme.of(.light), PurloryTheme.of(.dark))
@@ -62,7 +62,8 @@ final class ThemeEquatabilityTests: XCTestCase {
         defer { PaletteSettings.shared.light.hexes[3] = original }
         XCTAssertNotEqual(
             PurloryTheme.of(.light, palette: PurloryPalette(hexes: hexes)),
-            PurloryTheme.of(.light))
+            PurloryTheme.of(.light)
+        )
     }
 
     func test팔레트캐시는hex변화에즉시무효화된다() {
@@ -86,7 +87,6 @@ final class ThemeEquatabilityTests: XCTestCase {
 
 /// 강조 배경 위 접근 가능한 전경색 (이슈 #57).
 final class AccessibleForegroundTests: XCTestCase {
-
     func test밝은라임에는검정_어두운남색에는흰색() {
         // 기본 액센트 시드(밝은 라임 0xE9FF7A) → 검정이어야 4.5:1 확장
         let lime = NSColor(hex: 0xE9FF7A)

@@ -1,6 +1,6 @@
 import Foundation
-import PurloryFoundation
 import PurloryDocumentEngine
+import PurloryFoundation
 
 /// asset 수명 장부 — 저장된 asset을 후보로 적어 두고, 유예 기간이 지난 뒤
 /// **참조가 없는 것만** 지운다 (이슈 #17, 완료 조건 4).
@@ -12,7 +12,6 @@ import PurloryDocumentEngine
 /// title·angle·괄호·참조형 문법을 전부 인정한다 (#7 교훈).
 @MainActor
 public enum AssetJanitor {
-
     /// redo·재삽입이 끝나는 데 충분한 유예. 이 안의 후보는 참조가 없어도 살린다.
     public static let graceInterval: TimeInterval = 60 * 60
 
@@ -40,7 +39,7 @@ public enum AssetJanitor {
         _ relativePath: String, at date: Date = .now, storageLocation: PurloryStorageLocation? = nil
     ) {
         guard relativePath.hasPrefix("images/"),
-            case .managedRelative = ImageReferenceParser.classify(relativePath)
+              case .managedRelative = ImageReferenceParser.classify(relativePath)
         else { return }
         var ledger = load(storageLocation: storageLocation)
         guard ledger.candidates[relativePath] == nil else { return }
@@ -98,8 +97,8 @@ public enum AssetJanitor {
             referenced.contains(path)
         } performDelete: { path in
             guard path.hasPrefix("images/"),
-                case .managedRelative = ImageReferenceParser.classify(path),
-                let url = url(for: path, storageLocation: storageLocation)
+                  case .managedRelative = ImageReferenceParser.classify(path),
+                  let url = url(for: path, storageLocation: storageLocation)
             else {
                 throw CocoaError(.fileReadInvalidFileName)
             }
@@ -132,14 +131,13 @@ public enum AssetJanitor {
                         break
                     }
                 } else if line.hasPrefix("["), let close = line.firstIndex(of: "]"),
-                    line.index(after: close) < line.endIndex,
-                    line[line.index(after: close)] == ":"
-                {
-                    let label = String(line[line.index(after: line.startIndex)..<close])
+                          line.index(after: close) < line.endIndex,
+                          line[line.index(after: close)] == ":" {
+                    let label = String(line[line.index(after: line.startIndex) ..< close])
                     if let def = definitions[
                         label.lowercased().split(whereSeparator: { $0 == " " || $0 == "\t" })
-                            .joined(separator: " ")]
-                    {
+                            .joined(separator: " ")
+                    ] {
                         switch ImageReferenceParser.classify(def.destinationRaw) {
                         case .managedRelative(let p), .externalFile(let p):
                             result.insert(p)
@@ -164,13 +162,14 @@ public enum AssetJanitor {
 
     private static func load(storageLocation: PurloryStorageLocation?) -> Ledger {
         guard let url = ledgerURL(storageLocation: storageLocation), let data = try? Data(contentsOf: url),
-            let ledger = try? JSONDecoder().decode(Ledger.self, from: data)
+              let ledger = try? JSONDecoder().decode(Ledger.self, from: data)
         else { return Ledger() }
         return ledger
     }
 
     private static func save(_ ledger: Ledger, storageLocation: PurloryStorageLocation?) {
-        guard let url = ledgerURL(storageLocation: storageLocation), let data = try? JSONEncoder().encode(ledger) else { return }
+        guard let url = ledgerURL(storageLocation: storageLocation),
+              let data = try? JSONEncoder().encode(ledger) else { return }
         try? data.write(to: url, options: .atomic)
     }
 }

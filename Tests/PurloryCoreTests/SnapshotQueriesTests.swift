@@ -1,16 +1,14 @@
-@testable import PurloryIntelligence
-@testable import PurloryDocumentEngine
-import XCTest
-
 @testable import PurloryCore
+@testable import PurloryDocumentEngine
+@testable import PurloryIntelligence
 @testable import PurloryWorkspaceUI
+import XCTest
 
 /// 지식 스냅샷 표준 질의 회귀 테스트 (PLAN §8·§11).
 /// 예측 경로가 매 요청마다 부르는 질의들 — 시점 차단·장면 앵커·한국어 말투
 /// 프로필이 규격대로 접히는지 고정한다. 상태 델타 fold는 StateDeltaTests,
 /// 앎·관계는 NarrativeIntelligenceTests가 담당한다.
 final class SnapshotQueriesTests: XCTestCase {
-
     private let seoyeon = UUID()
     private let minjun = UUID()
     private let dowoon = UUID()
@@ -33,7 +31,8 @@ final class SnapshotQueriesTests: XCTestCase {
             events: events,
             utterances: utterances,
             sceneSummaries: sceneSummaries,
-            characters: [])
+            characters: []
+        )
     }
 
     private func utterance(
@@ -42,19 +41,22 @@ final class SnapshotQueriesTests: XCTestCase {
     ) -> Utterance {
         Utterance(
             speakerID: speaker, text: text, utf16Start: offset,
-            listenerID: listener, politeness: politeness)
+            listenerID: listener, politeness: politeness
+        )
     }
 
     // MARK: - 시점 차단 질의
 
-    func test커서_이전에_끝난_씬의_사건만() throws {
+    func test커서_이전에_끝난_씬의_사건만() {
         let scenes = outline.scenes
         let eventInA = StoryEvent(
-            sceneHash: scenes[0].contentHash, participants: [seoyeon], summary: "첫 사건", importance: 3)
+            sceneHash: scenes[0].contentHash, participants: [seoyeon], summary: "첫 사건", importance: 3
+        )
         let eventInC = StoryEvent(
-            sceneHash: scenes[2].contentHash, participants: [seoyeon], summary: "마지막 사건", importance: 3)
+            sceneHash: scenes[2].contentHash, participants: [seoyeon], summary: "마지막 사건", importance: 3
+        )
         let snapshot = makeSnapshot(events: [
-            scenes[0].contentHash: [eventInA], scenes[2].contentHash: [eventInC],
+            scenes[0].contentHash: [eventInA], scenes[2].contentHash: [eventInC]
         ])
 
         // 커서가 B 안(예: 10) — A(끝 7 ≤ 10)만 보인다. C는 미래라 차단.
@@ -63,9 +65,11 @@ final class SnapshotQueriesTests: XCTestCase {
 
         // lastAppearance — 역색인을 뒤에서부터 훑어 첫 적중에서 끝난다.
         XCTAssertEqual(
-            snapshot.lastAppearance(of: seoyeon, before: 30)?.summary, "마지막 사건")
+            snapshot.lastAppearance(of: seoyeon, before: 30)?.summary, "마지막 사건"
+        )
         XCTAssertEqual(
-            snapshot.lastAppearance(of: seoyeon, before: 10)?.summary, "첫 사건")
+            snapshot.lastAppearance(of: seoyeon, before: 10)?.summary, "첫 사건"
+        )
         XCTAssertNil(snapshot.lastAppearance(of: dowoon, before: 30))
     }
 
@@ -76,12 +80,14 @@ final class SnapshotQueriesTests: XCTestCase {
         let bHash = try XCTUnwrap(scenes[1].contentHash as String?)
         let utterances = [
             utterance(seoyeon, "어서 와요.", at: 8, listener: minjun),
-            utterance(minjun, "고마워.", at: 9),
+            utterance(minjun, "고마워.", at: 9)
         ]
         let event = StoryEvent(
-            sceneHash: bHash, participants: [dowoon], summary: "B 사건", importance: 3)
+            sceneHash: bHash, participants: [dowoon], summary: "B 사건", importance: 3
+        )
         let snapshot = makeSnapshot(
-            events: [bHash: [event]], utterances: utterances)
+            events: [bHash: [event]], utterances: utterances
+        )
 
         // 커서가 발화 뒤 — 발화 인물이 먼저고, 사건 참여자는 그 다음.
         // (대화 내부 참여자 순서는 index가 Set으로 모아 순서를 보장하지 않는다.)
@@ -98,12 +104,13 @@ final class SnapshotQueriesTests: XCTestCase {
         let mine = [
             utterance(seoyeon, "다녀오겠습니다", at: 8, politeness: .honorific),
             utterance(seoyeon, "어서 와", at: 9, politeness: .plain),
-            utterance(seoyeon, "잘 계셨습니까", at: 10, politeness: .honorific),
+            utterance(seoyeon, "잘 계셨습니까", at: 10, politeness: .honorific)
         ]
         let snapshot = makeSnapshot(utterances: mine)
 
         let profile = try XCTUnwrap(
-            snapshot.speechProfile(of: seoyeon, before: 20))
+            snapshot.speechProfile(of: seoyeon, before: 20)
+        )
 
         XCTAssertEqual(profile.defaultPoliteness, .honorific) // 2:1 다수결
         XCTAssertEqual(profile.examples, ["어서 와", "잘 계셨습니까"]) // 최근 2개 순서 유지
@@ -114,14 +121,16 @@ final class SnapshotQueriesTests: XCTestCase {
         let utterances = [
             utterance(seoyeon, "안녕하십니까", at: 8, listener: minjun, politeness: .honorific),
             utterance(seoyeon, "감사합니다", at: 9, listener: minjun, politeness: .honorific),
-            utterance(minjun, "그래, 왔어", at: 10, listener: seoyeon, politeness: .plain),
+            utterance(minjun, "그래, 왔어", at: 10, listener: seoyeon, politeness: .plain)
         ]
         let snapshot = makeSnapshot(utterances: utterances)
 
         XCTAssertEqual(
-            snapshot.honorific(from: seoyeon, to: minjun, before: 20), .honorific)
+            snapshot.honorific(from: seoyeon, to: minjun, before: 20), .honorific
+        )
         XCTAssertEqual(
-            snapshot.honorific(from: minjun, to: seoyeon, before: 20), .plain)
+            snapshot.honorific(from: minjun, to: seoyeon, before: 20), .plain
+        )
         XCTAssertNil(snapshot.honorific(from: seoyeon, to: dowoon, before: 20))
     }
 
@@ -134,7 +143,8 @@ final class SnapshotQueriesTests: XCTestCase {
         let snapshot = makeSnapshot(sceneSummaries: [
             bHash: .init(
                 contentHash: bHash, headingPath: ["B"], summary: "회상 씬",
-                narrativeType: "회상"),
+                narrativeType: "회상"
+            )
         ])
 
         XCTAssertEqual(snapshot.chronologicalSceneOrder(), [1, 0, 2])

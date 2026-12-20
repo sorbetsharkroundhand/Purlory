@@ -1,8 +1,8 @@
-@testable import PurloryIntelligence
 import AppKit
-import XCTest
 @testable import PurloryCore
+@testable import PurloryIntelligence
 @testable import PurloryWorkspaceUI
+import XCTest
 
 @MainActor final class CalmWritingEnvironmentTests: XCTestCase {
     func testSingleSheetTransitionKeepsTheNativeEditorAndSelection() async throws {
@@ -19,7 +19,8 @@ import XCTest
         XCTAssertEqual(canvas.hosts[.document(id)]?.layer?.cornerRadius, 0)
         XCTAssertTrue(h.requests.nativeEditor === editor)
         XCTAssertEqual(editor.selectedRange(), selection)
-        model.toggle(.navigator); await h.layout()
+        model.toggle(.navigator)
+        await h.layout()
         XCTAssertNotNil(h.element("purlory.binder.tab.\(id.rawValue.uuidString)"))
         XCTAssertTrue(h.requests.nativeEditor === editor)
         XCTAssertEqual(editor.selectedRange(), selection)
@@ -38,8 +39,9 @@ import XCTest
         let rect = try XCTUnwrap(interaction.paragraphRect(at: offset))
         let point = editor.convert(CGPoint(x: rect.midX, y: rect.midY), to: nil)
         let event = try XCTUnwrap(NSEvent.mouseEvent(with: .mouseMoved, location: point,
-            modifierFlags: [], timestamp: 1, windowNumber: h.window.windowNumber,
-            context: nil, eventNumber: 1, clickCount: 0, pressure: 0))
+                                                     modifierFlags: [], timestamp: 1,
+                                                     windowNumber: h.window.windowNumber,
+                                                     context: nil, eventNumber: 1, clickCount: 0, pressure: 0))
         var hoverCount = 0
         h.requests.workspaceHover = { _, _, _ in hoverCount += 1 }
         interaction.mouseMoved(event)
@@ -67,12 +69,16 @@ import XCTest
         let multiple = SpatialWorkspaceGeometry(layout: layout, viewport: size)
         XCTAssertEqual(try XCTUnwrap(multiple.tiles[.document(id)]).minX, 0)
         XCTAssertEqual(try XCTUnwrap(multiple.tiles[.document(id)]).minY, SpatialWorkspaceGeometry.topInset)
-        XCTAssertEqual(try XCTUnwrap(multiple.tiles[.document(id)]).maxX, try XCTUnwrap(multiple.tiles[.characters]).minX)
+        XCTAssertEqual(
+            try XCTUnwrap(multiple.tiles[.document(id)]).maxX + SpatialWorkspaceGeometry.columnGap,
+            try XCTUnwrap(multiple.tiles[.characters]).minX
+        )
     }
 
     func testTypographySeparatesParagraphsWithoutChangingManuscriptText() throws {
         let editor = BlockTextView(frame: .zero)
-        editor.editorialWorkspaceStyle = true; editor.baseFontSize = 18.5
+        editor.editorialWorkspaceStyle = true
+        editor.baseFontSize = 18.5
         editor.proseLayout = .continuous
         let continuous = editor.styleAttributes(for: .p, checked: false)
         let style = try XCTUnwrap(continuous[.paragraphStyle] as? NSParagraphStyle)
@@ -81,7 +87,8 @@ import XCTest
         XCTAssertEqual(style.paragraphSpacing, 4)
         XCTAssertEqual(continuous[.kern] as? CGFloat, 0)
         editor.proseLayout = .spaced
-        let spaced = try XCTUnwrap(editor.styleAttributes(for: .p, checked: false)[.paragraphStyle] as? NSParagraphStyle)
+        let spaced = try XCTUnwrap(editor
+            .styleAttributes(for: .p, checked: false)[.paragraphStyle] as? NSParagraphStyle)
         XCTAssertEqual(spaced.firstLineHeadIndent, 0)
         XCTAssertEqual(spaced.paragraphSpacing, 12)
         XCTAssertEqual(CompletionSettings.defaultLineHeightMultiple, 1.62)
@@ -90,14 +97,22 @@ import XCTest
 
     func testNormalPouchDragCannotHideWindowButExplicitOrbRemainsDraggable() throws {
         let window = NSWindow(contentRect: CGRect(x: 200, y: 200, width: 800, height: 600),
-            styleMask: [.titled, .closable], backing: .buffered, defer: false)
+                              styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        let pouch = WorkspacePouchController(model: SpatialWorkspaceController(defaults: UserDefaults(suiteName: UUID().uuidString)!))
-        pouch.reduceMotion = true; pouch.attach(to: window)
-        defer { pouch.detach(); window.close() }
+        let pouch =
+            WorkspacePouchController(
+                model: SpatialWorkspaceController(defaults: try XCTUnwrap(UserDefaults(suiteName: UUID()
+                        .uuidString)))
+            )
+        pouch.reduceMotion = true
+        pouch.attach(to: window)
+        defer { pouch.detach()
+            window.close()
+        }
         pouch.beginDrag(at: CGPoint(x: 300, y: 500))
         pouch.updateDrag(to: CGPoint(x: 10, y: 10))
-        XCTAssertFalse(pouch.isCollapsed); XCTAssertFalse(pouch.isDragging)
+        XCTAssertFalse(pouch.isCollapsed)
+        XCTAssertFalse(pouch.isDragging)
         pouch.collapse()
         XCTAssertTrue(pouch.isCollapsed)
         let panel = try XCTUnwrap(pouch.panel)

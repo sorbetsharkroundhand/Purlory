@@ -1,13 +1,12 @@
 import AppKit
-import XCTest
 @testable import PurloryCore
 @testable import PurloryDocumentEngine
 @testable import PurloryStorage
 @testable import PurloryWorkspaceUI
+import XCTest
 
 @MainActor
 final class ImageExportAndLegacyStorageRegressionTests: XCTestCase {
-
     private func makeValidPNGData(color: NSColor = .systemBlue) -> Data {
         let image = NSImage(size: NSSize(width: 16, height: 16))
         image.lockFocus()
@@ -98,7 +97,8 @@ final class ImageExportAndLegacyStorageRegressionTests: XCTestCase {
         for rel in ["images/inline.png", "images/my photo.png", "images/ref.png", "images/collapsed.png"] {
             let fileURL = tempDir.appendingPathComponent(rel)
             try FileManager.default.createDirectory(
-                at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+                at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true
+            )
             try png.write(to: fileURL)
             // Use external file path in a test document or pre-populated assetURLs
             assetURLs[rel] = fileURL
@@ -206,7 +206,7 @@ final class ImageExportAndLegacyStorageRegressionTests: XCTestCase {
         XCTAssertEqual(collected, ["images/photo.png"])
         XCTAssertEqual(missing, [corruptHeicURL.path])
         let exportedBytes = try Data(contentsOf: oebps.appendingPathComponent("images/photo.png"))
-        XCTAssertEqual( Array(exportedBytes.prefix(4)), [0x89, 0x50, 0x4E, 0x47])
+        XCTAssertEqual(Array(exportedBytes.prefix(4)), [0x89, 0x50, 0x4E, 0x47])
     }
 
     func testF23NestedListsAndOrderedListStartNumbersArePreservedInXHTML() {
@@ -237,7 +237,7 @@ final class ImageExportAndLegacyStorageRegressionTests: XCTestCase {
 
     // MARK: - F24, F25, F31: Fence scanner in MarkdownExporter, AssetJanitor, DocumentOutline
 
-    func testF24TildeAndFourBacktickFencesDoNotLeakImagesInExporterOrJanitor() throws {
+    func testF24TildeAndFourBacktickFencesDoNotLeakImagesInExporterOrJanitor() {
         let body = """
         ````markdown
         ```
@@ -351,7 +351,9 @@ final class ImageExportAndLegacyStorageRegressionTests: XCTestCase {
         for rel in expectedDirs {
             var isDir: ObjCBool = false
             XCTAssertTrue(
-                FileManager.default.fileExists(atPath: repoRoot.appendingPathComponent(rel).path, isDirectory: &isDir) && isDir.boolValue,
+                FileManager.default
+                    .fileExists(atPath: repoRoot.appendingPathComponent(rel).path, isDirectory: &isDir) && isDir
+                    .boolValue,
                 "Expected module path \(rel) to exist"
             )
         }

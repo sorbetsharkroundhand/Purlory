@@ -9,6 +9,7 @@ public struct ModelInstallManifest: Codable, Equatable, Sendable {
         public var digest: String
         public var algorithm: Algorithm
     }
+
     public var id: String
     public var revision: String
     public var files: [File]
@@ -29,8 +30,9 @@ public struct ModelInstallManifest: Codable, Equatable, Sendable {
             else { throw ModelInstallError.metadata }
         }
     }
+
     private static func isHex(_ text: String, count: Int) -> Bool {
-        text.utf8.count == count && text.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+        text.utf8.count == count && text.utf8.allSatisfy { (48 ... 57).contains($0) || (97 ... 102).contains($0) }
     }
 }
 

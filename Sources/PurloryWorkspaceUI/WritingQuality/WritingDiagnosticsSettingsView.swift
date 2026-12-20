@@ -1,7 +1,7 @@
-import SwiftUI
 import PurloryFoundation
 import PurloryInference
 import PurloryIntelligence
+import SwiftUI
 
 /// Project decisions use the prepared record, never an analysis task or global preferences.
 struct WritingDiagnosticsSettingsView: View {
@@ -15,7 +15,8 @@ struct WritingDiagnosticsSettingsView: View {
             if let snapshot = session.selectedDocumentSnapshot,
                let prepared = runtime.controller.preparedStyle, prepared.identity == snapshot.identity {
                 switch prepared.load {
-                case .ready(let record): controls(record, identity: snapshot.identity).disabled(!session.isEditorEditable)
+                case .ready(let record): controls(record, identity: snapshot.identity)
+                    .disabled(!session.isEditorEditable)
                 case .unreadable(_, let reason): Text(reason).font(.caption).foregroundStyle(.secondary)
                 }
             } else {
@@ -24,12 +25,25 @@ struct WritingDiagnosticsSettingsView: View {
             WritingDiagnosticsStatusView(runtime: runtime)
             if let errorMessage { Text(errorMessage).font(.caption).foregroundStyle(.red) }
         }
-        .onChange(of: session.runtimeIdentity?.key.projectID) { _, _ in word = ""; errorMessage = nil }
+        .onChange(of: session.runtimeIdentity?.key.projectID) { _, _ in word = ""
+            errorMessage = nil
+        }
     }
+
     @ViewBuilder
     private func controls(_ record: WritingStyleRecord, identity: ProjectRuntimeIdentity) -> some View {
-        sensitivity("반복 표현·문장 호흡", value: record.profile.repetitionSensitivity, identity: identity, keyPath: \.repetitionSensitivity)
-        sensitivity("대화문 반복·말투", value: record.profile.dialogueSensitivity, identity: identity, keyPath: \.dialogueSensitivity)
+        sensitivity(
+            "반복 표현·문장 호흡",
+            value: record.profile.repetitionSensitivity,
+            identity: identity,
+            keyPath: \.repetitionSensitivity
+        )
+        sensitivity(
+            "대화문 반복·말투",
+            value: record.profile.dialogueSensitivity,
+            identity: identity,
+            keyPath: \.dialogueSensitivity
+        )
         Picker("검사 언어", selection: Binding(get: { record.languageTag ?? "ko" }, set: { value in
             update(identity) { $0.languageTag = value }
         })) {
@@ -51,7 +65,8 @@ struct WritingDiagnosticsSettingsView: View {
             DisclosureGroup("기억한 단어 \(record.profile.learnedWords.count)개") {
                 ForEach(record.profile.learnedWords.sorted(), id: \.self) { learned in
                     HStack {
-                        Text(learned); Spacer()
+                        Text(learned)
+                        Spacer()
                         Button("잊기") { update(identity) { $0.profile.learnedWords.remove(learned) } }
                             .accessibilityLabel("‘\(learned)’ 잊기")
                     }
@@ -60,8 +75,10 @@ struct WritingDiagnosticsSettingsView: View {
         }
         if !record.profile.ignoredRuleIDs.isEmpty || !record.intentionalOccurrences.isEmpty {
             DisclosureGroup("유지하기로 한 표현과 검사") {
-                Text("끄기로 한 검사 \(record.profile.ignoredRuleIDs.count)개 · 의도한 표현 \(record.intentionalOccurrences.count)개")
-                    .font(.caption).foregroundStyle(.secondary)
+                Text(
+                    "끄기로 한 검사 \(record.profile.ignoredRuleIDs.count)개 · 의도한 표현 \(record.intentionalOccurrences.count)개"
+                )
+                .font(.caption).foregroundStyle(.secondary)
                 Button("끄기로 한 검사 다시 사용") { update(identity) { $0.profile.ignoredRuleIDs.removeAll() } }
                     .disabled(record.profile.ignoredRuleIDs.isEmpty)
                 Button("의도한 표현 다시 확인") { update(identity) { $0.intentionalOccurrences.removeAll() } }
@@ -69,30 +86,45 @@ struct WritingDiagnosticsSettingsView: View {
             }
         }
     }
+
     private func sensitivity(_ label: String, value: WritingQualitySensitivity, identity: ProjectRuntimeIdentity,
                              keyPath: WritableKeyPath<WritingStyleProfile, WritingQualitySensitivity>) -> some View {
-        Picker(label, selection: Binding(get: { value }, set: { next in update(identity) { $0.profile[keyPath: keyPath] = next } })) {
+        Picker(
+            label,
+            selection: Binding(
+                get: { value },
+                set: { next in update(identity) { $0.profile[keyPath: keyPath] = next } }
+            )
+        ) {
             Text("끄기").tag(WritingQualitySensitivity.off)
             Text("적게").tag(WritingQualitySensitivity.low)
             Text("보통").tag(WritingQualitySensitivity.standard)
             Text("민감하게").tag(WritingQualitySensitivity.high)
         }
     }
+
     private func learnWord(_ identity: ProjectRuntimeIdentity) {
-        guard let learned = WritingDiagnosticsPresentation.learnableWord(word) else { errorMessage = "단어만 입력해 주세요."; return }
+        guard let learned = WritingDiagnosticsPresentation.learnableWord(word) else { errorMessage = "단어만 입력해 주세요."
+            return
+        }
         if update(identity, change: { $0.profile.learnedWords.insert(learned) }) { word = "" }
     }
+
     @discardableResult
     private func update(_ identity: ProjectRuntimeIdentity, change: (inout WritingStyleRecord) -> Void) -> Bool {
         guard session.runtimeIdentity == identity, let prepared = runtime.controller.preparedStyle,
               prepared.identity == identity, case .ready(var record) = prepared.load else {
-            errorMessage = "프로젝트나 설정이 바뀌었습니다. 다시 확인해 주세요."; return false
+            errorMessage = "프로젝트나 설정이 바뀌었습니다. 다시 확인해 주세요."
+            return false
         }
         change(&record)
         do {
-            try WritingStyleRepository.update(record, in: session, identity: identity); errorMessage = nil; return true
+            try WritingStyleRepository.update(record, in: session, identity: identity)
+            errorMessage = nil
+            return true
         } catch {
-            errorMessage = "교정 설정을 바꾸지 못했습니다. 저장된 원본은 보존됩니다."; return false
+            errorMessage = "교정 설정을 바꾸지 못했습니다. 저장된 원본은 보존됩니다."
+            return false
         }
     }
 }
@@ -102,7 +134,8 @@ struct WritingDiagnosticsStatusView: View {
     @State private var detailsVisible = false
     var body: some View {
         HStack(spacing: 8) {
-            if runtime.controller.state.status == .checking { ProgressView().controlSize(.small).accessibilityLabel("교정 확인 중") }
+            if runtime.controller.state
+                .status == .checking { ProgressView().controlSize(.small).accessibilityLabel("교정 확인 중") }
             Text(title).font(.caption).foregroundStyle(.secondary)
             Spacer(minLength: 0)
             Button("자세히") { detailsVisible.toggle() }.font(.caption)
@@ -115,6 +148,7 @@ struct WritingDiagnosticsStatusView: View {
         .accessibilityLabel("문장 교정 · " + title)
         if let message = runtime.actionMessage { Text(message).font(.caption).foregroundStyle(.secondary) }
     }
+
     private var title: String {
         switch runtime.controller.state.status {
         case .idle: runtime.controller.state.coverage.isComplete ? "교정 확인됨" : "교정 대기"
@@ -124,6 +158,7 @@ struct WritingDiagnosticsStatusView: View {
         case .unavailable: "교정 확인 필요"
         }
     }
+
     private var details: String {
         switch runtime.controller.state.availability {
         case .unsupportedLanguage: "이 언어의 교정 검사는 아직 준비되지 않았어요."

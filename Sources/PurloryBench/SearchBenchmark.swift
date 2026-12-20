@@ -57,7 +57,7 @@ enum SearchBenchmark {
                 ("예쁘다", ["예뻤", "예쁜"]),
                 ("공부하다", ["공부했", "공부하는"]),
                 ("항구", ["항구"]),
-                ("도망", ["도망"]),
+                ("도망", ["도망"])
             ]
             var recallMatched = 0
             var recallExpected = 0
@@ -99,11 +99,11 @@ enum SearchBenchmark {
                 "\"차가운 바람\" -폭풍",
                 "바람 tag:추격",
                 "달리다 scene:부두",
-                "등대",
+                "등대"
             ]
             var latencies: [Double] = []
             latencies.reserveCapacity(benchQueries.count * queryRuns)
-            for _ in 0..<queryRuns {
+            for _ in 0 ..< queryRuns {
                 for query in benchQueries {
                     let start = ContinuousClock.now
                     _ = try await SourceSearch.search(
@@ -182,16 +182,17 @@ enum SearchBenchmark {
             print(String(format: "Warm Query Latency: median %.2f ms · p95 %.2f ms (%d queries)",
                          metrics.warmQueryMedianMS, metrics.warmQueryP95MS, latencies.count))
             print(String(format: "Inflection Recall : %.1f%% (%d/%d)",
-                         metrics.inflectionRecallRate, metrics.inflectionRecallMatched, metrics.inflectionRecallExpected))
+                         metrics.inflectionRecallRate, metrics.inflectionRecallMatched,
+                         metrics.inflectionRecallExpected))
             print("BM25 Title Rank   : \(metrics.rankingTitleFirstPassed ? "PASS" : "FAIL")")
             print(String(format: "Pagination (>200) : %d hits (%d unique) across %d pages in %.2f ms",
-                         metrics.paginationTotalHits, metrics.paginationUniqueHits, metrics.paginationPages, metrics.paginationTotalMS))
+                         metrics.paginationTotalHits, metrics.paginationUniqueHits, metrics.paginationPages,
+                         metrics.paginationTotalMS))
 
-            let ok = metrics.inflectionRecallMatched == metrics.inflectionRecallExpected
+            return metrics.inflectionRecallMatched == metrics.inflectionRecallExpected
                 && metrics.rankingTitleFirstPassed
                 && metrics.paginationTotalHits > 200
                 && metrics.paginationUniqueHits == metrics.paginationTotalHits
-            return ok
         } catch {
             print("Search benchmark failed: \(error)")
             return false
@@ -202,7 +203,7 @@ enum SearchBenchmark {
         var documents: [WritingDocument] = []
         documents.reserveCapacity(documentCount)
 
-        for i in 0..<documentCount {
+        for i in 0 ..< documentCount {
             if i == documentCount - 1 {
                 // Dedicated title-match document placed LAST in document order to prove BM25 title > body ranking
                 documents.append(WritingDocument(
@@ -221,15 +222,17 @@ enum SearchBenchmark {
                 paragraphs.append("민준은 차가운 바람을 맞으며 항구 골목을 필사적으로 달렸다. 잠시 숨을 고른 뒤 다시 달리고 또 달리는 발소리가 어둠 속에 울렸다. #추격")
             } else if i % 3 == 1 {
                 paragraphs.append("## 해변 산책")
-                paragraphs.append("서연은 차가운 바람과 폭풍이 몰아치기 전 해변을 오래 걸었다. 파도 소리를 들으며 천천히 걸으며 노을이 정말 예뻤다고 생각했다. 예쁜 조개껍질을 주웠다. #회상")
+                paragraphs
+                    .append("서연은 차가운 바람과 폭풍이 몰아치기 전 해변을 오래 걸었다. 파도 소리를 들으며 천천히 걸으며 노을이 정말 예뻤다고 생각했다. 예쁜 조개껍질을 주웠다. #회상")
             } else {
                 paragraphs.append("## 도서관 기록실")
-                paragraphs.append("그들은 도서관에서 밤늦게까지 고문서를 공부했다. 매일 열심히 공부하는 동안 옛 항구에서 도망쳤던 선원의 흔적을 찾았고 멀리 등대 불빛을 떠올렸다. #단서")
+                paragraphs
+                    .append("그들은 도서관에서 밤늦게까지 고문서를 공부했다. 매일 열심히 공부하는 동안 옛 항구에서 도망쳤던 선원의 흔적을 찾았고 멀리 등대 불빛을 떠올렸다. #단서")
             }
 
             // Guarantee >250 total occurrences of "나침반" across the corpus for pagination verification
             let compassLines = max(12, (280 / max(1, documentCount - 1)) + 2)
-            for line in 0..<compassLines {
+            for line in 0 ..< compassLines {
                 paragraphs.append("장면 \(i + 1)-\(line + 1): 오래된 은빛 나침반이 조용히 북쪽을 가리키며 어둠 속에서 흔들렸다.")
             }
 

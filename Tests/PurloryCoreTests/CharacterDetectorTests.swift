@@ -1,15 +1,13 @@
-@testable import PurloryIntelligence
-import XCTest
-
 @testable import PurloryCore
+@testable import PurloryIntelligence
 @testable import PurloryWorkspaceUI
+import XCTest
 
 /// 인물 후보 감지 회귀 테스트 (PLAN §7) — **품질 > 적극성**의 최전선.
 /// 유정 신호(여격·호격·발화 귀속) 게이트와 신뢰도 등급, 별칭 병합이
 /// 문서화된 대로 동작하는지 고정한다. 오탐 하나가 자동 등록으로 이어지면
 /// 사용자 신뢰가 무너지므로(CLAUDE.md §3) 침묵 쪽을 넉넉하게 검증한다.
 final class CharacterDetectorTests: XCTestCase {
-
     /// 씬 본문 배열 → 헤딩 있는 원문 + 아웃라인으로 감지 실행.
     private func detect(
         _ sceneBodies: [String], known: Set<String> = [],
@@ -20,25 +18,26 @@ final class CharacterDetectorTests: XCTestCase {
             body += "\n## s\(index)\n\(text)"
         }
         return CharacterDetector.detect(
-            body: body, outline: .parse(body), known: known, rejected: rejected)
+            body: body, outline: .parse(body), known: known, rejected: rejected
+        )
     }
 
     /// HIGH 픽스처 한 씬 — 서연: 언급 5·유정 2(호격+여격)·격역할 5.
     private static let seoyeonHigh =
         "서연은 창밖을 바라보았다. \"서연아, 이리 와.\" 그는 서연에게 커피를 건넸다. "
-        + "서연이 일어섰다. 서연과 있고 싶었다."
+            + "서연이 일어섰다. 서연과 있고 싶었다."
 
-    func test유정신호가_충분한_인물은_HIGH로_감지() {
+    func test유정신호가_충분한_인물은_HIGH로_감지() throws {
         let candidates = detect(Array(repeating: Self.seoyeonHigh, count: 3))
 
         XCTAssertEqual(candidates.count, 1)
-        let seoyeon = try! XCTUnwrap(candidates.first)
+        let seoyeon = try XCTUnwrap(candidates.first)
         XCTAssertEqual(seoyeon.name, "서연")
         XCTAssertEqual(seoyeon.confidence, .high)
         XCTAssertEqual(seoyeon.mentions, 15)
         XCTAssertEqual(seoyeon.sceneCount, 3)
-        XCTAssertEqual(seoyeon.animacyHits, 6)   // 호격+여격 씬당 2
-        XCTAssertEqual(seoyeon.caseRoleCount, 5)  // 보조·호·여·주·공동
+        XCTAssertEqual(seoyeon.animacyHits, 6) // 호격+여격 씬당 2
+        XCTAssertEqual(seoyeon.caseRoleCount, 5) // 보조·호·여·주·공동
     }
 
     func test유정신호가_하나도_없으면_침묵() {
@@ -70,14 +69,15 @@ final class CharacterDetectorTests: XCTestCase {
 
         // 같은 빈도, 같은 격 — 발화 동사만 없으면 침묵한다.
         let withoutSpeech = withSpeech.replacingOccurrences(
-            of: "소리가 말했다", with: "소리가 울렸다")
+            of: "소리가 말했다", with: "소리가 울렸다"
+        )
         XCTAssertTrue(detect(Array(repeating: withoutSpeech, count: 3)).isEmpty)
     }
 
     func test대명사와_호칭은_제외된다() {
         let line =
             "그녀는 조용히 말했다. 선생님이 고개를 끄덕였다. 그녀를 바라보았다. 선생님께 물었다. "
-            + "그녀와 눈이 마주쳤다. 선생님은 자리를 비웠다."
+                + "그녀와 눈이 마주쳤다. 선생님은 자리를 비웠다."
         let candidates = detect(Array(repeating: line, count: 3))
 
         XCTAssertTrue(candidates.isEmpty)
@@ -92,7 +92,7 @@ final class CharacterDetectorTests: XCTestCase {
         let concentrated = [
             "서연은 창밖을 보았다. \"서연아, 이리 와.\" 서연에게 커피를 건넸다. 서연이 웃었다. 서연과 걸었다.",
             "전혀 다른 장면이다.",
-            "또 다른 장면이다.",
+            "또 다른 장면이다."
         ]
         XCTAssertTrue(detect(concentrated).isEmpty)
     }
@@ -106,15 +106,18 @@ final class CharacterDetectorTests: XCTestCase {
 
     func test등록됨과_거절됨은_후보에서_제외() {
         XCTAssertTrue(
-            detect(Array(repeating: Self.seoyeonHigh, count: 3), known: ["서연"]).isEmpty)
+            detect(Array(repeating: Self.seoyeonHigh, count: 3), known: ["서연"]).isEmpty
+        )
         XCTAssertTrue(
-            detect(Array(repeating: Self.seoyeonHigh, count: 3), rejected: ["서연"]).isEmpty)
+            detect(Array(repeating: Self.seoyeonHigh, count: 3), rejected: ["서연"]).isEmpty
+        )
     }
 
     func test이미_등록된_인물의_별칭은_표시만_한다() {
         // 자동 병합 금지 — 병합은 사용자 결정(요구사항 §17).
         let candidates = detect(
-            Array(repeating: Self.seoyeonHigh, count: 3), known: ["김서연"])
+            Array(repeating: Self.seoyeonHigh, count: 3), known: ["김서연"]
+        )
 
         XCTAssertEqual(candidates.count, 1)
         XCTAssertEqual(candidates.first?.name, "서연")
@@ -123,16 +126,16 @@ final class CharacterDetectorTests: XCTestCase {
         XCTAssertEqual(candidates.first?.confidence, .medium)
     }
 
-    func test표기변형은_긴형태_대표로_병합된다() {
+    func test표기변형은_긴형태_대표로_병합된다() throws {
         // 김재형 / 재형 / 재형이 — 연쇄 변형이 한 인물로 묶인다.
         let line =
             "김재형은 문을 열었다. \"김재형아, 들어와.\" 그는 김재형에게 말을 걸었다. 김재형이 웃었다. "
-            + "재형이가 고개를 끄덕였다. \"재형아!\" 재형에게 전화했다. 재형은 창가로 갔다."
+                + "재형이가 고개를 끄덕였다. \"재형아!\" 재형에게 전화했다. 재형은 창가로 갔다."
         let candidates = detect(Array(repeating: line, count: 3))
 
         XCTAssertEqual(candidates.count, 1)
-        let merged = try! XCTUnwrap(candidates.first)
-        XCTAssertEqual(merged.name, "김재형")       // 가장 긴 표기가 대표
+        let merged = try XCTUnwrap(candidates.first)
+        XCTAssertEqual(merged.name, "김재형") // 가장 긴 표기가 대표
         XCTAssertEqual(merged.aliasForms, ["재형"]) // 재형이는 재형에 흡수된 상태
         XCTAssertEqual(merged.confidence, .high)
         // 김재형 12 + 재형 9 — "재형이가"는 매개 이 벗기기 대상이 아니라
@@ -153,7 +156,8 @@ final class CharacterDetectorTests: XCTestCase {
 
     func test빈_아웃라인은_침묵() {
         let candidates = CharacterDetector.detect(
-            body: "", outline: .parse(""), known: [], rejected: [])
+            body: "", outline: .parse(""), known: [], rejected: []
+        )
         XCTAssertTrue(candidates.isEmpty)
     }
 
@@ -164,7 +168,8 @@ final class CharacterDetectorTests: XCTestCase {
     ) -> CharacterDetector.Candidate {
         .init(
             name: name, mentions: mentions, sceneCount: 3, animacyHits: 2,
-            caseRoleCount: 2, confidence: confidence)
+            caseRoleCount: 2, confidence: confidence
+        )
     }
 
     func test별칭_모양_판정() {

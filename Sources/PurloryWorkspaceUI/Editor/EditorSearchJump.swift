@@ -13,7 +13,6 @@ public enum EditorDocumentIdentity: Hashable, Sendable {
         case .legacy(let id): WritingDocumentID(rawValue: id)
         }
     }
-
 }
 
 /// Editor-owned search intent shared by project and explicit legacy workspaces.
@@ -27,16 +26,20 @@ public struct EditorSearchJump: Equatable, Sendable {
         self.documentID = documentID
         self.query = query
         self.sequence = sequence
-        self.source = nil
+        source = nil
     }
 
     init(documentID: WritingDocumentID, query: String, sequence: Int, source: SourceNavigationIntent) {
-        self.documentID = documentID; self.query = query; self.sequence = sequence; self.source = source
+        self.documentID = documentID
+        self.query = query
+        self.sequence = sequence
+        self.source = source
     }
 
     public init(documentID: UUID, query: String, sequence: Int) {
         self.init(
             documentID: WritingDocumentID(rawValue: documentID), query: query,
-            sequence: sequence)
+            sequence: sequence
+        )
     }
 }

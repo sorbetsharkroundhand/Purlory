@@ -1,7 +1,7 @@
 import AppKit
-import SwiftUI
 import PurloryFoundation
 import PurloryStorage
+import SwiftUI
 
 /// Restrained single-material top banner rendered ONLY when an attached Vault v2 project
 /// has unresolved external-edit conflicts, CloudKit sync conflicts, or a security violation.
@@ -225,14 +225,13 @@ struct VaultExternalConflictSheet: View {
 /// Dedicated sheet opened from workspace pouch/tools to migrate/open Vault v2 and inspect sync policy.
 struct VaultManagementSheet: View {
     @Bindable var session: ProjectSession
-    let requests: ProjectEditorRequests
     @Bindable var runtime: VaultWorkspaceRuntime
     let theme: PurloryTheme
     let close: () -> Void
     let openRemoteBackup: () -> Void
     let openExternalConflicts: () -> Void
     let openCloudKitConflicts: () -> Void
-    var onToast: ((String) -> Void)? = nil
+    var onToast: ((String) -> Void)?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -295,10 +294,10 @@ struct VaultAndSyncSettingsSections: View {
     @Bindable var session: ProjectSession
     @Bindable var runtime: VaultWorkspaceRuntime
     let theme: PurloryTheme
-    var onOpenRemoteBackup: (() -> Void)? = nil
-    var onOpenExternalConflicts: (() -> Void)? = nil
-    var onOpenCloudKitConflicts: (() -> Void)? = nil
-    var onToast: ((String) -> Void)? = nil
+    var onOpenRemoteBackup: (() -> Void)?
+    var onOpenExternalConflicts: (() -> Void)?
+    var onOpenCloudKitConflicts: (() -> Void)?
+    var onToast: ((String) -> Void)?
 
     var body: some View {
         Section("평문 마크다운 보관함 (Vault v2)") {
@@ -345,9 +344,11 @@ struct VaultAndSyncSettingsSections: View {
                 .accessibilityIdentifier("purlory.settings.vault.open")
             }
 
-            Text("원고는 순수 UTF-8 `.md` 파일로 저장되고, 프로젝트 메타데이터는 `.purlory/`에 분리됩니다. AI 검색 인덱스(`.purlory/knowledge.sqlite3`, `.purlory/cache/`)는 동기화·백업에서 제외됩니다.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            Text(
+                "원고는 순수 UTF-8 `.md` 파일로 저장되고, 프로젝트 메타데이터는 `.purlory/`에 분리됩니다. AI 검색 인덱스(`.purlory/knowledge.sqlite3`, `.purlory/cache/`)는 동기화·백업에서 제외됩니다."
+            )
+            .font(.caption)
+            .foregroundStyle(.secondary)
         }
 
         Section("다기기 동기화 정책") {
@@ -384,8 +385,11 @@ struct VaultAndSyncSettingsSections: View {
                         .accessibilityIdentifier("purlory.settings.sync.now")
 
                         if !coordinator.cloudKitConflicts.isEmpty, let onOpenCloudKitConflicts {
-                            Button("동기화 충돌 해결 (\(coordinator.cloudKitConflicts.count))", action: onOpenCloudKitConflicts)
-                                .accessibilityIdentifier("purlory.settings.sync.conflicts")
+                            Button(
+                                "동기화 충돌 해결 (\(coordinator.cloudKitConflicts.count))",
+                                action: onOpenCloudKitConflicts
+                            )
+                            .accessibilityIdentifier("purlory.settings.sync.conflicts")
                         }
                     }
                 }

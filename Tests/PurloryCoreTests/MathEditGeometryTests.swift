@@ -1,9 +1,9 @@
-@testable import PurloryIntelligence
 import AppKit
+@testable import PurloryCore
+@testable import PurloryIntelligence
+@testable import PurloryWorkspaceUI
 import SwiftUI
 import XCTest
-@testable import PurloryCore
-@testable import PurloryWorkspaceUI
 
 @MainActor
 final class MathEditGeometryTests: XCTestCase {
@@ -37,8 +37,16 @@ final class MathEditGeometryTests: XCTestCase {
         let afterGlyphs = manager.glyphRange(forCharacterRange: afterPara, actualCharacterRange: nil)
         let afterRect = manager.boundingRect(forGlyphRange: afterGlyphs, in: container)
             .offsetBy(dx: view.textContainerOrigin.x, dy: view.textContainerOrigin.y)
-        XCTAssertGreaterThanOrEqual(preview.frame.minY, block.maxY, "Dedicated preview slot must sit below the source line")
-        XCTAssertLessThanOrEqual(preview.frame.maxY, afterRect.minY, "Preview must belong to the active math block without covering following prose")
+        XCTAssertGreaterThanOrEqual(
+            preview.frame.minY,
+            block.maxY,
+            "Dedicated preview slot must sit below the source line"
+        )
+        XCTAssertLessThanOrEqual(
+            preview.frame.maxY,
+            afterRect.minY,
+            "Preview must belong to the active math block without covering following prose"
+        )
         let caret = try XCTUnwrap(view.subviews.first {
             $0.layer?.cornerRadius == 1 && $0.frame.width == 2 && !$0.isHidden
         })
@@ -78,7 +86,9 @@ final class MathEditGeometryTests: XCTestCase {
         // This is the wide, side-by-side preview contract. A tiled document may
         // intentionally omit a preview when it would cover the source glyphs.
         if let active = h.fixture.session.selectedDocumentID, let model = h.requests.spatialWorkspace {
-            for id in model.layout.openDocuments where id != active { _ = model.close(.document(id)) }
+            for id in model.layout.openDocuments where id != active {
+                _ = model.close(.document(id))
+            }
         }
         h.fixture.session.updateSelectedDocumentBody(markdown)
         let view = try await h.editor()
@@ -93,13 +103,27 @@ final class MathEditGeometryTests: XCTestCase {
         view.refreshRenderedBlocks()
         let preview = try await waitForMathPreview(in: view)
         let lm = try XCTUnwrap(view.layoutManager), tc = try XCTUnwrap(view.textContainer)
-        let block = lm.boundingRect(forGlyphRange: lm.glyphRange(forCharacterRange: group, actualCharacterRange: nil), in: tc)
-            .offsetBy(dx: view.textContainerOrigin.x, dy: view.textContainerOrigin.y)
+        let block = lm.boundingRect(
+            forGlyphRange: lm.glyphRange(forCharacterRange: group, actualCharacterRange: nil),
+            in: tc
+        )
+        .offsetBy(dx: view.textContainerOrigin.x, dy: view.textContainerOrigin.y)
         let afterPara = (view.string as NSString).paragraphRange(for: (view.string as NSString).range(of: "After"))
-        let afterRect = lm.boundingRect(forGlyphRange: lm.glyphRange(forCharacterRange: afterPara, actualCharacterRange: nil), in: tc)
-            .offsetBy(dx: view.textContainerOrigin.x, dy: view.textContainerOrigin.y)
-        XCTAssertGreaterThanOrEqual(preview.frame.minY, block.maxY, "Dedicated preview slot must sit below the multiline math source lines")
-        XCTAssertLessThanOrEqual(preview.frame.maxY, afterRect.minY, "Preview must not overlap the following prose paragraph")
+        let afterRect = lm.boundingRect(
+            forGlyphRange: lm.glyphRange(forCharacterRange: afterPara, actualCharacterRange: nil),
+            in: tc
+        )
+        .offsetBy(dx: view.textContainerOrigin.x, dy: view.textContainerOrigin.y)
+        XCTAssertGreaterThanOrEqual(
+            preview.frame.minY,
+            block.maxY,
+            "Dedicated preview slot must sit below the multiline math source lines"
+        )
+        XCTAssertLessThanOrEqual(
+            preview.frame.maxY,
+            afterRect.minY,
+            "Preview must not overlap the following prose paragraph"
+        )
         XCTAssertEqual(view.selectedRange(), selection)
         XCTAssertEqual(view.serialize(), markdown)
         view.setSelectedRange(NSRange(location: end, length: 0))
@@ -109,10 +133,12 @@ final class MathEditGeometryTests: XCTestCase {
     }
 
     func testNarrowMathSourceKeepsItsOriginalWhenNoPreviewFits() async throws {
-        let h = try await SourceNavigationHarness(); defer { h.close() }
+        let h = try await SourceNavigationHarness()
+        defer { h.close() }
         let original = "$$\n\\begin{aligned}\na &= b \\\\\nc &= d\n\\end{aligned}\n$$\nAfter"
         h.fixture.session.updateSelectedDocumentBody(original)
-        let editor = try await h.editor(); editor.window?.makeFirstResponder(editor)
+        let editor = try await h.editor()
+        editor.window?.makeFirstResponder(editor)
         editor.setSelectedRange((editor.string as NSString).range(of: "a &"))
         editor.refreshRenderedBlocks()
         try await Task.sleep(for: .milliseconds(180))
@@ -175,7 +201,7 @@ final class MathEditGeometryTests: XCTestCase {
         // The debounce starts when its main-actor task runs, which can be later
         // than the test's suspension. Wait for presentation, not elapsed time.
         let deadline = ContinuousClock.now.advanced(by: .seconds(3))
-        while preview() == nil && ContinuousClock.now < deadline {
+        while preview() == nil, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(10))
         }
         return try XCTUnwrap(preview(), "Math preview did not appear", file: file, line: line)

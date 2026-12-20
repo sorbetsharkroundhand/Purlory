@@ -7,7 +7,7 @@ import Tokenizers
 
 /// Joins the MLX producer before releasing its cache or model container,
 /// including paths that stop consuming text at a sentence boundary.
-struct GenerationTaskSynchronizer: Sendable {
+struct GenerationTaskSynchronizer {
     let task: Task<Void, Never>
 
     func cancelAndWait() async {
@@ -39,7 +39,7 @@ extension GenerateCompletionInfo {
 /// 모델 컨테이너 사용권과 교체권을 조정한다. 교체가 시작되면 새 사용권 발급을
 /// 막고 기존 사용권이 모두 돌아온 뒤 한 호출만 교체를 수행한다 (PLAN §12).
 actor ModelLifetimeCoordinator {
-    enum Admission: Equatable, Sendable {
+    enum Admission: Equatable {
         case current
         case switchOwner
     }
@@ -50,13 +50,16 @@ actor ModelLifetimeCoordinator {
         let id: UUID
         let continuation: CheckedContinuation<Void, Never>
     }
+
     private var switchWaiters: [Waiter] = []
     private var drainWaiters: [Waiter] = []
 
     /// Reserve only an existing stable model; never wait for or initiate a model switch/load.
     func reserveReadyOperation(modelID: String) -> Bool {
-        guard !Task.isCancelled, !switching, currentModelID == modelID, operationCounter.snapshot == 0 else { return false }
-        operationCounter.add(1); return true
+        guard !Task.isCancelled, !switching, currentModelID == modelID,
+              operationCounter.snapshot == 0 else { return false }
+        operationCounter.add(1)
+        return true
     }
 
     func acquire(modelID: String, reservingOperation: Bool) async throws -> Admission {
@@ -92,7 +95,9 @@ actor ModelLifetimeCoordinator {
         switching = false
         let waiters = switchWaiters
         switchWaiters.removeAll(keepingCapacity: true)
-        for waiter in waiters { waiter.continuation.resume() }
+        for waiter in waiters {
+            waiter.continuation.resume()
+        }
     }
 
     func releaseOperation() {
@@ -101,7 +106,9 @@ actor ModelLifetimeCoordinator {
         guard operationCounter.snapshot == 0 else { return }
         let waiters = drainWaiters
         drainWaiters.removeAll(keepingCapacity: true)
-        for waiter in waiters { waiter.continuation.resume() }
+        for waiter in waiters {
+            waiter.continuation.resume()
+        }
     }
 
     /// 종료 훅(AppDelegate)이 액터 진입 없이 읽는다. willTerminate 같은 비동기
@@ -151,7 +158,7 @@ actor ModelLifetimeCoordinator {
         }
     }
 
-    private enum WaitQueue: Sendable {
+    private enum WaitQueue {
         case switchQueue
         case drainQueue
     }
@@ -194,7 +201,9 @@ actor ModelLifetimeCoordinator {
         switching = false
         let waiters = switchWaiters
         switchWaiters.removeAll(keepingCapacity: true)
-        for waiter in waiters { waiter.continuation.resume() }
+        for waiter in waiters {
+            waiter.continuation.resume()
+        }
     }
 }
 
@@ -209,7 +218,6 @@ actor ModelLifetimeCoordinator {
 ///   새 토큰만 증분 프리필한다 (PLAN §12 — `PromptCacheBox`).
 /// - 토큰 상한(기본 12) + **문장 경계 조기 종료**로 단어/구 단위 제안을 보장.
 public actor CompletionEngine {
-
     /// 로드된 모델의 토큰 카운터 스냅샷 (#43) — 조립기(메인)가 프롬프트 예산을
     /// 판정하는 데 쓴다. **원시 토크나이저는 경계를 넘지 않는다**: 카운트 클로저만
     /// Sendable 값으로 통과한다 (메타 이슈 #65 Phase 4 — "토큰 카운터 스냅샷 주입").
@@ -241,11 +249,13 @@ public actor CompletionEngine {
         guard let container, expectedModelID == nil || expectedModelID == loadedModelID else { return nil }
         return await container.perform { context in
             let tokenizer = context.tokenizer
-            return TokenCounter({ tokenizer.encode(text: $0).count }, promptCost: { prompt in
+            return TokenCounter {
+                tokenizer.encode(text: $0).count
+            } promptCost: { prompt in
                 switch prompt {
-                case .continuation(let text): return tokenizer.encode(text: text).count
+                case .continuation(let text): tokenizer.encode(text: text).count
                 case .instruct(let system, let user):
-                    return Self.instructPromptCost(
+                    Self.instructPromptCost(
                         system: system,
                         user: user,
                         applyChatTemplate: {
@@ -256,7 +266,7 @@ public actor CompletionEngine {
                         encode: { tokenizer.encode(text: $0) }
                     )
                 }
-            })
+            }
         }
     }
 
@@ -264,12 +274,19 @@ public actor CompletionEngine {
         private(set) var text = ""
         private(set) var rawText = ""
         mutating func append(_ chunk: String, stopAtUtteranceEnd: Bool) -> Bool {
-            rawText += chunk; text += chunk
-            let cut = stopAtUtteranceEnd ? CompletionEngine.cutAtUtteranceEnd(text) : CompletionEngine.cutAtSentenceBoundary(text)
-            if let cut { text = cut; return true }
+            rawText += chunk
+            text += chunk
+            let cut = stopAtUtteranceEnd ? CompletionEngine.cutAtUtteranceEnd(text) : CompletionEngine
+                .cutAtSentenceBoundary(text)
+            if let cut { text = cut
+                return true
+            }
             return false
         }
-        func displayed(style: PromptStyle) -> String { CompletionEngine.postProcess(text, style: style) }
+
+        func displayed(style: PromptStyle) -> String {
+            CompletionEngine.postProcess(text, style: style)
+        }
     }
 
     /// 한 번의 자동완성 결과 + 지연 측정치(M2 로그·상태 바 표시용).
@@ -318,27 +335,34 @@ public actor CompletionEngine {
     private var testTokenCounter: TokenCounter?
     public init(memoryPolicy: ModelMemoryPolicy = .current) {
         self.memoryPolicy = memoryPolicy
-        self.modelLifetime = ModelLifetimeCoordinator()
+        modelLifetime = ModelLifetimeCoordinator()
     }
+
     public init(memoryPolicy: ModelMemoryPolicy = .current, tokenCounter: TokenCounter?) {
         self.memoryPolicy = memoryPolicy
-        self.modelLifetime = ModelLifetimeCoordinator()
-        self.testTokenCounter = tokenCounter
+        modelLifetime = ModelLifetimeCoordinator()
+        testTokenCounter = tokenCounter
     }
+
     init(memoryPolicy: ModelMemoryPolicy, modelLifetime: ModelLifetimeCoordinator, tokenCounter: TokenCounter? = nil) {
         self.memoryPolicy = memoryPolicy
         self.modelLifetime = modelLifetime
-        self.testTokenCounter = tokenCounter
+        testTokenCounter = tokenCounter
     }
+
     package func _testSetTokenCounter(_ counter: TokenCounter?) {
         testTokenCounter = counter
     }
+
     /// Drain every operation before retiring model identity and its KV context.
     public func unload() async throws {
         loadTask?.cancel()
         _ = try await modelLifetime.acquire(modelID: "unload/" + UUID().uuidString, reservingOperation: false)
         let retiringLoad = loadTask, retiringContainer = container
-        loadTask = nil; loadingModelID = nil; container = nil; loadedModelID = nil
+        loadTask = nil
+        loadingModelID = nil
+        container = nil
+        loadedModelID = nil
         promptCache.invalidate()
         retiringLoad?.cancel()
         if let retiringLoad { _ = try? await retiringLoad.value }
@@ -354,7 +378,8 @@ public actor CompletionEngine {
     ) async throws {
         _ = try await loadedContainer(
             modelID: parameters.modelID, onProgress: onProgress,
-            reservingOperation: false)
+            reservingOperation: false
+        )
     }
 
     /// 프롬프트 KV 캐시를 폐기한다 — 다음 생성은 무조건 콜드 프리필이다.
@@ -373,7 +398,7 @@ public actor CompletionEngine {
 
     /// 종료 훅용 동기 스냅샷 — willTerminate 같은 비동기 불가 컨텍스트에서
     /// 액터 진입 없이 드레인 여부를 읽는다 (이슈 #65 Gate 0).
-    nonisolated public var pendingOperationCount: Int {
+    public nonisolated var pendingOperationCount: Int {
         modelLifetime.snapshotCount()
     }
 
@@ -399,14 +424,16 @@ public actor CompletionEngine {
             }
             if let counter = testTokenCounter {
                 guard ReadyInstructionLimits.promptFits(
-                    count: counter.count(prompt), budget: parameters.maxPromptTokens)
+                    count: counter.count(prompt), budget: parameters.maxPromptTokens
+                )
                 else {
                     return .empty
                 }
             } else if container == nil {
                 let conservativeMinimumTokens = max(1, (system.count + user.count) / 8)
                 guard ReadyInstructionLimits.promptFits(
-                    count: conservativeMinimumTokens, budget: parameters.maxPromptTokens)
+                    count: conservativeMinimumTokens, budget: parameters.maxPromptTokens
+                )
                 else {
                     return .empty
                 }
@@ -419,7 +446,8 @@ public actor CompletionEngine {
             try Task.checkCancellation()
             return try await Self.runGeneration(
                 in: container, prompt: prompt, parameters: parameters,
-                promptCache: cache, pinnedPrefix: pinnedPrefix)
+                promptCache: cache, pinnedPrefix: pinnedPrefix
+            )
         }
     }
 
@@ -440,7 +468,8 @@ public actor CompletionEngine {
                 in: container, prompt: prompt, parameters: parameters,
                 promptCache: cache,
                 onGenerationStarted: onGenerationStarted,
-                stopAfterFirstChunk: stopAfterFirstChunk)
+                stopAfterFirstChunk: stopAfterFirstChunk
+            )
         }
     }
 
@@ -464,10 +493,11 @@ public actor CompletionEngine {
             return try await container.perform { context in
                 let chat: [Chat.Message] = [
                     .system(Prompting.folderNameSystem),
-                    .user(Prompting.folderNameUser(content: content)),
+                    .user(Prompting.folderNameUser(content: content))
                 ]
                 let userInput = UserInput(
-                    chat: chat, additionalContext: ["enable_thinking": false])
+                    chat: chat, additionalContext: ["enable_thinking": false]
+                )
                 let input = try await context.processor.prepare(input: userInput)
                 try Task.checkCancellation()
 
@@ -479,7 +509,8 @@ public actor CompletionEngine {
 
                 var text = ""
                 let (stream, synchronizer) = try Self.generationTask(
-                    input: input, parameters: generateParameters, context: context)
+                    input: input, parameters: generateParameters, context: context
+                )
                 for await generation in stream {
                     if Task.isCancelled { break }
                     if case .chunk(let chunk) = generation {
@@ -487,8 +518,7 @@ public actor CompletionEngine {
                         // 이름은 한 줄 — 내용이 생긴 뒤 줄바꿈이 나오면 그만 받는다
                         // (문장 경계 로직은 이름의 마침표 오검출 위험이 있어 안 쓴다).
                         if text.contains("\n"),
-                            !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                        {
+                           !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                             break
                         }
                     }
@@ -528,7 +558,8 @@ public actor CompletionEngine {
             return try await container.perform { context in
                 let chat: [Chat.Message] = [.system(system), .user(user)]
                 let userInput = UserInput(
-                    chat: chat, additionalContext: ["enable_thinking": false])
+                    chat: chat, additionalContext: ["enable_thinking": false]
+                )
                 let input = try await context.processor.prepare(input: userInput)
                 try Task.checkCancellation()
 
@@ -540,7 +571,8 @@ public actor CompletionEngine {
 
                 var text = ""
                 let (stream, synchronizer) = try Self.generationTask(
-                    input: input, parameters: generateParameters, context: context)
+                    input: input, parameters: generateParameters, context: context
+                )
                 for await generation in stream {
                     if Task.isCancelled { break }
                     if case .chunk(let chunk) = generation {
@@ -548,9 +580,8 @@ public actor CompletionEngine {
                         // 요약은 한 문단 — 내용이 생긴 뒤 빈 줄(문단 경계)이 나오면
                         // 그만 받는다 (설명·부연이 이어지는 걸 끊는다).
                         if stopAtBlankLine,
-                            text.contains("\n\n"),
-                            !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                        {
+                           text.contains("\n\n"),
+                           !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                             break
                         }
                     }
@@ -568,20 +599,35 @@ public actor CompletionEngine {
 
     /// Optional explicit answers never trigger model setup and use fresh instruction state.
     package func streamInstructionIfReady(system: String, user: String, parameters: CompletionParameters,
-                                  onChunk: @escaping @Sendable (String) throws -> Void) async throws {
+                                          onChunk: @escaping @Sendable (String) throws -> Void) async throws {
         guard let loaded = container, !parameters.modelID.isEmpty, loadedModelID == parameters.modelID,
-              await modelLifetime.reserveReadyOperation(modelID: parameters.modelID) else { throw ReadyInstructionError.modelUnavailable }
+              await modelLifetime.reserveReadyOperation(modelID: parameters.modelID)
+        else { throw ReadyInstructionError.modelUnavailable }
         do {
             // Reservation is an actor hop: a same-ID reset may have replaced the container.
-            guard container === loaded, loadedModelID == parameters.modelID else { throw ReadyInstructionError.modelUnavailable }
+            guard container === loaded,
+                  loadedModelID == parameters.modelID else { throw ReadyInstructionError.modelUnavailable }
             try Task.checkCancellation()
             try await loaded.perform { context in
                 let input = try await context.processor.prepare(input: UserInput(
-                    chat: [.system(system), .user(user)], additionalContext: ["enable_thinking": false]))
-                guard ReadyInstructionLimits.promptFits(count: input.text.tokens.size, budget: parameters.maxPromptTokens) else { throw ReadyInstructionError.promptTooLong }
+                    chat: [.system(system), .user(user)], additionalContext: ["enable_thinking": false]
+                ))
+                guard ReadyInstructionLimits.promptFits(
+                    count: input.text.tokens.size,
+                    budget: parameters.maxPromptTokens
+                ) else { throw ReadyInstructionError.promptTooLong }
                 try Task.checkCancellation()
-                let generationParameters = GenerateParameters(maxTokens: 512, temperature: 0, topP: 1, prefillStepSize: 128)
-                let (stream, synchronizer) = try Self.generationTask(input: input, parameters: generationParameters, context: context)
+                let generationParameters = GenerateParameters(
+                    maxTokens: 512,
+                    temperature: 0,
+                    topP: 1,
+                    prefill: .init(stepSize: 128)
+                )
+                let (stream, synchronizer) = try Self.generationTask(
+                    input: input,
+                    parameters: generationParameters,
+                    context: context
+                )
                 var iterator = stream.makeAsyncIterator()
                 do {
                     while let value = await iterator.next() {
@@ -600,7 +646,9 @@ public actor CompletionEngine {
                 try Task.checkCancellation()
             }
             await modelLifetime.releaseOperation()
-        } catch { await modelLifetime.releaseOperation(); throw error }
+        } catch { await modelLifetime.releaseOperation()
+            throw error
+        }
     }
 
     // MARK: - 모델 로드 (1회, 교체 가능)
@@ -614,7 +662,8 @@ public actor CompletionEngine {
     ) async throws -> Result {
         let loaded = try await loadedContainer(
             modelID: modelID, onProgress: onProgress,
-            reservingOperation: true)
+            reservingOperation: true
+        )
         do {
             let result = try await operation(loaded)
             await modelLifetime.releaseOperation()
@@ -633,7 +682,8 @@ public actor CompletionEngine {
         guard let manifest = PinnedModelCatalog.manifest(for: modelID) else { throw ModelInstallError.metadata }
         try memoryPolicy.requireLoad(manifest: manifest)
         let admission = try await modelLifetime.acquire(
-            modelID: modelID, reservingOperation: reservingOperation)
+            modelID: modelID, reservingOperation: reservingOperation
+        )
         do {
             try Task.checkCancellation()
         } catch {
@@ -685,7 +735,8 @@ public actor CompletionEngine {
             loadingModelID = nil
             await modelLifetime.finishSwitch(
                 to: modelID, succeeded: true,
-                reservingOperation: reservingOperation)
+                reservingOperation: reservingOperation
+            )
             return loaded
         } catch {
             // `task.value`가 돌아왔으므로 취소된 로드도 실제 종료된 상태다.
@@ -693,7 +744,8 @@ public actor CompletionEngine {
             loadingModelID = nil
             await modelLifetime.finishSwitch(
                 to: modelID, succeeded: false,
-                reservingOperation: false)
+                reservingOperation: false
+            )
             throw error
         }
     }
@@ -704,14 +756,19 @@ public actor CompletionEngine {
     ) async throws -> ModelContainer {
         guard let manifest = PinnedModelCatalog.manifest(for: modelID) else { throw ModelInstallError.metadata }
         try Self.mlxConfigured.get()
-        let directory = try await ModelInstallationStore.shared.install(manifest, download: ModelDownloadManager.transfer) { _, fraction in
+        let directory = try await ModelInstallationStore.shared.install(
+            manifest,
+            download: ModelDownloadManager.transfer
+        ) { _, fraction in
             onProgress?(fraction)
         }
         try Task.checkCancellation()
         return try await loadModelContainer(from: directory, using: LocalTokenizerLoader())
     }
 
-    @_spi(Benchmark) public nonisolated static var benchmarkMLXPeakBytes: UInt64 { UInt64(Memory.peakMemory) }
+    @_spi(Benchmark) public nonisolated static var benchmarkMLXPeakBytes: UInt64 {
+        UInt64(Memory.peakMemory)
+    }
 
     /// Validate and initialize once at model load, before configuring MLX memory.
     private static let mlxConfigured: Result<Void, Error> = Result {
@@ -762,12 +819,12 @@ public actor CompletionEngine {
                 }
                 promptTokenCount = tokens.count
                 if parameters.kvCacheEnabled,
-                    let reuse = try promptCache.begin(
-                        modelID: parameters.modelID, tokens: tokens,
-                        pinTokens: PromptCacheMath.pinTokens(text: text, prefix: retainedPrefix, tokens: tokens,
-                            encode: { context.tokenizer.encode(text: $0) }),
-                        model: context.model, parameters: generateParameters)
-                {
+                   let reuse = try promptCache.begin(
+                       modelID: parameters.modelID, tokens: tokens,
+                       pinTokens: PromptCacheMath.pinTokens(text: text, prefix: retainedPrefix, tokens: tokens,
+                                                            encode: { context.tokenizer.encode(text: $0) }),
+                       model: context.model, parameters: generateParameters
+                   ) {
                     kvCache = reuse.cache
                     reusedPromptTokens = reuse.reusedTokens
                     cacheLease = reuse.lease
@@ -780,11 +837,13 @@ public actor CompletionEngine {
                 let chat: [Chat.Message] = [.system(system), .user(user)]
                 // Qwen3 계열의 사고(thinking) 모드는 자동완성에 불필요 — 끈다.
                 let userInput = UserInput(
-                    chat: chat, additionalContext: ["enable_thinking": false])
+                    chat: chat, additionalContext: ["enable_thinking": false]
+                )
                 input = try await context.processor.prepare(input: userInput)
                 promptTokenCount = input.text.tokens.size
                 guard ReadyInstructionLimits.promptFits(
-                    count: promptTokenCount, budget: parameters.maxPromptTokens)
+                    count: promptTokenCount, budget: parameters.maxPromptTokens
+                )
                 else {
                     return .empty
                 }
@@ -803,7 +862,8 @@ public actor CompletionEngine {
 
                 let (stream, synchronizer) = try Self.generationTask(
                     input: input, cache: kvCache, parameters: generateParameters,
-                    context: context)
+                    context: context
+                )
                 onGenerationStarted?()
                 var iterator = stream.makeAsyncIterator()
                 while let generation = await iterator.next() {
@@ -872,12 +932,14 @@ public actor CompletionEngine {
     ) throws -> (AsyncStream<Generation>, GenerationTaskSynchronizer) {
         let iterator = try TokenIterator(
             input: input, model: context.model, cache: cache,
-            parameters: parameters)
+            parameters: parameters
+        )
         let (stream, task) = MLXLMCommon.generateTask(
             promptTokenCount: input.text.tokens.size,
             modelConfiguration: context.configuration,
             tokenizer: context.tokenizer,
-            iterator: iterator)
+            iterator: iterator
+        )
         return (stream, GenerationTaskSynchronizer(task: task))
     }
 
@@ -885,10 +947,10 @@ public actor CompletionEngine {
 
     private enum Prompting {
         static let folderNameSystem = """
-            너는 문서 묶음에 어울리는 폴더 이름을 짓는 도우미다. \
-            문서들의 공통 주제를 담은 짧은 한국어 폴더 이름(2~5단어, 명사형)을 \
-            하나만 출력한다. 설명·번호·따옴표·마침표 없이 이름만 출력한다.
-            """
+        너는 문서 묶음에 어울리는 폴더 이름을 짓는 도우미다. \
+        문서들의 공통 주제를 담은 짧은 한국어 폴더 이름(2~5단어, 명사형)을 \
+        하나만 출력한다. 설명·번호·따옴표·마침표 없이 이름만 출력한다.
+        """
 
         static func folderNameUser(content: String) -> String {
             """
@@ -904,7 +966,7 @@ public actor CompletionEngine {
     /// 문장 경계 문자(포함)까지 자른다. 없으면 nil.
     /// 단어/구 단위 제안 원칙 — 최대 한 문장에서 멈춘다 (PLAN §10 정지 사다리).
     private static let sentenceBoundaries: Set<Character> = [
-        ".", "!", "?", "…", "。", "！", "？", "\n",
+        ".", "!", "?", "…", "。", "！", "？", "\n"
     ]
 
     private static func cutAtSentenceBoundary(_ text: String) -> String? {
@@ -916,7 +978,7 @@ public actor CompletionEngine {
     /// 발화 끝 문자 — 대화 모드의 정지 조건 (PLAN §10). 닫는 따옴표(포함)까지
     /// 자른다. 개행은 안전 바닥 — 모델이 따옴표를 안 닫고 문단을 넘어가면 끊는다.
     private static let utteranceBoundaries: Set<Character> = [
-        "”", "\"", "」", "』", "\n",
+        "”", "\"", "」", "』", "\n"
     ]
 
     private static func cutAtUtteranceEnd(_ text: String) -> String? {
@@ -976,17 +1038,19 @@ public actor CompletionEngine {
         // "2024.03 회고"처럼 숫자·점으로 시작하는 정상 이름은 건드리지 않는다.
         text = text.replacingOccurrences(
             of: #"^(?:#{1,6}\s+|[-*•]\s+|\d+[.)]\s+|>\s+)+"#,
-            with: "", options: .regularExpression)
+            with: "", options: .regularExpression
+        )
         // 끝쪽 문장부호·공백 정리 — "이름만" 규칙을 모델이 어겨도 복구.
         let trailing: Set<Character> = [
-            ".", "。", "!", "！", "?", "？", "…", ",", "，", ":", "：",
+            ".", "。", "!", "！", "?", "？", "…", ",", "，", ":", "："
         ]
         while let last = text.last, trailing.contains(last) || last.isWhitespace {
             text.removeLast()
         }
         // 내부 공백 뭉치는 하나로.
         text = text.replacingOccurrences(
-            of: #"\s+"#, with: " ", options: .regularExpression)
+            of: #"\s+"#, with: " ", options: .regularExpression
+        )
         return String(text.prefix(20)).trimmingCharacters(in: .whitespaces)
     }
 
@@ -1003,8 +1067,8 @@ public actor CompletionEngine {
     private static func stripSurroundingQuotes(_ text: String) -> String {
         let quotes: Set<Character> = ["\"", "“", "”", "'", "‘", "’"]
         guard text.count >= 2,
-            let first = text.first, let last = text.last,
-            quotes.contains(first), quotes.contains(last)
+              let first = text.first, let last = text.last,
+              quotes.contains(first), quotes.contains(last)
         else { return text }
         return String(text.dropFirst().dropLast())
     }

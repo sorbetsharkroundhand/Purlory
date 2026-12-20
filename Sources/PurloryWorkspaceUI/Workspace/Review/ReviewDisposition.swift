@@ -1,21 +1,26 @@
 import CryptoKit
 import Foundation
-import PurloryFoundation
 import PurloryDocumentEngine
+import PurloryFoundation
 import PurloryInference
 import PurloryIntelligence
 
 /// A scoped read of durable writer choices; source staleness never deletes those choices.
-struct ReviewDispositionIndex: Sendable {
-    enum State: Equatable, Sendable { case active, intentional, resolved }
+struct ReviewDispositionIndex {
+    enum State: Equatable { case active, intentional, resolved }
     let origin: ProjectDocumentKey
     let records: [WriterDecision]
     static func load(_ document: ProjectDocumentSnapshot) throws -> Self {
-        let writer = try WriterDocumentData.decode(document.userData[WriterDocumentData.key(for: document.identity.key.documentID)], documentID: document.identity.key.documentID)
-        let records = writer.decisions.filter { $0.targetID.hasPrefix("review.v1.") && ($0.kind == .intentional || $0.kind == .dismissed) }
+        let writer = try WriterDocumentData.decode(
+            document.userData[WriterDocumentData.key(for: document.identity.key.documentID)],
+            documentID: document.identity.key.documentID
+        )
+        let records = writer.decisions
+            .filter { $0.targetID.hasPrefix("review.v1.") && ($0.kind == .intentional || $0.kind == .dismissed) }
             .sorted { $0.createdAt == $1.createdAt ? $0.id.uuidString < $1.id.uuidString : $0.createdAt > $1.createdAt }
         return .init(origin: document.identity.key, records: records)
     }
+
     func state(for issue: ReviewIssue) -> State {
         guard issue.identity.key == origin else { return .active }
         guard let latest = records.first(where: { $0.targetID == issue.id }) else { return .active }
@@ -37,31 +42,51 @@ enum ReviewDispositionService {
             }
         }
     }
-    static func record(_ choice: Choice, issue: ReviewIssue, in session: ProjectSession, identity: ProjectRuntimeIdentity, statement: String? = nil) throws {
+
+    static func record(
+        _ choice: Choice,
+        issue: ReviewIssue,
+        in session: ProjectSession,
+        identity: ProjectRuntimeIdentity,
+        statement: String? = nil
+    ) throws {
         let document = try current(session, identity)
         guard document.mode == .fiction, document.kind == .manuscript, issue.identity == identity,
-              SHA256.hash(data: Data(document.body.utf8)).map({ String(format: "%02x", $0) }).joined() == issue.revision else { throw Failure.stale }
+              SHA256.hash(data: Data(document.body.utf8)).map({ String(format: "%02x", $0) }).joined() == issue
+              .revision else { throw Failure.stale }
         let index = try ReviewDispositionIndex.load(document)
         let kind: WriterDecision.Kind = choice == .intentional ? .intentional : .dismissed
         var record = index.records.first { $0.targetID == issue.id }
             ?? WriterDecision(kind: kind, targetID: issue.id,
-                statement: (choice == .intentional ? "이 항목은 의도한 설정입니다. " : "이 항목은 확인을 마쳤습니다. ") + issue.message, evidence: issue.evidence)
+                              statement: (choice == .intentional ? "이 항목은 의도한 설정입니다. " : "이 항목은 확인을 마쳤습니다. ") + issue
+                                  .message, evidence: issue.evidence)
         if let statement {
             let trimmed = statement.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { throw Failure.emptyStatement }
             record.statement = trimmed
         }
-        record.kind = kind; record.evidence = issue.evidence
+        record.kind = kind
+        record.evidence = issue.evidence
         try ProjectWriterEditing.perform(.decision(record), in: session, identity: identity)
     }
+
     /// Explicit record removal remains available after its old source disappears.
-    static func restore(decisionID: UUID, targetID: String, in session: ProjectSession, identity: ProjectRuntimeIdentity) throws {
+    static func restore(
+        decisionID: UUID,
+        targetID: String,
+        in session: ProjectSession,
+        identity: ProjectRuntimeIdentity
+    ) throws {
         let document = try current(session, identity), index = try ReviewDispositionIndex.load(document)
-        guard index.records.contains(where: { $0.id == decisionID && $0.targetID == targetID }) else { throw Failure.unknownDecision }
+        guard index.records.contains(where: { $0.id == decisionID && $0.targetID == targetID })
+        else { throw Failure.unknownDecision }
         try ProjectWriterEditing.perform(.removeDecision(decisionID), in: session, identity: identity)
     }
-    private static func current(_ session: ProjectSession, _ identity: ProjectRuntimeIdentity) throws -> ProjectDocumentSnapshot {
-        guard session.isEditorEditable, let document = session.selectedDocumentSnapshot, document.identity == identity else { throw Failure.stale }
+
+    private static func current(_ session: ProjectSession,
+                                _ identity: ProjectRuntimeIdentity) throws -> ProjectDocumentSnapshot {
+        guard session.isEditorEditable, let document = session.selectedDocumentSnapshot,
+              document.identity == identity else { throw Failure.stale }
         return document
     }
 }

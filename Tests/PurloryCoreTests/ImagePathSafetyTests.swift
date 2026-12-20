@@ -1,41 +1,50 @@
-@testable import PurloryIntelligence
+@testable import PurloryCore
 @testable import PurloryDocumentEngine
+@testable import PurloryIntelligence
+@testable import PurloryWorkspaceUI
 import XCTest
 
-@testable import PurloryCore
-@testable import PurloryWorkspaceUI
-
 final class ImagePathSafetyTests: XCTestCase {
-    private var fixtureRoot: URL!
-    private var purloryRoot: URL!
-    private var exportRoot: URL!
-    private var external: URL!
+    private var fixtureRoot: URL?
+    private var purloryRoot: URL?
+    private var exportRoot: URL?
+    private var external: URL?
     private let bytes = Data("outside-image-must-not-leak".utf8)
 
     override func setUpWithError() throws {
-        fixtureRoot = FileManager.default.temporaryDirectory
+        let fixture = FileManager.default.temporaryDirectory
             .appendingPathComponent("Purlory-image-safety-\(UUID().uuidString)", isDirectory: true)
-        purloryRoot = fixtureRoot.appendingPathComponent("purlory", isDirectory: true)
-        exportRoot = fixtureRoot.appendingPathComponent("export", isDirectory: true)
-        external = fixtureRoot.appendingPathComponent("secret.png")
+        let purlory = fixture.appendingPathComponent("purlory", isDirectory: true)
+        let export = fixture.appendingPathComponent("export", isDirectory: true)
+        let secret = fixture.appendingPathComponent("secret.png")
         try FileManager.default.createDirectory(
-            at: purloryRoot.appendingPathComponent("images"), withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: exportRoot, withIntermediateDirectories: true)
-        try bytes.write(to: external)
-        let root = purloryRoot
-        MainActor.assumeIsolated { PurloryImageStore.setDirectoryOverride(root) }
+            at: purlory.appendingPathComponent("images"), withIntermediateDirectories: true
+        )
+        try FileManager.default.createDirectory(at: export, withIntermediateDirectories: true)
+        try bytes.write(to: secret)
+        fixtureRoot = fixture
+        purloryRoot = purlory
+        exportRoot = export
+        external = secret
+        MainActor.assumeIsolated { PurloryImageStore.setDirectoryOverride(purlory) }
     }
 
     override func tearDownWithError() throws {
         MainActor.assumeIsolated { PurloryImageStore.setDirectoryOverride(nil) }
-        try FileManager.default.removeItem(at: fixtureRoot)
+        if let fixtureRoot {
+            try FileManager.default.removeItem(at: fixtureRoot)
+        }
+        fixtureRoot = nil
+        purloryRoot = nil
+        exportRoot = nil
+        external = nil
     }
 
     func testUnsafeRelativePathsAreBlocked() {
         for path in [
             "../../x.png", "images/../../x.png", "../secret.png", "images/../../secret.png",
             "", ".", "..", "images/./x.png", "images//x.png", "images/",
-            "images\\x.png", "images/\0x.png", "file:../../secret.png",
+            "images\\x.png", "images/\0x.png", "file:../../secret.png"
         ] {
             if case .blocked = ImageReferenceParser.classify(path) {} else {
                 XCTFail("Unsafe reference was classified as a local image: \(path)")
@@ -45,18 +54,27 @@ final class ImagePathSafetyTests: XCTestCase {
 
     @MainActor
     func testResolversRejectUnsafePathsEvenWithoutParser() {
-        for path in ["../secret.png", "images/../../secret.png", "images/./x.png",
-                     "images//x.png", "images\\x.png", "images/\0x.png"] {
+        for path in [
+            "../secret.png",
+            "images/../../secret.png",
+            "images/./x.png",
+            "images//x.png",
+            "images\\x.png",
+            "images/\0x.png"
+        ] {
             XCTAssertNil(PurloryImageStore.url(for: path), path)
             XCTAssertNil(PurloryImageStore.resolveURL(for: path), path)
         }
     }
 
     @MainActor
-    func testValidManagedAndExplicitExternalReferencesRemainUsable() {
+    func testValidManagedAndExplicitExternalReferencesRemainUsable() throws {
+        let purloryRoot = try XCTUnwrap(purloryRoot)
+        let external = try XCTUnwrap(external)
         XCTAssertEqual(
             PurloryImageStore.url(for: "images/nested/photo.png"),
-            purloryRoot.appendingPathComponent("images/nested/photo.png"))
+            purloryRoot.appendingPathComponent("images/nested/photo.png")
+        )
         for reference in [external.path, external.absoluteString] {
             XCTAssertEqual(PurloryImageStore.url(for: reference), external)
             XCTAssertEqual(PurloryImageStore.resolveURL(for: reference), external)
@@ -70,10 +88,15 @@ final class ImagePathSafetyTests: XCTestCase {
 
     @MainActor
     func testManagedFileAndDirectorySymlinksAreRejected() throws {
+        let fixtureRoot = try XCTUnwrap(fixtureRoot)
+        let purloryRoot = try XCTUnwrap(purloryRoot)
+        let external = try XCTUnwrap(external)
         try FileManager.default.createSymbolicLink(
-            at: purloryRoot.appendingPathComponent("images/link.png"), withDestinationURL: external)
+            at: purloryRoot.appendingPathComponent("images/link.png"), withDestinationURL: external
+        )
         try FileManager.default.createSymbolicLink(
-            at: purloryRoot.appendingPathComponent("linked"), withDestinationURL: fixtureRoot)
+            at: purloryRoot.appendingPathComponent("linked"), withDestinationURL: fixtureRoot
+        )
         XCTAssertNil(PurloryImageStore.url(for: "images/link.png"))
         XCTAssertNil(PurloryImageStore.url(for: "linked/secret.png"))
         XCTAssertNil(PurloryImageStore.image(for: "images/link.png"))
@@ -82,6 +105,8 @@ final class ImagePathSafetyTests: XCTestCase {
 
     @MainActor
     func testSymlinkedManagedRootIsRejected() throws {
+        let fixtureRoot = try XCTUnwrap(fixtureRoot)
+        let purloryRoot = try XCTUnwrap(purloryRoot)
         let rootLink = fixtureRoot.appendingPathComponent("root-link")
         try FileManager.default.createSymbolicLink(at: rootLink, withDestinationURL: purloryRoot)
         PurloryImageStore.setDirectoryOverride(rootLink)
@@ -90,6 +115,9 @@ final class ImagePathSafetyTests: XCTestCase {
 
     @MainActor
     func testSavingDoesNotWriteThroughSymlinkedImageDirectory() throws {
+        let fixtureRoot = try XCTUnwrap(fixtureRoot)
+        let purloryRoot = try XCTUnwrap(purloryRoot)
+        let external = try XCTUnwrap(external)
         let images = purloryRoot.appendingPathComponent("images")
         try FileManager.default.removeItem(at: images)
         try FileManager.default.createSymbolicLink(at: images, withDestinationURL: fixtureRoot)
@@ -99,9 +127,10 @@ final class ImagePathSafetyTests: XCTestCase {
 
     @MainActor
     func testJanitorCannotDeleteExternalFilesFromUnsafeLedgerPaths() throws {
+        let external = try XCTUnwrap(external)
         let ledger = AssetJanitor.Ledger(candidates: [
             "images/../../secret.png": .distantPast,
-            external.path: .distantPast,
+            external.path: .distantPast
         ])
         let ledgerURL = try XCTUnwrap(AssetJanitor.ledgerURL())
         try JSONEncoder().encode(ledger).write(to: ledgerURL)
@@ -111,42 +140,56 @@ final class ImagePathSafetyTests: XCTestCase {
 
     @MainActor
     func testMarkdownDoesNotCopyTraversalFromInlineOrReferenceImages() throws {
+        let exportRoot = try XCTUnwrap(exportRoot)
         let body = """
-            ![inline](../secret.png)
-            ![nested](images/../../secret.png)
-            ![reference][secret]
-            [secret]: ../secret.png
-            """
+        ![inline](../secret.png)
+        ![nested](images/../../secret.png)
+        ![reference][secret]
+        [secret]: ../secret.png
+        """
         let destination = exportRoot.appendingPathComponent("book.md")
         let report = try MarkdownExporter.export(
-            JournalEntry(title: "Safety", body: body), to: destination)
+            JournalEntry(title: "Safety", body: body), to: destination
+        )
         XCTAssertEqual(report.copiedAssets, 0)
         XCTAssertFalse(FileManager.default.fileExists(
-            atPath: exportRoot.appendingPathComponent("images").path))
+            atPath: exportRoot.appendingPathComponent("images").path
+        ))
         XCTAssertEqual(try String(contentsOf: destination, encoding: .utf8), body)
     }
 
     @MainActor
     func testMarkdownDoesNotCopyManagedSymlink() throws {
+        let purloryRoot = try XCTUnwrap(purloryRoot)
+        let exportRoot = try XCTUnwrap(exportRoot)
+        let external = try XCTUnwrap(external)
         try FileManager.default.createSymbolicLink(
-            at: purloryRoot.appendingPathComponent("images/link.png"), withDestinationURL: external)
+            at: purloryRoot.appendingPathComponent("images/link.png"), withDestinationURL: external
+        )
         let report = try MarkdownExporter.export(
             JournalEntry(title: "Safety", body: "![link](images/link.png)"),
-            to: exportRoot.appendingPathComponent("book.md"))
+            to: exportRoot.appendingPathComponent("book.md")
+        )
         XCTAssertEqual(report.copiedAssets, 0)
         XCTAssertFalse(FileManager.default.fileExists(
-            atPath: exportRoot.appendingPathComponent("images/link.png").path))
+            atPath: exportRoot.appendingPathComponent("images/link.png").path
+        ))
     }
 
     @MainActor
     func testManagedDirectoryCannotSmuggleNestedSymlinksIntoExports() throws {
+        let purloryRoot = try XCTUnwrap(purloryRoot)
+        let exportRoot = try XCTUnwrap(exportRoot)
+        let external = try XCTUnwrap(external)
         let directory = purloryRoot.appendingPathComponent("images/folder")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try FileManager.default.createSymbolicLink(
-            at: directory.appendingPathComponent("secret.png"), withDestinationURL: external)
+            at: directory.appendingPathComponent("secret.png"), withDestinationURL: external
+        )
         let entry = JournalEntry(title: "Safety", body: "![folder](images/folder)")
         let report = try MarkdownExporter.export(
-            entry, to: exportRoot.appendingPathComponent("book.md"))
+            entry, to: exportRoot.appendingPathComponent("book.md")
+        )
         XCTAssertEqual(report.copiedAssets, 0)
         XCTAssertTrue(EpubExporter.resolveAssetURLs(in: entry.body).isEmpty)
         let destination = exportRoot.appendingPathComponent("book.epub")
@@ -156,13 +199,17 @@ final class ImagePathSafetyTests: XCTestCase {
 
     @MainActor
     func testEPUBDoesNotResolveOrPackageTraversalAndSymlinks() throws {
+        let purloryRoot = try XCTUnwrap(purloryRoot)
+        let exportRoot = try XCTUnwrap(exportRoot)
+        let external = try XCTUnwrap(external)
         try FileManager.default.createSymbolicLink(
-            at: purloryRoot.appendingPathComponent("images/link.png"), withDestinationURL: external)
+            at: purloryRoot.appendingPathComponent("images/link.png"), withDestinationURL: external
+        )
         let entry = JournalEntry(title: "Safety", body: """
-            ![inline](../secret.png)
-            ![nested](images/../../secret.png)
-            ![link](images/link.png)
-            """)
+        ![inline](../secret.png)
+        ![nested](images/../../secret.png)
+        ![link](images/link.png)
+        """)
         XCTAssertTrue(EpubExporter.resolveAssetURLs(in: entry.body).isEmpty)
         let destination = exportRoot.appendingPathComponent("book.epub")
         try EpubExporter.export(entry, to: destination)
@@ -172,6 +219,9 @@ final class ImagePathSafetyTests: XCTestCase {
 
     @MainActor
     func testEPUBRechecksManagedPathBeforeBackgroundCopy() throws {
+        let fixtureRoot = try XCTUnwrap(fixtureRoot)
+        let purloryRoot = try XCTUnwrap(purloryRoot)
+        let exportRoot = try XCTUnwrap(exportRoot)
         let safeImage = purloryRoot.appendingPathComponent("images/secret.png")
         try Data("safe-image".utf8).write(to: safeImage)
         let entry = JournalEntry(title: "Safety", body: "![image](images/secret.png)")
@@ -179,28 +229,35 @@ final class ImagePathSafetyTests: XCTestCase {
         XCTAssertEqual(assetURLs.count, 1)
         try FileManager.default.removeItem(at: safeImage.deletingLastPathComponent())
         try FileManager.default.createSymbolicLink(
-            at: safeImage.deletingLastPathComponent(), withDestinationURL: fixtureRoot)
+            at: safeImage.deletingLastPathComponent(), withDestinationURL: fixtureRoot
+        )
         var collected: [String] = []
         var missing: [String] = []
         _ = EpubExporter.makeChapters(
             from: entry, copyingImagesInto: exportRoot, collected: &collected,
-            missing: &missing, assetURLs: assetURLs)
+            missing: &missing, assetURLs: assetURLs
+        )
         XCTAssertTrue(collected.isEmpty)
         XCTAssertEqual(missing, ["images/secret.png"])
         XCTAssertFalse(FileManager.default.fileExists(
-            atPath: exportRoot.appendingPathComponent("images/secret.png").path))
+            atPath: exportRoot.appendingPathComponent("images/secret.png").path
+        ))
     }
 
     @MainActor
     func testExportsStillCopyManagedAndExplicitExternalImages() throws {
+        let purloryRoot = try XCTUnwrap(purloryRoot)
+        let exportRoot = try XCTUnwrap(exportRoot)
+        let external = try XCTUnwrap(external)
         let managed = purloryRoot.appendingPathComponent("images/managed.png")
         try Data("managed-image".utf8).write(to: managed)
         let entry = JournalEntry(title: "Safety", body: """
-            ![managed](images/managed.png)
-            ![external](\(external.path))
-            """)
+        ![managed](images/managed.png)
+        ![external](\(external.path))
+        """)
         let report = try MarkdownExporter.export(
-            entry, to: exportRoot.appendingPathComponent("book.md"))
+            entry, to: exportRoot.appendingPathComponent("book.md")
+        )
         XCTAssertEqual(report.copiedAssets, 2)
         XCTAssertEqual(try Data(contentsOf: exportRoot.appendingPathComponent("images/secret.png")), bytes)
         let destination = exportRoot.appendingPathComponent("book.epub")
@@ -220,6 +277,6 @@ final class ImagePathSafetyTests: XCTestCase {
         let data = output.fileHandleForReading.readDataToEndOfFile()
         task.waitUntilExit()
         XCTAssertEqual(task.terminationStatus, 0)
-        return String(decoding: data, as: UTF8.self)
+        return try XCTUnwrap(String(bytes: data, encoding: .utf8))
     }
 }

@@ -1,10 +1,9 @@
+import MLXLMCommon
+@testable import PurloryCore
 @testable import PurloryIntelligence
 @_spi(Benchmark) @testable import PurloryInference
-import XCTest
-import MLXLMCommon
-
-@testable import PurloryCore
 @testable import PurloryWorkspaceUI
+import XCTest
 
 final class GenerationTaskSynchronizerTests: XCTestCase {
     private actor Probe {
@@ -26,7 +25,9 @@ final class GenerationTaskSynchronizerTests: XCTestCase {
     func test_cancelAndWait는_내부Task종료까지_기다린다() async {
         let probe = Probe()
         let task = Task<Void, Never> {
-            while !Task.isCancelled { await Task.yield() }
+            while !Task.isCancelled {
+                await Task.yield()
+            }
             await probe.markFinished()
         }
 
@@ -41,7 +42,9 @@ final class GenerationTaskSynchronizerTests: XCTestCase {
         let (stream, continuation) = AsyncStream<Generation>.makeStream()
         continuation.yield(.chunk("문장이 끝났다. "))
         let task = Task<Void, Never> {
-            while !Task.isCancelled { await Task.yield() }
+            while !Task.isCancelled {
+                await Task.yield()
+            }
             continuation.yield(.chunk("버려야 할 다음 문장"))
             continuation.yield(.info(.init(promptTokenCount: 100, generationTokenCount: 2,
                                            promptTime: 0.125, generationTime: 0.05, stopReason: .cancelled)))
@@ -64,11 +67,11 @@ final class GenerationTaskSynchronizerTests: XCTestCase {
     func testFirstTokenTimingRequiresGeneratedTokensAndValidMeasurement() {
         for (tokens, time) in [(0, 0.125), (1, -.infinity), (1, .nan), (1, -0.1)] {
             let info = GenerateCompletionInfo(promptTokenCount: 100, generationTokenCount: tokens,
-                                               promptTime: time, generationTime: 0.05)
+                                              promptTime: time, generationTime: 0.05)
             XCTAssertNil(info.benchmarkTimeToFirstToken)
         }
         let info = GenerateCompletionInfo(promptTokenCount: 100, generationTokenCount: 1,
-                                           promptTime: 0, generationTime: 0.05)
+                                          promptTime: 0, generationTime: 0.05)
         XCTAssertEqual(info.benchmarkTimeToFirstToken, 0)
     }
 
@@ -86,7 +89,9 @@ final class GenerationTaskSynchronizerTests: XCTestCase {
             try? await Task.sleep(for: .milliseconds(20))
         }
         let generation = Task<Void, Never> {
-            while !Task.isCancelled { await Task.yield() }
+            while !Task.isCancelled {
+                await Task.yield()
+            }
             await release.value
             await probe.markFinished()
         }
@@ -101,19 +106,22 @@ final class GenerationTaskSynchronizerTests: XCTestCase {
         XCTAssertTrue(didFinish)
     }
 
-    func test_모델전환은_기존사용권과_전환중새요청이_끝날때까지_직렬화된다() async {
+    func test_모델전환은_기존사용권과_전환중새요청이_끝날때까지_직렬화된다() async throws {
         let coordinator = ModelLifetimeCoordinator()
         let probe = AdmissionProbe()
 
-        let initialA = try! await coordinator.acquire(
-            modelID: "A", reservingOperation: true)
+        let initialA = try await coordinator.acquire(
+            modelID: "A", reservingOperation: true
+        )
         XCTAssertEqual(initialA, .switchOwner)
         await coordinator.finishSwitch(
-            to: "A", succeeded: true, reservingOperation: true)
+            to: "A", succeeded: true, reservingOperation: true
+        )
 
         let switchToB = Task {
-            let admission = try! await coordinator.acquire(
-                modelID: "B", reservingOperation: true)
+            let admission = try await coordinator.acquire(
+                modelID: "B", reservingOperation: true
+            )
             await probe.admitted("B")
             return admission
         }
@@ -122,12 +130,13 @@ final class GenerationTaskSynchronizerTests: XCTestCase {
         XCTAssertEqual(beforeRelease, [])
 
         await coordinator.releaseOperation()
-        let bAdmission = await switchToB.value
+        let bAdmission = try await switchToB.value
         XCTAssertEqual(bAdmission, .switchOwner)
 
         let lateA = Task {
-            let admission = try! await coordinator.acquire(
-                modelID: "A", reservingOperation: true)
+            let admission = try await coordinator.acquire(
+                modelID: "A", reservingOperation: true
+            )
             await probe.admitted("A")
             return admission
         }
@@ -136,49 +145,57 @@ final class GenerationTaskSynchronizerTests: XCTestCase {
         XCTAssertEqual(duringSwitch, ["B"])
 
         await coordinator.finishSwitch(
-            to: "B", succeeded: true, reservingOperation: true)
+            to: "B", succeeded: true, reservingOperation: true
+        )
         try? await Task.sleep(for: .milliseconds(20))
         let whileBIsActive = await probe.modelIDs
         XCTAssertEqual(whileBIsActive, ["B"])
 
         await coordinator.releaseOperation()
-        let lateAAdmission = await lateA.value
+        let lateAAdmission = try await lateA.value
         XCTAssertEqual(lateAAdmission, .switchOwner)
         await coordinator.finishSwitch(
-            to: "A", succeeded: true, reservingOperation: true)
+            to: "A", succeeded: true, reservingOperation: true
+        )
         await coordinator.releaseOperation()
     }
 
-    func test_실패한모델로드뒤_대기중인새모델이_전환권을받는다() async {
+    func test_실패한모델로드뒤_대기중인새모델이_전환권을받는다() async throws {
         let coordinator = ModelLifetimeCoordinator()
-        let initialB = try! await coordinator.acquire(
-            modelID: "B", reservingOperation: false)
+        let initialB = try await coordinator.acquire(
+            modelID: "B", reservingOperation: false
+        )
         XCTAssertEqual(initialB, .switchOwner)
 
         let switchToC = Task {
-            try! await coordinator.acquire(modelID: "C", reservingOperation: false)
+            try await coordinator.acquire(modelID: "C", reservingOperation: false)
         }
         await Task.yield()
         await coordinator.finishSwitch(
-            to: "B", succeeded: false, reservingOperation: false)
+            to: "B", succeeded: false, reservingOperation: false
+        )
 
-        let cAdmission = await switchToC.value
+        let cAdmission = try await switchToC.value
         XCTAssertEqual(cAdmission, .switchOwner)
         await coordinator.finishSwitch(
-            to: "C", succeeded: true, reservingOperation: false)
+            to: "C", succeeded: true, reservingOperation: false
+        )
     }
 
-    func test_전환대기중취소된요청은_현재모델을내리지않는다() async {
+    func test_전환대기중취소된요청은_현재모델을내리지않는다() async throws {
         let coordinator = ModelLifetimeCoordinator()
-        let initialA = try! await coordinator.acquire(
-            modelID: "A", reservingOperation: true)
+        let initialA = try await coordinator.acquire(
+            modelID: "A", reservingOperation: true
+        )
         XCTAssertEqual(initialA, .switchOwner)
         await coordinator.finishSwitch(
-            to: "A", succeeded: true, reservingOperation: true)
+            to: "A", succeeded: true, reservingOperation: true
+        )
 
         let canceledB = Task {
             try await coordinator.acquire(
-                modelID: "B", reservingOperation: false)
+                modelID: "B", reservingOperation: false
+            )
         }
         await Task.yield()
         canceledB.cancel()
@@ -193,8 +210,9 @@ final class GenerationTaskSynchronizerTests: XCTestCase {
             XCTFail("예상하지 못한 오류: \(error)")
         }
 
-        let stillA = try! await coordinator.acquire(
-            modelID: "A", reservingOperation: false)
+        let stillA = try await coordinator.acquire(
+            modelID: "A", reservingOperation: false
+        )
         XCTAssertEqual(stillA, .current)
     }
 }

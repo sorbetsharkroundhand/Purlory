@@ -1,7 +1,7 @@
 import AppKit
 import ImageIO
-import PurloryFoundation
 import PurloryDocumentEngine
+import PurloryFoundation
 
 /// 저널에 붙인 이미지의 파일 저장·로드 (에디터 v3.1).
 ///
@@ -17,7 +17,7 @@ import PurloryDocumentEngine
 public enum PurloryImageStore {
     /// 지원 이미지 확장자 (붙여넣기·드롭·파일 선택 공통 필터).
     public static let imageExtensions: Set<String> = [
-        "png", "jpg", "jpeg", "gif", "heic", "heif", "tiff", "tif", "webp", "bmp",
+        "png", "jpg", "jpeg", "gif", "heic", "heif", "tiff", "tif", "webp", "bmp"
     ]
 
     /// 렌더 캐시 — **바이트 상한 LRU** (#53). 과거의 count 기반 `removeAll()`
@@ -115,7 +115,8 @@ public enum PurloryImageStore {
         }
         cache.insert(
             key: key, image: image,
-            bytes: approximateBytes(width: Int(image.size.width), height: Int(image.size.height)))
+            bytes: approximateBytes(width: Int(image.size.width), height: Int(image.size.height))
+        )
         return image
     }
 
@@ -134,20 +135,23 @@ public enum PurloryImageStore {
         let key = "D|\(width)|\(relativePath)"
         if let hit = cache.find(key) { return hit }
         guard let source = CGImageSourceCreateWithURL(fileURL as CFURL, nil),
-            let cg = CGImageSourceCreateThumbnailAtIndex(
-                source, 0,
-                [
-                    kCGImageSourceCreateThumbnailFromImageAlways: true,
-                    kCGImageSourceCreateThumbnailWithTransform: true,
-                    // 최대 변(가로 기준 요청) 상한 — 세로형 사진은 높이가 잘린다.
-                    kCGImageSourceThumbnailMaxPixelSize: width,
-                    kCGImageSourceShouldCacheImmediately: true,
-                ] as CFDictionary)
+              let cg = CGImageSourceCreateThumbnailAtIndex(
+                  source, 0,
+                  [
+                      kCGImageSourceCreateThumbnailFromImageAlways: true,
+                      kCGImageSourceCreateThumbnailWithTransform: true,
+                      // 최대 변(가로 기준 요청) 상한 — 세로형 사진은 높이가 잘린다.
+                      kCGImageSourceThumbnailMaxPixelSize: width,
+                      kCGImageSourceShouldCacheImmediately: true
+                  ] as CFDictionary
+              )
         else { return nil }
         let image = NSImage(
-            cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+            cgImage: cg, size: NSSize(width: cg.width, height: cg.height)
+        )
         cache.insert(
-            key: key, image: image, bytes: approximateBytes(width: cg.width, height: cg.height))
+            key: key, image: image, bytes: approximateBytes(width: cg.width, height: cg.height)
+        )
         return image
     }
 
@@ -155,12 +159,12 @@ public enum PurloryImageStore {
     public static func displayImage(data: Data, maxPixelWidth: CGFloat) -> NSImage? {
         let width = max(64, min(Int(maxPixelWidth), 4096))
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-            let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                kCGImageSourceCreateThumbnailFromImageAlways: true,
-                kCGImageSourceCreateThumbnailWithTransform: true,
-                kCGImageSourceThumbnailMaxPixelSize: width,
-                kCGImageSourceShouldCacheImmediately: true,
-            ] as CFDictionary)
+              let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                  kCGImageSourceCreateThumbnailFromImageAlways: true,
+                  kCGImageSourceCreateThumbnailWithTransform: true,
+                  kCGImageSourceThumbnailMaxPixelSize: width,
+                  kCGImageSourceShouldCacheImmediately: true
+              ] as CFDictionary)
         else { return nil }
         return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
     }
@@ -172,12 +176,12 @@ public enum PurloryImageStore {
 
     // MARK: - 고아 정리는 금지 (이슈 #7)
 
-    /// 과거 `pruneUnreferenced(keeping:)`는 정규식 하나로 "참조 중"을 판정해
-    /// 나머지를 **영구 삭제**했다. title·angle destination·괄호·reference 문법을
-    /// 못 읽어 실제 참조 중인 파일을 지웠고(이슈 #7 재현), 다른 저널 삭제만으로
-    /// 표지 이미지가 사라질 수 있었다. 파서와 같은 참조 모델(#12)과 휴지통/지연
-    /// GC(#17)가 준비될 때까지 **어떤 자동 삭제도 하지 않는다** — 고아 파일은
-    /// 디스크 몇 KB의 비용이지만, 오삭제는 원고 일부의 영구 손실이다 (AGENTS §1).
+    // 과거 `pruneUnreferenced(keeping:)`는 정규식 하나로 "참조 중"을 판정해
+    // 나머지를 **영구 삭제**했다. title·angle destination·괄호·reference 문법을
+    // 못 읽어 실제 참조 중인 파일을 지웠고(이슈 #7 재현), 다른 저널 삭제만으로
+    // 표지 이미지가 사라질 수 있었다. 파서와 같은 참조 모델(#12)과 휴지통/지연
+    // GC(#17)가 준비될 때까지 **어떤 자동 삭제도 하지 않는다** — 고아 파일은
+    // 디스크 몇 KB의 비용이지만, 오삭제는 원고 일부의 영구 손실이다 (AGENTS §1).
 
     private static func normalizedExtension(_ ext: String) -> String {
         let lowered = ext.lowercased()

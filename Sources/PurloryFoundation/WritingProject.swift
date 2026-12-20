@@ -41,7 +41,8 @@ public struct WritingProject: Codable, Equatable, Sendable, Identifiable {
         mode = try container.decode(WritingMode.self, forKey: .mode)
         documents = try container.decode([WritingDocument].self, forKey: .documents)
         trashedDocumentIDs = try container.decodeIfPresent(
-            Set<WritingDocumentID>.self, forKey: .trashedDocumentIDs) ?? []
+            Set<WritingDocumentID>.self, forKey: .trashedDocumentIDs
+        ) ?? []
         userData = try container.decodeIfPresent([String: Data].self, forKey: .userData) ?? [:]
     }
 

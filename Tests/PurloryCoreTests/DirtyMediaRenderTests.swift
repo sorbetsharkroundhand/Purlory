@@ -1,15 +1,17 @@
-@testable import PurloryIntelligence
-@testable import PurloryDocumentEngine
 import AppKit
-import XCTest
 @testable import PurloryCore
+@testable import PurloryDocumentEngine
+@testable import PurloryIntelligence
 @testable import PurloryWorkspaceUI
+import XCTest
 
 @MainActor
 final class DirtyMediaRenderTests: XCTestCase {
     func testOrdinaryEditAndCursorRefreshDoNotWalkOffscreenParagraphs() {
         let view = makeEditor()
-        view.load(markdown: (0..<1_000).map { $0 % 20 == 0 ? "$$x_\($0)^2$$" : "한글 paragraph \($0)." }.joined(separator: "\n"))
+        view
+            .load(markdown: (0 ..< 1000).map { $0 % 20 == 0 ? "$$x_\($0)^2$$" : "한글 paragraph \($0)." }
+                .joined(separator: "\n"))
         XCTAssertGreaterThan(view.lastMediaRenderParagraphCount, 900, "Explicit load remains a full construction")
         view.setSelectedRange(NSRange(location: 15, length: 0))
         view.insertText("글", replacementRange: NSRange(location: 15, length: 0))
@@ -22,8 +24,11 @@ final class DirtyMediaRenderTests: XCTestCase {
 
     func testRawInlineMathAtDistantDirtyScopeFoldsWithoutScanningUnrelatedText() {
         let view = makeEditor()
-        view.load(markdown: (0..<1_000).map { "Paragraph \($0)." }.joined(separator: "\n"))
-        view.textStorage?.replaceCharacters(in: NSRange(location: (view.string as NSString).length, length: 0), with: " 값 $y^2$임")
+        view.load(markdown: (0 ..< 1000).map { "Paragraph \($0)." }.joined(separator: "\n"))
+        view.textStorage?.replaceCharacters(
+            in: NSRange(location: (view.string as NSString).length, length: 0),
+            with: " 값 $y^2$임"
+        )
         view.refreshRenderedBlocks()
         XCTAssertLessThan(view.lastMediaRenderParagraphCount, 20)
         XCTAssertTrue(view.serialize().hasSuffix("값 $y^2$임"))
@@ -36,12 +41,24 @@ final class DirtyMediaRenderTests: XCTestCase {
         let first = (view.string as NSString).paragraphRange(for: NSRange(location: 0, length: 0))
         view.textStorage?.addAttribute(.purloryBlock, value: PurloryBlock.p.rawValue, range: first)
         view.refreshRenderedBlocks()
-        let color = view.layoutManager?.temporaryAttribute(.foregroundColor, atCharacterIndex: 0, effectiveRange: nil) as? NSColor
+        let color = view.layoutManager?.temporaryAttribute(
+            .foregroundColor,
+            atCharacterIndex: 0,
+            effectiveRange: nil
+        ) as? NSColor
         XCTAssertNotEqual(color, .clear)
         let restored = view.textStorage?.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
         XCTAssertEqual(restored?.alignment, .natural, "Group cleanup must restore the prose style")
-        let remaining = view.textStorage?.attribute(.paragraphStyle, at: first.upperBound, effectiveRange: nil) as? NSParagraphStyle
-        XCTAssertGreaterThan(remaining?.minimumLineHeight ?? 0, 0, "Cleanup cannot erase newly rendered single-math height")
+        let remaining = view.textStorage?.attribute(
+            .paragraphStyle,
+            at: first.upperBound,
+            effectiveRange: nil
+        ) as? NSParagraphStyle
+        XCTAssertGreaterThan(
+            remaining?.minimumLineHeight ?? 0,
+            0,
+            "Cleanup cannot erase newly rendered single-math height"
+        )
         XCTAssertTrue(view.mathRenders.contains { $0.range.location > first.upperBound })
         XCTAssertTrue(view.serialize().contains("z^2"))
     }
@@ -51,8 +68,9 @@ final class DirtyMediaRenderTests: XCTestCase {
             (range: NSRange(location: 0, length: 3), block: .math, open: true, close: false),
             (range: NSRange(location: 3, length: 3), block: .math, open: false, close: false),
             (range: NSRange(location: 100, length: 3), block: .math, open: true, close: false),
-            (range: NSRange(location: 103, length: 3), block: .math, open: false, close: true)],
-            requireContiguousRanges: true)
+            (range: NSRange(location: 103, length: 3), block: .math, open: false, close: true)
+        ],
+        requireContiguousRanges: true)
         XCTAssertEqual(groups, [NSRange(location: 0, length: 6), NSRange(location: 100, length: 6)])
     }
 
@@ -60,8 +78,10 @@ final class DirtyMediaRenderTests: XCTestCase {
         let view = makeEditor()
         view.load(markdown: "$$\na+b\nc+d\n$$\nTail")
         let first = (view.string as NSString).paragraphRange(for: NSRange(location: 0, length: 0))
-        view.textStorage?.addAttributes([.purloryBlock: PurloryBlock.p.rawValue,
-            .purloryAlign: "right"], range: first)
+        view.textStorage?.addAttributes([
+            .purloryBlock: PurloryBlock.p.rawValue,
+            .purloryAlign: "right"
+        ], range: first)
         view.refreshRenderedBlocks()
         let style = view.textStorage?.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
         XCTAssertEqual(style?.alignment, .right)

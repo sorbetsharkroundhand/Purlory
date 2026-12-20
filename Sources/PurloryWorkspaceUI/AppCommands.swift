@@ -1,10 +1,10 @@
 import AppKit
+import PurloryDocumentEngine
+import PurloryFoundation
+import PurloryIntelligence
+import PurloryStorage
 import SwiftUI
 import UniformTypeIdentifiers
-import PurloryFoundation
-import PurloryStorage
-import PurloryDocumentEngine
-import PurloryIntelligence
 
 /// 메뉴 막대 명령 (에디터 v3 — 상용 v1.0).
 ///
@@ -16,6 +16,7 @@ import PurloryIntelligence
 struct HasPurloryEditorKey: FocusedValueKey {
     typealias Value = Bool
 }
+
 extension FocusedValues {
     var hasPurloryEditor: Bool? {
         get { self[HasPurloryEditorKey.self] }
@@ -90,11 +91,11 @@ public struct PurloryCommands: Commands {
         palette: PaletteSettings,
         vaultRuntime: VaultWorkspaceRuntime? = nil
     ) {
-        self._session = Bindable(wrappedValue: session)
+        _session = Bindable(wrappedValue: session)
         self.startup = startup
         self.projectStore = projectStore
-        self._editorRequests = ObservedObject(wrappedValue: editorRequests)
-        self._palette = ObservedObject(wrappedValue: palette)
+        _editorRequests = ObservedObject(wrappedValue: editorRequests)
+        _palette = ObservedObject(wrappedValue: palette)
         self.vaultRuntime = vaultRuntime
     }
 
@@ -109,8 +110,8 @@ public struct PurloryCommands: Commands {
                 ProjectCommandActions(session: session).newDocument(.manuscript)
                 editorRequests.focusEditor()
             }
-                .keyboardShortcut("n", modifiers: .command)
-                .disabled(!hasWorkspace || session.isTransitioning)
+            .keyboardShortcut("n", modifiers: .command)
+            .disabled(!hasWorkspace || session.isTransitioning)
 
             Divider()
 
@@ -136,8 +137,9 @@ public struct PurloryCommands: Commands {
             Divider()
             Button("이전 라이브러리를 프로젝트로 열기") {
                 Task {
-                    do { try await startup.openLegacyLibrary(); editorRequests.focusEditor() }
-                    catch { presentError(title: "이전 원고를 열지 못했습니다", error: error) }
+                    do { try await startup.openLegacyLibrary()
+                        editorRequests.focusEditor()
+                    } catch { presentError(title: "이전 원고를 열지 못했습니다", error: error) }
                 }
             }
             .disabled(session.isTransitioning || session.phase == .loading)
@@ -183,58 +185,58 @@ public struct PurloryCommands: Commands {
         // 편집 대상 명령이므로 에디터 포커스가 없으면 메뉴째 비활성 (이슈 #26).
         CommandMenu("서식") {
             Group {
-            Button("굵게") { send(#selector(BlockTextView.purloryFormatBold(_:))) }
-                .keyboardShortcut("b", modifiers: .command)
-            Button("기울임") { send(#selector(BlockTextView.purloryFormatItalic(_:))) }
-                .keyboardShortcut("i", modifiers: .command)
-            Button("취소선") { send(#selector(BlockTextView.purloryFormatStrikethrough(_:))) }
-                .keyboardShortcut("x", modifiers: [.command, .shift])
-            Button("형광펜 하이라이트") { send(#selector(BlockTextView.purloryFormatHighlight(_:))) }
-                .keyboardShortcut("h", modifiers: [.command, .shift])
-            Button("인라인 코드") { send(#selector(BlockTextView.purloryFormatCode(_:))) }
-                .keyboardShortcut("c", modifiers: [.command, .shift])
-            Button("링크 삽입") { send(#selector(BlockTextView.purloryFormatLink(_:))) }
-                .keyboardShortcut("l", modifiers: .command)
+                Button("굵게") { send(#selector(BlockTextView.purloryFormatBold(_:))) }
+                    .keyboardShortcut("b", modifiers: .command)
+                Button("기울임") { send(#selector(BlockTextView.purloryFormatItalic(_:))) }
+                    .keyboardShortcut("i", modifiers: .command)
+                Button("취소선") { send(#selector(BlockTextView.purloryFormatStrikethrough(_:))) }
+                    .keyboardShortcut("x", modifiers: [.command, .shift])
+                Button("형광펜 하이라이트") { send(#selector(BlockTextView.purloryFormatHighlight(_:))) }
+                    .keyboardShortcut("h", modifiers: [.command, .shift])
+                Button("인라인 코드") { send(#selector(BlockTextView.purloryFormatCode(_:))) }
+                    .keyboardShortcut("c", modifiers: [.command, .shift])
+                Button("링크 삽입") { send(#selector(BlockTextView.purloryFormatLink(_:))) }
+                    .keyboardShortcut("l", modifiers: .command)
 
-            Divider()
+                Divider()
 
-            Button("본문") { send(#selector(BlockTextView.purloryBodyText(_:))) }
-                .keyboardShortcut("0", modifiers: [.command, .option])
-            Button("제목 1") { send(#selector(BlockTextView.purloryHeading1(_:))) }
-                .keyboardShortcut("1", modifiers: [.command, .option])
-            Button("제목 2") { send(#selector(BlockTextView.purloryHeading2(_:))) }
-                .keyboardShortcut("2", modifiers: [.command, .option])
-            Button("제목 3") { send(#selector(BlockTextView.purloryHeading3(_:))) }
-                .keyboardShortcut("3", modifiers: [.command, .option])
-            Button("제목 4") { send(#selector(BlockTextView.purloryHeading4(_:))) }
-                .keyboardShortcut("4", modifiers: [.command, .option])
-            Button("제목 5") { send(#selector(BlockTextView.purloryHeading5(_:))) }
-                .keyboardShortcut("5", modifiers: [.command, .option])
-            Button("제목 6") { send(#selector(BlockTextView.purloryHeading6(_:))) }
-                .keyboardShortcut("6", modifiers: [.command, .option])
+                Button("본문") { send(#selector(BlockTextView.purloryBodyText(_:))) }
+                    .keyboardShortcut("0", modifiers: [.command, .option])
+                Button("제목 1") { send(#selector(BlockTextView.purloryHeading1(_:))) }
+                    .keyboardShortcut("1", modifiers: [.command, .option])
+                Button("제목 2") { send(#selector(BlockTextView.purloryHeading2(_:))) }
+                    .keyboardShortcut("2", modifiers: [.command, .option])
+                Button("제목 3") { send(#selector(BlockTextView.purloryHeading3(_:))) }
+                    .keyboardShortcut("3", modifiers: [.command, .option])
+                Button("제목 4") { send(#selector(BlockTextView.purloryHeading4(_:))) }
+                    .keyboardShortcut("4", modifiers: [.command, .option])
+                Button("제목 5") { send(#selector(BlockTextView.purloryHeading5(_:))) }
+                    .keyboardShortcut("5", modifiers: [.command, .option])
+                Button("제목 6") { send(#selector(BlockTextView.purloryHeading6(_:))) }
+                    .keyboardShortcut("6", modifiers: [.command, .option])
 
-            Divider()
+                Divider()
 
-            Button("글머리 목록") { send(#selector(BlockTextView.purloryBulletList(_:))) }
-                .keyboardShortcut("8", modifiers: [.command, .shift])
-            Button("번호 목록") { send(#selector(BlockTextView.purloryNumberedList(_:))) }
-                .keyboardShortcut("7", modifiers: [.command, .shift])
-            Button("인용") { send(#selector(BlockTextView.purloryQuoteBlock(_:))) }
-            Button("코드 블록") { send(#selector(BlockTextView.purloryCodeBlock(_:))) }
+                Button("글머리 목록") { send(#selector(BlockTextView.purloryBulletList(_:))) }
+                    .keyboardShortcut("8", modifiers: [.command, .shift])
+                Button("번호 목록") { send(#selector(BlockTextView.purloryNumberedList(_:))) }
+                    .keyboardShortcut("7", modifiers: [.command, .shift])
+                Button("인용") { send(#selector(BlockTextView.purloryQuoteBlock(_:))) }
+                Button("코드 블록") { send(#selector(BlockTextView.purloryCodeBlock(_:))) }
 
-            Divider()
+                Divider()
 
-            Button("문단 위로 이동") { send(#selector(BlockTextView.purloryMoveParagraphUp(_:))) }
-                .keyboardShortcut(.upArrow, modifiers: [.option])
-            Button("문단 아래로 이동") { send(#selector(BlockTextView.purloryMoveParagraphDown(_:))) }
-                .keyboardShortcut(.downArrow, modifiers: [.option])
+                Button("문단 위로 이동") { send(#selector(BlockTextView.purloryMoveParagraphUp(_:))) }
+                    .keyboardShortcut(.upArrow, modifiers: [.option])
+                Button("문단 아래로 이동") { send(#selector(BlockTextView.purloryMoveParagraphDown(_:))) }
+                    .keyboardShortcut(.downArrow, modifiers: [.option])
 
-            Divider()
+                Divider()
 
-            Button("이미지 삽입…") { send(#selector(BlockTextView.insertImageFromMenu(_:))) }
-                .keyboardShortcut("i", modifiers: [.command, .shift])
-            Button("원본 마크다운 소스 보기 전환") { send(#selector(BlockTextView.purloryToggleSourceMode(_:))) }
-                .keyboardShortcut("/", modifiers: .command)
+                Button("이미지 삽입…") { send(#selector(BlockTextView.insertImageFromMenu(_:))) }
+                    .keyboardShortcut("i", modifiers: [.command, .shift])
+                Button("원본 마크다운 소스 보기 전환") { send(#selector(BlockTextView.purloryToggleSourceMode(_:))) }
+                    .keyboardShortcut("/", modifiers: .command)
             }
             .disabled(hasPurloryEditor != true)
         }
@@ -251,8 +253,8 @@ public struct PurloryCommands: Commands {
                     toggleTheme: { appearance = effectiveDark ? "light" : "dark" }
                 )
             }
-                .keyboardShortcut("p", modifiers: [.command, .shift])
-                .disabled(!session.isEditorEditable || session.isTransitioning || session.phase == .loading)
+            .keyboardShortcut("p", modifiers: [.command, .shift])
+            .disabled(!session.isEditorEditable || session.isTransitioning || session.phase == .loading)
             Button("원문 확인·질문…") { SourceSearchPanel.present(session: session, requests: editorRequests) }
                 .keyboardShortcut("k", modifiers: [.command, .option])
                 .disabled(!session.isEditorEditable || session.isTransitioning || session.phase == .loading)
@@ -268,17 +270,17 @@ public struct PurloryCommands: Commands {
                     if let spatial = editorRequests.spatialWorkspace { spatial.openSearch(scope: .document) }
                     else { send(#selector(BlockTextView.purloryFindInDocument(_:))) }
                 }
-                    .keyboardShortcut("f", modifiers: .command)
+                .keyboardShortcut("f", modifiers: .command)
                 Button("다음 찾기") {
                     if let advance = editorRequests.spatialWorkspace?.advanceSearch { advance(1) }
                     else { send(#selector(BlockTextView.purloryFindNext(_:))) }
                 }
-                    .keyboardShortcut("g", modifiers: .command)
+                .keyboardShortcut("g", modifiers: .command)
                 Button("이전 찾기") {
                     if let advance = editorRequests.spatialWorkspace?.advanceSearch { advance(-1) }
                     else { send(#selector(BlockTextView.purloryFindPrevious(_:))) }
                 }
-                    .keyboardShortcut("g", modifiers: [.command, .shift])
+                .keyboardShortcut("g", modifiers: [.command, .shift])
             }
             .disabled(hasPurloryEditor != true)
 
@@ -327,8 +329,8 @@ public struct PurloryCommands: Commands {
     /// 편집 대상 명령 공통 — 에디터 포커스가 없으면 비활성(무반응 제거, 이슈 #26).
     @ViewBuilder
     private func editCommand<Content: View>(_ title: String, shortcut: KeyEquivalent? = nil,
-        modifiers: EventModifiers = [.command], _ action: @escaping () -> Void,
-        @ViewBuilder content: () -> Content) -> some View {
+                                            modifiers: EventModifiers = [.command], _ action: @escaping () -> Void,
+                                            @ViewBuilder content: () -> Content) -> some View {
         Button(title, action: action)
             .modifier(OptionalShortcut(shortcut: shortcut, modifiers: modifiers))
             .disabled(hasPurloryEditor != true)
@@ -370,11 +372,16 @@ public struct PurloryCommands: Commands {
     }
 
     private func presentFolderImport(legacyArchive: Bool = false) {
-        guard let selection = legacyArchive ? ProjectImportPanel.selectLegacyArchive() : ProjectImportPanel.select() else { return }
+        guard let selection = legacyArchive ? ProjectImportPanel.selectLegacyArchive() : ProjectImportPanel.select()
+        else { return }
         Task { @MainActor in
             do {
                 try await ImportProjectCoordinator(store: projectStore, session: session)
-                    .importFolder(from: selection.directory, legacyMode: selection.legacyMode, legacyFileName: selection.legacyFileName)
+                    .importFolder(
+                        from: selection.directory,
+                        legacyMode: selection.legacyMode,
+                        legacyFileName: selection.legacyFileName
+                    )
                 editorRequests.focusEditor()
             } catch {
                 presentError(title: "가져오지 못했습니다", error: error)
@@ -414,7 +421,7 @@ public struct PurloryCommands: Commands {
 
     private func presentProjectExport(epub: Bool) {
         guard let document = session.selectedDocument, let assets = session.assetCatalog,
-            assets.projectID == session.activeProject?.id else { return }
+              assets.projectID == session.activeProject?.id else { return }
         let panel = NSSavePanel()
         let ext = epub ? "epub" : "md"
         panel.allowedContentTypes = [UTType(filenameExtension: ext) ?? .plainText]
@@ -447,7 +454,8 @@ public struct PurloryCommands: Commands {
     private func printActiveManuscript() {
         guard let body = session.selectedDocument?.body else { return }
         let page = NSTextView(
-            frame: NSRect(x: 0, y: 0, width: 620, height: 792))
+            frame: NSRect(x: 0, y: 0, width: 620, height: 792)
+        )
         page.textStorage?.setAttributedString(NSAttributedString(
             string: body.isEmpty ? "(빈 원고)" : body,
             attributes: [
@@ -457,8 +465,9 @@ public struct PurloryCommands: Commands {
                     let ps = NSMutableParagraphStyle()
                     ps.lineSpacing = 6
                     return ps
-                }(),
-            ]))
+                }()
+            ]
+        ))
         page.printView(nil)
     }
 
@@ -483,10 +492,10 @@ public struct PurloryCommands: Commands {
     /// 시스템 외형으로 판단한다.
     private var effectiveDark: Bool {
         switch appearance {
-        case "dark": return true
-        case "light": return false
+        case "dark": true
+        case "light": false
         default:
-            return NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         }
     }
 }

@@ -1,12 +1,11 @@
 import AppKit
+import PurloryIntelligence
 import SwiftMath
 import SwiftUI
 import UniformTypeIdentifiers
-import PurloryIntelligence
 
-// Caret, selection, Ghost and transient editing tools.
+/// Caret, selection, Ghost and transient editing tools.
 extension BlockTextView {
-
     /// 접근성 경로가 쓰는 현재 제안 스냅샷 — 시각 드로잉과 **같은 원천**이다 (#24).
     func ghostSnapshotForAccessibility() -> (text: String, generation: Int)? {
         guard let ghost = ghostText, !ghost.isEmpty else { return nil }
@@ -27,11 +26,11 @@ extension BlockTextView {
         overlayState.editingOverlayRefreshPending = true
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            self.overlayState.editingOverlayRefreshPending = false
-            let restart = self.overlayState.pendingCaretBlinkRestart
-            self.overlayState.pendingCaretBlinkRestart = false
-            guard self.window != nil else { return }
-            self.refreshActiveLineHighlight(restartBlink: restart)
+            overlayState.editingOverlayRefreshPending = false
+            let restart = overlayState.pendingCaretBlinkRestart
+            overlayState.pendingCaretBlinkRestart = false
+            guard window != nil else { return }
+            refreshActiveLineHighlight(restartBlink: restart)
         }
     }
 
@@ -91,7 +90,8 @@ extension BlockTextView {
         let range = selectedRange()
         guard range.length > 0, let layoutManager, let textContainer else { return nil }
         let glyphRange = layoutManager.glyphRange(
-            forCharacterRange: range, actualCharacterRange: nil)
+            forCharacterRange: range, actualCharacterRange: nil
+        )
         var rect = layoutManager.boundingRect(forGlyphRange: glyphRange, in: textContainer)
         // 문서 끝 개행까지 선택되면 여분 라인 프래그먼트에도 하이라이트가 걸친다.
         if range.upperBound >= (string as NSString).length {
@@ -108,11 +108,11 @@ extension BlockTextView {
     /// a container-wide band starts too far left in indented manuscripts.
     func activeParagraphRect() -> NSRect? {
         guard let window, window.firstResponder === self,
-            selectedRange().length == 0,
-            selectedRange().location != NSNotFound,
-            mediaState.selectedImageLocation == nil,
-            !isEditingMath,
-            let layoutManager, let textContainer
+              selectedRange().length == 0,
+              selectedRange().location != NSNotFound,
+              mediaState.selectedImageLocation == nil,
+              !isEditingMath,
+              let layoutManager, let textContainer
         else { return nil }
         let ns = string as NSString
         let caret = min(selectedRange().location, ns.length)
@@ -126,8 +126,8 @@ extension BlockTextView {
             let top = max(fragment.minY, used.minY - 2)
             let bottom = min(fragment.maxY, used.maxY + 2)
             let rect = NSRect(x: used.minX, y: top,
-                width: max(1, fragment.maxX - padding - used.minX),
-                height: max(1, bottom - top))
+                              width: max(1, fragment.maxX - padding - used.minX),
+                              height: max(1, bottom - top))
             bounds = bounds.map { $0.union(rect) } ?? rect
         }
         if paragraph.length > 0 {
@@ -162,7 +162,7 @@ extension BlockTextView {
         // 공백만 있는(단어 삭제용 같은) 사소한 선택이나 IME 조합 중이면 띄우지 않는다.
         let selected = sel.length > 0 ? (string as NSString).substring(with: sel) : ""
         guard sel.length > 0, !hasMarkedText(),
-            !selected.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+              !selected.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         else {
             hideSelectionToolbar()
             return
@@ -180,13 +180,17 @@ extension BlockTextView {
         overlayState.toolbarShowTask?.cancel()
         if let panel = overlayState.workspaceSelectionPanel {
             overlayState.workspaceSelectionPanel = nil
-            panel.parent?.removeChildWindow(panel); panel.orderOut(nil); panel.close()
+            panel.parent?.removeChildWindow(panel)
+            panel.orderOut(nil)
+            panel.close()
         }
         overlayState.toolbarHost?.removeFromSuperview()
     }
 
     func presentSelectionToolbar() {
-        guard isEditable, !hasMarkedText() else { hideSelectionToolbar(); return }
+        guard isEditable, !hasMarkedText() else { hideSelectionToolbar()
+            return
+        }
         guard let layoutManager, let textContainer else { return }
         let sel = selectedRange()
         guard sel.length > 0 else { return }
@@ -200,7 +204,9 @@ extension BlockTextView {
                 break
             }
         }
-        guard trimmedSel.length > 0 else { hideSelectionToolbar(); return }
+        guard trimmedSel.length > 0 else { hideSelectionToolbar()
+            return
+        }
         let glyphs = layoutManager.glyphRange(forCharacterRange: trimmedSel, actualCharacterRange: nil)
         var rect = layoutManager.boundingRect(forGlyphRange: glyphs, in: textContainer)
         rect.origin.x += textContainerOrigin.x
@@ -208,7 +214,9 @@ extension BlockTextView {
 
         let view = SelectionToolbarView(
             theme: palette, state: currentSelectionState(), onAction: { [weak self] action in self?.perform(action) },
-            onPolish: workspaceInteraction.map { interaction in { [weak interaction] in interaction?.polishSelection() } })
+            onPolish: workspaceInteraction
+                .map { interaction in { [weak interaction] in interaction?.polishSelection() } }
+        )
         let host: NSHostingView<SelectionToolbarView>
         if let existing = overlayState.toolbarHost {
             existing.rootView = view
@@ -223,24 +231,37 @@ extension BlockTextView {
             let anchor = window.convertToScreen(convert(rect, to: nil))
             let screen = window.screen?.visibleFrame ?? window.frame
             let panel = overlayState.workspaceSelectionPanel ?? WorkspaceSelectionPanel(contentRect: .zero,
-                styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+                                                                                        styleMask: [
+                                                                                            .borderless,
+                                                                                            .nonactivatingPanel
+                                                                                        ], backing: .buffered,
+                                                                                        defer: false)
             let appeared = overlayState.workspaceSelectionPanel == nil
             panel.becomesKeyOnlyIfNeeded = true
             panel.initialFirstResponder = nil
-            panel.title = "선택 서식"; panel.isReleasedWhenClosed = false
-            panel.isOpaque = false; panel.backgroundColor = .clear; panel.hasShadow = false
-            panel.hidesOnDeactivate = true; panel.level = .floating
-            panel.contentView = host; panel.setContentSize(size)
+            panel.title = "선택 서식"
+            panel.isReleasedWhenClosed = false
+            panel.isOpaque = false
+            panel.backgroundColor = .clear
+            panel.hasShadow = false
+            panel.hidesOnDeactivate = true
+            panel.level = .floating
+            panel.contentView = host
+            panel.setContentSize(size)
             host.layoutSubtreeIfNeeded()
             if appeared {
-                let point = CGPoint(x: min(screen.maxX - size.width - 8, max(screen.minX + 8, anchor.midX - size.width / 2)),
-                    y: min(screen.maxY - size.height - 8, anchor.maxY + 8))
+                let point = CGPoint(
+                    x: min(screen.maxX - size.width - 8, max(screen.minX + 8, anchor.midX - size.width / 2)),
+                    y: min(screen.maxY - size.height - 8, anchor.maxY + 8)
+                )
                 panel.setFrameOrigin(.init(x: point.x, y: point.y - 4))
                 window.addChildWindow(panel, ordered: .above)
                 panel.alphaValue = 0.01
                 panel.orderFront(nil)
                 panel.makeFirstResponder(nil)
-                WorkspaceHTMLStyle.animate(0.22) { panel.animator().alphaValue = 1; panel.animator().setFrameOrigin(point) }
+                WorkspaceHTMLStyle.animate(0.22) { panel.animator().alphaValue = 1
+                    panel.animator().setFrameOrigin(point)
+                }
             } else if !panel.isKeyWindow {
                 panel.makeFirstResponder(nil)
             }
@@ -254,7 +275,8 @@ extension BlockTextView {
             let old = host.frame
             host.frame = NSRect(
                 x: old.midX - size.width / 2, y: old.minY,
-                width: size.width, height: size.height)
+                width: size.width, height: size.height
+            )
             return
         }
         // 선택 위 중앙 — 문서 맨 위라 걸리면 선택 아래로 내린다 (flipped 좌표).
@@ -263,10 +285,12 @@ extension BlockTextView {
         origin.x = max(8, min(origin.x, bounds.width - size.width - 8))
         host.frame = NSRect(origin: origin, size: size)
         addSubview(host)
-        if editorialWorkspaceStyle && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            host.alphaValue = 0; host.frame.origin.y += 4
+        if editorialWorkspaceStyle, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            host.alphaValue = 0
+            host.frame.origin.y += 4
             WorkspaceHTMLStyle.animate(0.22) {
-                host.animator().alphaValue = 1; host.animator().setFrameOrigin(origin)
+                host.animator().alphaValue = 1
+                host.animator().setFrameOrigin(origin)
             }
         }
     }
@@ -316,8 +340,8 @@ extension BlockTextView {
     func syncCaretView(restartBlink: Bool) -> (line: CaretLineGeometry, caretRect: NSRect)? {
         let visible =
             window?.firstResponder === self
-            && selectedRange().length == 0
-            && mediaState.selectedImageLocation == nil
+                && selectedRange().length == 0
+                && mediaState.selectedImageLocation == nil
         guard visible, let line = caretLineGeometry(), let rect = caretRectInView() else {
             overlayState.caretBlinkTimer?.invalidate()
             overlayState.caretBlinkTimer = nil
@@ -329,8 +353,8 @@ extension BlockTextView {
         let glyphTop = font.capHeight + (font.ascender - font.capHeight) * 0.4
         var caret = rect
         caret.origin.y = baseline - glyphTop
-        caret.size.height = max(1, glyphTop - font.descender)  // descender 음수
-        caret.size.width = 2  // firstRect의 캐럿 폭은 0 — 얇은 표준 폭으로.
+        caret.size.height = max(1, glyphTop - font.descender) // descender 음수
+        caret.size.width = 2 // firstRect의 캐럿 폭은 0 — 얇은 표준 폭으로.
         let moved = caretView.isHidden || caretView.frame != caret
         let colorChanged = caretView.layer?.backgroundColor != insertionPointColor.cgColor
         if moved || colorChanged {
@@ -360,7 +384,10 @@ extension BlockTextView {
             existing.fireDate = nextFireDate
             return
         }
-        overlayState.caretBlinkTimer = Timer.scheduledTimer(withTimeInterval: EditorTiming.caretBlinkInterval, repeats: true) {
+        overlayState.caretBlinkTimer = Timer.scheduledTimer(
+            withTimeInterval: EditorTiming.caretBlinkInterval,
+            repeats: true
+        ) {
             [weak self] timer in
             guard self != nil else {
                 timer.invalidate()
@@ -400,7 +427,7 @@ extension BlockTextView {
     /// pill을 대화 마지막 줄 끝 아래에 놓는다 — 화면을 흔들지 않는다 (§3 조용한 UI).
     func layoutConversationPrompt() {
         guard let range = overlayState.conversationPromptRange,
-            let layoutManager, let textContainer
+              let layoutManager, let textContainer
         else {
             conversationPromptView.isHidden = true
             return
@@ -422,7 +449,8 @@ extension BlockTextView {
         frame.size.height += 6
         frame.origin.x = min(
             bounding.maxX + origin.x - frame.width,
-            bounds.width - frame.width - textContainerInset.width)
+            bounds.width - frame.width - textContainerInset.width
+        )
         frame.origin.x = max(frame.origin.x, origin.x + 4)
         frame.origin.y = bounding.maxY + origin.y + 4
         label.frame = frame
@@ -432,7 +460,7 @@ extension BlockTextView {
     /// 블록 전체의 아주 약한 배경 하이라이트 — draw(_:)가 본문 아래에 깐다.
     func drawConversationHighlight(in dirtyRect: NSRect) {
         guard let range = overlayState.conversationPromptRange,
-            let layoutManager, let textContainer
+              let layoutManager, let textContainer
         else { return }
         let glyphs = layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
         guard glyphs.length > 0 else { return }
@@ -496,8 +524,8 @@ extension BlockTextView {
         }
 
         guard let ghost = ghostText, !ghost.isEmpty,
-            !hasMarkedText(),
-            selectedRange().length == 0
+              !hasMarkedText(),
+              selectedRange().length == 0
         else { return }
         let caretRect: NSRect
         let lineGeometry: CaretLineGeometry?
@@ -514,7 +542,7 @@ extension BlockTextView {
         let font = (typingAttributes[.font] as? NSFont) ?? bodyFont
         let attributes: [NSAttributedString.Key: Any] = [
             .font: font,
-            .foregroundColor: palette.ghostSuggestion.withAlphaComponent(overlayState.ghostOpacity),
+            .foregroundColor: palette.ghostSuggestion.withAlphaComponent(overlayState.ghostOpacity)
         ]
         // 프래그먼트 top(caretRect.minY)이 아니라 본문 글리프와 같은
         // 베이스라인에 맞춰야 실제 글자 높이와 일치한다 (줄 간격과 무관하게).
@@ -524,8 +552,8 @@ extension BlockTextView {
         // 커서 오른쪽 남은 폭 — 줄 끝·좁은 창에서 클리핑되지 않게 (#24).
         let inlineAvailable = containerWidth - caretRect.maxX + textContainerOrigin.x
         if Self.ghostFitsInline(
-            textWidth: attributed.size().width, availableWidth: inlineAvailable)
-        {
+            textWidth: attributed.size().width, availableWidth: inlineAvailable
+        ) {
             attributed.draw(at: NSPoint(x: caretRect.maxX, y: y))
             return
         }
@@ -533,7 +561,8 @@ extension BlockTextView {
         let wrappedWidth = max(120, containerWidth)
         var bounding = attributed.boundingRect(
             with: NSSize(width: wrappedWidth, height: .greatestFiniteMagnitude),
-            options: [.usesLineFragmentOrigin])
+            options: [.usesLineFragmentOrigin]
+        )
         let lineHeight = ceil(font.ascender - font.descender + font.leading)
         bounding.size.height = min(bounding.height, CGFloat(Self.ghostMaxLines) * lineHeight)
         // NSTextView/TextKit view coordinates are flipped (Y grows downward).  The old
@@ -544,12 +573,15 @@ extension BlockTextView {
         let wrappedY = Self.ghostWrappedOriginY(
             currentLineFragment: lineGeometry?.fragment,
             caretRect: caretRect,
-            fallbackLineHeight: lineHeight)
+            fallbackLineHeight: lineHeight
+        )
         attributed.draw(
             with: NSRect(
                 x: textContainerOrigin.x + 2, y: wrappedY,
-                width: wrappedWidth, height: bounding.height),
-            options: [.usesLineFragmentOrigin])
+                width: wrappedWidth, height: bounding.height
+            ),
+            options: [.usesLineFragmentOrigin]
+        )
     }
 
     /// Whether the Ghost suggestion still fits to the right of the caret.
@@ -584,8 +616,9 @@ extension BlockTextView {
             element: self, notification: .announcementRequested,
             userInfo: [
                 .announcement: message,
-                .priority: NSAccessibilityPriorityLevel.low,
-            ])
+                .priority: NSAccessibilityPriorityLevel.low
+            ]
+        )
     }
 
     /// 제안 등장 안내 — 내용과 조작법을 함께 (완료 조건 1).
@@ -597,7 +630,7 @@ extension BlockTextView {
     /// 대체한다(상위 클래스 선언이 없어 override는 불가). #24
     @objc(accessibilityValue)
     public func accessibilityValue() -> Any? {
-        return ghostAwareAccessibilityValue()
+        ghostAwareAccessibilityValue()
     }
 
     /// 실제 조립 본체 — 위트니스와 테스트가 공유한다(모듈 내 자기 호출은
@@ -699,7 +732,8 @@ extension BlockTextView {
                     x: rect.minX + origin.x - 3,
                     y: topY,
                     width: rect.width + 6,
-                    height: max(1, bottomY - topY))
+                    height: max(1, bottomY - topY)
+                )
                 lineUnion = lineUnion.map { $0.union(r) } ?? r
             }
             if let lineUnion {
@@ -717,12 +751,12 @@ extension BlockTextView {
         // 별도 폴리곤으로 분리해 빈 공간을 가로지르지 않게 한다.
         var groups: [[NSRect]] = [[rawRects[0]]]
         let maxBridgeGap = lineSpacing + 4
-        for i in 1..<rawRects.count {
-            let prev = groups[groups.count - 1].last!
+        for i in 1 ..< rawRects.count {
+            guard let prev = groups[groups.count - 1].last else { continue }
             let curr = rawRects[i]
             let verticalGap = curr.minY - prev.maxY
             let horizontalOverlap = min(prev.maxX, curr.maxX) - max(prev.minX, curr.minX)
-            if verticalGap <= maxBridgeGap && horizontalOverlap > 2 {
+            if verticalGap <= maxBridgeGap, horizontalOverlap > 2 {
                 groups[groups.count - 1].append(curr)
             } else {
                 groups.append([curr])
@@ -735,15 +769,15 @@ extension BlockTextView {
 
         for var rects in groups {
             let n = rects.count
-            for i in 0..<(n - 1) {
+            for i in 0 ..< (n - 1) {
                 rects[i].size.height = rects[i + 1].minY - rects[i].minY
             }
             rects[0].origin.y += 0.5
             rects[0].size.height -= 0.5
             rects[n - 1].size.height -= 0.5
 
-            for _ in 0..<2 {
-                for i in 0..<(n - 1) {
+            for _ in 0 ..< 2 {
+                for i in 0 ..< (n - 1) {
                     if abs(rects[i].minX - rects[i + 1].minX) < snap {
                         let x = min(rects[i].minX, rects[i + 1].minX)
                         rects[i].size.width = rects[i].maxX - x
@@ -761,7 +795,7 @@ extension BlockTextView {
 
             var corners: [CGPoint] = []
             corners.append(CGPoint(x: rects[0].maxX, y: rects[0].minY))
-            for i in 0..<(n - 1) where abs(rects[i].maxX - rects[i + 1].maxX) > 0.5 {
+            for i in 0 ..< (n - 1) where abs(rects[i].maxX - rects[i + 1].maxX) > 0.5 {
                 corners.append(CGPoint(x: rects[i].maxX, y: rects[i].maxY))
                 corners.append(CGPoint(x: rects[i + 1].maxX, y: rects[i].maxY))
             }
@@ -776,21 +810,22 @@ extension BlockTextView {
             let first = corners[0]
             let last = corners[corners.count - 1]
             combinedPath.move(to: CGPoint(x: (first.x + last.x) / 2, y: (first.y + last.y) / 2))
-            for i in 0..<corners.count {
+            for i in 0 ..< corners.count {
                 let prev = i == 0 ? last : corners[i - 1]
                 let c = corners[i]
                 let next = corners[(i + 1) % corners.count]
                 let r = min(
                     radius,
                     hypot(c.x - prev.x, c.y - prev.y) / 2,
-                    hypot(next.x - c.x, next.y - c.y) / 2)
+                    hypot(next.x - c.x, next.y - c.y) / 2
+                )
                 combinedPath.addArc(tangent1End: c, tangent2End: next, radius: max(r, 0))
             }
             combinedPath.closeSubpath()
         }
 
         guard combinedPath.boundingBoxOfPath.intersects(dirtyRect),
-            let ctx = NSGraphicsContext.current?.cgContext
+              let ctx = NSGraphicsContext.current?.cgContext
         else { return }
         ctx.saveGState()
         ctx.addPath(combinedPath)
@@ -808,7 +843,8 @@ extension BlockTextView {
         let caret = selectedRange().location
         guard caret != NSNotFound else { return nil }
         let screenRect = firstRect(
-            forCharacterRange: NSRange(location: caret, length: 0), actualRange: nil)
+            forCharacterRange: NSRange(location: caret, length: 0), actualRange: nil
+        )
         guard screenRect.height > 0 else { return nil }
         let windowRect = window.convertFromScreen(screenRect)
         return convert(windowRect, from: nil)
@@ -836,7 +872,8 @@ extension BlockTextView {
                 return CaretLineGeometry(
                     fragment: extra.offsetBy(dx: origin.x, dy: origin.y),
                     baselineY: origin.y + extra.minY
-                        + layoutManager.defaultBaselineOffset(for: caretLineFont()))
+                        + layoutManager.defaultBaselineOffset(for: caretLineFont())
+                )
             }
         }
         guard ns.length > 0 else { return nil }
@@ -847,7 +884,8 @@ extension BlockTextView {
         guard layoutManager.isValidGlyphIndex(glyphIndex) else { return nil }
         var glyphRange = NSRange()
         var fragment = layoutManager.lineFragmentRect(
-            forGlyphAt: glyphIndex, effectiveRange: &glyphRange)
+            forGlyphAt: glyphIndex, effectiveRange: &glyphRange
+        )
         // A soft-wrap boundary has two insertion positions. Upstream affinity
         // belongs to the preceding visual line, never across an explicit break.
         if selectionAffinity == .upstream, caret > 0, caret < ns.length,
@@ -858,16 +896,22 @@ extension BlockTextView {
         }
         guard fragment.height > 0 else { return nil }
         let lineChars = layoutManager.characterRange(forGlyphRange: glyphRange, actualGlyphRange: nil)
-        let isEmptyBreakLine = lineChars.length > 0 && (lineChars.location..<min(lineChars.upperBound, ns.length)).allSatisfy {
-            [0x0A, 0x0D, 0x2028, 0x2029].contains(Int(ns.character(at: $0)))
-        }
+        let isEmptyBreakLine = lineChars.length > 0 && (lineChars.location ..< min(lineChars.upperBound, ns.length))
+            .allSatisfy {
+                [0x0A, 0x0D, 0x2028, 0x2029].contains(Int(ns.character(at: $0)))
+            }
         let baselineOffset: CGFloat
         if isEmptyBreakLine {
             // TextKit 1 places a break-only line's glyph location at the bottom of its line box
             // (including lineSpacing); use the line's font baseline so empty lines match typed lines.
-            let lineFont = (textStorage?.attribute(.font, at: lineChars.location, effectiveRange: nil) as? NSFont) ?? caretLineFont()
+            let lineFont = (textStorage?.attribute(.font, at: lineChars.location, effectiveRange: nil) as? NSFont) ??
+                caretLineFont()
             let spacingBefore: CGFloat = (lineChars.location > 0 && lineChars.location == caretPara.location)
-                ? ((textStorage?.attribute(.paragraphStyle, at: lineChars.location, effectiveRange: nil) as? NSParagraphStyle)?.paragraphSpacingBefore ?? 0)
+                ? ((textStorage?.attribute(
+                    .paragraphStyle,
+                    at: lineChars.location,
+                    effectiveRange: nil
+                ) as? NSParagraphStyle)?.paragraphSpacingBefore ?? 0)
                 : 0
             baselineOffset = spacingBefore + layoutManager.defaultBaselineOffset(for: lineFont)
         } else {
@@ -875,12 +919,17 @@ extension BlockTextView {
         }
         return CaretLineGeometry(
             fragment: fragment.offsetBy(dx: origin.x, dy: origin.y),
-            baselineY: origin.y + fragment.minY + baselineOffset)
+            baselineY: origin.y + fragment.minY + baselineOffset
+        )
     }
 
-    func caretLineFragmentRectInView() -> NSRect? { caretLineGeometry()?.fragment }
+    func caretLineFragmentRectInView() -> NSRect? {
+        caretLineGeometry()?.fragment
+    }
 
-    func caretBaselineY() -> CGFloat? { caretLineGeometry()?.baselineY }
+    func caretBaselineY() -> CGFloat? {
+        caretLineGeometry()?.baselineY
+    }
 
     // MARK: 타자기 존 스크롤
 
@@ -908,6 +957,8 @@ extension BlockTextView {
         _ = scrollToVisible(
             NSRect(
                 x: inView.minX, y: inView.minY,
-                width: max(1, inView.width), height: inView.height + gutter))
+                width: max(1, inView.width), height: inView.height + gutter
+            )
+        )
     }
 }

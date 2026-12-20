@@ -1,9 +1,9 @@
-@testable import PurloryIntelligence
-@testable import PurloryDocumentEngine
 import Foundation
-import XCTest
 @testable import PurloryCore
+@testable import PurloryDocumentEngine
+@testable import PurloryIntelligence
 @testable import PurloryWorkspaceUI
+import XCTest
 
 final class WritingProseProjectionTests: XCTestCase {
     func testProseExclusionsAndReversibleOffsets() throws {
@@ -47,7 +47,10 @@ final class WritingProseProjectionTests: XCTestCase {
         let window = try XCTUnwrap(index.windows(intersecting: .init(location: 0, length: source.utf16.count)).first)
         let ns = window.text as NSString
         let first = ns.range(of: "같은 말")
-        let second = ns.range(of: "같은 말", range: NSRange(location: NSMaxRange(first), length: ns.length - NSMaxRange(first)))
+        let second = ns.range(
+            of: "같은 말",
+            range: NSRange(location: NSMaxRange(first), length: ns.length - NSMaxRange(first))
+        )
         let a = try XCTUnwrap(window.contiguousSourceRange(for: .init(first)))
         let b = try XCTUnwrap(window.contiguousSourceRange(for: .init(second)))
         XCTAssertNotEqual(a.location, b.location)
@@ -76,13 +79,21 @@ final class WritingProseProjectionTests: XCTestCase {
     }
 
     func testMixedMarkupMapsAreExactAndSourceIsRetained() throws {
-        let fragments = ["일반 문장🙂한 ", "할**수** 있다. ", "`코드` ",
-                         "[**말**](https://example.invalid) ", "$x_y$ ", "![그림](asset.png) ",
-                         "<font size=\"18\">가 *나*</font> ", "\n```\n코드\n```\n", "\n$$\nx\n$$\n"]
+        let fragments = [
+            "일반 문장🙂한 ",
+            "할**수** 있다. ",
+            "`코드` ",
+            "[**말**](https://example.invalid) ",
+            "$x_y$ ",
+            "![그림](asset.png) ",
+            "<font size=\"18\">가 *나*</font> ",
+            "\n```\n코드\n```\n",
+            "\n$$\nx\n$$\n"
+        ]
         var seed: UInt64 = 42
-        for _ in 0..<20 {
-            let source = (0..<100).map { _ in
-                seed = seed &* 6364136223846793005 &+ 1
+        for _ in 0 ..< 20 {
+            let source = (0 ..< 100).map { _ in
+                seed = seed &* 6_364_136_223_846_793_005 &+ 1
                 return fragments[Int(seed % UInt64(fragments.count))]
             }.joined()
             let blocks = WritingProseProjection.blocks(source: source)
@@ -100,7 +111,7 @@ final class WritingProseProjectionTests: XCTestCase {
         }
     }
 
-    func testProjectionSharesMathAndBlockDelimiterSemantics() throws {
+    func testProjectionSharesMathAndBlockDelimiterSemantics() {
         let source = ">literal\n$$$\n이어지는 문장\n  $$\n숨긴수식\n$$\n달러 \\$x\\$ 와 $5와 $10. $x$ 뒷문장"
         let index = WritingProjectionIndex()
         index.reset(source: source)
@@ -113,14 +124,17 @@ final class WritingProseProjectionTests: XCTestCase {
         XCTAssertTrue(prose.contains("뒷문장"))
         let sourceMath = (source as NSString).range(of: "$x$", options: .backwards)
         for window in index.windows(intersecting: .init(location: 0, length: source.utf16.count)) {
-            XCTAssertFalse(window.segments.contains { $0.eligible && NSIntersectionRange($0.source, sourceMath).length > 0 })
+            XCTAssertFalse(window.segments
+                .contains { $0.eligible && NSIntersectionRange($0.source, sourceMath).length > 0 })
         }
     }
 
     func testBalancedLinkAndImageDestinationsNeverBecomeProse() {
-        for source in ["[보이는 말](https://example.invalid/(x)/비밀주소 \"비밀제목\") 끝",
-                       "[보이는 말](<https://example.invalid/비밀주소>) 끝",
-                       "![비밀설명](folder/(x)/비밀주소.png){width=120} 끝"] {
+        for source in [
+            "[보이는 말](https://example.invalid/(x)/비밀주소 \"비밀제목\") 끝",
+            "[보이는 말](<https://example.invalid/비밀주소>) 끝",
+            "![비밀설명](folder/(x)/비밀주소.png){width=120} 끝"
+        ] {
             let index = WritingProjectionIndex()
             index.reset(source: source)
             let prose = index.windows(intersecting: .init(location: 0, length: source.utf16.count)).map(\.text).joined()
@@ -140,7 +154,11 @@ final class WritingProseProjectionTests: XCTestCase {
         let label = "말\\"[...], destination = "주소\\"[...], title = "\"제목\\"[...]
         XCTAssertNil(ImageReferenceParser.scanAlt(label, from: label.startIndex))
         XCTAssertNil(ImageReferenceParser.scanPlainDestination(destination, from: destination.startIndex))
-        XCTAssertNil(ImageReferenceParser.scanUntilUnescaped(destination, from: destination.startIndex, stoppingAt: ">"))
+        XCTAssertNil(ImageReferenceParser.scanUntilUnescaped(
+            destination,
+            from: destination.startIndex,
+            stoppingAt: ">"
+        ))
         XCTAssertNil(ImageReferenceParser.scanTitle(title, from: title.startIndex))
     }
 
@@ -156,8 +174,8 @@ final class WritingProseProjectionTests: XCTestCase {
         XCTAssertEqual(multiZero.count, 1)
         XCTAssertEqual(multiZero.first?.range, NSRange(location: 0, length: 5))
 
-        let repeatedDollars = String(repeating: "$$", count: 2_048)
-        let asymmetricSkips = (0..<2_048).map { NSRange(location: $0 * 2 + 1, length: 1) }
+        let repeatedDollars = String(repeating: "$$", count: 2048)
+        let asymmetricSkips = (0 ..< 2048).map { NSRange(location: $0 * 2 + 1, length: 1) }
         let start = ContinuousClock.now
         let regions = MathScanner.regions(in: repeatedDollars, skipping: asymmetricSkips)
         let elapsed = start.duration(to: .now)
@@ -174,12 +192,19 @@ final class WritingProseProjectionTests: XCTestCase {
             "[첫째](https://a/**1**) 사이 [둘째](https://b/~~2~~)",
             "[첫째](https://a/1 '<font color=\"#112233\">') 사이 [둘째](https://b/2 '</font>')",
             "[첫째](https://a/1 \"title $1\") 사이 [둘째](https://b/2 \"title $2\")",
-            "[첫째](https://a/1 \"title `1\") 사이 [둘째](https://b/2 \"title `2\")",
+            "[첫째](https://a/1 \"title `1\") 사이 [둘째](https://b/2 \"title `2\")"
         ]
         for line in successive {
             let spans = MarkdownInlineScanner.scan(line)
             XCTAssertEqual(spans.map(\.text).joined(), line, "Delimiters inside URLs must not strip markers in \(line)")
-            XCTAssertTrue(spans.allSatisfy { !$0.style.code && !$0.style.italic && !$0.style.bold && !$0.style.strikethrough && $0.style.color == nil }, line)
+            XCTAssertTrue(
+                spans
+                    .allSatisfy {
+                        !$0.style.code && !$0.style.italic && !$0.style.bold && !$0.style.strikethrough && $0.style
+                            .color == nil
+                    },
+                line
+            )
 
             let index = WritingProjectionIndex()
             index.reset(source: line)
@@ -197,7 +222,8 @@ final class WritingProseProjectionTests: XCTestCase {
         XCTAssertEqual(wrappedSpans.first?.text, "[보이는 말](https://a/$1)")
         let wrappedIndex = WritingProjectionIndex()
         wrappedIndex.reset(source: wrapped)
-        let wrappedProse = wrappedIndex.windows(intersecting: .init(location: 0, length: wrapped.utf16.count)).map(\.text).joined()
+        let wrappedProse = wrappedIndex.windows(intersecting: .init(location: 0, length: wrapped.utf16.count))
+            .map(\.text).joined()
         XCTAssertTrue(wrappedProse.contains("보이는 말"))
         XCTAssertTrue(wrappedProse.contains("끝"))
         XCTAssertFalse(wrappedProse.contains("https://"))
@@ -206,7 +232,8 @@ final class WritingProseProjectionTests: XCTestCase {
         for parenthetical in ["(예: `[a](url`) 다음 문장", "(예: $[a](url$) 다음 문장"] {
             let index = WritingProjectionIndex()
             index.reset(source: parenthetical)
-            let prose = index.windows(intersecting: .init(location: 0, length: parenthetical.utf16.count)).map(\.text).joined()
+            let prose = index.windows(intersecting: .init(location: 0, length: parenthetical.utf16.count)).map(\.text)
+                .joined()
             XCTAssertTrue(prose.contains("다음 문장"), parenthetical)
             XCTAssertFalse(prose.contains("url"), parenthetical)
         }
@@ -301,13 +328,17 @@ final class WritingProseProjectionTests: XCTestCase {
                 expectedMath: [],
                 eligible: ["show", "and", "here", "NORMAL", "둘째", "END"],
                 excluded: ["LITERAL", "https://a/`1", "https://b/`2", "after"]
-            ),
+            )
         ]
 
         for testCase in cases {
             let ns = testCase.line as NSString
             let syncLinks = MarkdownLinkScanner.links(in: testCase.line)
-            let asyncScan = await MarkdownLinkScanner.scan(in: testCase.line, trackUnclosed: false, checkpoint: { true })
+            let asyncScan = await MarkdownLinkScanner.scan(
+                in: testCase.line,
+                trackUnclosed: false,
+                checkpoint: { true }
+            )
             let asyncLinks = try XCTUnwrap(asyncScan?.links)
             XCTAssertEqual(syncLinks, asyncLinks, "Sync/async links must match for \(testCase.line)")
             XCTAssertEqual(

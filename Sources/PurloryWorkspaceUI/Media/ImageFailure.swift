@@ -19,7 +19,6 @@ public enum ImageLoadFailure: Equatable {
 /// 미리 검증해 명시적 계속을 요구한다.
 @MainActor
 public enum ImageFailure {
-
     /// 소스가 로컬 이미지인데 못 읽는 이유. 정상이면 nil.
     /// 원격·차단 소스는 애초에 로드 대상이 아니므로 nil (#12 정책).
     public static func classify(_ src: String) -> ImageLoadFailure? {
@@ -34,7 +33,7 @@ public enum ImageFailure {
             return .unsupported
         }
         guard let url = PurloryImageStore.url(for: src),
-            FileManager.default.fileExists(atPath: url.path)
+              FileManager.default.fileExists(atPath: url.path)
         else { return .missing }
         // NSImage는 손상 데이터에서도 nil 또는 크기 0 이미지를 돌려준다.
         guard let image = NSImage(contentsOf: url), image.size.width > 0 else {
@@ -65,35 +64,38 @@ public enum ImageFailure {
         rounded.lineWidth = 1.5
         rounded.stroke()
 
-        let label: String
-        switch reason {
-        case .missing: label = "이미지 파일을 찾을 수 없어요"
-        case .corrupt: label = "이미지 파일이 손상됐어요"
-        case .unsupported: label = "지원하지 않는 형식이에요"
+        let label: String = switch reason {
+        case .missing: "이미지 파일을 찾을 수 없어요"
+        case .corrupt: "이미지 파일이 손상됐어요"
+        case .unsupported: "지원하지 않는 형식이에요"
         }
         let head = NSMutableAttributedString()
         head.append(NSAttributedString(
             string: "⚠︎  \(label)",
             attributes: [
                 .font: PurloryFonts.ui(12, weight: .semibold),
-                .foregroundColor: theme.ink,
-            ]))
+                .foregroundColor: theme.ink
+            ]
+        ))
         let detail = [alt.isEmpty ? nil : "대체 텍스트: \(alt)" as String?, path]
             .compactMap { $0 }
             .joined(separator: "\n")
         head.append(NSAttributedString(string: "\n\(detail)", attributes: [
             .font: NSFont.monospacedSystemFont(ofSize: 10, weight: .regular),
-            .foregroundColor: theme.ink2,
+            .foregroundColor: theme.ink2
         ]))
         // 세로 중앙 정렬로 그린다.
         let bounds = head.boundingRect(
             with: NSSize(width: width - 32, height: .greatestFiniteMagnitude),
-            options: [.usesLineFragmentOrigin])
+            options: [.usesLineFragmentOrigin]
+        )
         head.draw(
             with: NSRect(
                 x: 16, y: (height - bounds.height) / 2,
-                width: width - 32, height: bounds.height),
-            options: [.usesLineFragmentOrigin])
+                width: width - 32, height: bounds.height
+            ),
+            options: [.usesLineFragmentOrigin]
+        )
         return image
     }
 }

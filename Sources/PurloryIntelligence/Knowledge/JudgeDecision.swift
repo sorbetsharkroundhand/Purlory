@@ -3,8 +3,8 @@ import PurloryFoundation
 import PurloryInference
 
 /// A complete validated response; explanation prose cannot create evidence actions.
-package struct JudgeDecision: Equatable, Sendable {
-    package enum Verdict: String, Codable, Sendable { case conflict, intentionalPossible, insufficientEvidence, noConflict }
+package struct JudgeDecision: Equatable {
+    package enum Verdict: String, Codable { case conflict, intentionalPossible, insufficientEvidence, noConflict }
     package enum Failure: Error { case invalidResponse }
     package let packetID: UUID
     package let candidateID: String
@@ -12,7 +12,10 @@ package struct JudgeDecision: Equatable, Sendable {
     package let confidence: Double
     package let explanation: String
     package let evidence: [EvidenceAnchor]
-    package var visibleConflict: Bool { verdict == .conflict && confidence >= 0.8 }
+    package var visibleConflict: Bool {
+        verdict == .conflict && confidence >= 0.8
+    }
+
     private struct Wire: Decodable {
         let packet: String
         let verdict: Verdict
@@ -20,22 +23,31 @@ package struct JudgeDecision: Equatable, Sendable {
         let explanation: String
         let citations: [Int]
     }
+
     private init(packet: JudgeEvidencePacket, wire: Wire) {
-        packetID = packet.id; candidateID = packet.candidateID; verdict = wire.verdict; confidence = wire.confidence
+        packetID = packet.id
+        candidateID = packet.candidateID
+        verdict = wire.verdict
+        confidence = wire.confidence
         explanation = wire.explanation.trimmingCharacters(in: .whitespacesAndNewlines)
         evidence = wire.citations.map { packet.evidence[$0 - 1] }
     }
+
     package static func decode(_ raw: String, packet: JudgeEvidencePacket) throws -> Self {
         guard raw.utf16.count <= 4096 else { throw Failure.invalidResponse }
         let bytes = Array(raw.utf8)
-        guard try rootKeys(bytes) == Set(["packet", "verdict", "confidence", "explanation", "citations"]) else { throw Failure.invalidResponse }
+        guard try rootKeys(bytes) == Set(["packet", "verdict", "confidence", "explanation", "citations"])
+        else { throw Failure.invalidResponse }
         let wire = try JSONDecoder().decode(Wire.self, from: Data(bytes))
-        guard wire.packet == packet.id.uuidString, wire.confidence.isFinite, (0...1).contains(wire.confidence),
-              !wire.explanation.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, wire.explanation.utf16.count <= 500,
-              wire.explanation.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) || $0 == "\n" }),
+        guard wire.packet == packet.id.uuidString, wire.confidence.isFinite, (0 ... 1).contains(wire.confidence),
+              !wire.explanation.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              wire.explanation.utf16.count <= 500,
+              wire.explanation.unicodeScalars
+              .allSatisfy({ !CharacterSet.controlCharacters.contains($0) || $0 == "\n" }),
               Set(wire.citations).count == wire.citations.count,
-              wire.citations.allSatisfy({ (1...packet.evidence.count).contains($0) }),
-              wire.verdict != .conflict || wire.citations.count == packet.evidence.count else { throw Failure.invalidResponse }
+              wire.citations.allSatisfy({ (1 ... packet.evidence.count).contains($0) }),
+              wire.verdict != .conflict || wire.citations.count == packet.evidence.count
+        else { throw Failure.invalidResponse }
         return .init(packet: packet, wire: wire)
     }
 
@@ -51,9 +63,10 @@ package struct JudgeDecision: Equatable, Sendable {
                 else if byte == 34 {
                     inString = false
                     if let start = keyStart {
-                        let key = try JSONDecoder().decode(String.self, from: Data(bytes[start...index]))
+                        let key = try JSONDecoder().decode(String.self, from: Data(bytes[start ... index]))
                         guard keys.insert(key).inserted else { throw Failure.invalidResponse }
-                        keyStart = nil; expectsKey = false
+                        keyStart = nil
+                        expectsKey = false
                     }
                 }
             } else {

@@ -29,16 +29,29 @@ final class WritingDiagnosticsWorkspaceBinding {
     private var insightCache: [String: (stamp: WritingDiagnosticsStamp, insight: MarginInsight?)] = [:]
     private let actions: WritingDiagnosticsActions
 
-    init(controller: WritingDiagnosticsController, session: ProjectSession, bridge: ProjectEditorBridge, margin: LivingMarginModel,
-         spatial: SpatialWorkspaceController? = nil, settings: CompletionSettings? = nil) {
-        self.controller = controller; self.session = session; self.bridge = bridge; self.margin = margin
-        self.spatial = spatial; self.settings = settings
+    init(
+        controller: WritingDiagnosticsController,
+        session: ProjectSession,
+        bridge: ProjectEditorBridge,
+        margin: LivingMarginModel,
+        spatial: SpatialWorkspaceController? = nil,
+        settings: CompletionSettings? = nil
+    ) {
+        self.controller = controller
+        self.session = session
+        self.bridge = bridge
+        self.margin = margin
+        self.spatial = spatial
+        self.settings = settings
         actions = WritingDiagnosticsActions(controller: controller, editor: { [weak bridge] in bridge?.editor },
-            currentSnapshot: { [weak session] in session?.selectedDocumentSnapshot }, session: session)
+                                            currentSnapshot: { [weak session] in session?.selectedDocumentSnapshot },
+                                            session: session)
     }
+
     func matches(session: ProjectSession, bridge: ProjectEditorBridge, margin: LivingMarginModel) -> Bool {
         self.session === session && self.bridge === bridge && self.margin === margin
     }
+
     func configurePresentation(spatial: SpatialWorkspaceController? = nil, settings: CompletionSettings? = nil) {
         if let spatial, self.spatial !== spatial {
             self.spatial = spatial
@@ -50,16 +63,19 @@ final class WritingDiagnosticsWorkspaceBinding {
         }
         attachEditorInteraction()
     }
+
     private func observeSpatial(_ model: SpatialWorkspaceController) {
         spatialObservation = model.presentationDidChange.sink { [weak self] _ in
             self?.handlePresentationChange()
         }
     }
+
     private func observeSettings(_ settings: CompletionSettings) {
         settingsObservation = settings.$showsWritingDiagnosticsInEditor.dropFirst().sink { [weak self] shows in
             self?.handlePresentationChange(showsInEditorOverride: shows)
         }
     }
+
     private func attachEditorInteraction() {
         guard let interaction = bridge?.editor?.workspaceInteraction as? WorkspaceEditorInteraction else { return }
         interaction.onPresentationChange = { [weak self] in self?.handlePresentationChange() }
@@ -69,6 +85,7 @@ final class WritingDiagnosticsWorkspaceBinding {
             observeSpatial(model)
         }
     }
+
     func connect() {
         guard let bridge else { return }
         if let spatial { observeSpatial(spatial) }
@@ -99,17 +116,22 @@ final class WritingDiagnosticsWorkspaceBinding {
         observation = controller.$state.sink { [weak self] _ in self?.schedulePublication() }
         refresh()
     }
+
     func refresh() {
         attachEditorInteraction()
         if let snapshot = session?.selectedDocumentSnapshot {
             margin?.scope(to: snapshot.identity.key)
             controller.noteSnapshot(snapshot)
-            if let editor = bridge?.editor, !controller.isNativeBound(to: snapshot.identity, revision: editor.writingNativeRevision) {
+            if let editor = bridge?.editor, !controller.isNativeBound(
+                to: snapshot.identity,
+                revision: editor.writingNativeRevision
+            ) {
                 bridge?.replayPreparedAuthority(baseIdentity: controller.nativeAuthorityBase)
             } else { bridge?.noteSnapshot(snapshot) }
         }
         schedulePublication()
     }
+
     private func noteEditorCommit(_ commit: WritingEditorCommit) {
         let patch = commit.patch, old = patch.oldSourceRange.nsRange
         let isInitialLoadCommit = old.location == 0 && old.length == 0 && patch.replacement.isEmpty
@@ -134,10 +156,11 @@ final class WritingDiagnosticsWorkspaceBinding {
         quietWindowTask?.cancel()
         quietWindowTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(1800))
-            guard let self, self.active, !Task.isCancelled else { return }
-            self.flushActiveParagraphQuietWindow()
+            guard let self, active, !Task.isCancelled else { return }
+            flushActiveParagraphQuietWindow()
         }
     }
+
     private func clearQuietWindow() {
         quietWindowTask?.cancel()
         quietWindowTask = nil
@@ -146,11 +169,13 @@ final class WritingDiagnosticsWorkspaceBinding {
         activeTypingNativeParagraph = nil
         activeTypingNativeRevision = nil
     }
+
     func flushActiveParagraphQuietWindow() {
         guard isActiveParagraphQuietWindow || activeTypingParagraphRange != nil else { return }
         clearQuietWindow()
         publish()
     }
+
     private func handleSelectionChange(_ notification: Notification) {
         guard active, isActiveParagraphQuietWindow,
               let editor = bridge?.editor,
@@ -179,23 +204,28 @@ final class WritingDiagnosticsWorkspaceBinding {
             publish()
         }
     }
+
     private func handlePresentationChange(showsInEditorOverride: Bool? = nil) {
         guard active else { return }
         clearQuietWindow()
         publish(showsInEditorOverride: showsInEditorOverride)
     }
+
     private func schedulePublication() {
         guard active else { return }
-        epoch &+= 1; let owned = epoch
+        epoch &+= 1
+        let owned = epoch
         publication?.cancel()
         publication = Task(priority: .utility) { [weak self] in
             await Task.yield()
-            guard let self, self.active, self.epoch == owned, !Task.isCancelled else { return }
-            self.publish()
-            if self.epoch == owned { self.publication = nil }
+            guard let self, active, epoch == owned, !Task.isCancelled else { return }
+            publish()
+            if epoch == owned { publication = nil }
         }
     }
-    private func shouldShowDiagnosticsInEditor(_ editor: BlockTextView, showsInEditorOverride: Bool? = nil) -> (show: Bool, marginOpen: Bool) {
+
+    private func shouldShowDiagnosticsInEditor(_ editor: BlockTextView,
+                                               showsInEditorOverride: Bool? = nil) -> (show: Bool, marginOpen: Bool) {
         let activeSpatial = spatial ?? (editor.workspaceInteraction as? WorkspaceEditorInteraction)?.model
         let marginOpen = activeSpatial?.layout.contains(.margin) == true
         if marginOpen { return (true, true) }
@@ -208,26 +238,30 @@ final class WritingDiagnosticsWorkspaceBinding {
         }
         return (true, false)
     }
+
     private func publish(showsInEditorOverride: Bool? = nil) {
         attachEditorInteraction()
         guard let snapshot = session?.selectedDocumentSnapshot, let editor = bridge?.editor,
               editor.writingRuntimeIdentityProvider?() == snapshot.identity else {
             if let session { margin?.scope(to: session.runtimeIdentity?.key) }
-            findingIDs.removeAll(); insightCache.removeAll(); margin?.replace(writingQuality: []); return
+            findingIDs.removeAll()
+            insightCache.removeAll()
+            margin?.replace(writingQuality: [])
+            return
         }
         margin?.scope(to: snapshot.identity.key)
         var prepared = controller.state
-        prepared.findings = prepared.findings.filter { controller.isCurrent($0.stamp) && $0.stamp.runtime == snapshot.identity }
+        prepared.findings = prepared.findings
+            .filter { controller.isCurrent($0.stamp) && $0.stamp.runtime == snapshot.identity }
         var nextCache: [String: (stamp: WritingDiagnosticsStamp, insight: MarginInsight?)] = [:]
         nextCache.reserveCapacity(prepared.findings.count)
         var insights: [MarginInsight] = []
         insights.reserveCapacity(prepared.findings.count)
         for finding in prepared.findings {
-            let insight: MarginInsight?
-            if let cached = insightCache[finding.id], cached.stamp == finding.stamp {
-                insight = cached.insight
+            let insight: MarginInsight? = if let cached = insightCache[finding.id], cached.stamp == finding.stamp {
+                cached.insight
             } else {
-                insight = WritingDiagnosticsPresentation.insight(for: finding)
+                WritingDiagnosticsPresentation.insight(for: finding)
             }
             nextCache[finding.id] = (finding.stamp, insight)
             if let insight { insights.append(insight) }
@@ -235,26 +269,33 @@ final class WritingDiagnosticsWorkspaceBinding {
         insightCache = nextCache
         findingIDs = Dictionary(uniqueKeysWithValues: prepared.findings.map { ("writing-quality:" + $0.id, $0.id) })
         let policy = shouldShowDiagnosticsInEditor(editor, showsInEditorOverride: showsInEditorOverride)
-        let editorFindings: [WritingDiagnosticsFinding]
-        if !policy.show {
-            editorFindings = []
+        let editorFindings: [WritingDiagnosticsFinding] = if !policy.show {
+            []
         } else if !policy.marginOpen,
                   isActiveParagraphQuietWindow,
                   editor.window?.firstResponder === editor,
                   editor.selectedRange().length == 0,
-                  let activeParagraph = editor.activeEditingSourceParagraphRange(revision: editor.writingNativeRevision) ?? activeTypingParagraphRange {
-            editorFindings = prepared.findings.filter { finding in
+                  let activeParagraph = editor
+                  .activeEditingSourceParagraphRange(revision: editor.writingNativeRevision) ??
+                  activeTypingParagraphRange {
+            prepared.findings.filter { finding in
                 !finding.sourceRanges.contains { range in
                     NSIntersectionRange(range.nsRange, activeParagraph.nsRange).length > 0
                 }
             }
         } else {
-            editorFindings = prepared.findings
+            prepared.findings
         }
         editor.setWritingDiagnostics(editorFindings, revision: editor.writingNativeRevision)
         margin?.replace(writingQuality: insights)
     }
-    func waitForPublication() async { while let current = publication { await current.value } }
+
+    func waitForPublication() async {
+        while let current = publication {
+            await current.value
+        }
+    }
+
     func navigate(insightID: String, evidence: EvidenceAnchor, requests: ProjectEditorRequests) -> Bool {
         guard active, let margin, !margin.dismissedIDs.contains(insightID),
               let insight = margin.insights.first(where: { $0.id == insightID }), insight.kind == .writingQuality,
@@ -262,6 +303,7 @@ final class WritingDiagnosticsWorkspaceBinding {
               let findingID = findingIDs[insightID] else { return false }
         return actions.navigate(findingID: findingID, evidence: evidence, requests: requests)
     }
+
     @discardableResult
     func perform(insightID: String, action: MarginAction) throws -> WritingCorrectionResult? {
         guard active, let margin, !margin.dismissedIDs.contains(insightID),
@@ -269,19 +311,34 @@ final class WritingDiagnosticsWorkspaceBinding {
               let findingID = findingIDs[insightID] else { throw WritingDiagnosticsActionError.stale }
         return try actions.perform(action, findingID: findingID)
     }
+
     func resetPublication() {
-        epoch &+= 1; publication?.cancel(); publication = nil; clearQuietWindow(); findingIDs.removeAll(); insightCache.removeAll()
+        epoch &+= 1
+        publication?.cancel()
+        publication = nil
+        clearQuietWindow()
+        findingIDs.removeAll()
+        insightCache.removeAll()
         if let editor = bridge?.editor { editor.setWritingDiagnostics([], revision: editor.writingNativeRevision) }
         margin?.replace(writingQuality: [])
     }
+
     func stop() {
         guard active else { return }
-        active = false; observation?.cancel(); observation = nil
-        spatialObservation?.cancel(); spatialObservation = nil
-        settingsObservation?.cancel(); settingsObservation = nil
-        selectionObservation?.cancel(); selectionObservation = nil
+        active = false
+        observation?.cancel()
+        observation = nil
+        spatialObservation?.cancel()
+        spatialObservation = nil
+        settingsObservation?.cancel()
+        settingsObservation = nil
+        selectionObservation?.cancel()
+        selectionObservation = nil
         resetPublication()
-        bridge?.snapshotDidChange = nil; bridge?.commitDidChange = nil; bridge?.compositionDidChange = nil
-        bridge?.editorDidChange = nil; bridge?.nativeLoadDidChange = nil
+        bridge?.snapshotDidChange = nil
+        bridge?.commitDidChange = nil
+        bridge?.compositionDidChange = nil
+        bridge?.editorDidChange = nil
+        bridge?.nativeLoadDidChange = nil
     }
 }

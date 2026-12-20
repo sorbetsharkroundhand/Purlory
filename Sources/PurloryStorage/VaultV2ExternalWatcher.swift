@@ -24,14 +24,14 @@ public final class VaultV2ExternalWatcher: @unchecked Sendable {
         let raw: FSEventStreamRef
     }
 
-    private enum Lifecycle: Equatable, Sendable {
+    private enum Lifecycle: Equatable {
         case idle
         case starting(epoch: UInt64)
         case running(epoch: UInt64)
         case stopped
     }
 
-    private struct State: Sendable {
+    private struct State {
         var lifecycle: Lifecycle = .idle
         var epoch: UInt64 = 0
         var stream: StreamHandle?
@@ -67,7 +67,7 @@ public final class VaultV2ExternalWatcher: @unchecked Sendable {
         self.generation = generation
         self.debounceInterval = debounceInterval
         self.bufferStatesProvider = bufferStatesProvider
-        self.callbackQueue = DispatchQueue(
+        callbackQueue = DispatchQueue(
             label: "app.purlory.vault-v2.fsevents.\(projectID.rawValue.uuidString)",
             qos: .utility
         )
@@ -172,7 +172,11 @@ public final class VaultV2ExternalWatcher: @unchecked Sendable {
     }
 
     public func stop() {
-        let (handle, pending, task) = stateLock.withLock { state -> (StreamHandle?, Task<Void, Never>?, Task<Void, Never>?) in
+        let (handle, pending, task) = stateLock.withLock { state -> (
+            StreamHandle?,
+            Task<Void, Never>?,
+            Task<Void, Never>?
+        ) in
             let s = state.stream
             let p = state.pendingDebounceTask
             let t = state.activeReconcileTask
@@ -205,7 +209,9 @@ public final class VaultV2ExternalWatcher: @unchecked Sendable {
 
     private final class CallbackBox: @unchecked Sendable {
         weak var watcher: VaultV2ExternalWatcher?
-        init(watcher: VaultV2ExternalWatcher) { self.watcher = watcher }
+        init(watcher: VaultV2ExternalWatcher) {
+            self.watcher = watcher
+        }
     }
 
     private static let fsEventsCallback: FSEventStreamCallback = { _, info, numEvents, eventPaths, _, _ in
@@ -217,7 +223,7 @@ public final class VaultV2ExternalWatcher: @unchecked Sendable {
         let count = CFArrayGetCount(cfArray)
         var paths: [String] = []
         paths.reserveCapacity(count)
-        for index in 0..<count {
+        for index in 0 ..< count {
             if let valuePtr = CFArrayGetValueAtIndex(cfArray, index) {
                 let cfString = Unmanaged<CFString>.fromOpaque(valuePtr).takeUnretainedValue()
                 paths.append(cfString as String)
@@ -255,7 +261,8 @@ public final class VaultV2ExternalWatcher: @unchecked Sendable {
     }
 
     private static func normalizePrivatePrefix(_ path: String) -> String {
-        if path.hasPrefix("/private/var/") || path.hasPrefix("/private/tmp/") || path == "/private/var" || path == "/private/tmp" {
+        if path.hasPrefix("/private/var/") || path
+            .hasPrefix("/private/tmp/") || path == "/private/var" || path == "/private/tmp" {
             return String(path.dropFirst("/private".count))
         }
         return path
@@ -267,7 +274,7 @@ public final class VaultV2ExternalWatcher: @unchecked Sendable {
                 try? await Task.sleep(for: delay)
             }
             guard !Task.isCancelled, let self else { return }
-            self.launchReconcileIfIdle()
+            launchReconcileIfIdle()
         }
 
         let previous: Task<Void, Never>? = stateLock.withLock { state in
@@ -291,7 +298,7 @@ public final class VaultV2ExternalWatcher: @unchecked Sendable {
             }
             state.activeReconcileTask = Task(priority: .utility) { [weak self] in
                 guard let self else { return }
-                await self.runReconcilePass()
+                await runReconcilePass()
             }
         }
     }
@@ -374,7 +381,7 @@ private final class EventChannel: @unchecked Sendable {
     func makeStream() -> AsyncStream<VaultV2ExternalChangeEvent> {
         AsyncStream { [weak self] in
             guard let self else { return nil }
-            return await self.nextEvent()
+            return await nextEvent()
         }
     }
 

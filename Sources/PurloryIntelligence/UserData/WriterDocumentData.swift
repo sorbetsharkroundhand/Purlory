@@ -16,9 +16,13 @@ public struct WriterDocumentData: Codable, Equatable, Sendable {
     public init(documentID: WritingDocumentID, genre: String? = nil, characters: [CharacterCard] = [],
                 rejectedCharacterNames: [String] = [], narrativeOverrides: [NarrativeOverride] = [],
                 recordedConversations: [RecordedConversation] = [], decisions: [WriterDecision] = []) {
-        self.documentID = documentID; self.genre = genre; self.characters = characters
-        self.rejectedCharacterNames = rejectedCharacterNames; self.narrativeOverrides = narrativeOverrides
-        self.recordedConversations = recordedConversations; self.decisions = decisions
+        self.documentID = documentID
+        self.genre = genre
+        self.characters = characters
+        self.rejectedCharacterNames = rejectedCharacterNames
+        self.narrativeOverrides = narrativeOverrides
+        self.recordedConversations = recordedConversations
+        self.decisions = decisions
     }
 
     public static func key(for documentID: WritingDocumentID) -> String {
@@ -35,7 +39,8 @@ public struct WriterDocumentData: Codable, Equatable, Sendable {
 
     public func encoded() throws -> Data {
         try validate()
-        let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
         return try encoder.encode(self)
     }
 

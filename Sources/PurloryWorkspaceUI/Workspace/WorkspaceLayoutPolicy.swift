@@ -1,6 +1,6 @@
 import Foundation
 
-enum ToolDockPosition: String, CaseIterable, Codable, Sendable {
+enum ToolDockPosition: String, CaseIterable, Codable {
     case automatic
     case left
     case right
@@ -50,7 +50,9 @@ struct WorkspaceLayoutState {
             projected,
             min(
                 Self.navigatorMaxWidth,
-                max(Self.navigatorMinWidth, availableWidth - Self.editorMinWidth)))
+                max(Self.navigatorMinWidth, availableWidth - Self.editorMinWidth)
+            )
+        )
     }
 
     static func projectedNavigatorWidth(_ width: CGFloat) -> CGFloat {
@@ -62,7 +64,7 @@ struct WorkspaceLayoutState {
             let resistance: CGFloat = 0.55
             let resistedOvershoot =
                 overshoot * dimension * resistance
-                / (dimension + resistance * overshoot)
+                    / (dimension + resistance * overshoot)
             projected = Self.navigatorMinWidth - resistedOvershoot
         } else {
             projected = max(preferred, Self.navigatorMinWidth)
@@ -148,21 +150,24 @@ enum WorkspaceLayoutPolicy {
         let placement: WorkspaceNavigatorPlacement = !presentation.navigatorVisible
             ? .hidden : (canInline ? .inline : .overlay)
         let maximum = min(WorkspaceLayoutState.navigatorMaxWidth, max(0,
-            placement == .inline ? base - surfaceGap - WorkspaceLayoutState.editorMinWidth : base))
+                                                                      placement == .inline ? base - surfaceGap -
+                                                                          WorkspaceLayoutState.editorMinWidth : base))
         let savedWidth = presentation.navigatorWidth.isFinite
             ? max(WorkspaceLayoutState.navigatorMinWidth, CGFloat(presentation.navigatorWidth)) : 250
         let width = min(maximum, WorkspaceLayoutState.projectedNavigatorWidth(
-            projectedNavigatorWidth ?? savedWidth))
+            projectedNavigatorWidth ?? savedWidth
+        ))
         let reservation = placement == .inline ? width + surfaceGap : 0
         let writingWidth = max(0, base - reservation)
         let hasTool = presentation.contextVisible
         let dock = hasTool ? WorkspaceLayoutState.effectiveToolDock(preferred: presentation.toolDock,
-            availableWidth: writingWidth, navigatorVisible: false, navigatorWidth: 0)
+                                                                    availableWidth: writingWidth,
+                                                                    navigatorVisible: false, navigatorWidth: 0)
             : (presentation.toolDock == .automatic ? .right : presentation.toolDock)
         let sideWidth = hasTool && (dock == .left || dock == .right)
             ? WorkspaceLayoutState.toolWidth + toolSeparatorWidth : 0
         return WorkspaceResolvedLayout(navigatorPlacement: placement, navigatorWidth: width,
-            navigatorMaximumWidth: maximum, navigatorReservation: reservation,
-            toolDock: dock, manuscriptWidth: max(0, writingWidth - sideWidth))
+                                       navigatorMaximumWidth: maximum, navigatorReservation: reservation,
+                                       toolDock: dock, manuscriptWidth: max(0, writingWidth - sideWidth))
     }
 }

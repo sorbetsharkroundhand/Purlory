@@ -1,9 +1,8 @@
-@testable import PurloryIntelligence
-@testable import PurloryDocumentEngine
-import XCTest
-
 @testable import PurloryCore
+@testable import PurloryDocumentEngine
+@testable import PurloryIntelligence
 @testable import PurloryWorkspaceUI
+import XCTest
 
 /// 이미지·수식 렌더 캐시의 바이트 LRU와 다운샘플 디코딩 (이슈 #53 / #65 Phase 4).
 ///
@@ -14,7 +13,6 @@ import XCTest
 ///   하나씩 내보내고, 적중은 최신성을 갱신한다.
 @MainActor
 final class RenderCacheLRUTests: XCTestCase {
-
     override func setUp() {
         super.setUp()
         // 구형 XCTest 훅은 비격리이므로 캐시 초기화의 메인 액터 계약을 확인한다.
@@ -57,15 +55,18 @@ final class RenderCacheLRUTests: XCTestCase {
 
         // 표시용 — 500px로 다운샘플, 비율 2:1 유지.
         let display = try XCTUnwrap(
-            PurloryImageStore.displayImage(for: relative, maxPixelWidth: 500))
+            PurloryImageStore.displayImage(for: relative, maxPixelWidth: 500)
+        )
         XCTAssertLessThanOrEqual(display.size.width, 502)
         XCTAssertEqual(
             display.size.width / display.size.height, 2.0, accuracy: 0.02,
-            "가로세로비가 무너져 레이아웃 크기가 변했다")
+            "가로세로비가 무너져 레이아웃 크기가 변했다"
+        )
 
         // 같은 요청 재호출 — 캐시 적중(같은 인스턴스).
         let again = try XCTUnwrap(
-            PurloryImageStore.displayImage(for: relative, maxPixelWidth: 500))
+            PurloryImageStore.displayImage(for: relative, maxPixelWidth: 500)
+        )
         XCTAssertTrue(display === again, "표시용 캐시가 적중하지 않았다")
     }
 
@@ -93,16 +94,18 @@ final class RenderCacheLRUTests: XCTestCase {
         MathRenderer._testResetCache(budgetBytes: 400_000)
         defer { MathRenderer._testResetCache() }
 
-        for index in 0..<40 {
+        for index in 0 ..< 40 {
             let (_, error) = MathRenderer.render(
                 latex: "x_\(index) = \\frac{\(index)}{\(index + 1)} + \\sqrt{\(index)}",
-                color: .black, fontSize: 16)
+                color: .black, fontSize: 16
+            )
             XCTAssertNil(error)
         }
         // 첫 수식 재렌더 — 256개 클리프였다면 사라졌을 것이지만,
         // 64KB 예산이라 몇 개는 남는다. 여기선 규약 확인: 렌더가 계속 성공한다.
         let (image, error) = MathRenderer.render(
-            latex: "x_0 = \\frac{0}{1} + \\sqrt{0}", color: .black, fontSize: 16)
+            latex: "x_0 = \\frac{0}{1} + \\sqrt{0}", color: .black, fontSize: 16
+        )
         XCTAssertNil(error)
         XCTAssertNotNil(image)
     }

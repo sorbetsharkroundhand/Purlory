@@ -1,8 +1,8 @@
+@testable import PurloryCore
 @testable import PurloryIntelligence
 @testable import PurloryStorage
-import XCTest
-@testable import PurloryCore
 @testable import PurloryWorkspaceUI
+import XCTest
 
 final class KnowledgeSidecarRepositoryTests: XCTestCase {
     func testProjectsWithSameDocumentAndContentRemainIsolated() async throws {
@@ -71,7 +71,8 @@ final class KnowledgeSidecarRepositoryTests: XCTestCase {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         try await store.writeIntelligence(
-            encoder.encode(old), projectID: project.id, documentID: documentID)
+            encoder.encode(old), projectID: project.id, documentID: documentID
+        )
 
         let rebuilt = await repository.load(scope: scope)
 
@@ -86,7 +87,8 @@ final class KnowledgeSidecarRepositoryTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         let store = ProjectStore(root: root)
         let repository = KnowledgeSidecarRepository(
-            projectStore: store, legacyDirectory: root.appendingPathComponent("legacy"))
+            projectStore: store, legacyDirectory: root.appendingPathComponent("legacy")
+        )
         let a = StoryMemoryScope.legacy(documentID: WritingDocumentID())
         let b = StoryMemoryScope.legacy(documentID: WritingDocumentID())
 
@@ -105,6 +107,7 @@ final class KnowledgeSidecarRepositoryTests: XCTestCase {
     ) -> WritingProject {
         WritingProject(
             id: id, title: "Project", mode: .fiction,
-            documents: [.init(id: documentID, title: "Draft", body: body, kind: .manuscript)])
+            documents: [.init(id: documentID, title: "Draft", body: body, kind: .manuscript)]
+        )
     }
 }

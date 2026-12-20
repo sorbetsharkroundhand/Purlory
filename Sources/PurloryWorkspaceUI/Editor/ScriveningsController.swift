@@ -174,8 +174,8 @@ public final class ScriveningsController {
         if self.scope != scope {
             self.scope = scope
         }
-        if self.projectID != project.id {
-            self.projectID = project.id
+        if projectID != project.id {
+            projectID = project.id
         }
 
         let orderedIDs = Self.orderedDocumentIDs(for: scope, in: project, navigation: navigation)
@@ -281,7 +281,8 @@ public final class ScriveningsController {
 
     // MARK: - Height Estimation & Scroll-Stable Anchoring
 
-    /// Fast height estimate for off-screen virtualized scene placeholders, accounting for both wrapped length and explicit line breaks.
+    /// Fast height estimate for off-screen virtualized scene placeholders, accounting for both wrapped length and
+    /// explicit line breaks.
     public static func estimateSceneHeight(
         utf16Length: Int,
         newlineCount: Int = 0,
@@ -391,7 +392,7 @@ public final class ScriveningsController {
 
         for (idx, slot) in slots.enumerated() {
             guard let frame = cachedFrames[slot.id] else { continue }
-            if frame.maxY >= minY && frame.minY <= maxY {
+            if frame.maxY >= minY, frame.minY <= maxY {
                 if firstVisible == nil { firstVisible = idx }
                 lastVisible = idx
             }
@@ -401,13 +402,13 @@ public final class ScriveningsController {
         if let firstVisible, let lastVisible {
             let lower = max(0, firstVisible - prefetchSceneCount)
             let upper = min(slots.count - 1, lastVisible + prefetchSceneCount)
-            range = lower...upper
+            range = lower ... upper
         } else {
             // Fallback when viewport rect is empty or out of bounds: hydrate near top or focused index.
             let anchor = focusedSceneID.flatMap(index(of:)) ?? 0
             let lower = max(0, anchor - prefetchSceneCount)
             let upper = min(slots.count - 1, anchor + prefetchSceneCount)
-            range = lower...upper
+            range = lower ... upper
         }
 
         var result = Set(slots[range].map(\.id))
@@ -449,7 +450,8 @@ public final class ScriveningsController {
 
     /// Marks ONLY the edited scene dirty and writes ONLY that scene's body to `ProjectSession`.
     /// Neighboring scenes in the stream are never touched or re-serialized.
-    /// Uses O(1) `DocumentSource` length/newline metadata without materializing strings or running SHA-256 on keystrokes.
+    /// Uses O(1) `DocumentSource` length/newline metadata without materializing strings or running SHA-256 on
+    /// keystrokes.
     public func noteSceneEdited(
         sceneID: WritingDocumentID,
         source: DocumentSource,
@@ -520,13 +522,14 @@ public final class ScriveningsController {
             let savedEntry = try await vaultStore.updateDocument(id: sceneID, body: body)
             savedIDs.append(sceneID)
 
-            // Sync slot contentHash and clear dirty bit only if no newer edit arrived while the async vault write was in flight.
+            // Sync slot contentHash and clear dirty bit only if no newer edit arrived while the async vault write was
+            // in flight.
             if let idx = slots.firstIndex(where: { $0.id == sceneID }) {
-                let unchangedDuringWrite: Bool
-                if let versionBeforeWrite, let currentVersion = cachedSources[sceneID] {
-                    unchangedDuringWrite = currentVersion.isSameVersion(as: versionBeforeWrite)
+                let unchangedDuringWrite: Bool = if let versionBeforeWrite,
+                                                    let currentVersion = cachedSources[sceneID] {
+                    currentVersion.isSameVersion(as: versionBeforeWrite)
                 } else {
-                    unchangedDuringWrite = true
+                    true
                 }
                 if unchangedDuringWrite {
                     slots[idx].contentHash = savedEntry.contentHash
@@ -562,7 +565,7 @@ public final class ScriveningsController {
 
         var streamCaretUTF16 = clampedCaret
         if activeIndex > 0 {
-            for priorIndex in 0..<activeIndex {
+            for priorIndex in 0 ..< activeIndex {
                 streamCaretUTF16 += slots[priorIndex].utf16Length + separatorLen
             }
         }
@@ -598,11 +601,10 @@ public final class ScriveningsController {
 
                 let budgetForPrior = remaining - separatorLen
                 let priorNS = priorBody as NSString
-                let chunk: String
-                if priorNS.length <= budgetForPrior {
-                    chunk = priorBody
+                let chunk: String = if priorNS.length <= budgetForPrior {
+                    priorBody
                 } else {
-                    chunk = Self.gridSnappedSuffix(of: priorNS, limit: budgetForPrior)
+                    Self.gridSnappedSuffix(of: priorNS, limit: budgetForPrior)
                 }
 
                 segments.append(chunk)

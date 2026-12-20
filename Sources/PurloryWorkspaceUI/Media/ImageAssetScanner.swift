@@ -9,7 +9,6 @@ import PurloryDocumentEngine
 /// 원본이 필요 없고(#12), 차단 소스는 렌더 대상이 아니므로 누락이 아니다.
 @MainActor
 public enum ImageAssetScanner {
-
     /// 펜스 밖 이미지 참조(인라인·참조형 정의 줄 모두) 중 원본 없는 소스 —
     /// 발견 순서, 중복 없이.
     public static func missingSources(in body: String) -> [String] {
@@ -23,13 +22,13 @@ public enum ImageAssetScanner {
             case .managedRelative, .externalFile:
                 guard seen.insert(rawDestination).inserted else { return }
                 guard let url = PurloryImageStore.url(for: rawDestination),
-                    FileManager.default.fileExists(atPath: url.path)
+                      FileManager.default.fileExists(atPath: url.path)
                 else {
                     missing.append(rawDestination)
                     return
                 }
             case .remote, .blocked:
-                break  // 로컬 원본이 필요 없는 소스 — 누락이 아니다 (#12)
+                break // 로컬 원본이 필요 없는 소스 — 누락이 아니다 (#12)
             }
         }
 
@@ -43,15 +42,14 @@ public enum ImageAssetScanner {
             if let ref = ImageReferenceParser.parse(line, definitions: definitions) {
                 note(ref.destinationRaw)
             } else if line.hasPrefix("["), let close = line.firstIndex(of: "]"),
-                line.index(after: close) < line.endIndex,
-                line[line.index(after: close)] == ":"
-            {
+                      line.index(after: close) < line.endIndex,
+                      line[line.index(after: close)] == ":" {
                 // 참조형 이미지의 경로는 정의 줄에 있다 — 같은 정책으로 검사.
-                let label = String(line[line.index(after: line.startIndex)..<close])
+                let label = String(line[line.index(after: line.startIndex) ..< close])
                 if let def = definitions[
                     label.lowercased().split(whereSeparator: { $0 == " " || $0 == "\t" })
-                        .joined(separator: " ")]
-                {
+                        .joined(separator: " ")
+                ] {
                     note(def.destinationRaw)
                 }
             }
@@ -70,12 +68,12 @@ public enum ImageAssetScanner {
         let alert = NSAlert()
         alert.messageText = "파일을 찾을 수 없는 이미지 \(missing.count)건"
         alert.informativeText = """
-            다음 이미지는 원본 파일이 없어요:
+        다음 이미지는 원본 파일이 없어요:
 
-            \(missing.joined(separator: "\n"))
+        \(missing.joined(separator: "\n"))
 
-            이대로 내보낼까요? (Markdown은 참조를 남기고, EPUB에서는 제외돼요)
-            """
+        이대로 내보낼까요? (Markdown은 참조를 남기고, EPUB에서는 제외돼요)
+        """
         alert.alertStyle = .warning
         alert.addButton(withTitle: "계속 내보내기")
         alert.addButton(withTitle: "취소")

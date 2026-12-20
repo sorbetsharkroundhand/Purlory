@@ -64,7 +64,7 @@ public enum ModelPresets {
     public static let all: [String] = [
         qwen3_5_9B, ministral3_14B, gemma4_26B_A4B,
         ternaryBonsai27B, glm4_7_flash, qwen3_6_35B_A3B,
-        qwen3_30B_A3B, ax4Light, qwen2_5_3B, qwen2_5_1_5B,
+        qwen3_30B_A3B, ax4Light, qwen2_5_3B, qwen2_5_1_5B
     ]
 }
 
@@ -78,15 +78,34 @@ public struct ModelChoice: Identifiable, Sendable {
     /// 드롭다운 우측의 대략적 지연 표기 (디자인 v3).
     public let latencyLabel: String
 
-    public static let purlory = ModelChoice(id: ModelPresets.ternaryBonsai27B, name: "Purlory", sizeLabel: "", detail: "검증 대기", latencyLabel: "")
-    public static let basil = ModelChoice(id: ModelPresets.glm4_7_flash, name: "Basil", sizeLabel: "", detail: "검증 대기", latencyLabel: "")
-    public static let qwenMoE = ModelChoice(id: ModelPresets.qwen3_6_35B_A3B, name: "Qwen3.6-35B-A3B", sizeLabel: "", detail: "검증 대기", latencyLabel: "")
+    public static let purlory = ModelChoice(
+        id: ModelPresets.ternaryBonsai27B,
+        name: "Purlory",
+        sizeLabel: "",
+        detail: "검증 대기",
+        latencyLabel: ""
+    )
+    public static let basil = ModelChoice(
+        id: ModelPresets.glm4_7_flash,
+        name: "Basil",
+        sizeLabel: "",
+        detail: "검증 대기",
+        latencyLabel: ""
+    )
+    public static let qwenMoE = ModelChoice(
+        id: ModelPresets.qwen3_6_35B_A3B,
+        name: "Qwen3.6-35B-A3B",
+        sizeLabel: "",
+        detail: "검증 대기",
+        latencyLabel: ""
+    )
     public static let all = available(using: .current)
     public static func available(using policy: ModelMemoryPolicy) -> [ModelChoice] {
         policy.availableEntries.map {
             .init(id: $0.id, name: $0.name, sizeLabel: "", detail: "이 Mac에서 사용 가능", latencyLabel: "")
         }
     }
+
     public static func matching(_ modelID: String) -> ModelChoice? {
         (all + [purlory, basil, qwenMoE]).first { $0.id == modelID }
     }
@@ -119,7 +138,7 @@ public struct CompletionParameters: Sendable, Equatable {
         maxTokens: Int = 12,
         temperature: Double = 0.3,
         topP: Double = 0.9,
-        maxPromptTokens: Int = 3_072,
+        maxPromptTokens: Int = 3072,
         kvCacheEnabled: Bool = true,
         stopAtUtteranceEnd: Bool = false,
         ghostContextMode: GhostContextMode = .current
@@ -142,7 +161,6 @@ public struct CompletionParameters: Sendable, Equatable {
 /// TextField는 초안만 편집하고, 이 검증을 통과한 값만 changeModel로 간다 —
 /// 불완전한 ID가 네트워크 작업(취소·다운로드·preload)을 시작하지 않게.
 public enum ModelIDCommit {
-
     public enum ValidationError: Swift.Error, Equatable, CustomStringConvertible {
         case empty
         case malformed(String)
@@ -150,13 +168,15 @@ public enum ModelIDCommit {
         public var message: String {
             switch self {
             case .empty:
-                return "모델 ID를 입력해 주세요."
+                "모델 ID를 입력해 주세요."
             case .malformed(let raw):
-                return "'\(raw)'은(는) Hugging Face 형식이 아니에요 — namespace/model"
+                "'\(raw)'은(는) Hugging Face 형식이 아니에요 — namespace/model"
             }
         }
 
-        public var description: String { message }
+        public var description: String {
+            message
+        }
     }
 
     /// 공백 제거 후 namespace/model 형식을 검증해 정제된 ID를 돌려준다.
@@ -168,7 +188,7 @@ public enum ModelIDCommit {
         }
         let parts = trimmed.split(separator: "/", omittingEmptySubsequences: false)
         guard parts.count == 2,
-            !parts[0].isEmpty, !parts[1].isEmpty
+              !parts[0].isEmpty, !parts[1].isEmpty
         else { return .failure(.malformed(trimmed)) }
         return .success(trimmed)
     }

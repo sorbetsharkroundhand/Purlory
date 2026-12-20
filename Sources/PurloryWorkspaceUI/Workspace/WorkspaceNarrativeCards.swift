@@ -1,8 +1,8 @@
-import SwiftUI
-import PurloryFoundation
 import PurloryDocumentEngine
+import PurloryFoundation
 import PurloryInference
 import PurloryIntelligence
+import SwiftUI
 
 /// Compact projections reuse the map's scoped, source-verified preparation and cancellation.
 struct WorkspaceNarrativeCards: View {
@@ -18,9 +18,24 @@ struct WorkspaceNarrativeCards: View {
     @State private var editingSceneHash: String?
     @State private var editingSceneAnchor: String?
     @State private var draftSceneTitle = ""
-    private struct RefreshID: Equatable { let identity: ProjectRuntimeIdentity?; let generation: Int }
-    init(session: ProjectSession, requests: ProjectEditorRequests, indexer: BackgroundIndexer, completion: CompletionController, model: SpatialWorkspaceController, theme: PurloryTheme) {
-        self.session = session; self.requests = requests; self.indexer = indexer; self.completion = completion; self.model = model; self.theme = theme
+    private struct RefreshID: Equatable { let identity: ProjectRuntimeIdentity?
+        let generation: Int
+    }
+
+    init(
+        session: ProjectSession,
+        requests: ProjectEditorRequests,
+        indexer: BackgroundIndexer,
+        completion: CompletionController,
+        model: SpatialWorkspaceController,
+        theme: PurloryTheme
+    ) {
+        self.session = session
+        self.requests = requests
+        self.indexer = indexer
+        self.completion = completion
+        self.model = model
+        self.theme = theme
         _controller = StateObject(wrappedValue: StoryMapController(session: session, requiresMapMode: false))
     }
 
@@ -42,7 +57,8 @@ struct WorkspaceNarrativeCards: View {
                 LazyVStack(alignment: .leading, spacing: 6) {
                     if let prepared = controller.prepared {
                         let snapshot = verifiedSnapshot(for: prepared.identity)
-                        let names = Dictionary(uniqueKeysWithValues: (snapshot?.characters ?? []).map { ($0.id, $0.name) })
+                        let names = Dictionary(uniqueKeysWithValues: (snapshot?.characters ?? [])
+                            .map { ($0.id, $0.name) })
                         let rows = controller.visibleRows
                         if rows.isEmpty {
                             Text(prepared.projection.rows.isEmpty ? "원고의 장면과 사건이 여기에 보여요." : "조건에 맞는 사건이 없어요.")
@@ -62,28 +78,42 @@ struct WorkspaceNarrativeCards: View {
         }
         .contextMenu {
             Button("연속성·설정 검토 열기") { model.toggle(.review) }
-            Button("작가 수정과 기록…") { model.selectTile(.narrative); model.pouchSection = .object }
+            Button("작가 수정과 기록…") { model.selectTile(.narrative)
+                model.pouchSection = .object
+            }
         }
-        .alert("플롯 이름 수정", isPresented: Binding(get: { editingThreadID != nil }, set: { if !$0 { editingThreadID = nil } })) {
+        .alert(
+            "플롯 이름 수정",
+            isPresented: Binding(get: { editingThreadID != nil }, set: { if !$0 { editingThreadID = nil } })
+        ) {
             TextField("플롯 이름", text: $draftThreadTitle)
             Button("적용") {
                 if let id = editingThreadID, let identity = session.runtimeIdentity {
                     let trimmed = draftThreadTitle.trimmingCharacters(in: .whitespacesAndNewlines)
                     if !trimmed.isEmpty {
-                        applyOverride(NarrativeOverride(kind: .threadTitle, key: id, value: trimmed), identity: identity)
+                        applyOverride(
+                            NarrativeOverride(kind: .threadTitle, key: id, value: trimmed),
+                            identity: identity
+                        )
                     }
                 }
                 editingThreadID = nil
             }
             Button("취소", role: .cancel) { editingThreadID = nil }
         }
-        .alert("장면 제목 수정", isPresented: Binding(get: { editingSceneHash != nil }, set: { if !$0 { editingSceneHash = nil } })) {
+        .alert(
+            "장면 제목 수정",
+            isPresented: Binding(get: { editingSceneHash != nil }, set: { if !$0 { editingSceneHash = nil } })
+        ) {
             TextField("장면 제목", text: $draftSceneTitle)
             Button("적용") {
                 if let hash = editingSceneHash, let identity = session.runtimeIdentity {
                     let trimmed = draftSceneTitle.trimmingCharacters(in: .whitespacesAndNewlines)
                     if !trimmed.isEmpty {
-                        applyOverride(NarrativeOverride(kind: .sceneTitle, key: hash, value: trimmed, anchor: editingSceneAnchor), identity: identity)
+                        applyOverride(
+                            NarrativeOverride(kind: .sceneTitle, key: hash, value: trimmed, anchor: editingSceneAnchor),
+                            identity: identity
+                        )
                     }
                 }
                 editingSceneHash = nil
@@ -91,22 +121,32 @@ struct WorkspaceNarrativeCards: View {
             Button("취소", role: .cancel) { editingSceneHash = nil }
         }
         .task(id: RefreshID(identity: session.runtimeIdentity, generation: indexer.snapshotGeneration)) {
-            controller.update(knowledge: indexer.snapshot, knowledgeOrigin: indexer.snapshotRuntimeIdentity, generation: indexer.snapshotGeneration)
+            controller.update(
+                knowledge: indexer.snapshot,
+                knowledgeOrigin: indexer.snapshotRuntimeIdentity,
+                generation: indexer.snapshotGeneration
+            )
         }
         .onChange(of: controller.prepared) { _, prepared in
             model.entityEvents = prepared.map { prepared in
                 prepared.projection.rows.filter { $0.kind == .event }.map { row in
                     WorkspaceEntityEvent(name: row.title, note: row.evidence.quote,
-                        reference: .init(key: prepared.identity.key, revision: prepared.projection.revision, evidence: row.evidence, selection: .passage))
+                                         reference: .init(
+                                             key: prepared.identity.key,
+                                             revision: prepared.projection.revision,
+                                             evidence: row.evidence,
+                                             selection: .passage
+                                         ))
                 }
             } ?? []
         }
-        .onAppear { completion.observeForegroundCompletion(owner: controller) { [weak controller] busy in controller?.setForegroundBusy(busy) } }
+        .onAppear { completion.observeForegroundCompletion(owner: controller) { [weak controller] busy in
+            controller?.setForegroundBusy(busy)
+        } }
         .onReceive(completion.isMemoryPressurePausedChanges) { controller.setPolicyPaused($0) }
         .onDisappear { controller.stop() }
     }
 
-    @ViewBuilder
     private func topControls(prepared: PreparedStoryMap, snapshot: KnowledgeSnapshot?) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
@@ -126,11 +166,15 @@ struct WorkspaceNarrativeCards: View {
                     Menu {
                         Button("모든 인물") { controller.filter(threadID: controller.selectedThreadID, characterID: nil) }
                         ForEach(prepared.projection.characters) { item in
-                            Button(item.title) { controller.filter(threadID: controller.selectedThreadID, characterID: item.id) }
+                            Button(item.title) { controller.filter(
+                                threadID: controller.selectedThreadID,
+                                characterID: item.id
+                            ) }
                         }
                     } label: {
                         Label(
-                            prepared.projection.characters.first { $0.id == controller.selectedCharacterID }?.title ?? "인물",
+                            prepared.projection.characters.first { $0.id == controller.selectedCharacterID }?
+                                .title ?? "인물",
                             systemImage: "person"
                         ).purloryUIFont(10)
                     }
@@ -169,8 +213,10 @@ struct WorkspaceNarrativeCards: View {
         } label: {
             HStack(spacing: 4) {
                 Circle().fill(thread.isMain ? theme.novelC : theme.blueC).frame(width: 6, height: 6)
-                Text(thread.title).purloryUIFont(10, .medium).foregroundStyle(selected ? theme.inkC : theme.ink2C).lineLimit(1)
-                Text(thread.status.rawValue).purloryUIFont(8.5).foregroundStyle(thread.status == .resolved ? theme.ink3C : theme.novelC)
+                Text(thread.title).purloryUIFont(10, .medium).foregroundStyle(selected ? theme.inkC : theme.ink2C)
+                    .lineLimit(1)
+                Text(thread.status.rawValue).purloryUIFont(8.5)
+                    .foregroundStyle(thread.status == .resolved ? theme.ink3C : theme.novelC)
             }
             .padding(.horizontal, 7)
             .padding(.vertical, 3)
@@ -187,7 +233,10 @@ struct WorkspaceNarrativeCards: View {
                 Menu("플롯 상태") {
                     ForEach(ThreadStatus.allCases, id: \.rawValue) { status in
                         Button {
-                            applyOverride(NarrativeOverride(kind: .threadStatus, key: thread.id, value: status.rawValue), identity: identity)
+                            applyOverride(
+                                NarrativeOverride(kind: .threadStatus, key: thread.id, value: status.rawValue),
+                                identity: identity
+                            )
                         } label: {
                             if thread.status == status { Label(status.rawValue, systemImage: "checkmark") }
                             else { Text(status.rawValue) }
@@ -222,10 +271,10 @@ struct WorkspaceNarrativeCards: View {
             model: model,
             id: "narrative.\(row.id)",
             title: row.title,
-            detail: row.evidence.quote,
             term: row.evidence.quote.trimmingCharacters(in: .whitespacesAndNewlines),
             theme: theme,
-            role: row.kind == .scene ? (sceneMeta?.type.rawValue ?? "장면") : (canonical.map { "중요도 \($0.importance)" } ?? ""),
+            role: row
+                .kind == .scene ? (sceneMeta?.type.rawValue ?? "장면") : (canonical.map { "중요도 \($0.importance)" } ?? ""),
             order: String(format: "%02d", order + 1),
             sourceDocumentID: prepared.identity.key.documentID
         ) {
@@ -252,12 +301,14 @@ struct WorkspaceNarrativeCards: View {
                     VStack(alignment: .leading, spacing: 2) {
                         ForEach(causes) { link in
                             if let other = snapshot.canonicalEvent(for: link.fromKey) {
-                                Text("← \(link.kind.rawValue): \(other.summary)").purloryUIFont(9.5).foregroundStyle(theme.ink3C)
+                                Text("← \(link.kind.rawValue): \(other.summary)").purloryUIFont(9.5)
+                                    .foregroundStyle(theme.ink3C)
                             }
                         }
                         ForEach(effects) { link in
                             if let other = snapshot.canonicalEvent(for: link.toKey) {
-                                Text("→ \(link.kind.rawValue): \(other.summary)").purloryUIFont(9.5).foregroundStyle(theme.ink3C)
+                                Text("→ \(link.kind.rawValue): \(other.summary)").purloryUIFont(9.5)
+                                    .foregroundStyle(theme.ink3C)
                             }
                         }
                     }
@@ -266,15 +317,29 @@ struct WorkspaceNarrativeCards: View {
             HStack(spacing: 8) {
                 Button("본문 이동 →") {
                     let inspection = ProjectSourceInspection(session: session)
-                    let reference = OriginalSourceReference(key: prepared.identity.key, revision: prepared.projection.revision, evidence: row.evidence, selection: .passage)
-                    if let token = inspection.capture() { requests.jump(to: reference, inspection: inspection, token: token, in: session) }
+                    let reference = OriginalSourceReference(
+                        key: prepared.identity.key,
+                        revision: prepared.projection.revision,
+                        evidence: row.evidence,
+                        selection: .passage
+                    )
+                    if let token = inspection.capture() { requests.jump(
+                        to: reference,
+                        inspection: inspection,
+                        token: token,
+                        in: session
+                    ) }
                 }.buttonStyle(.plain).purloryUIFont(10, .medium).foregroundStyle(theme.blueC)
                 Spacer(minLength: 4)
                 if let canonical {
                     Menu("중요도 \(canonical.importance)") {
-                        ForEach(1...5, id: \.self) { level in
+                        ForEach(1 ... 5, id: \.self) { level in
                             Button("중요도 \(level)") {
-                                applyOverride(NarrativeOverride(kind: .eventImportance, key: canonical.canonicalKey, value: String(level), anchor: canonical.quote), identity: prepared.identity)
+                                applyOverride(
+                                    NarrativeOverride(kind: .eventImportance, key: canonical.canonicalKey,
+                                                      value: String(level), anchor: canonical.quote),
+                                    identity: prepared.identity
+                                )
                             }
                         }
                     }
@@ -287,8 +352,18 @@ struct WorkspaceNarrativeCards: View {
         .contextMenu {
             Button("본문 이동") {
                 let inspection = ProjectSourceInspection(session: session)
-                let reference = OriginalSourceReference(key: prepared.identity.key, revision: prepared.projection.revision, evidence: row.evidence, selection: .passage)
-                if let token = inspection.capture() { requests.jump(to: reference, inspection: inspection, token: token, in: session) }
+                let reference = OriginalSourceReference(
+                    key: prepared.identity.key,
+                    revision: prepared.projection.revision,
+                    evidence: row.evidence,
+                    selection: .passage
+                )
+                if let token = inspection.capture() { requests.jump(
+                    to: reference,
+                    inspection: inspection,
+                    token: token,
+                    in: session
+                ) }
             }
             if let scene {
                 Divider()
@@ -300,7 +375,11 @@ struct WorkspaceNarrativeCards: View {
                 Menu("장면 유형") {
                     ForEach(SceneNarrativeType.allCases, id: \.rawValue) { kind in
                         Button(kind.rawValue) {
-                            applyOverride(NarrativeOverride(kind: .sceneType, key: scene.contentHash, value: kind.rawValue, anchor: row.evidence.quote), identity: prepared.identity)
+                            applyOverride(
+                                NarrativeOverride(kind: .sceneType, key: scene.contentHash, value: kind.rawValue,
+                                                  anchor: row.evidence.quote),
+                                identity: prepared.identity
+                            )
                         }
                     }
                 }
@@ -314,9 +393,13 @@ struct WorkspaceNarrativeCards: View {
             if let canonical, let snapshot {
                 Divider()
                 Menu("중요도") {
-                    ForEach(1...5, id: \.self) { level in
+                    ForEach(1 ... 5, id: \.self) { level in
                         Button {
-                            applyOverride(NarrativeOverride(kind: .eventImportance, key: canonical.canonicalKey, value: String(level), anchor: canonical.quote), identity: prepared.identity)
+                            applyOverride(
+                                NarrativeOverride(kind: .eventImportance, key: canonical.canonicalKey,
+                                                  value: String(level), anchor: canonical.quote),
+                                identity: prepared.identity
+                            )
                         } label: {
                             if canonical.importance == level { Label("\(level)", systemImage: "checkmark") }
                             else { Text("\(level)") }
@@ -330,11 +413,21 @@ struct WorkspaceNarrativeCards: View {
                             Menu(thread.title) {
                                 ForEach(ThreadRole.allCases, id: \.rawValue) { role in
                                     Button(role.rawValue) {
-                                        applyOverride(NarrativeOverride(kind: .threadMembership, key: "\(thread.id)|\(canonical.canonicalKey)", value: role.rawValue, anchor: canonical.quote), identity: prepared.identity)
+                                        applyOverride(
+                                            NarrativeOverride(kind: .threadMembership,
+                                                              key: "\(thread.id)|\(canonical.canonicalKey)",
+                                                              value: role.rawValue, anchor: canonical.quote),
+                                            identity: prepared.identity
+                                        )
                                     }
                                 }
                                 Button("이 플롯에서 제외") {
-                                    applyOverride(NarrativeOverride(kind: .threadMembership, key: "\(thread.id)|\(canonical.canonicalKey)", value: "제외", anchor: canonical.quote), identity: prepared.identity)
+                                    applyOverride(
+                                        NarrativeOverride(kind: .threadMembership,
+                                                          key: "\(thread.id)|\(canonical.canonicalKey)",
+                                                          value: "제외", anchor: canonical.quote),
+                                        identity: prepared.identity
+                                    )
                                 }
                             }
                         }
@@ -342,7 +435,9 @@ struct WorkspaceNarrativeCards: View {
                 }
             }
             Divider()
-            Button("작가 수정과 기록…") { model.selectTile(.narrative); model.pouchSection = .object }
+            Button("작가 수정과 기록…") { model.selectTile(.narrative)
+                model.pouchSection = .object
+            }
         }
     }
 
@@ -359,7 +454,8 @@ struct WorkspaceNarrativeCards: View {
             .accessibilityIdentifier("purlory.narrative.open-review")
 
             Button {
-                model.selectTile(.narrative); model.pouchSection = .object
+                model.selectTile(.narrative)
+                model.pouchSection = .object
             } label: {
                 Label("수정·기록", systemImage: "text.book.closed").purloryUIFont(10.5, .medium)
             }
@@ -416,10 +512,14 @@ struct WorkspaceReviewPane: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let snapshot = session.selectedDocumentSnapshot, snapshot.mode == .fiction {
-                let disposition = (try? ReviewDispositionIndex.load(snapshot)) ?? ReviewDispositionIndex(origin: snapshot.identity.key, records: [])
+                let disposition = (try? ReviewDispositionIndex.load(snapshot)) ?? ReviewDispositionIndex(
+                    origin: snapshot.identity.key,
+                    records: []
+                )
                 let allIssues = projection?.issues ?? []
                 let activeIssues = allIssues.filter {
-                    disposition.state(for: $0) == .active && (selectedCategory == nil || $0.category == selectedCategory)
+                    disposition
+                        .state(for: $0) == .active && (selectedCategory == nil || $0.category == selectedCategory)
                 }
                 categoryBar(allIssues: allIssues, disposition: disposition)
                 Divider()
@@ -512,10 +612,15 @@ struct WorkspaceReviewPane: View {
             }
         }
         .onDisappear {
-            for controller in judgeControllers.values { controller.dismiss() }
+            for controller in judgeControllers.values {
+                controller.dismiss()
+            }
             judgeControllers.removeAll()
         }
-        .alert("검토 판정을 저장할 수 없어요", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
+        .alert(
+            "검토 판정을 저장할 수 없어요",
+            isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })
+        ) {
             Button("확인") { errorMessage = nil }
         } message: {
             Text(errorMessage ?? "")
@@ -613,7 +718,8 @@ struct WorkspaceReviewPane: View {
     }
 
     @ViewBuilder
-    private func judgeSection(for issueID: String, candidate: ContinuityCandidate, snapshot: ProjectDocumentSnapshot) -> some View {
+    private func judgeSection(for issueID: String, candidate: ContinuityCandidate,
+                              snapshot: ProjectDocumentSnapshot) -> some View {
         if let controller = judgeControllers[issueID] {
             ContinuityJudgeInlineView(controller: controller, candidate: candidate, theme: theme) {
                 guard let support = requests.judgeSupport else {
@@ -688,7 +794,11 @@ struct WorkspaceReviewPane: View {
         }
     }
 
-    private func record(_ choice: ReviewDispositionService.Choice, issue: ReviewIssue, identity: ProjectRuntimeIdentity) {
+    private func record(
+        _ choice: ReviewDispositionService.Choice,
+        issue: ReviewIssue,
+        identity: ProjectRuntimeIdentity
+    ) {
         do {
             try ReviewDispositionService.record(choice, issue: issue, in: session, identity: identity)
         } catch {
@@ -712,7 +822,7 @@ private struct ContinuityJudgeInlineView: View {
     @ObservedObject var controller: ContinuityJudgeController
     let candidate: ContinuityCandidate
     let theme: PurloryTheme
-    var onRetry: (() -> Void)? = nil
+    var onRetry: (() -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -723,8 +833,10 @@ private struct ContinuityJudgeInlineView: View {
                     Text("로컬 모델이 문맥을 대조하는 중…").purloryUIFont(10).foregroundStyle(theme.ink2C)
                     Button("취소") { controller.cancel() }.buttonStyle(.borderless).purloryUIFont(10)
                 case .needsReview:
-                    Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 10)).foregroundStyle(theme.novelC)
-                    Text(controller.decision?.explanation ?? "검토가 필요한 충돌로 판정됐어요.").purloryUIFont(10, .medium).foregroundStyle(theme.inkC)
+                    Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 10))
+                        .foregroundStyle(theme.novelC)
+                    Text(controller.decision?.explanation ?? "검토가 필요한 충돌로 판정됐어요.").purloryUIFont(10, .medium)
+                        .foregroundStyle(theme.inkC)
                 case .quiet:
                     Image(systemName: "checkmark.circle.fill").font(.system(size: 10)).foregroundStyle(theme.blueC)
                     Text("문맥상 자연스러운 서술로 보입니다.").purloryUIFont(10).foregroundStyle(theme.ink2C)

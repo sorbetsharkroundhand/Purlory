@@ -32,6 +32,7 @@ public enum CharacterSummarizer {
         }
         return lines
     }
+
     /// 인물 연대기 (M7, PLAN §14) — 그 인물이 겪은 사건과 상태 변화를 담화
     /// 순서로 편다. StateDelta가 append-only인 덕에 이 UI가 "공짜로" 나온다
     /// (PLAN §7 — 상태를 덮어썼다면 역사가 없어 연대기도 없다).
@@ -51,6 +52,7 @@ public enum CharacterSummarizer {
             return line
         }
     }
+
     /// 인물의 앎 (v4, 요구사항 §11) — 문서 끝 기준으로 접은 현재 앎.
     /// (text, 점프 질의) — 질의는 근거 인용, 없으면 nil (추론).
     package static func knowledgeLines(
@@ -60,6 +62,7 @@ public enum CharacterSummarizer {
             ("\(delta.stance.rawValue): \(delta.fact)", delta.quote)
         }
     }
+
     /// 인물이 얽힌 관계들의 변화 이력 (v4, 요구사항 §12) — 방향 쌍별로
     /// "남편→아내: 사랑 → 의심 → 적대" 한 줄.
     package static func relationLines(
@@ -69,19 +72,20 @@ public enum CharacterSummarizer {
         var order: [String] = []
         var grouped: [String: [RelationDelta]] = [:]
         for delta in snapshot.relationDeltas
-        where delta.fromID == characterID || delta.toID == characterID {
+            where delta.fromID == characterID || delta.toID == characterID {
             let key = "\(delta.fromID.uuidString)>\(delta.toID.uuidString)"
             if grouped[key] == nil { order.append(key) }
             grouped[key, default: []].append(delta)
         }
         return order.compactMap { key in
             guard let deltas = grouped[key], let first = deltas.first,
-                let from = names[first.fromID], let to = names[first.toID]
+                  let from = names[first.fromID], let to = names[first.toID]
             else { return nil }
             let evolution = deltas.map(\.value).joined(separator: " → ")
             return ("\(from)→\(to): \(evolution)", deltas.last?.quote)
         }
     }
+
     /// 인물의 대화 인덱스 (v4, 요구사항 §13) — 원문 복제 없이 위치 참조.
     /// 점프 질의 = 첫 대사 (본문 부분 문자열이라 그대로 검색된다).
     package static func conversationLines(

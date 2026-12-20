@@ -1,8 +1,7 @@
-@testable import PurloryIntelligence
-import XCTest
-
 @testable import PurloryCore
+@testable import PurloryIntelligence
 @testable import PurloryWorkspaceUI
+import XCTest
 
 @MainActor
 final class LivingMarginModelTests: XCTestCase {
@@ -13,13 +12,15 @@ final class LivingMarginModelTests: XCTestCase {
 
         XCTAssertEqual(
             LivingMarginPolicy.present(insights, mode: .general).map(\.kind),
-            [.writingQuality, .suggestion, .generalReview])
+            [.writingQuality, .suggestion, .generalReview]
+        )
         XCTAssertEqual(
             LivingMarginPolicy.present(insights, mode: .fiction).map(\.kind),
             [
                 .continuity, .writingQuality, .openThread, .sceneContext, .suggestion,
-                .generalReview,
-            ])
+                .generalReview
+            ]
+        )
     }
 
     func testSuppressesLowConfidenceAndUnevidencedContinuityWarnings() {
@@ -30,12 +31,14 @@ final class LivingMarginModelTests: XCTestCase {
             kind: .continuity,
             title: "Potential conflict",
             message: "Please confirm this detail.",
-            confidence: 0.99)
+            confidence: 0.99
+        )
 
         XCTAssertEqual(
             LivingMarginPolicy.present([quiet, unsupportedWarning, visible], mode: .fiction)
                 .map(\.id),
-            ["visible"])
+            ["visible"]
+        )
     }
 
     func testDeduplicatesByIDAndEquivalentContent() {
@@ -50,12 +53,15 @@ final class LivingMarginModelTests: XCTestCase {
             evidence: [
                 EvidenceAnchor(
                     documentID: WritingDocumentID(),
-                    quote: "Second occurrence")
+                    quote: "Second occurrence"
+                )
             ],
-            confidence: 0.9)
+            confidence: 0.9
+        )
 
         let presented = LivingMarginPolicy.present(
-            [first, duplicateContent, stronger], mode: .fiction)
+            [first, duplicateContent, stronger], mode: .fiction
+        )
 
         XCTAssertEqual(presented.count, 1)
         XCTAssertEqual(presented.first?.id, "same")
@@ -70,25 +76,27 @@ final class LivingMarginModelTests: XCTestCase {
             insight(id: "thread", kind: .openThread),
             insight(id: "suggestion-a", kind: .suggestion),
             insight(id: "quality", kind: .writingQuality),
-            insight(id: "continuity", kind: .continuity),
+            insight(id: "continuity", kind: .continuity)
         ]
 
         XCTAssertEqual(
             LivingMarginPolicy.present(insights, mode: .fiction).map(\.id),
-            ["continuity", "quality", "thread", "suggestion-b", "suggestion-a", "review"])
+            ["continuity", "quality", "thread", "suggestion-b", "suggestion-a", "review"]
+        )
     }
 
     func testStableBoundsAtZeroOneFiveAndTwentyItems() {
         for requestedCount in [0, 1, 5, 20] {
-            let insights = (0..<requestedCount).map {
+            let insights = (0 ..< requestedCount).map {
                 insight(id: "item-\($0)", kind: .suggestion)
             }
             XCTAssertEqual(
                 LivingMarginPolicy.present(insights, mode: .general).count,
-                requestedCount)
+                requestedCount
+            )
         }
 
-        let overflow = (0..<25).map { insight(id: "item-\($0)", kind: .suggestion) }
+        let overflow = (0 ..< 25).map { insight(id: "item-\($0)", kind: .suggestion) }
         XCTAssertEqual(LivingMarginPolicy.present(overflow, mode: .general).count, 20)
     }
 
@@ -119,7 +127,8 @@ final class LivingMarginModelTests: XCTestCase {
             title: "  \(first.title.uppercased()) ",
             message: "\(first.message)\n",
             evidence: first.evidence,
-            confidence: 0.9)
+            confidence: 0.9
+        )
         model.replace(with: [first, duplicate])
         let visibleID = model.visibleInsights(for: .general).first?.id
 
@@ -137,13 +146,15 @@ final class LivingMarginModelTests: XCTestCase {
     ) -> MarginInsight {
         let evidence = EvidenceAnchor(
             documentID: WritingDocumentID(),
-            quote: "Evidence for \(id)")
+            quote: "Evidence for \(id)"
+        )
         return MarginInsight(
             id: id,
             kind: kind,
             title: "Title \(id)",
             message: "Message \(id)",
             evidence: [evidence],
-            confidence: confidence)
+            confidence: confidence
+        )
     }
 }

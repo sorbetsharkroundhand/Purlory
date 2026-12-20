@@ -1,39 +1,51 @@
 import AppKit
-import SwiftUI
-import PurloryFoundation
 import PurloryDocumentEngine
+import PurloryFoundation
 import PurloryIntelligence
+import SwiftUI
 
 struct WorkspaceCharacterCards: View {
     @Bindable var session: ProjectSession
     @ObservedObject var requests: ProjectEditorRequests
     @Bindable var completion: CompletionController
     @Bindable var model: SpatialWorkspaceController
-    var indexer: BackgroundIndexer? = nil
+    var indexer: BackgroundIndexer?
     let theme: PurloryTheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @State private var hoveringFooter = false
     private var increaseContrast: Bool {
         colorSchemeContrast == .increased || NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
     }
+
     private struct Record: Identifiable {
         let documentID: WritingDocumentID
         let card: CharacterCard
-        var id: UUID { card.id }
+        var id: UUID {
+            card.id
+        }
     }
+
     private var records: [Record] {
         guard let project = session.projectPresentation else { return [] }
         var seen: Set<UUID> = []
         return project.documents.filter { !project.trashedDocumentIDs.contains($0.id) }.flatMap { document in
-            let writer = try? WriterDocumentData.decode(project.userData[WriterDocumentData.key(for: document.id)], documentID: document.id)
-            return (writer?.characters ?? []).filter { seen.insert($0.id).inserted }.map { Record(documentID: document.id, card: $0) }
+            let writer = try? WriterDocumentData.decode(
+                project.userData[WriterDocumentData.key(for: document.id)],
+                documentID: document.id
+            )
+            return (writer?.characters ?? []).filter { seen.insert($0.id).inserted }.map { Record(
+                documentID: document.id,
+                card: $0
+            ) }
         }
     }
+
     private func knowledge(for documentID: WritingDocumentID) -> KnowledgeSnapshot? {
         guard let indexer, let snapshot = indexer.snapshot,
               snapshot.entryID == documentID.rawValue else { return nil }
         return snapshot
     }
+
     var body: some View {
         let allNames = Dictionary(uniqueKeysWithValues: records.map { ($0.card.id, $0.card.name) })
         let hasCandidates = indexer != nil
@@ -42,7 +54,7 @@ struct WorkspaceCharacterCards: View {
                 indexer?.candidatesEntryID == $0.rawValue && indexer?.characterCandidates.isEmpty == false
             } == true
         return VStack(spacing: 0) {
-            if records.isEmpty && !hasCandidates {
+            if records.isEmpty, !hasCandidates {
                 VStack(spacing: 8) {
                     Image(systemName: "person.2")
                         .font(.system(size: 18, weight: .light))
@@ -80,98 +92,150 @@ struct WorkspaceCharacterCards: View {
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 6) {
-                        if let indexer, session.projectPresentation?.mode == .fiction, let selectedID = session.selectedDocumentID {
-                            ProjectCandidateReviewList(indexer: indexer, session: session, documentID: selectedID, theme: theme)
+                        if let indexer, session.projectPresentation?.mode == .fiction,
+                           let selectedID = session.selectedDocumentID {
+                            ProjectCandidateReviewList(
+                                indexer: indexer,
+                                session: session,
+                                documentID: selectedID,
+                                theme: theme
+                            )
                         }
                         ForEach(records) { record in
-                        let card = record.card
-                        let snap = knowledge(for: record.documentID)
-                        let understanding = snap.map { CharacterSummarizer.understanding(of: card.id, snapshot: $0) } ?? []
-                        let chronicle = snap.map { CharacterSummarizer.chronicle(of: card.id, snapshot: $0) } ?? []
-                        let knowledgeLines = snap.map { CharacterSummarizer.knowledgeLines(of: card.id, snapshot: $0) } ?? []
-                        let relations = snap.map { CharacterSummarizer.relationLines(of: card.id, snapshot: $0, names: allNames) } ?? []
-                        let conversations = snap.map { CharacterSummarizer.conversationLines(of: card, snapshot: $0, names: allNames) } ?? []
-                        WorkspaceCompactCard(model: model, id: card.id.uuidString, title: card.name.isEmpty ? "새 인물" : card.name,
-                            detail: card.note, term: card.name, theme: theme, initial: String(card.name.prefix(1)),
-                            role: card.role ?? "", sourceDocumentID: record.documentID) {
-                            Text(card.note.isEmpty ? "아직 적은 소개가 없어요." : card.note).lineSpacing(5).fixedSize(horizontal: false, vertical: true)
-                            if card.hasNarrativeArc {
-                                DisclosureGroup("서사 동학 (동기·목표·갈등)") {
+                            let card = record.card
+                            let snap = knowledge(for: record.documentID)
+                            let understanding = snap
+                                .map { CharacterSummarizer.understanding(of: card.id, snapshot: $0) } ?? []
+                            let chronicle = snap.map { CharacterSummarizer.chronicle(of: card.id, snapshot: $0) } ?? []
+                            let knowledgeLines = snap
+                                .map { CharacterSummarizer.knowledgeLines(of: card.id, snapshot: $0) } ?? []
+                            let relations = snap.map { CharacterSummarizer.relationLines(
+                                of: card.id,
+                                snapshot: $0,
+                                names: allNames
+                            ) } ?? []
+                            let conversations = snap.map { CharacterSummarizer.conversationLines(
+                                of: card,
+                                snapshot: $0,
+                                names: allNames
+                            ) } ?? []
+                            WorkspaceCompactCard(
+                                model: model,
+                                id: card.id.uuidString,
+                                title: card.name.isEmpty ? "새 인물" : card.name,
+                                term: card.name,
+                                theme: theme,
+                                initial: String(card.name.prefix(1)),
+                                role: card.role ?? "",
+                                sourceDocumentID: record.documentID
+                            ) {
+                                Text(card.note.isEmpty ? "아직 적은 소개가 없어요." : card.note).lineSpacing(5).fixedSize(
+                                    horizontal: false,
+                                    vertical: true
+                                )
+                                if card.hasNarrativeArc {
+                                    DisclosureGroup("서사 동학 (동기·목표·갈등)") {
+                                        VStack(alignment: .leading, spacing: 3) {
+                                            ForEach(narrativeArcRows(for: card), id: \.label) { row in
+                                                HStack(alignment: .top, spacing: 4) {
+                                                    Text(row.label)
+                                                        .purloryUIFont(9.5, .semibold)
+                                                        .foregroundStyle(theme.novelC)
+                                                    Text(row.value)
+                                                        .purloryUIFont(10)
+                                                        .foregroundStyle(theme.ink2C)
+                                                        .fixedSize(horizontal: false, vertical: true)
+                                                }
+                                            }
+                                        }.padding(.top, 2)
+                                    }.purloryUIFont(10, .medium).foregroundStyle(theme.ink2C)
+                                }
+                                if !understanding.isEmpty {
                                     VStack(alignment: .leading, spacing: 3) {
-                                        ForEach(narrativeArcRows(for: card), id: \.label) { row in
+                                        ForEach(understanding, id: \.self) { line in
                                             HStack(alignment: .top, spacing: 4) {
-                                                Text(row.label)
-                                                    .purloryUIFont(9.5, .semibold)
-                                                    .foregroundStyle(theme.novelC)
-                                                Text(row.value)
-                                                    .purloryUIFont(10)
-                                                    .foregroundStyle(theme.ink2C)
-                                                    .fixedSize(horizontal: false, vertical: true)
+                                                Image(systemName: "sparkle").font(.system(size: 8.5))
+                                                    .foregroundStyle(theme.novelC).padding(
+                                                        .top,
+                                                        2
+                                                    )
+                                                Text(line).purloryUIFont(10).foregroundStyle(theme.ink2C)
                                             }
                                         }
                                     }.padding(.top, 2)
-                                }.purloryUIFont(10, .medium).foregroundStyle(theme.ink2C)
-                            }
-                            if !understanding.isEmpty {
-                                VStack(alignment: .leading, spacing: 3) {
-                                    ForEach(understanding, id: \.self) { line in
-                                        HStack(alignment: .top, spacing: 4) {
-                                            Image(systemName: "sparkle").font(.system(size: 8.5)).foregroundStyle(theme.novelC).padding(.top, 2)
-                                            Text(line).purloryUIFont(10).foregroundStyle(theme.ink2C)
-                                        }
+                                }
+                                if !chronicle.isEmpty {
+                                    DisclosureGroup("연대기 (\(chronicle.count))") {
+                                        VStack(alignment: .leading, spacing: 3) {
+                                            ForEach(Array(chronicle.enumerated()), id: \.offset) { _, line in
+                                                Text(line).purloryUIFont(10).foregroundStyle(theme.ink2C)
+                                            }
+                                        }.padding(.top, 2)
+                                    }.purloryUIFont(10, .medium).foregroundStyle(theme.ink2C)
+                                }
+                                if !knowledgeLines.isEmpty {
+                                    jumpableSection(
+                                        "아는 것 (\(knowledgeLines.count))",
+                                        items: knowledgeLines,
+                                        documentID: record.documentID
+                                    )
+                                }
+                                if !relations.isEmpty {
+                                    jumpableSection(
+                                        "관계 (\(relations.count))",
+                                        items: relations,
+                                        documentID: record.documentID
+                                    )
+                                }
+                                if !conversations.isEmpty {
+                                    jumpableSection(
+                                        "대화 (\(conversations.count))",
+                                        items: conversations,
+                                        documentID: record.documentID
+                                    )
+                                }
+                                HStack(alignment: .top, spacing: 4) {
+                                    Text((card.traits ?? []).map { "#\($0)" }.joined(separator: "  "))
+                                        .purloryUIFont(9.5).foregroundStyle(theme.workspaceMutedC)
+                                    Spacer(minLength: 4)
+                                    Button("편집") {
+                                        session.selectDocument(record.documentID)
+                                        model.selectTile(.characters)
+                                        model.pouchSection = .object
+                                    }.buttonStyle(.plain).purloryUIFont(10, .medium).foregroundStyle(theme.ink2C)
+                                    if !card.name.isEmpty {
+                                        Button("본문 이동 →") {
+                                            if let reference = reference(for: record) {
+                                                jump(reference)
+                                            } else {
+                                                requests.issueJump(documentID: record.documentID, query: card.name)
+                                            }
+                                        }.buttonStyle(.plain).purloryUIFont(10, .medium).foregroundStyle(theme.novelC)
                                     }
-                                }.padding(.top, 2)
-                            }
-                            if !chronicle.isEmpty {
-                                DisclosureGroup("연대기 (\(chronicle.count))") {
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        ForEach(Array(chronicle.enumerated()), id: \.offset) { _, line in
-                                            Text(line).purloryUIFont(10).foregroundStyle(theme.ink2C)
-                                        }
-                                    }.padding(.top, 2)
-                                }.purloryUIFont(10, .medium).foregroundStyle(theme.ink2C)
-                            }
-                            if !knowledgeLines.isEmpty {
-                                jumpableSection("아는 것 (\(knowledgeLines.count))", items: knowledgeLines, documentID: record.documentID)
-                            }
-                            if !relations.isEmpty {
-                                jumpableSection("관계 (\(relations.count))", items: relations, documentID: record.documentID)
-                            }
-                            if !conversations.isEmpty {
-                                jumpableSection("대화 (\(conversations.count))", items: conversations, documentID: record.documentID)
-                            }
-                            HStack(alignment: .top, spacing: 4) {
-                                Text((card.traits ?? []).map { "#\($0)" }.joined(separator: "  "))
-                                    .purloryUIFont(9.5).foregroundStyle(theme.workspaceMutedC)
-                                Spacer(minLength: 4)
-                                Button("편집") {
-                                    session.selectDocument(record.documentID)
-                                    model.selectTile(.characters); model.pouchSection = .object
-                                }.buttonStyle(.plain).purloryUIFont(10, .medium).foregroundStyle(theme.ink2C)
-                                if !card.name.isEmpty {
-                                    Button("본문 이동 →") {
-                                        if let reference = reference(for: record) {
-                                            jump(reference)
-                                        } else {
-                                            requests.issueJump(documentID: record.documentID, query: card.name)
-                                        }
-                                    }.buttonStyle(.plain).purloryUIFont(10, .medium).foregroundStyle(theme.novelC)
                                 }
                             }
+                            .contextMenu {
+                                Button("인물 편집…") { session.selectDocument(record.documentID)
+                                    model.selectTile(.characters)
+                                    model.pouchSection = .object
+                                }
+                                Button("작품 정보 편집…") { model.selectTile(.characters)
+                                    model.pouchSection = .object
+                                }
+                            }
+                            .accessibilityAction(named: Text("인물 편집")) { session.selectDocument(record.documentID)
+                                model.selectTile(.characters)
+                                model.pouchSection = .object
+                            }
                         }
-                        .contextMenu {
-                            Button("인물 편집…") { session.selectDocument(record.documentID); model.selectTile(.characters); model.pouchSection = .object }
-                            Button("작품 정보 편집…") { model.selectTile(.characters); model.pouchSection = .object }
-                        }
-                        .accessibilityAction(named: Text("인물 편집")) { session.selectDocument(record.documentID); model.selectTile(.characters); model.pouchSection = .object }
-                    }
                     }.padding(8).frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
             Rectangle().fill(theme.sepC).frame(height: 0.5)
             HStack(spacing: 6) {
                 Button {
-                    model.selectTile(.characters); model.pouchSection = .object
+                    model.selectTile(.characters)
+                    model.pouchSection = .object
                 } label: {
                     Label("인물·작품 편집", systemImage: "slider.horizontal.3").purloryUIFont(10.5, .medium)
                 }
@@ -190,14 +254,17 @@ struct WorkspaceCharacterCards: View {
             .onHover { hoveringFooter = $0 }
             .animation(WorkspaceHTMLStyle.animation(0.24), value: hoveringFooter)
         }
-        .contextMenu { Button("작품 정보 편집…") { model.selectTile(.characters); model.pouchSection = .object } }
+        .contextMenu { Button("작품 정보 편집…") { model.selectTile(.characters)
+            model.pouchSection = .object
+        } }
     }
+
     private func narrativeArcRows(for card: CharacterCard) -> [(label: String, value: String)] {
         let candidates: [(String, String?)] = [
             ("동기", card.motivation),
             ("목표", card.goal),
             ("갈등", card.conflict),
-            ("변화", card.epiphany),
+            ("변화", card.epiphany)
         ]
         return candidates.compactMap { label, raw in
             guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
@@ -206,7 +273,9 @@ struct WorkspaceCharacterCards: View {
             return (label: label, value: trimmed)
         }
     }
-    private func jumpableSection(_ title: String, items: [(text: String, jump: String?)], documentID: WritingDocumentID) -> some View {
+
+    private func jumpableSection(_ title: String, items: [(text: String, jump: String?)],
+                                 documentID: WritingDocumentID) -> some View {
         DisclosureGroup(title) {
             VStack(alignment: .leading, spacing: 3) {
                 ForEach(Array(items.enumerated()), id: \.offset) { _, item in
@@ -215,8 +284,10 @@ struct WorkspaceCharacterCards: View {
                             jumpQuery(query, documentID: documentID)
                         } label: {
                             HStack(alignment: .top, spacing: 4) {
-                                Text(item.text).purloryUIFont(10).foregroundStyle(theme.ink2C).multilineTextAlignment(.leading)
-                                Image(systemName: "arrow.up.forward").font(.system(size: 8)).foregroundStyle(theme.novelC)
+                                Text(item.text).purloryUIFont(10).foregroundStyle(theme.ink2C)
+                                    .multilineTextAlignment(.leading)
+                                Image(systemName: "arrow.up.forward").font(.system(size: 8))
+                                    .foregroundStyle(theme.novelC)
                             }
                         }.buttonStyle(.plain)
                     } else {
@@ -226,25 +297,42 @@ struct WorkspaceCharacterCards: View {
             }.padding(.top, 2)
         }.purloryUIFont(10, .medium).foregroundStyle(theme.ink2C)
     }
+
     private func jumpQuery(_ query: String, documentID: WritingDocumentID) {
-        guard let project = session.activeProject, let doc = project.documents.first(where: { $0.id == documentID }) else { return }
+        guard let project = session.activeProject,
+              let doc = project.documents.first(where: { $0.id == documentID }) else { return }
         let resolved = SourceAnchor.resilientQuery(for: query, in: doc.body) ?? query
-        if let ref = OriginalSourceReference.exact(EvidenceAnchor(documentID: documentID, quote: resolved), in: project) {
+        if let ref = OriginalSourceReference.exact(
+            EvidenceAnchor(documentID: documentID, quote: resolved),
+            in: project
+        ) {
             jump(ref)
         } else {
             requests.issueJump(documentID: documentID, query: resolved)
         }
     }
+
     private func reference(for record: Record) -> OriginalSourceReference? {
-        guard let project = session.projectPresentation, let document = project.documents.first(where: { $0.id == record.documentID }), !record.card.name.isEmpty else { return nil }
+        guard let project = session.projectPresentation,
+              let document = project.documents.first(where: { $0.id == record.documentID }),
+              !record.card.name.isEmpty else { return nil }
         let source = document.body as NSString, name = source.range(of: record.card.name)
         guard name.location != NSNotFound else { return nil }
         let paragraph = source.paragraphRange(for: name)
-        return .exact(.init(documentID: document.id, quote: source.substring(with: paragraph), utf16Hint: paragraph.location), in: project)
+        return .exact(
+            .init(documentID: document.id, quote: source.substring(with: paragraph), utf16Hint: paragraph.location),
+            in: project
+        )
     }
+
     private func jump(_ reference: OriginalSourceReference) {
         let inspection = ProjectSourceInspection(session: session)
-        if let token = inspection.capture() { requests.jump(to: reference, inspection: inspection, token: token, in: session) }
+        if let token = inspection.capture() { requests.jump(
+            to: reference,
+            inspection: inspection,
+            token: token,
+            in: session
+        ) }
     }
 }
 
@@ -298,7 +386,8 @@ struct ProjectCandidateReviewList: View {
                         Spacer(minLength: 4)
                         if let owner = candidate.aliasOfKnown {
                             Button("별칭") {
-                                guard let identity = session.runtimeIdentity, identity.key.documentID == documentID else { return }
+                                guard let identity = session.runtimeIdentity,
+                                      identity.key.documentID == documentID else { return }
                                 indexer.approveCandidateAsAlias(candidate, of: owner, in: session, identity: identity)
                             }
                             .purloryUIFont(10.5, .semibold)
@@ -308,7 +397,8 @@ struct ProjectCandidateReviewList: View {
                         }
                         if candidate.aliasOfKnown == nil {
                             Button("등록") {
-                                guard let identity = session.runtimeIdentity, identity.key.documentID == documentID else { return }
+                                guard let identity = session.runtimeIdentity,
+                                      identity.key.documentID == documentID else { return }
                                 indexer.approveCandidate(candidate, in: session, identity: identity)
                             }
                             .purloryUIFont(10.5, .semibold)
@@ -317,7 +407,8 @@ struct ProjectCandidateReviewList: View {
                             .tint(theme.novelC)
                         } else {
                             Button("새 인물") {
-                                guard let identity = session.runtimeIdentity, identity.key.documentID == documentID else { return }
+                                guard let identity = session.runtimeIdentity,
+                                      identity.key.documentID == documentID else { return }
                                 indexer.approveCandidate(candidate, in: session, identity: identity)
                             }
                             .purloryUIFont(10.5)
@@ -325,7 +416,8 @@ struct ProjectCandidateReviewList: View {
                             .controlSize(.mini)
                         }
                         Button("무시") {
-                            guard let identity = session.runtimeIdentity, identity.key.documentID == documentID else { return }
+                            guard let identity = session.runtimeIdentity,
+                                  identity.key.documentID == documentID else { return }
                             indexer.rejectCandidate(candidate, in: session, identity: identity)
                         }
                         .purloryUIFont(10.5)

@@ -1,6 +1,6 @@
 import Foundation
-import PurloryFoundation
 import PurloryDocumentEngine
+import PurloryFoundation
 
 /// The persistence and publication boundary for one document's derived story memory.
 /// Project and legacy scopes are separate cases so project data can never silently fall
@@ -100,7 +100,8 @@ public enum HierarchicalMemory {
                 path: group.path,
                 scenes: group.scenes,
                 childrenHash: combinedHash(group.scenes.map(\.contentHash)),
-                nodeID: .chapter(path: group.path))
+                nodeID: .chapter(path: group.path)
+            )
         }
     }
 
@@ -114,7 +115,7 @@ public enum HierarchicalMemory {
     ) -> HierarchicalMemoryChanges {
         let dirtyScenes = Set(outline.scenes.compactMap { scene -> SceneContentVersion? in
             guard let summary = previous.sceneSummaries[scene.contentHash],
-                summary.contentHash == scene.contentHash
+                  summary.contentHash == scene.contentHash
             else { return scene.contentVersion }
             return nil
         })
@@ -131,7 +132,8 @@ public enum HierarchicalMemory {
         return HierarchicalMemoryChanges(
             dirtyScenes: dirtyScenes,
             dirtyChapters: dirtyChapters,
-            workIsDirty: workIsDirty)
+            workIsDirty: workIsDirty
+        )
     }
 
     package static func combinedHash(_ hashes: [String]) -> String {
@@ -163,7 +165,8 @@ public struct StoryMemorySnapshot: Equatable, Sendable {
                 chapterSummaries: [:],
                 workSummary: nil,
                 evidenceByScene: [:],
-                sceneVersionsByNode: [:])
+                sceneVersionsByNode: [:]
+            )
         }
         var freshScenes: [SceneContentVersion: KnowledgeSidecar.SceneSummary] = [:]
         var evidenceByScene: [SceneContentVersion: EvidenceAnchor] = [:]
@@ -171,23 +174,27 @@ public struct StoryMemorySnapshot: Equatable, Sendable {
 
         for scene in outline.scenes {
             guard let summary = sidecar.sceneSummaries[scene.contentHash],
-                summary.contentHash == scene.contentHash
+                  summary.contentHash == scene.contentHash
             else { continue }
             freshScenes[scene.contentVersion] = summary
             guard scene.utf16Range.lowerBound >= 0,
-                scene.utf16Range.upperBound <= text.length
+                  scene.utf16Range.upperBound <= text.length
             else { continue }
             let original = text.substring(
                 with: NSRange(
                     location: scene.utf16Range.lowerBound,
-                    length: scene.utf16Range.count))
+                    length: scene.utf16Range.count
+                )
+            )
             let quote = String(
-                original.trimmingCharacters(in: .whitespacesAndNewlines).prefix(240))
+                original.trimmingCharacters(in: .whitespacesAndNewlines).prefix(240)
+            )
             let anchor = EvidenceAnchor(
                 documentID: scope.documentID,
                 sceneHash: scene.contentHash,
                 quote: quote,
-                utf16Hint: scene.utf16Range.lowerBound)
+                utf16Hint: scene.utf16Range.lowerBound
+            )
             if anchor.resolvedQuery(in: body) != nil {
                 evidenceByScene[scene.contentVersion] = anchor
             }
@@ -199,9 +206,9 @@ public struct StoryMemorySnapshot: Equatable, Sendable {
         for chapter in chapters where chapter.scenes.count >= 2 {
             let versions = chapter.scenes.map(\.contentVersion)
             guard versions.allSatisfy({ freshScenes[$0] != nil }),
-                let summary = sidecar.chapterSummaries.first(where: {
-                    $0.headingPath == chapter.path && $0.childrenHash == chapter.childrenHash
-                })
+                  let summary = sidecar.chapterSummaries.first(where: {
+                      $0.headingPath == chapter.path && $0.childrenHash == chapter.childrenHash
+                  })
             else { continue }
             freshChapters[chapter.nodeID] = summary
             sceneVersionsByNode[chapter.nodeID] = versions
@@ -211,8 +218,7 @@ public struct StoryMemorySnapshot: Equatable, Sendable {
         let allScenesFresh = allVersions.allSatisfy { freshScenes[$0] != nil }
         let freshWork: KnowledgeSidecar.WorkSummary?
         if allScenesFresh,
-            sidecar.workSummary?.childrenHash == HierarchicalMemory.workChildrenHash(for: outline)
-        {
+           sidecar.workSummary?.childrenHash == HierarchicalMemory.workChildrenHash(for: outline) {
             freshWork = sidecar.workSummary
             sceneVersionsByNode[.work] = allVersions
         } else {
@@ -226,7 +232,8 @@ public struct StoryMemorySnapshot: Equatable, Sendable {
             chapterSummaries: freshChapters,
             workSummary: freshWork,
             evidenceByScene: evidenceByScene,
-            sceneVersionsByNode: sceneVersionsByNode)
+            sceneVersionsByNode: sceneVersionsByNode
+        )
     }
 
     public func evidence(for sceneVersion: SceneContentVersion) -> EvidenceAnchor? {

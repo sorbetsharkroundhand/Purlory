@@ -1,13 +1,13 @@
 import AppKit
 import Combine
-import SwiftUI
-import XCTest
 @testable import PurloryCore
 @testable import PurloryDocumentEngine
 @testable import PurloryFoundation
 @testable import PurloryIntelligence
 @testable import PurloryStorage
 @testable import PurloryWorkspaceUI
+import SwiftUI
+import XCTest
 
 @MainActor
 final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
@@ -18,13 +18,18 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         for fontSize in [14.0, 18.5, 24.0, 30.0] {
             let spacing = CompletionSettings.resolvedLineSpacing(fontSize: fontSize, multiple: 1.62)
             let ratio = (fontSize + spacing) / fontSize
-            XCTAssertEqual(ratio, 1.62, accuracy: 0.03, "Font size \(fontSize)pt distorted line height ratio to \(ratio)")
+            XCTAssertEqual(
+                ratio,
+                1.62,
+                accuracy: 0.03,
+                "Font size \(fontSize)pt distorted line height ratio to \(ratio)"
+            )
         }
     }
 
-    func testLegacyFixedLineSpacingMigratesToMultiplierOnce() {
+    func testLegacyFixedLineSpacingMigratesToMultiplierOnce() throws {
         let suite = "purlory-phase1a-legacy-migration-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
 
         defaults.set(18.5, forKey: "editor.fontSize")
@@ -34,7 +39,7 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         XCTAssertEqual(defaults.double(forKey: "editor.lineHeightMultiple"), 1.62, accuracy: 0.0001)
 
         let suite2 = "purlory-phase1a-legacy-migration-2-\(UUID().uuidString)"
-        let defaults2 = UserDefaults(suiteName: suite2)!
+        let defaults2 = try XCTUnwrap(UserDefaults(suiteName: suite2))
         defer { defaults2.removePersistentDomain(forName: suite2) }
 
         defaults2.set(25.0, forKey: "editor.fontSize")
@@ -49,9 +54,9 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         XCTAssertEqual(reloaded.lineHeightMultiple, 1.28, accuracy: 0.0001)
     }
 
-    func testLineHeightMultipleClampsAndRoundsWithoutFloatDrift() {
+    func testLineHeightMultipleClampsAndRoundsWithoutFloatDrift() throws {
         let suite = "purlory-phase1a-clamp-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
 
         let settings = CompletionSettings(defaults: defaults)
@@ -124,9 +129,11 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
 
         let storage = try XCTUnwrap(editor.textStorage)
         var initialAttachmentCount = 0
-        storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length), options: []) { value, _, _ in
-            if value is MathAtomAttachment { initialAttachmentCount += 1 }
-        }
+        storage
+            .enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length),
+                                options: []) { value, _, _ in
+                if value is MathAtomAttachment { initialAttachmentCount += 1 }
+            }
         XCTAssertEqual(initialAttachmentCount, 1)
 
         h.completion.settings.lineHeightMultiple = 1.75
@@ -134,7 +141,7 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
             fontSize: h.completion.settings.editorFontSize,
             multiple: 1.75
         ))
-        for _ in 0..<50 {
+        for _ in 0 ..< 50 {
             await h.layout()
             if abs(editor.lineSpacing - expectedSpacing) < 0.01 { break }
             try await Task.sleep(for: .milliseconds(10))
@@ -159,7 +166,11 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         }
         XCTAssertEqual(attachmentAfterRestyle, 1, "restyleAll must preserve MathAtomAttachment")
         XCTAssertEqual(mathFlagAfterRestyle, 1, "restyleAll must preserve .purloryMath")
-        XCTAssertEqual(delimsAfterRestyle, ["open", "mid", "mid", "mid", "close"], "restyleAll must preserve .purloryMathDelim")
+        XCTAssertEqual(
+            delimsAfterRestyle,
+            ["open", "mid", "mid", "mid", "close"],
+            "restyleAll must preserve .purloryMathDelim"
+        )
 
         h.window.makeFirstResponder(editor)
         let tailRange = ns.range(of: "뒤")
@@ -182,9 +193,11 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
 
         let storage = try XCTUnwrap(editor.textStorage)
         var atomUpperBound: Int?
-        storage.enumerateAttribute(.purloryMath, in: NSRange(location: 0, length: storage.length), options: []) { value, range, _ in
-            if value as? Bool == true { atomUpperBound = NSMaxRange(range) }
-        }
+        storage
+            .enumerateAttribute(.purloryMath, in: NSRange(location: 0, length: storage.length),
+                                options: []) { value, range, _ in
+                if value as? Bool == true { atomUpperBound = NSMaxRange(range) }
+            }
         let caret = try XCTUnwrap(atomUpperBound)
         editor.setSelectedRange(NSRange(location: caret, length: 0))
         editor.syncTypingAttributes()
@@ -208,12 +221,14 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         )
         window.isReleasedWhenClosed = false
         window.contentView = host
-        defer { window.contentView = nil; window.close() }
+        defer { window.contentView = nil
+            window.close()
+        }
 
         func findTextView(in view: NSView) -> BlockTextView? {
             (view as? BlockTextView) ?? view.subviews.lazy.compactMap(findTextView).first
         }
-        for _ in 0..<15 {
+        for _ in 0 ..< 15 {
             host.layoutSubtreeIfNeeded()
             await Task.yield()
         }
@@ -242,21 +257,21 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         XCTAssertEqual(highLabel, PurloryTheme.claudeLight.linkLabelColor(increaseContrast: true))
     }
 
-    func testLineHeightSteppingResetAndCorruptKeyIdempotency() {
+    func testLineHeightSteppingResetAndCorruptKeyIdempotency() throws {
         let suite = "purlory-phase1a-reset-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
 
         let settings = CompletionSettings(defaults: defaults)
         XCTAssertTrue(settings.isDefaultLineHeightMultiple)
 
-        for _ in 0..<20 {
+        for _ in 0 ..< 20 {
             settings.adjustLineHeightMultiple(by: CompletionSettings.lineHeightMultipleStep)
         }
         XCTAssertEqual(settings.lineHeightMultiple, 2.10, accuracy: 0.0001)
         XCTAssertFalse(settings.isDefaultLineHeightMultiple)
 
-        for _ in 0..<10 {
+        for _ in 0 ..< 10 {
             settings.adjustLineHeightMultiple(by: -CompletionSettings.lineHeightMultipleStep)
         }
         XCTAssertEqual(settings.lineHeightMultiple, 1.60, accuracy: 0.0001)
@@ -266,7 +281,7 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         XCTAssertTrue(settings.isDefaultLineHeightMultiple)
 
         let corruptSuite = "purlory-phase1a-corrupt-\(UUID().uuidString)"
-        let corruptDefaults = UserDefaults(suiteName: corruptSuite)!
+        let corruptDefaults = try XCTUnwrap(UserDefaults(suiteName: corruptSuite))
         defer { corruptDefaults.removePersistentDomain(forName: corruptSuite) }
         corruptDefaults.set("corrupt", forKey: "editor.lineHeightMultiple")
         corruptDefaults.set(7.0, forKey: "editor.lineSpacing")
@@ -279,7 +294,7 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
 
     func testSelectionPolishAndQuickCommandResolveActivePresetTheme() async throws {
         let suite = "purlory-phase1a-theme-resolve-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
 
         let palette = PaletteSettings(defaults: defaults)
@@ -313,7 +328,7 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         let baseSample = "앞 $x^2$ 뒤\n$$\na + b\nc + d\n$$\n[테스트 링크](https://example.com)"
         let variants: [(name: String, text: String)] = [
             ("no-trailing-newline", baseSample),
-            ("with-trailing-newline", baseSample + "\n"),
+            ("with-trailing-newline", baseSample + "\n")
         ]
 
         for variant in variants {
@@ -346,11 +361,18 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
                 XCTAssertEqual(atom.latex, "x^2", "[\(variant.name) / \(context)] latex mismatch")
                 XCTAssertNotNil(atom.image, "[\(variant.name) / \(context)] atom.image is nil")
                 XCTAssertGreaterThan(atom.bounds.width, 0, "[\(variant.name) / \(context)] atom.bounds=\(atom.bounds)")
-                XCTAssertEqual(attrs[.purloryMath] as? Bool, true, "[\(variant.name) / \(context)] missing .purloryMath")
+                XCTAssertEqual(
+                    attrs[.purloryMath] as? Bool,
+                    true,
+                    "[\(variant.name) / \(context)] missing .purloryMath"
+                )
                 let layoutManager = try XCTUnwrap(editor.layoutManager)
                 let textContainer = try XCTUnwrap(editor.textContainer)
                 layoutManager.ensureLayout(for: textContainer)
-                let glyphs = layoutManager.glyphRange(forCharacterRange: NSRange(location: 2, length: 1), actualCharacterRange: nil)
+                let glyphs = layoutManager.glyphRange(
+                    forCharacterRange: NSRange(location: 2, length: 1),
+                    actualCharacterRange: nil
+                )
                 let rect = layoutManager.boundingRect(forGlyphRange: glyphs, in: textContainer)
                 XCTAssertGreaterThan(rect.width, 1, "[\(variant.name) / \(context)] zero-width glyph rect=\(rect)")
             }
@@ -379,13 +401,14 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
             try assertInlineMathIntact("after-first-roundtrip")
             XCTAssertEqual(editor.mathRenders.count, 1, "[\(variant.name)] expected multiline math block rendered")
 
-            // (e) Adjust lineHeightMultiple, move caret into "c + d" math block, then toggle source mode via menu action twice
+            // (e) Adjust lineHeightMultiple, move caret into "c + d" math block, then toggle source mode via menu
+            // action twice
             h.completion.settings.adjustLineHeightMultiple(by: 0.10)
             let expectedSpacing = CGFloat(CompletionSettings.resolvedLineSpacing(
                 fontSize: h.completion.settings.editorFontSize,
                 multiple: h.completion.settings.lineHeightMultiple
             ))
-            for _ in 0..<50 {
+            for _ in 0 ..< 50 {
                 await h.layout()
                 if abs(editor.lineSpacing - expectedSpacing) < 0.01 { break }
                 try await Task.sleep(for: .milliseconds(10))
@@ -408,7 +431,11 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
             await h.layout()
             XCTAssertFalse(editor.isSourceMode)
             try assertInlineMathIntact("after-toggle-action-roundtrip")
-            XCTAssertEqual(editor.mathRenders.count, 1, "[\(variant.name)] expected multiline math block rendered after second toggle")
+            XCTAssertEqual(
+                editor.mathRenders.count,
+                1,
+                "[\(variant.name)] expected multiline math block rendered after second toggle"
+            )
         }
     }
 
@@ -529,7 +556,8 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
             "Empty trailing paragraph must remain .p when caret is in an earlier block"
         )
 
-        // Positive case: when caret actually sits on the empty trailing paragraph and a block is applied, tailBlockInfo tracks it.
+        // Positive case: when caret actually sits on the empty trailing paragraph and a block is applied, tailBlockInfo
+        // tracks it.
         let eofRange = NSRange(location: (editor.string as NSString).length, length: 0)
         editor.setSelectedRange(eofRange)
         editor.applyBlock(.bullet, to: eofRange, registerUndo: false)
@@ -541,7 +569,7 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         let baseSample = "앞 $x^2$ 뒤\n$$\na + b\nc + d\n$$\n[테스트 링크](https://example.com)"
         let variants: [(name: String, text: String)] = [
             ("no-trailing-newline", baseSample),
-            ("with-trailing-newline", baseSample + "\n"),
+            ("with-trailing-newline", baseSample + "\n")
         ]
 
         for variant in variants {
@@ -575,11 +603,18 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
                 XCTAssertEqual(atom.latex, "x^2", "[\(variant.name) / \(context)] latex mismatch")
                 XCTAssertNotNil(atom.image, "[\(variant.name) / \(context)] atom.image is nil")
                 XCTAssertGreaterThan(atom.bounds.width, 0, "[\(variant.name) / \(context)] zero atom bounds")
-                XCTAssertEqual(attrs[.purloryMath] as? Bool, true, "[\(variant.name) / \(context)] missing .purloryMath")
+                XCTAssertEqual(
+                    attrs[.purloryMath] as? Bool,
+                    true,
+                    "[\(variant.name) / \(context)] missing .purloryMath"
+                )
                 let layoutManager = try XCTUnwrap(editor.layoutManager)
                 let textContainer = try XCTUnwrap(editor.textContainer)
                 layoutManager.ensureLayout(for: textContainer)
-                let glyphs = layoutManager.glyphRange(forCharacterRange: NSRange(location: 2, length: 1), actualCharacterRange: nil)
+                let glyphs = layoutManager.glyphRange(
+                    forCharacterRange: NSRange(location: 2, length: 1),
+                    actualCharacterRange: nil
+                )
                 let rect = layoutManager.boundingRect(forGlyphRange: glyphs, in: textContainer)
                 XCTAssertGreaterThan(rect.width, 1, "[\(variant.name) / \(context)] zero glyph rect=\(rect)")
             }
@@ -599,7 +634,7 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
                     fontSize: h.completion.settings.editorFontSize,
                     multiple: h.completion.settings.lineHeightMultiple
                 ))
-                for _ in 0..<50 {
+                for _ in 0 ..< 50 {
                     await h.layout()
                     if abs(editor.lineSpacing - expected) < 0.01 { break }
                     try? await Task.sleep(for: .milliseconds(10))
@@ -632,7 +667,8 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
             await h.layout()
             try assertInlineMathIntact(editor, context: "seq2-after-lineheight-and-source")
 
-            // 3. Empty doc -> paste -> setSourceMode(true) -> adjust line height (-0.10) in source mode -> setSourceMode(false)
+            // 3. Empty doc -> paste -> setSourceMode(true) -> adjust line height (-0.10) in source mode ->
+            // setSourceMode(false)
             h.fixture.session.updateSelectedDocumentBody("")
             await h.layout()
             await pasteSample(into: editor)
@@ -660,7 +696,10 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
             let reloaded = try await h.fixture.store.load(id: h.fixture.project.id)
             let docID = try XCTUnwrap(h.initialDocumentID)
             let saved = try XCTUnwrap(reloaded.documents.first { $0.id == docID })
-            XCTAssertTrue(saved.body.contains("앞 $x^2$ 뒤"), "[\(variant.name) / seq5-save] got: \(saved.body.debugDescription)")
+            XCTAssertTrue(
+                saved.body.contains("앞 $x^2$ 뒤"),
+                "[\(variant.name) / seq5-save] got: \(saved.body.debugDescription)"
+            )
         }
     }
 
@@ -671,7 +710,7 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
             ("Purlory Light", .light),
             ("Purlory Dark", .dark),
             ("Claude Light", .claudeLight),
-            ("Claude Dark", .claudeDark),
+            ("Claude Dark", .claudeDark)
         ]
 
         for entry in themes {
@@ -682,7 +721,7 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
 
                 for (surfaceName, surface) in [
                     ("active", entry.theme.editorSurface),
-                    ("inactive", entry.theme.inactiveEditorSurface),
+                    ("inactive", entry.theme.inactiveEditorSurface)
                 ] {
                     let labelRatio = PurloryTheme.composited(labelColor, over: surface)
                         .contrastRatio(against: surface)
@@ -701,18 +740,18 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         }
     }
 
-    func testLineHeightMultipleRejectsCorruptBooleanAndPersistsNormalizedNonFinite() {
+    func testLineHeightMultipleRejectsCorruptBooleanAndPersistsNormalizedNonFinite() throws {
         let corruptCases: [(name: String, value: Any)] = [
             ("bool-true", true),
             ("bool-false", false),
             ("nan", Double.nan),
             ("pos-inf", Double.infinity),
-            ("neg-inf", -Double.infinity),
+            ("neg-inf", -Double.infinity)
         ]
 
         for testCase in corruptCases {
             let suite = "purlory-phase1a-corrupt-\(testCase.name)-\(UUID().uuidString)"
-            let defaults = UserDefaults(suiteName: suite)!
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
             defer { defaults.removePersistentDomain(forName: suite) }
 
             defaults.set(testCase.value, forKey: "editor.lineHeightMultiple")
@@ -744,7 +783,7 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
 
         // Legacy editor.lineSpacing corrupt Boolean must not migrate as 0pt (1.25x) or 1pt.
         let legacySuite = "purlory-phase1a-legacy-bool-\(UUID().uuidString)"
-        let legacyDefaults = UserDefaults(suiteName: legacySuite)!
+        let legacyDefaults = try XCTUnwrap(UserDefaults(suiteName: legacySuite))
         defer { legacyDefaults.removePersistentDomain(forName: legacySuite) }
         legacyDefaults.set(false, forKey: "editor.lineSpacing")
         let legacySettings = CompletionSettings(defaults: legacyDefaults)
@@ -757,7 +796,7 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
 
     func testSettingsLineHeightStepperDisablesAtBoundsAndDoesNotRepublish() async throws {
         let suite = "purlory-phase1a-stepper-bounds-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
 
         let settings = CompletionSettings(defaults: defaults)
@@ -786,10 +825,12 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         window.isReleasedWhenClosed = false
         window.contentViewController = controller
         window.makeKeyAndOrderFront(nil)
-        defer { window.contentViewController = nil; window.close() }
+        defer { window.contentViewController = nil
+            window.close()
+        }
 
         func pumpLayout() async {
-            for _ in 0..<15 {
+            for _ in 0 ..< 15 {
                 window.layoutIfNeeded()
                 host.layoutSubtreeIfNeeded()
                 try? await Task.sleep(for: .milliseconds(10))
@@ -801,7 +842,9 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         func findSteppers(in view: NSView) -> [NSStepper] {
             var result: [NSStepper] = []
             if let stepper = view as? NSStepper { result.append(stepper) }
-            for child in view.subviews { result += findSteppers(in: child) }
+            for child in view.subviews {
+                result += findSteppers(in: child)
+            }
             return result
         }
 
@@ -883,7 +926,10 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         await h.layout()
 
         XCTAssertEqual(editor.string, "앞 $x^2$ 뒤")
-        XCTAssertFalse(editor.string.contains("\u{FFFC}"), "Code block must expand inline math instead of leaving U+FFFC")
+        XCTAssertFalse(
+            editor.string.contains("\u{FFFC}"),
+            "Code block must expand inline math instead of leaving U+FFFC"
+        )
         XCTAssertEqual(editor.serialize(), "```\n앞 $x^2$ 뒤\n```")
 
         // Save and reload from disk store to verify durable persistence.
@@ -899,7 +945,11 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         await h.layout()
         XCTAssertEqual(editor.string, "앞 \u{FFFC} 뒤")
         let storage = try XCTUnwrap(editor.textStorage)
-        let restoredAtom = try XCTUnwrap(storage.attribute(.attachment, at: 2, effectiveRange: nil) as? MathAtomAttachment)
+        let restoredAtom = try XCTUnwrap(storage.attribute(
+            .attachment,
+            at: 2,
+            effectiveRange: nil
+        ) as? MathAtomAttachment)
         XCTAssertEqual(restoredAtom.latex, "x^2")
         XCTAssertEqual(editor.serialize(), "앞 $x^2$ 뒤")
 
@@ -942,13 +992,21 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         editor.palette = .dark
         editor.restyleAll()
 
-        XCTAssertGreaterThan(adjX.bounds.height, initialAdjXHeight * 1.4, "Adjacent first inline math atom failed to resize")
-        XCTAssertGreaterThan(adjY.bounds.height, initialAdjYHeight * 1.4, "Adjacent second inline math atom failed to resize")
+        XCTAssertGreaterThan(
+            adjX.bounds.height,
+            initialAdjXHeight * 1.4,
+            "Adjacent first inline math atom failed to resize"
+        )
+        XCTAssertGreaterThan(
+            adjY.bounds.height,
+            initialAdjYHeight * 1.4,
+            "Adjacent second inline math atom failed to resize"
+        )
         XCTAssertEqual(adjX.bounds.height, sepX.bounds.height, accuracy: 0.01)
         XCTAssertEqual(adjY.bounds.height, sepY.bounds.height, accuracy: 0.01)
     }
 
-    func testCopyAndCutInlineMathWritesLatexInsteadOfReplacementCharacter() throws {
+    func testCopyAndCutInlineMathWritesLatexInsteadOfReplacementCharacter() {
         let editor = BlockTextView(frame: NSRect(x: 0, y: 0, width: 600, height: 800))
         editor.textStorage?.delegate = editor
         editor.load(markdown: "앞 $x^2$ 뒤")
@@ -993,7 +1051,10 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         let layoutManager = try XCTUnwrap(editor.layoutManager)
         let textContainer = try XCTUnwrap(editor.textContainer)
         layoutManager.ensureLayout(for: textContainer)
-        let glyphs = layoutManager.glyphRange(forCharacterRange: NSRange(location: 2, length: 1), actualCharacterRange: nil)
+        let glyphs = layoutManager.glyphRange(
+            forCharacterRange: NSRange(location: 2, length: 1),
+            actualCharacterRange: nil
+        )
         let rect = layoutManager.boundingRect(forGlyphRange: glyphs, in: textContainer)
         let clickPoint = NSPoint(
             x: rect.midX + editor.textContainerOrigin.x,
@@ -1003,10 +1064,13 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         XCTAssertTrue(editor.revealInlineMathSource(at: clickPoint))
         await h.layout()
 
-        XCTAssertTrue(editor.string.hasPrefix("앞 $x^2$ 뒤\n"), "Expected expanded source, got: \(editor.string.debugDescription)")
+        XCTAssertTrue(
+            editor.string.hasPrefix("앞 $x^2$ 뒤\n"),
+            "Expected expanded source, got: \(editor.string.debugDescription)"
+        )
         XCTAssertEqual(editor.selectedRange(), NSRange(location: 3, length: 3), "Expected inner LaTeX selected")
 
-        for idx in 2..<7 {
+        for idx in 2 ..< 7 {
             let attrs = storage.attributes(at: idx, effectiveRange: nil)
             XCTAssertNil(attrs[.attachment], "Revealed source index \(idx) must not retain .attachment")
             XCTAssertNil(attrs[.purloryMath], "Revealed source index \(idx) must not retain .purloryMath")
@@ -1021,14 +1085,21 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         editor.setSelectedRange(NSRange(location: nextLineLoc, length: 0))
         await h.layout()
         XCTAssertEqual(editor.serialize(), "앞 $x^3$ 뒤\n다음 줄")
-        let updatedAtom = try XCTUnwrap(storage.attribute(.attachment, at: 2, effectiveRange: nil) as? MathAtomAttachment)
+        let updatedAtom = try XCTUnwrap(storage.attribute(
+            .attachment,
+            at: 2,
+            effectiveRange: nil
+        ) as? MathAtomAttachment)
         XCTAssertEqual(updatedAtom.latex, "x^3")
 
         // Immediate undo after reveal restores original MathAtomAttachment without bare U+FFFC.
         h.fixture.session.updateSelectedDocumentBody("앞 $x^2$ 뒤")
         await h.layout()
         layoutManager.ensureLayout(for: textContainer)
-        let glyphs2 = layoutManager.glyphRange(forCharacterRange: NSRange(location: 2, length: 1), actualCharacterRange: nil)
+        let glyphs2 = layoutManager.glyphRange(
+            forCharacterRange: NSRange(location: 2, length: 1),
+            actualCharacterRange: nil
+        )
         let rect2 = layoutManager.boundingRect(forGlyphRange: glyphs2, in: textContainer)
         let clickPoint2 = NSPoint(
             x: rect2.midX + editor.textContainerOrigin.x,
@@ -1039,7 +1110,11 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         editor.undo(nil)
         await h.layout()
         XCTAssertEqual(editor.string, "앞 \u{FFFC} 뒤")
-        let undoneAtom = try XCTUnwrap(storage.attribute(.attachment, at: 2, effectiveRange: nil) as? MathAtomAttachment)
+        let undoneAtom = try XCTUnwrap(storage.attribute(
+            .attachment,
+            at: 2,
+            effectiveRange: nil
+        ) as? MathAtomAttachment)
         XCTAssertEqual(undoneAtom.latex, "x^2")
         XCTAssertEqual(editor.serialize(), "앞 $x^2$ 뒤")
     }
@@ -1061,8 +1136,14 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         editor.insertMarkdownLinkAtSelection()
         await h.layout()
 
-        XCTAssertFalse(editor.string.contains("\u{FFFC}"), "⌘L link label must not contain bare U+FFFC: \(editor.string.debugDescription)")
-        XCTAssertTrue(editor.serialize().hasPrefix("[앞 $x^2$]("), "Expected expanded $x^2$ in link label, got: \(editor.serialize().debugDescription)")
+        XCTAssertFalse(
+            editor.string.contains("\u{FFFC}"),
+            "⌘L link label must not contain bare U+FFFC: \(editor.string.debugDescription)"
+        )
+        XCTAssertTrue(
+            editor.serialize().hasPrefix("[앞 $x^2$]("),
+            "Expected expanded $x^2$ in link label, got: \(editor.serialize().debugDescription)"
+        )
 
         try await h.fixture.session.saveNow()
         let reloaded = try await h.fixture.store.load(id: h.fixture.project.id)
@@ -1081,7 +1162,7 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         let storage = try XCTUnwrap(editor.textStorage)
         XCTAssertFalse(editor.string.contains("\u{FFFC}"))
         XCTAssertTrue(editor.serialize().hasPrefix("앞 [$x^2$]("), "Got: \(editor.serialize().debugDescription)")
-        for idx in 2..<min(storage.length, 10) {
+        for idx in 2 ..< min(storage.length, 10) {
             let attrs = storage.attributes(at: idx, effectiveRange: nil)
             XCTAssertNil(attrs[.attachment], "Link text at \(idx) must not inherit .attachment")
             XCTAssertNil(attrs[.purloryMath], "Link text at \(idx) must not inherit .purloryMath")
@@ -1101,12 +1182,19 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
 
             let endLoc = (editor.string as NSString).length
             editor.setSelectedRange(NSRange(location: endLoc, length: 0))
-            editor.setMarkedText("ㅎ", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+            editor.setMarkedText(
+                "ㅎ",
+                selectedRange: NSRange(location: 1, length: 0),
+                replacementRange: NSRange(location: NSNotFound, length: 0)
+            )
             XCTAssertTrue(editor.hasMarkedText())
 
             // Triggering block conversion mid-composition must not tear down marked text.
             editor.convertSelectionBlock(to: .code)
-            XCTAssertTrue(editor.hasMarkedText(), "[\(initial)] convertSelectionBlock must preserve active Hangul composition")
+            XCTAssertTrue(
+                editor.hasMarkedText(),
+                "[\(initial)] convertSelectionBlock must preserve active Hangul composition"
+            )
 
             // Committing "한" replaces the marked "ㅎ" cleanly (producing "뒤한", never "뒤ㅎ한").
             editor.insertText("한", replacementRange: NSRange(location: NSNotFound, length: 0))
@@ -1121,7 +1209,7 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         }
     }
 
-    func testMultiSelectionCopyAndPasteWithInlineMathPreservesMultipleTextSelection() throws {
+    func testMultiSelectionCopyAndPasteWithInlineMathPreservesMultipleTextSelection() {
         let editor = BlockTextView(frame: NSRect(x: 0, y: 0, width: 600, height: 800))
         editor.isRichText = false
         editor.textStorage?.delegate = editor
@@ -1129,7 +1217,7 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         // Line 1: "앞 \u{FFFC} 뒤" (0..<5), Line 2: "둘째 줄" (6..<10)
         editor.selectedRanges = [
             NSValue(range: NSRange(location: 0, length: 5)),
-            NSValue(range: NSRange(location: 6, length: 4)),
+            NSValue(range: NSRange(location: 6, length: 4))
         ]
 
         let pb = NSPasteboard.withUniqueName()
@@ -1147,7 +1235,7 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         target.load(markdown: "ONE keep\nTWO keep")
         target.selectedRanges = [
             NSValue(range: NSRange(location: 0, length: 3)),
-            NSValue(range: NSRange(location: 9, length: 3)),
+            NSValue(range: NSRange(location: 9, length: 3))
         ]
         XCTAssertTrue(target.readSelection(from: pb))
         XCTAssertEqual(target.serialize(), "앞 $x^2$ 뒤 keep\n둘째 줄 keep")
@@ -1166,24 +1254,50 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
                 for surface in [theme.editorSurface, theme.inactiveEditorSurface] {
                     let labelRatio = PurloryTheme.composited(theme.linkLabelColor(increaseContrast: ic), over: surface)
                         .contrastRatio(against: surface)
-                    let syntaxRatio = PurloryTheme.composited(theme.linkSyntaxColor(increaseContrast: ic), over: surface)
-                        .contrastRatio(against: surface)
-                    XCTAssertGreaterThanOrEqual(labelRatio, target, "[\(name) ic=\(ic)] label contrast \(labelRatio) < \(target)")
-                    XCTAssertGreaterThanOrEqual(syntaxRatio, target, "[\(name) ic=\(ic)] syntax contrast \(syntaxRatio) < \(target)")
+                    let syntaxRatio = PurloryTheme.composited(
+                        theme.linkSyntaxColor(increaseContrast: ic),
+                        over: surface
+                    )
+                    .contrastRatio(against: surface)
+                    XCTAssertGreaterThanOrEqual(
+                        labelRatio,
+                        target,
+                        "[\(name) ic=\(ic)] label contrast \(labelRatio) < \(target)"
+                    )
+                    XCTAssertGreaterThanOrEqual(
+                        syntaxRatio,
+                        target,
+                        "[\(name) ic=\(ic)] syntax contrast \(syntaxRatio) < \(target)"
+                    )
                 }
             }
         }
 
-        // Mid-gray (#777777): neither black nor white reaches 7.0:1, so color must still choose the optimal contrast (>= 4.5:1).
+        // Mid-gray (#777777): neither black nor white reaches 7.0:1, so color must still choose the optimal contrast
+        // (>= 4.5:1).
         let grayPalette = PurloryPalette(hexes: Array(repeating: 0x777777, count: 5))
         let lightOnGray = PurloryTheme.light.tinted(with: grayPalette, dark: false)
         for ic in [false, true] {
-            let labelRatio = PurloryTheme.composited(lightOnGray.linkLabelColor(increaseContrast: ic), over: lightOnGray.editorSurface)
-                .contrastRatio(against: lightOnGray.editorSurface)
-            let syntaxRatio = PurloryTheme.composited(lightOnGray.linkSyntaxColor(increaseContrast: ic), over: lightOnGray.editorSurface)
-                .contrastRatio(against: lightOnGray.editorSurface)
-            XCTAssertGreaterThanOrEqual(labelRatio, 4.5, "Mid-gray label contrast should pick optimal black/white (>= 4.5:1), got \(labelRatio)")
-            XCTAssertGreaterThanOrEqual(syntaxRatio, 4.5, "Mid-gray syntax contrast should pick optimal black/white (>= 4.5:1), got \(syntaxRatio)")
+            let labelRatio = PurloryTheme.composited(
+                lightOnGray.linkLabelColor(increaseContrast: ic),
+                over: lightOnGray.editorSurface
+            )
+            .contrastRatio(against: lightOnGray.editorSurface)
+            let syntaxRatio = PurloryTheme.composited(
+                lightOnGray.linkSyntaxColor(increaseContrast: ic),
+                over: lightOnGray.editorSurface
+            )
+            .contrastRatio(against: lightOnGray.editorSurface)
+            XCTAssertGreaterThanOrEqual(
+                labelRatio,
+                4.5,
+                "Mid-gray label contrast should pick optimal black/white (>= 4.5:1), got \(labelRatio)"
+            )
+            XCTAssertGreaterThanOrEqual(
+                syntaxRatio,
+                4.5,
+                "Mid-gray syntax contrast should pick optimal black/white (>= 4.5:1), got \(syntaxRatio)"
+            )
         }
     }
 
@@ -1193,7 +1307,7 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         h.window.makeKeyAndOrderFront(nil)
 
         let lineCount = 48
-        let body = (0..<lineCount).map { "문단 \($0) $x_\($0)$ 끝" }.joined(separator: "\n")
+        let body = (0 ..< lineCount).map { "문단 \($0) $x_\($0)$ 끝" }.joined(separator: "\n")
         h.fixture.session.updateSelectedDocumentBody(body)
         let editor = try await h.editor()
         h.window.makeFirstResponder(editor)
@@ -1234,7 +1348,11 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         await h.layout()
 
         let convertedSelection = editor.selectedRange()
-        XCTAssertGreaterThan(convertedSelection.length, originalSelection.length, "Expanded math should widen selection cleanly")
+        XCTAssertGreaterThan(
+            convertedSelection.length,
+            originalSelection.length,
+            "Expanded math should widen selection cleanly"
+        )
         XCTAssertFalse(editor.string.contains("\u{FFFC}"))
 
         editor.undo(nil)
@@ -1254,18 +1372,18 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         )
     }
 
-    func testCorruptLegacyLineSpacingMarksMigrationCompleteOnce() {
+    func testCorruptLegacyLineSpacingMarksMigrationCompleteOnce() throws {
         let corruptLegacyValues: [(name: String, value: Any)] = [
             ("bool-true", true),
             ("bool-false", false),
             ("nan", Double.nan),
             ("pos-inf", Double.infinity),
-            ("string", "corrupt"),
+            ("string", "corrupt")
         ]
 
         for testCase in corruptLegacyValues {
             let suite = "purlory-phase1a-legacy-corrupt-\(testCase.name)-\(UUID().uuidString)"
-            let defaults = UserDefaults(suiteName: suite)!
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
             defer { defaults.removePersistentDomain(forName: suite) }
 
             defaults.set(testCase.value, forKey: "editor.lineSpacing")
@@ -1288,7 +1406,9 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
             )
         }
     }
+}
 
+extension Phase1ATypoAndPureMarkdownTests {
     // MARK: - 512b251f follow-up audit regression tests
 
     func testMultiSelectionPasteWithInlineMathInFirstRangeSurvivesProjectEditorAndUndo() async throws {
@@ -1305,7 +1425,7 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         // Line 2: "둘 \u{FFFC} 꼬리" ("둘 \u{FFFC}" is {7, 3})
         editor.selectedRanges = [
             NSValue(range: NSRange(location: 0, length: 3)),
-            NSValue(range: NSRange(location: 7, length: 3)),
+            NSValue(range: NSRange(location: 7, length: 3))
         ]
         let pb = NSPasteboard.withUniqueName()
         XCTAssertTrue(editor.writeSelection(to: pb, types: editor.writablePasteboardTypes))
@@ -1318,7 +1438,7 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         editor.undoManager?.removeAllActions()
         editor.selectedRanges = [
             NSValue(range: NSRange(location: 0, length: 3)),
-            NSValue(range: NSRange(location: 6, length: 3)),
+            NSValue(range: NSRange(location: 6, length: 3))
         ]
         XCTAssertTrue(editor.readSelection(from: pb))
         await h.layout()
@@ -1326,10 +1446,16 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         XCTAssertEqual(editor.serialize(), "첫 $a^2$ A\n둘 $b$ B")
         let storage = try XCTUnwrap(editor.textStorage)
         var atoms: [String] = []
-        storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length), options: []) { value, _, _ in
-            if let atom = value as? MathAtomAttachment { atoms.append(atom.latex) }
-        }
-        XCTAssertEqual(atoms, ["a^2", "b"], "Both pasted ranges should render as MathAtomAttachment after paste finishes")
+        storage
+            .enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length),
+                                options: []) { value, _, _ in
+                if let atom = value as? MathAtomAttachment { atoms.append(atom.latex) }
+            }
+        XCTAssertEqual(
+            atoms,
+            ["a^2", "b"],
+            "Both pasted ranges should render as MathAtomAttachment after paste finishes"
+        )
 
         try await h.fixture.session.saveNow()
         let reloaded = try await h.fixture.store.load(id: h.fixture.project.id)
@@ -1340,7 +1466,10 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         // Undo must cleanly restore target text without orphan U+FFFC or crash.
         editor.undo(nil)
         await h.layout()
-        XCTAssertFalse(editor.string.contains("\u{FFFC}"), "Undo after multi-paste must not leave bare U+FFFC: \(editor.string.debugDescription)")
+        XCTAssertFalse(
+            editor.string.contains("\u{FFFC}"),
+            "Undo after multi-paste must not leave bare U+FFFC: \(editor.string.debugDescription)"
+        )
         XCTAssertFalse(editor.serialize().contains("\u{FFFC}"))
     }
 
@@ -1418,7 +1547,7 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         defer { h.close() }
         h.window.makeKeyAndOrderFront(nil)
 
-        let body = (0..<1_000).map { "문단 \($0)" }.joined(separator: "\n")
+        let body = (0 ..< 1000).map { "문단 \($0)" }.joined(separator: "\n")
         h.fixture.session.updateSelectedDocumentBody(body)
         let editor = try await h.editor()
         h.window.makeFirstResponder(editor)
@@ -1451,14 +1580,23 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         XCTAssertTrue(afterCode.hasPrefix("```\n문단 0\n```\n문단 1\n"))
     }
 
-    func testRejectedConvertSelectionBlockDoesNotCreateEmptyUndoAction() throws {
+    func testRejectedConvertSelectionBlockDoesNotCreateEmptyUndoAction() {
         final class RejectingTextDelegate: NSObject, NSTextViewDelegate {
             var calls = 0
-            func textView(_ textView: NSTextView, shouldChangeTextIn affectedCharRange: NSRange, replacementString: String?) -> Bool {
+            func textView(
+                _ textView: NSTextView,
+                shouldChangeTextIn affectedCharRange: NSRange,
+                replacementString: String?
+            ) -> Bool {
                 calls += 1
                 return false
             }
-            func textView(_ textView: NSTextView, shouldChangeTextInRanges affectedRanges: [NSValue], replacementStrings: [String]?) -> Bool {
+
+            func textView(
+                _ textView: NSTextView,
+                shouldChangeTextInRanges affectedRanges: [NSValue],
+                replacementStrings: [String]?
+            ) -> Bool {
                 calls += 1
                 return false
             }
@@ -1477,7 +1615,9 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         editor.load(markdown: "앞 $x^2$ 뒤")
         window.contentView = editor
         window.makeKeyAndOrderFront(nil)
-        defer { window.contentView = nil; window.close() }
+        defer { window.contentView = nil
+            window.close()
+        }
 
         let delegate = RejectingTextDelegate()
         editor.delegate = delegate
@@ -1571,7 +1711,7 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         // Line 2: "둘 \u{FFFC} 끝" -> {7, 5}
         editor.selectedRanges = [
             NSValue(range: NSRange(location: 0, length: 6)),
-            NSValue(range: NSRange(location: 7, length: 5)),
+            NSValue(range: NSRange(location: 7, length: 5))
         ]
         let pb = NSPasteboard.withUniqueName()
         XCTAssertTrue(editor.writeSelection(to: pb, types: editor.writablePasteboardTypes))
@@ -1582,7 +1722,7 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         await h.layout()
         editor.selectedRanges = [
             NSValue(range: NSRange(location: 0, length: 3)),
-            NSValue(range: NSRange(location: 6, length: 3)),
+            NSValue(range: NSRange(location: 6, length: 3))
         ]
         XCTAssertTrue(editor.readSelection(from: pb))
         await h.layout()
@@ -1590,26 +1730,37 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         XCTAssertEqual(editor.serialize(), "첫 $a^2$ 꼬리 A\n둘 $b$ 끝 B")
         let storage = try XCTUnwrap(editor.textStorage)
         var atoms: [String] = []
-        storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length), options: []) { value, _, _ in
-            if let atom = value as? MathAtomAttachment { atoms.append(atom.latex) }
-        }
+        storage
+            .enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length),
+                                options: []) { value, _, _ in
+                if let atom = value as? MathAtomAttachment { atoms.append(atom.latex) }
+            }
         XCTAssertEqual(
             atoms, ["a^2", "b"],
             "Both pasted chunks with trailing text after math must collapse immediately without leaving caret"
         )
     }
 
-    func testRejectedURLPasteLinkWrapDoesNotFallThroughToPlainTextPaste() throws {
+    func testRejectedURLPasteLinkWrapDoesNotFallThroughToPlainTextPaste() {
         final class SelectiveURLDelegate: NSObject, NSTextViewDelegate {
             var calls = 0
-            func textView(_ textView: NSTextView, shouldChangeTextIn affectedCharRange: NSRange, replacementString: String?) -> Bool {
+            func textView(
+                _ textView: NSTextView,
+                shouldChangeTextIn affectedCharRange: NSRange,
+                replacementString: String?
+            ) -> Bool {
                 calls += 1
                 if let replacementString, replacementString.hasPrefix("[") {
                     return false
                 }
                 return true
             }
-            func textView(_ textView: NSTextView, shouldChangeTextInRanges affectedRanges: [NSValue], replacementStrings: [String]?) -> Bool {
+
+            func textView(
+                _ textView: NSTextView,
+                shouldChangeTextInRanges affectedRanges: [NSValue],
+                replacementStrings: [String]?
+            ) -> Bool {
                 calls += 1
                 if let first = replacementStrings?.first, first.hasPrefix("[") {
                     return false
@@ -1631,7 +1782,9 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         editor.load(markdown: "원고")
         window.contentView = editor
         window.makeKeyAndOrderFront(nil)
-        defer { window.contentView = nil; window.close() }
+        defer { window.contentView = nil
+            window.close()
+        }
 
         let delegate = SelectiveURLDelegate()
         editor.delegate = delegate
@@ -1665,7 +1818,7 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         // Line 2: "둘 \u{FFFC} 끝" -> {2, 5}
         editor.selectedRanges = [
             NSValue(range: NSRange(location: 0, length: 1)),
-            NSValue(range: NSRange(location: 2, length: 5)),
+            NSValue(range: NSRange(location: 2, length: 5))
         ]
         let pb = NSPasteboard.withUniqueName()
         XCTAssertTrue(editor.writeSelection(to: pb, types: editor.writablePasteboardTypes))
@@ -1676,16 +1829,18 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         await h.layout()
         editor.selectedRanges = [
             NSValue(range: NSRange(location: 0, length: 3)),
-            NSValue(range: NSRange(location: 6, length: 3)),
+            NSValue(range: NSRange(location: 6, length: 3))
         ]
         XCTAssertTrue(editor.readSelection(from: pb))
         await h.layout()
 
         let storage = try XCTUnwrap(editor.textStorage)
         var atoms: [String] = []
-        storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length), options: []) { value, _, _ in
-            if let atom = value as? MathAtomAttachment { atoms.append(atom.latex) }
-        }
+        storage
+            .enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length),
+                                options: []) { value, _, _ in
+                if let atom = value as? MathAtomAttachment { atoms.append(atom.latex) }
+            }
         XCTAssertEqual(atoms, ["longformula"], "Inline math in second pasted chunk must collapse immediately")
         XCTAssertEqual(
             editor.selectedRange(),
@@ -1713,7 +1868,7 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         editor.load(markdown: "**굵게**\n$x$ 뒤", sourceMode: true)
         editor.selectedRanges = [
             NSValue(range: NSRange(location: 0, length: 6)),
-            NSValue(range: NSRange(location: 7, length: 5)),
+            NSValue(range: NSRange(location: 7, length: 5))
         ]
         let pb = NSPasteboard.withUniqueName()
         XCTAssertTrue(editor.writeSelection(to: pb, types: editor.writablePasteboardTypes))
@@ -1724,7 +1879,7 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         await h.layout()
         editor.selectedRanges = [
             NSValue(range: NSRange(location: 0, length: 3)),
-            NSValue(range: NSRange(location: 6, length: 3)),
+            NSValue(range: NSRange(location: 6, length: 3))
         ]
         XCTAssertTrue(editor.readSelection(from: pb))
         await h.layout()
@@ -1758,7 +1913,7 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         editor.load(markdown: "$x$ 뒤\n**굵게**", sourceMode: true)
         editor.selectedRanges = [
             NSValue(range: NSRange(location: 0, length: 5)),
-            NSValue(range: NSRange(location: 6, length: 6)),
+            NSValue(range: NSRange(location: 6, length: 6))
         ]
         let pb = NSPasteboard.withUniqueName()
         XCTAssertTrue(editor.writeSelection(to: pb, types: editor.writablePasteboardTypes))
@@ -1768,7 +1923,7 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         await h.layout()
         editor.selectedRanges = [
             NSValue(range: NSRange(location: 0, length: 3)),
-            NSValue(range: NSRange(location: 6, length: 3)),
+            NSValue(range: NSRange(location: 6, length: 3))
         ]
         XCTAssertTrue(editor.readSelection(from: pb))
         await h.layout()
@@ -1794,7 +1949,7 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         editor.load(markdown: "**굵게**\n둘 $longformula$ 끝", sourceMode: true)
         editor.selectedRanges = [
             NSValue(range: NSRange(location: 0, length: 6)),
-            NSValue(range: NSRange(location: 7, length: 17)),
+            NSValue(range: NSRange(location: 7, length: 17))
         ]
         let pb = NSPasteboard.withUniqueName()
         XCTAssertTrue(editor.writeSelection(to: pb, types: editor.writablePasteboardTypes))
@@ -1806,7 +1961,7 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
 
         editor.selectedRanges = [
             NSValue(range: NSRange(location: 0, length: 3)),
-            NSValue(range: NSRange(location: 6, length: 3)),
+            NSValue(range: NSRange(location: 6, length: 3))
         ]
         XCTAssertTrue(editor.readSelection(from: pb))
         await h.layout()
@@ -1816,7 +1971,10 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         XCTAssertEqual(storage.attribute(.purloryBold, at: 0, effectiveRange: nil) as? Bool, true)
         XCTAssertEqual(storage.attribute(.purloryBold, at: 1, effectiveRange: nil) as? Bool, true)
         XCTAssertNil(storage.attribute(.purloryBold, at: 2, effectiveRange: nil))
-        XCTAssertEqual((storage.attribute(.attachment, at: 7, effectiveRange: nil) as? MathAtomAttachment)?.latex, "longformula")
+        XCTAssertEqual(
+            (storage.attribute(.attachment, at: 7, effectiveRange: nil) as? MathAtomAttachment)?.latex,
+            "longformula"
+        )
         XCTAssertEqual(editor.selectedRange(), NSRange(location: 2, length: 0))
         XCTAssertEqual(editor.serialize(), "**굵게** A 둘 $longformula$ 끝 B")
 
@@ -1854,7 +2012,7 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         editor.load(markdown: "**가\n끝**", sourceMode: true)
         editor.selectedRanges = [
             NSValue(range: NSRange(location: 0, length: 3)),
-            NSValue(range: NSRange(location: 4, length: 3)),
+            NSValue(range: NSRange(location: 4, length: 3))
         ]
         let pb = NSPasteboard.withUniqueName()
         XCTAssertTrue(editor.writeSelection(to: pb, types: editor.writablePasteboardTypes))
@@ -1866,7 +2024,7 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         // "ONE \u{FFFC} TWO B": ONE={0,3}, TWO={6,3}
         editor.selectedRanges = [
             NSValue(range: NSRange(location: 0, length: 3)),
-            NSValue(range: NSRange(location: 6, length: 3)),
+            NSValue(range: NSRange(location: 6, length: 3))
         ]
         XCTAssertTrue(editor.readSelection(from: pb))
         await h.layout()
@@ -1875,14 +2033,18 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         var atoms: [String] = []
         var bareObjectReplacements = 0
         let ns = storage.string as NSString
-        for i in 0..<ns.length where ns.character(at: i) == 0xFFFC {
+        for i in 0 ..< ns.length where ns.character(at: i) == 0xFFFC {
             if let atom = storage.attribute(.attachment, at: i, effectiveRange: nil) as? MathAtomAttachment {
                 atoms.append(atom.latex)
             } else {
                 bareObjectReplacements += 1
             }
         }
-        XCTAssertEqual(bareObjectReplacements, 0, "Wrapping an existing inline math atom in bold markers must not strip its attachment")
+        XCTAssertEqual(
+            bareObjectReplacements,
+            0,
+            "Wrapping an existing inline math atom in bold markers must not strip its attachment"
+        )
         XCTAssertEqual(atoms, ["x"], "Existing inline math atom must survive wrapping emphasis markers")
         XCTAssertEqual(editor.serialize(), "**가 $x$ 끝** B")
 
@@ -1896,16 +2058,21 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         editor.load(markdown: saved.body)
         let reloadedStorage = try XCTUnwrap(editor.textStorage)
         var reloadedAtoms: [String] = []
-        reloadedStorage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: reloadedStorage.length), options: []) { value, _, _ in
+        reloadedStorage.enumerateAttribute(
+            .attachment,
+            in: NSRange(location: 0, length: reloadedStorage.length),
+            options: []
+        ) { value, _, _ in
             if let atom = value as? MathAtomAttachment { reloadedAtoms.append(atom.latex) }
         }
         XCTAssertEqual(reloadedAtoms, ["x"])
 
-        // Also verify inline-code markers wrapping an existing math atom expand it to literal `$x$` (never bare U+FFFC).
+        // Also verify inline-code markers wrapping an existing math atom expand it to literal `$x$` (never bare
+        // U+FFFC).
         editor.load(markdown: "`가\n끝`", sourceMode: true)
         editor.selectedRanges = [
             NSValue(range: NSRange(location: 0, length: 2)),
-            NSValue(range: NSRange(location: 3, length: 2)),
+            NSValue(range: NSRange(location: 3, length: 2))
         ]
         let codePb = NSPasteboard.withUniqueName()
         XCTAssertTrue(editor.writeSelection(to: codePb, types: editor.writablePasteboardTypes))
@@ -1913,11 +2080,14 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         await h.layout()
         editor.selectedRanges = [
             NSValue(range: NSRange(location: 0, length: 3)),
-            NSValue(range: NSRange(location: 6, length: 3)),
+            NSValue(range: NSRange(location: 6, length: 3))
         ]
         XCTAssertTrue(editor.readSelection(from: codePb))
         await h.layout()
-        XCTAssertFalse(editor.string.contains("\u{FFFC}"), "Wrapping math atom in inline code must expand to literal $x$")
+        XCTAssertFalse(
+            editor.string.contains("\u{FFFC}"),
+            "Wrapping math atom in inline code must expand to literal $x$"
+        )
         XCTAssertEqual(editor.serialize(), "`가 $x$ 끝` B")
     }
 
@@ -1931,12 +2101,15 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
 
         for (openChunk, closeChunk, expected) in [
             ("**가", "나**", "**가! A 나** B"),
-            ("~~가", "나~~", "~~가! A 나~~ B"),
+            ("~~가", "나~~", "~~가! A 나~~ B")
         ] {
             editor.load(markdown: "\(openChunk)\n\(closeChunk)", sourceMode: true)
             editor.selectedRanges = [
                 NSValue(range: NSRange(location: 0, length: (openChunk as NSString).length)),
-                NSValue(range: NSRange(location: (openChunk as NSString).length + 1, length: (closeChunk as NSString).length)),
+                NSValue(range: NSRange(
+                    location: (openChunk as NSString).length + 1,
+                    length: (closeChunk as NSString).length
+                ))
             ]
             let pb = NSPasteboard.withUniqueName()
             XCTAssertTrue(editor.writeSelection(to: pb, types: editor.writablePasteboardTypes))
@@ -1946,7 +2119,7 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
             await h.layout()
             editor.selectedRanges = [
                 NSValue(range: NSRange(location: 0, length: 3)),
-                NSValue(range: NSRange(location: 6, length: 3)),
+                NSValue(range: NSRange(location: 6, length: 3))
             ]
             XCTAssertTrue(editor.readSelection(from: pb))
             await h.layout()
@@ -1972,12 +2145,12 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
 
         for (chunk1, expectedLine1) in [
             ("**$x$**", "**$x$** A"),
-            ("**앞 $x$ 뒤**", "**앞 $x$ 뒤** A"),
+            ("**앞 $x$ 뒤**", "**앞 $x$ 뒤** A")
         ] {
             editor.load(markdown: "\(chunk1)\n둘", sourceMode: true)
             editor.selectedRanges = [
                 NSValue(range: NSRange(location: 0, length: (chunk1 as NSString).length)),
-                NSValue(range: NSRange(location: (chunk1 as NSString).length + 1, length: 1)),
+                NSValue(range: NSRange(location: (chunk1 as NSString).length + 1, length: 1))
             ]
             let pb = NSPasteboard.withUniqueName()
             XCTAssertTrue(editor.writeSelection(to: pb, types: editor.writablePasteboardTypes))
@@ -1987,13 +2160,17 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
             await h.layout()
             editor.selectedRanges = [
                 NSValue(range: NSRange(location: 0, length: 3)),
-                NSValue(range: NSRange(location: 6, length: 3)),
+                NSValue(range: NSRange(location: 6, length: 3))
             ]
             XCTAssertTrue(editor.readSelection(from: pb))
             await h.layout()
 
             let expected = "\(expectedLine1)\n둘 B"
-            XCTAssertEqual(editor.serialize(), expected, "First serialization must preserve emphasis around math for \(chunk1)")
+            XCTAssertEqual(
+                editor.serialize(),
+                expected,
+                "First serialization must preserve emphasis around math for \(chunk1)"
+            )
 
             try await h.fixture.session.saveNow()
             let reloaded = try await h.fixture.store.load(id: h.fixture.project.id)
@@ -2002,7 +2179,11 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
             XCTAssertEqual(saved.body, expected)
 
             editor.load(markdown: saved.body)
-            XCTAssertEqual(editor.serialize(), expected, "Reload + reserialize must preserve emphasis around math for \(chunk1)")
+            XCTAssertEqual(
+                editor.serialize(),
+                expected,
+                "Reload + reserialize must preserve emphasis around math for \(chunk1)"
+            )
         }
     }
 
@@ -2016,7 +2197,7 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         editor.load(markdown: "**굵게**\n둘 $longformula$ 끝", sourceMode: true)
         editor.selectedRanges = [
             NSValue(range: NSRange(location: 0, length: 6)),
-            NSValue(range: NSRange(location: 7, length: 17)),
+            NSValue(range: NSRange(location: 7, length: 17))
         ]
         let pb = NSPasteboard.withUniqueName()
         XCTAssertTrue(editor.writeSelection(to: pb, types: editor.writablePasteboardTypes))
@@ -2028,7 +2209,7 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
 
         editor.selectedRanges = [
             NSValue(range: NSRange(location: 0, length: 3)),
-            NSValue(range: NSRange(location: 6, length: 3)),
+            NSValue(range: NSRange(location: 6, length: 3))
         ]
         XCTAssertTrue(editor.readSelection(from: pb))
         await h.layout()
@@ -2079,7 +2260,7 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         editor.load(markdown: "**굵게**\n둘 $longformula$ 끝", sourceMode: true)
         editor.selectedRanges = [
             NSValue(range: NSRange(location: 0, length: 6)),
-            NSValue(range: NSRange(location: 7, length: 17)),
+            NSValue(range: NSRange(location: 7, length: 17))
         ]
         let pb = NSPasteboard.withUniqueName()
         XCTAssertTrue(editor.writeSelection(to: pb, types: editor.writablePasteboardTypes))
@@ -2089,7 +2270,7 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         await h.layout()
         editor.selectedRanges = [
             NSValue(range: NSRange(location: 0, length: 3)),
-            NSValue(range: NSRange(location: 6, length: 3)),
+            NSValue(range: NSRange(location: 6, length: 3))
         ]
         XCTAssertTrue(editor.readSelection(from: pb))
         drainUndoEvent(manager)
@@ -2182,7 +2363,11 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
             await h.layout()
 
             let storage = try XCTUnwrap(editor.textStorage)
-            XCTAssertEqual(editor.string, "앞 \u{FFFC} 뒤", "Reloaded bold $\(latex)$ must not leak asterisks or corrupt text")
+            XCTAssertEqual(
+                editor.string,
+                "앞 \u{FFFC} 뒤",
+                "Reloaded bold $\(latex)$ must not leak asterisks or corrupt text"
+            )
             let atom = try XCTUnwrap(storage.attribute(.attachment, at: 2, effectiveRange: nil) as? MathAtomAttachment)
             XCTAssertEqual(atom.latex, latex, "Reloaded LaTeX must remain verbatim without stripping asterisks")
             XCTAssertEqual(storage.attribute(.purloryBold, at: 2, effectiveRange: nil) as? Bool, true)
@@ -2215,7 +2400,10 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
             editor.load(markdown: "\(openChunk)\n\(closeChunk)", sourceMode: true)
             editor.selectedRanges = [
                 NSValue(range: NSRange(location: 0, length: (openChunk as NSString).length)),
-                NSValue(range: NSRange(location: (openChunk as NSString).length + 1, length: (closeChunk as NSString).length)),
+                NSValue(range: NSRange(
+                    location: (openChunk as NSString).length + 1,
+                    length: (closeChunk as NSString).length
+                ))
             ]
             let pb = NSPasteboard.withUniqueName()
             XCTAssertTrue(editor.writeSelection(to: pb, types: editor.writablePasteboardTypes))
@@ -2225,13 +2413,17 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
             await h.layout()
             editor.selectedRanges = [
                 NSValue(range: NSRange(location: 0, length: 3)),
-                NSValue(range: NSRange(location: 6, length: 3)),
+                NSValue(range: NSRange(location: 6, length: 3))
             ]
             XCTAssertTrue(editor.readSelection(from: pb))
             await h.layout()
 
             let expectedCode = "`\(literal) A 끝` B"
-            XCTAssertEqual(editor.string, "\(literal) A 끝 B", "Literal delimiters inside cross-chunk inline code must not be stripped")
+            XCTAssertEqual(
+                editor.string,
+                "\(literal) A 끝 B",
+                "Literal delimiters inside cross-chunk inline code must not be stripped"
+            )
             XCTAssertEqual(editor.serialize(), expectedCode)
 
             try await h.fixture.session.saveNow()
@@ -2253,7 +2445,7 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         editor.load(markdown: "**가\n끝**", sourceMode: true)
         editor.selectedRanges = [
             NSValue(range: NSRange(location: 0, length: 3)),
-            NSValue(range: NSRange(location: 4, length: 3)),
+            NSValue(range: NSRange(location: 4, length: 3))
         ]
         let pb = NSPasteboard.withUniqueName()
         XCTAssertTrue(editor.writeSelection(to: pb, types: editor.writablePasteboardTypes))
@@ -2263,13 +2455,16 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         // "ONE 속 TWO B": ONE={0,3}, TWO={6,3}
         editor.selectedRanges = [
             NSValue(range: NSRange(location: 0, length: 3)),
-            NSValue(range: NSRange(location: 6, length: 3)),
+            NSValue(range: NSRange(location: 6, length: 3))
         ]
         XCTAssertTrue(editor.readSelection(from: pb))
         await h.layout()
 
         XCTAssertEqual(editor.serialize(), "**가 *속* 끝** B")
-        XCTAssertFalse(editor.serialize().contains("*****"), "Nested bold+italic must not emit colliding five-asterisk runs")
+        XCTAssertFalse(
+            editor.serialize().contains("*****"),
+            "Nested bold+italic must not emit colliding five-asterisk runs"
+        )
 
         try await h.fixture.session.saveNow()
         let reloaded = try await h.fixture.store.load(id: h.fixture.project.id)
@@ -2292,7 +2487,7 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         await h.layout()
         editor.selectedRanges = [
             NSValue(range: NSRange(location: 0, length: 3)),
-            NSValue(range: NSRange(location: 6, length: 3)),
+            NSValue(range: NSRange(location: 6, length: 3))
         ]
         XCTAssertTrue(editor.readSelection(from: pb))
         await h.layout()
@@ -2325,7 +2520,7 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         editor.load(markdown: "**굵게**\n둘 $longformula$ 끝", sourceMode: true)
         editor.selectedRanges = [
             NSValue(range: NSRange(location: 0, length: 6)),
-            NSValue(range: NSRange(location: 7, length: 17)),
+            NSValue(range: NSRange(location: 7, length: 17))
         ]
         let pb = NSPasteboard.withUniqueName()
         XCTAssertTrue(editor.writeSelection(to: pb, types: editor.writablePasteboardTypes))
@@ -2335,7 +2530,7 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         await h.layout()
         editor.selectedRanges = [
             NSValue(range: NSRange(location: 0, length: 3)),
-            NSValue(range: NSRange(location: 6, length: 3)),
+            NSValue(range: NSRange(location: 6, length: 3))
         ]
 
         // Paste and immediate typing in the exact same Undo group (one event turn before drain).
@@ -2384,7 +2579,11 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         await h.layout()
 
         let storageA = try XCTUnwrap(editor.textStorage)
-        XCTAssertEqual(editor.string, "앞 $x$ 뒤", "Applying inline code to a math atom must expand it to 3 editable characters immediately")
+        XCTAssertEqual(
+            editor.string,
+            "앞 $x$ 뒤",
+            "Applying inline code to a math atom must expand it to 3 editable characters immediately"
+        )
         XCTAssertFalse(editor.string.contains("\u{FFFC}"))
         XCTAssertEqual(storageA.attribute(.purloryCode, at: 2, effectiveRange: nil) as? Bool, true)
         XCTAssertEqual(storageA.attribute(.purloryCode, at: 3, effectiveRange: nil) as? Bool, true)
@@ -2412,7 +2611,11 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         await h.layout()
 
         let storageB = try XCTUnwrap(editor.textStorage)
-        XCTAssertEqual(editor.string, "앞 $x$ 뒤", "Typing backtick over a selected math atom must expand it to 3 editable characters immediately")
+        XCTAssertEqual(
+            editor.string,
+            "앞 $x$ 뒤",
+            "Typing backtick over a selected math atom must expand it to 3 editable characters immediately"
+        )
         XCTAssertFalse(editor.string.contains("\u{FFFC}"))
         XCTAssertEqual(storageB.attribute(.purloryCode, at: 2, effectiveRange: nil) as? Bool, true)
         XCTAssertEqual(editor.serialize(), "앞 `$x$` 뒤")
@@ -2530,12 +2733,15 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         // Multi-selection paste: chunk 0 is complete raw code `` `**가` ``, chunk 1 is unmatched closing `끝**`.
         for (codeChunk, tailChunk, expected) in [
             ("`**가`", "끝**", "`**가` A 끝** B"),
-            ("`~~가`", "끝~~", "`~~가` A 끝~~ B"),
+            ("`~~가`", "끝~~", "`~~가` A 끝~~ B")
         ] {
             editor.load(markdown: "\(codeChunk)\n\(tailChunk)", sourceMode: true)
             editor.selectedRanges = [
                 NSValue(range: NSRange(location: 0, length: (codeChunk as NSString).length)),
-                NSValue(range: NSRange(location: (codeChunk as NSString).length + 1, length: (tailChunk as NSString).length)),
+                NSValue(range: NSRange(
+                    location: (codeChunk as NSString).length + 1,
+                    length: (tailChunk as NSString).length
+                ))
             ]
             let pb = NSPasteboard.withUniqueName()
             XCTAssertTrue(editor.writeSelection(to: pb, types: editor.writablePasteboardTypes))
@@ -2545,7 +2751,7 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
             await h.layout()
             editor.selectedRanges = [
                 NSValue(range: NSRange(location: 0, length: 3)),
-                NSValue(range: NSRange(location: 6, length: 3)),
+                NSValue(range: NSRange(location: 6, length: 3))
             ]
             XCTAssertTrue(editor.readSelection(from: pb))
             await h.layout()
@@ -2564,12 +2770,16 @@ final class Phase1ATypoAndPureMarkdownTests: XCTestCase {
         singlePb.setString("`**가` 끝**", forType: .string)
         XCTAssertTrue(editor.readSelection(from: singlePb))
         await h.layout()
-        XCTAssertEqual(editor.string, "`**가` 끝**", "Single paste must not consume bold delimiters inside raw inline code")
+        XCTAssertEqual(
+            editor.string,
+            "`**가` 끝**",
+            "Single paste must not consume bold delimiters inside raw inline code"
+        )
         XCTAssertNil(editor.textStorage?.attribute(.purloryBold, at: 3, effectiveRange: nil))
         XCTAssertEqual(editor.serialize(), "`**가` 끝**")
     }
 
-    func testSourceCursorOffsetExactAcrossPartiallyOverlappingStyles() throws {
+    func testSourceCursorOffsetExactAcrossPartiallyOverlappingStyles() {
         let editor = BlockTextView(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
         editor.textStorage?.delegate = editor
         let source = "~~**가**나**다**~~**라**"

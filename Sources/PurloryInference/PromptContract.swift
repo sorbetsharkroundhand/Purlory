@@ -19,6 +19,7 @@ public struct TokenCounter: Sendable {
     public func count(_ text: String) -> Int {
         impl(text)
     }
+
     public func count(_ prompt: AssembledPrompt) -> Int {
         if let promptCost { return promptCost(prompt) }
         switch prompt {

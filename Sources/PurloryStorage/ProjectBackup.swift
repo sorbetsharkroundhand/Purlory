@@ -8,9 +8,9 @@ public struct ProjectBackupPreview: Sendable {
     package let manifestFingerprint: String
 }
 
-extension ProjectStore {
+public extension ProjectStore {
     /// Resolve recovery ownership even when the selected project's current manifest is damaged.
-    public func activeProjectID() throws -> WritingProjectID? {
+    func activeProjectID() throws -> WritingProjectID? {
         try withStoreLock {
             let url = try rootURL("active-project.json")
             guard files.fileExists(at: url) else { return nil }
@@ -18,16 +18,16 @@ extension ProjectStore {
         }
     }
 
-    public func previousBackup(id: WritingProjectID) throws -> ProjectBackupPreview {
+    func previousBackup(id: WritingProjectID) throws -> ProjectBackupPreview {
         try withStoreLock {
             let manifest = try readManifest(id: id, name: "previous-project.json")
             return ProjectBackupPreview(project: try materialize(manifest), assetCount: manifest.assets.count,
-                manifestFingerprint: try backupFingerprint(manifest))
+                                        manifestFingerprint: try backupFingerprint(manifest))
         }
     }
 
     /// Create a verified independent copy. Source manifests/blobs and active marker are untouched.
-    public func prepareBackupRestore(_ preview: ProjectBackupPreview, title: String? = nil) throws -> WritingProject {
+    func prepareBackupRestore(_ preview: ProjectBackupPreview, title: String? = nil) throws -> WritingProject {
         try withStoreLock {
             let manifest = try readManifest(id: preview.project.id, name: "previous-project.json")
             guard try backupFingerprint(manifest) == preview.manifestFingerprint else {
@@ -61,7 +61,8 @@ extension ProjectStore {
     }
 
     private func backupFingerprint(_ manifest: ProjectManifest) throws -> String {
-        let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
         return ProjectDigest.hash(try encoder.encode(manifest))
     }
 }

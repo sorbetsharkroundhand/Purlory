@@ -1,13 +1,12 @@
 import AppKit
 import Foundation
-import XCTest
 @testable import PurloryCore
 @testable import PurloryIntelligence
 @testable import PurloryStorage
 @testable import PurloryWorkspaceUI
+import XCTest
 
 final class P0Cluster3SafetyTests: XCTestCase {
-
     // MARK: - 1. ProjectSession.createDocument with invalid folder must not invoke willTransition
 
     @MainActor
@@ -62,7 +61,10 @@ final class P0Cluster3SafetyTests: XCTestCase {
 
         let snapshot = try XCTUnwrap(session.selectedDocumentSnapshot)
         let docID = snapshot.identity.key.documentID
-        let data = try WriterDocumentData.decode(snapshot.userData[WriterDocumentData.key(for: docID)], documentID: docID)
+        let data = try WriterDocumentData.decode(
+            snapshot.userData[WriterDocumentData.key(for: docID)],
+            documentID: docID
+        )
         XCTAssertEqual(data.narrativeOverrides.count, 1, "Same (kind, key) override must replace rather than duplicate")
         XCTAssertEqual(data.narrativeOverrides.first?.value, "현재")
     }
@@ -71,7 +73,7 @@ final class P0Cluster3SafetyTests: XCTestCase {
 
     func testWorkspaceWritingStatisticsConcurrentAccessIsSafe() async {
         await withTaskGroup(of: Void.self) { group in
-            for idx in 0..<24 {
+            for idx in 0 ..< 24 {
                 group.addTask {
                     let stats = WorkspaceWritingStatistics(text: "문단 \(idx)\n둘째 줄 \(idx)")
                     XCTAssertGreaterThan(stats.characters, 0)
@@ -128,7 +130,7 @@ final class P0Cluster3SafetyTests: XCTestCase {
             documents: [doc],
             userData: [
                 "manuscript-version-a": bytes,
-                "manuscript-version-b": bytes,
+                "manuscript-version-b": bytes
             ]
         )
 

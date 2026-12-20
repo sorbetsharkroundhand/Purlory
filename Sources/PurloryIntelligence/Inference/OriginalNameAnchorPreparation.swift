@@ -5,14 +5,18 @@ import PurloryFoundation
 /// Optional source preparation has independent ownership from model/indexing work.
 @MainActor
 package final class OriginalNameAnchorPreparation {
-    package struct Request: Sendable {
+    package struct Request {
         let source: DocumentSource
-        var body: String { source.string }
+        var body: String {
+            source.string
+        }
+
         let documentID: UUID
         let scope: StoryMemoryScope
         let runtimeIdentity: ProjectRuntimeIdentity?
         let characters: [CharacterCard]
     }
+
     package typealias Builder = @Sendable (Request, OriginalNameAnchorIndex?) async throws -> OriginalNameAnchorIndex
     @Published package private(set) var index: OriginalNameAnchorIndex?
     package private(set) var scope: StoryMemoryScope?
@@ -36,7 +40,8 @@ package final class OriginalNameAnchorPreparation {
         },
         build: @escaping Builder = { request, previous in
             try OriginalNameAnchorIndex.make(body: request.body,
-                documentID: request.documentID, characters: request.characters, previous: previous)
+                                             documentID: request.documentID, characters: request.characters,
+                                             previous: previous)
         }
     ) {
         self.delay = delay
@@ -49,7 +54,7 @@ package final class OriginalNameAnchorPreparation {
         runtimeIdentity: ProjectRuntimeIdentity?, characters: [CharacterCard]
     ) {
         prepare(source: DocumentSource(body), documentID: documentID, scope: scope,
-            runtimeIdentity: runtimeIdentity, characters: characters)
+                runtimeIdentity: runtimeIdentity, characters: characters)
     }
 
     package func prepare(
@@ -62,7 +67,7 @@ package final class OriginalNameAnchorPreparation {
         self.runtimeIdentity = nil
         if memoScope != scope { memo = nil }
         pending = Request(source: source, documentID: documentID, scope: scope,
-            runtimeIdentity: runtimeIdentity, characters: characters)
+                          runtimeIdentity: runtimeIdentity, characters: characters)
         startIfAllowed()
     }
 

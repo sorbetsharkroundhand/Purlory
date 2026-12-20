@@ -8,7 +8,9 @@ public struct WritingProviderOutcome: Sendable, Equatable {
     public let status: Status
     public let reason: Reason?
     public init(providerID: String, status: Status, reason: Reason? = nil) {
-        self.providerID = providerID; self.status = status; self.reason = reason
+        self.providerID = providerID
+        self.status = status
+        self.reason = reason
     }
 }
 
@@ -17,7 +19,7 @@ package protocol WritingDiagnosticsFailureClassifying: Sendable {
     func failureOutcome(_ error: any Error) -> WritingProviderOutcome
 }
 
-package struct WritingDiagnosticsStamp: Hashable, Sendable {
+package struct WritingDiagnosticsStamp: Hashable {
     package let runtime: ProjectRuntimeIdentity
     package let nativeRevision: UInt64
     package let profileRevision: UInt64
@@ -26,7 +28,7 @@ package struct WritingDiagnosticsStamp: Hashable, Sendable {
     package let windowDigest: String
 }
 
-package struct WritingDiagnosticsFinding: Identifiable, Sendable {
+package struct WritingDiagnosticsFinding: Identifiable {
     package let id: String
     package var diagnostic: WritingDiagnostic
     package var sourceRanges: [WritingDiagnosticRange]
@@ -38,7 +40,7 @@ package struct WritingDiagnosticsFinding: Identifiable, Sendable {
     package var stamp: WritingDiagnosticsStamp
 }
 
-package struct WritingDiagnosticsCoverage: Sendable, Equatable {
+package struct WritingDiagnosticsCoverage: Equatable {
     package var assessed: [WritingDiagnosticRange] = []
     package var dirty: [WritingDiagnosticRange] = []
     package var pending: [WritingDiagnosticRange] = []
@@ -46,13 +48,13 @@ package struct WritingDiagnosticsCoverage: Sendable, Equatable {
     package var isComplete = false
 }
 
-package enum WritingDiagnosticsAvailability: String, Sendable {
+package enum WritingDiagnosticsAvailability: String {
     case available, unsupportedLanguage, unsupportedInput
     case unavailableResource, unavailableProvider, unavailableProfile, pausedPolicy
 }
 
-package struct WritingDiagnosticsState: Sendable {
-    package enum Status: String, Sendable { case idle, checking, partial, unavailable, paused }
+package struct WritingDiagnosticsState {
+    package enum Status: String { case idle, checking, partial, unavailable, paused }
     package var findings: [WritingDiagnosticsFinding] = []
     package var coverage = WritingDiagnosticsCoverage()
     package var availability = WritingDiagnosticsAvailability.available
@@ -62,5 +64,7 @@ package struct WritingDiagnosticsState: Sendable {
 package protocol WritingDiagnosticsClock: Sendable { func sleep(for duration: Duration) async throws }
 package struct ContinuousWritingDiagnosticsClock: WritingDiagnosticsClock {
     package init() {}
-    package func sleep(for duration: Duration) async throws { try await Task.sleep(for: duration) }
+    package func sleep(for duration: Duration) async throws {
+        try await Task.sleep(for: duration)
+    }
 }

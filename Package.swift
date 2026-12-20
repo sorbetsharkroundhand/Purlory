@@ -1,6 +1,8 @@
 // swift-tools-version: 6.0
 import PackageDescription
 
+let strictWarnings: [SwiftSetting] = [.unsafeFlags(["-warnings-as-errors"])]
+
 let package = Package(
     name: "Purlory",
     platforms: [
@@ -25,8 +27,8 @@ let package = Package(
         .package(url: "https://github.com/mgriebling/SwiftMath", from: "1.5.0"),
     ],
     targets: [
-        .target(name: "PurloryFoundation"),
-        .target(name: "PurloryStorage", dependencies: ["PurloryFoundation"]),
+        .target(name: "PurloryFoundation", swiftSettings: strictWarnings),
+        .target(name: "PurloryStorage", dependencies: ["PurloryFoundation"], swiftSettings: strictWarnings),
         .target(name: "PurloryInference", dependencies: [
                 "PurloryFoundation",
                 .product(name: "MLXLLM", package: "mlx-swift-lm"),
@@ -34,10 +36,10 @@ let package = Package(
                 .product(name: "MLX", package: "mlx-swift"),
                 .product(name: "HuggingFace", package: "swift-huggingface"),
                 .product(name: "Tokenizers", package: "swift-transformers"),
-        ]),
+        ], swiftSettings: strictWarnings),
         .target(name: "PurloryDocumentEngine", dependencies: ["PurloryFoundation", .product(name: "SwiftMath", package: "SwiftMath")],
-                resources: [.process("Resources/Fonts")]),
-        .target(name: "PurloryIntelligence", dependencies: ["PurloryFoundation", "PurloryStorage", "PurloryDocumentEngine", "PurloryInference", "PurloryKoreanBackend"]),
+                resources: [.process("Resources/Fonts")], swiftSettings: strictWarnings),
+        .target(name: "PurloryIntelligence", dependencies: ["PurloryFoundation", "PurloryStorage", "PurloryDocumentEngine", "PurloryInference", "PurloryKoreanBackend"], swiftSettings: strictWarnings),
         // Prepared from the checksum-pinned manifest before package loading/building.
         .binaryTarget(name: "Kiwi", path: "Packages/PurloryKoreanBackend/Artifacts/KiwiStatic.xcframework"),
         .target(name: "CKiwiBridge", dependencies: ["Kiwi"],
@@ -47,37 +49,42 @@ let package = Package(
             linkerSettings: [.linkedLibrary("c++"), .linkedLibrary("z")]),
         .target(name: "PurloryKoreanBackend", dependencies: ["CKiwiBridge"],
             path: "Packages/PurloryKoreanBackend/Sources/PurloryKoreanBackend",
-            resources: [.copy("Resources/Kiwi")]),
+            resources: [.copy("Resources/Kiwi")], swiftSettings: strictWarnings),
         // Native workspace composition owns views, editor integration and SF Symbol icons.
         .target(
             name: "PurloryWorkspaceUI",
             dependencies: ["PurloryFoundation", "PurloryStorage", "PurloryInference", "PurloryDocumentEngine", "PurloryIntelligence",
-                           "PurloryKoreanBackend", .product(name: "SwiftMath", package: "SwiftMath")]
+                           "PurloryKoreanBackend", .product(name: "SwiftMath", package: "SwiftMath")],
+            swiftSettings: strictWarnings
         ),
-        .target(name: "PurloryCore", dependencies: ["PurloryFoundation", "PurloryStorage", "PurloryInference", "PurloryDocumentEngine", "PurloryIntelligence", "PurloryWorkspaceUI"]),
+        .target(name: "PurloryCore", dependencies: ["PurloryFoundation", "PurloryStorage", "PurloryInference", "PurloryDocumentEngine", "PurloryIntelligence", "PurloryWorkspaceUI"], swiftSettings: strictWarnings),
         // @main 진입점만 담은 얇은 실행 셸. 실제 화면/로직은 PurloryCore에 있다.
         .executableTarget(
             name: "Purlory",
             dependencies: ["PurloryCore"],
-            path: "Sources/Purlory"
+            path: "Sources/Purlory",
+            swiftSettings: strictWarnings
         ),
         // M2 추론 리스크 선검증 CLI (PLAN §6 M2).
         // Mac에서: swift run -c release PurloryBench [--model <hf-id>] …
         .executableTarget(
             name: "PurloryBench",
             dependencies: ["PurloryCore", "PurloryInference", "PurloryIntelligence"],
-            path: "Sources/PurloryBench"
+            path: "Sources/PurloryBench",
+            swiftSettings: strictWarnings
         ),
         // Fast, zero-UI module unit test targets matching the implementation layer boundaries.
         .testTarget(
             name: "PurloryFoundationTests",
             dependencies: ["PurloryFoundation"],
-            path: "Tests/PurloryFoundationTests"
+            path: "Tests/PurloryFoundationTests",
+            swiftSettings: strictWarnings
         ),
         .testTarget(
             name: "PurloryDocumentEngineTests",
             dependencies: ["PurloryFoundation", "PurloryDocumentEngine"],
-            path: "Tests/PurloryDocumentEngineTests"
+            path: "Tests/PurloryDocumentEngineTests",
+            swiftSettings: strictWarnings
         ),
         .testTarget(
             name: "PurloryInferenceTests",
@@ -87,7 +94,8 @@ let package = Package(
                 .product(name: "MLX", package: "mlx-swift"),
                 .product(name: "MLXLMCommon", package: "mlx-swift-lm"),
             ],
-            path: "Tests/PurloryInferenceTests"
+            path: "Tests/PurloryInferenceTests",
+            swiftSettings: strictWarnings
         ),
         // Deterministic editor/storage/workspace and pinned offline NLP regressions.
         // No Ghost model or Metal execution is required.
@@ -95,7 +103,8 @@ let package = Package(
             name: "PurloryCoreTests",
             dependencies: ["PurloryCore", "PurloryKoreanBackend", "PurloryFoundation", "PurloryStorage", "PurloryInference", "PurloryDocumentEngine", "PurloryIntelligence", "PurloryWorkspaceUI"],
             path: "Tests/PurloryCoreTests",
-            resources: [.copy("Fixtures/KoreanDiagnostics"), .copy("Fixtures/NativeWorkspaceHTML")]
+            resources: [.copy("Fixtures/KoreanDiagnostics"), .copy("Fixtures/NativeWorkspaceHTML")],
+            swiftSettings: strictWarnings
         ),
     ],
     cxxLanguageStandard: .cxx17

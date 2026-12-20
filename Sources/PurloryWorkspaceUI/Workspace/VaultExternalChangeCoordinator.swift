@@ -154,9 +154,9 @@ public final class VaultExternalChangeCoordinator {
         do {
             baselineSyncTask = Task { [weak self] in
                 guard let manifest = try? await vaultStore.manifest(), !Task.isCancelled else { return }
-                guard let self, self.watchedProjectID == projectID, self.watchedGeneration == generation else { return }
-                if self.syncedDiskHashes.isEmpty {
-                    self.recordSyncedHashes(from: manifest)
+                guard let self, watchedProjectID == projectID, watchedGeneration == generation else { return }
+                if syncedDiskHashes.isEmpty {
+                    recordSyncedHashes(from: manifest)
                 }
             }
 
@@ -178,7 +178,7 @@ public final class VaultExternalChangeCoordinator {
             listenTask = Task { [weak self, weak session] in
                 for await event in watcher.events {
                     guard !Task.isCancelled, let self, let session else { break }
-                    self.handle(event, session: session)
+                    handle(event, session: session)
                 }
             }
         } catch {
@@ -272,13 +272,14 @@ public final class VaultExternalChangeCoordinator {
             }
             let key = ProjectDocumentKey(projectID: payload.projectID, documentID: payload.documentID)
             try? session.applyDocumentEdits([
-                ProjectDocumentEdit(key: key, expectedBody: nil, body: payload.body),
+                ProjectDocumentEdit(key: key, expectedBody: nil, body: payload.body)
             ])
             syncedDiskHashes[payload.documentID] = payload.contentHash
             lastReloadedDocumentID = payload.documentID
 
         case .conflict(let conflict):
-            guard isCurrentScope(projectID: conflict.projectID, generation: conflict.generation, session: session) else {
+            guard isCurrentScope(projectID: conflict.projectID, generation: conflict.generation, session: session)
+            else {
                 return
             }
             // Never overwrite unsaved editor buffer or disk file; record conflict for explicit writer decision.
@@ -400,13 +401,17 @@ public final class VaultExternalChangeCoordinator {
         } else {
             let digest = ProjectDigest.hash(Data("purlory-ext-copy:\(conflictID.uuidString.lowercased())".utf8))
             let hex = Array(digest.prefix(32))
-            let formatted = "\(String(hex[0..<8]))-\(String(hex[8..<12]))-\(String(hex[12..<16]))-\(String(hex[16..<20]))-\(String(hex[20..<32]))"
+            let formatted = "\(String(hex[0 ..< 8]))-\(String(hex[8 ..< 12]))-\(String(hex[12 ..< 16]))-\(String(hex[16 ..< 20]))-\(String(hex[20 ..< 32]))"
             deterministicCopyID = WritingDocumentID(rawValue: UUID(uuidString: formatted) ?? UUID())
         }
         let existingCopyOnDisk = try await vaultStore.documentEntry(for: deterministicCopyID)
-        let resolvedCopyTitle = (existingCopyOnDisk != nil && existingIntent?.plannedCopyTitle.isEmpty == false)
-            ? existingIntent!.plannedCopyTitle
-            : plannedCopyTitle
+        let resolvedCopyTitle: String = if existingCopyOnDisk != nil,
+                                           let existingTitle = existingIntent?.plannedCopyTitle,
+                                           !existingTitle.isEmpty {
+            existingTitle
+        } else {
+            plannedCopyTitle
+        }
         let intent = VaultV2Store.ExternalResolutionIntent(
             conflictID: conflictID,
             documentID: conflict.documentID,
@@ -473,7 +478,7 @@ public final class VaultExternalChangeCoordinator {
                 try await vaultStore.saveExternalConflicts(remainingConflicts)
                 if let accepted {
                     try session.applyDocumentEdits([
-                        ProjectDocumentEdit(key: key, expectedBody: nil, body: conflict.externalDiskBody),
+                        ProjectDocumentEdit(key: key, expectedBody: nil, body: conflict.externalDiskBody)
                     ])
                     syncedDiskHashes[conflict.documentID] = accepted.contentHash
                 } else {
@@ -517,7 +522,8 @@ public final class VaultExternalChangeCoordinator {
                     if let existingCopy = try await vaultStore.documentEntry(for: copyDoc.id) {
                         let existingProject = try await vaultStore.load()
                         guard let loadedCopy = existingProject.documents.first(where: { $0.id == copyDoc.id }),
-                              ProjectDigest.hash(Data(loadedCopy.body.utf8)) == ProjectDigest.hash(Data(conflict.externalDiskBody.utf8)) else {
+                              ProjectDigest.hash(Data(loadedCopy.body.utf8)) == ProjectDigest
+                              .hash(Data(conflict.externalDiskBody.utf8)) else {
                             throw VaultSyncPolicyError.invalidSyncState(
                                 "Existing conflict copy \(existingCopy.relativePath) was modified externally."
                             )
@@ -574,7 +580,7 @@ public final class VaultExternalChangeCoordinator {
                         } catch {
                             originalSafe = false
                         }
-                        if originalSafe && didCreateCopy {
+                        if originalSafe, didCreateCopy {
                             do {
                                 let deleted = try await vaultStore.deleteUnmodifiedDocumentCopyIfMatches(
                                     id: savedCopy.id,

@@ -1,10 +1,10 @@
 import AppKit
-import XCTest
 @testable import PurloryCore
 @testable import PurloryDocumentEngine
 @testable import PurloryFoundation
 @testable import PurloryStorage
 @testable import PurloryWorkspaceUI
+import XCTest
 
 @MainActor final class ManuscriptVersionReviewRegressionTests: XCTestCase {
     // MARK: - F01: Scene versions must never become branch HEAD or overwrite full manuscript on switch
@@ -15,7 +15,7 @@ import XCTest
         let store = ProjectStore(root: root)
         let session = ProjectSession(
             store: store,
-            defaults: UserDefaults(suiteName: UUID().uuidString)!,
+            defaults: try XCTUnwrap(UserDefaults(suiteName: UUID().uuidString)),
             autosaveDelay: .seconds(3600)
         )
         var project = projectFixture()
@@ -69,7 +69,11 @@ import XCTest
 
         // Simulate legacy state where headVersionID was pointing to a .scene version.
         var legacyBranchState = branchState
-        legacyBranchState.branches = [.init(name: "본편", headVersionID: sceneVersion.id, updatedAt: sceneVersion.createdAt)]
+        legacyBranchState.branches = [.init(
+            name: "본편",
+            headVersionID: sceneVersion.id,
+            updatedAt: sceneVersion.createdAt
+        )]
         XCTAssertEqual(legacyBranchState.resolveDocumentHead(for: "본편", in: versions)?.id, docVersion.id)
 
         // A branch that only has a .scene version and no .document version must refuse switchBranch.
@@ -103,7 +107,8 @@ import XCTest
         XCTAssertFalse(merge1.hasConflicts)
         XCTAssertEqual(merge1.resolvedText(), "P\n\nA\n\nM\n\nB2\n")
 
-        // 2. Mutual adjacent deletions (base = A, B; ours = B; theirs = A) surface a conflict instead of silently dropping A.
+        // 2. Mutual adjacent deletions (base = A, B; ours = B; theirs = A) surface a conflict instead of silently
+        // dropping A.
         let base2 = "A\n\nB\n"
         let ours2 = "B\n"
         let theirs2 = "A\n"
@@ -127,7 +132,8 @@ import XCTest
         XCTAssertFalse(sameMerge.hasConflicts)
         XCTAssertEqual(sameMerge.resolvedText(), formatted)
 
-        // 5. Partial edits preserve custom indentation, triple blank lines, and EOF newline absence in untouched blocks.
+        // 5. Partial edits preserve custom indentation, triple blank lines, and EOF newline absence in untouched
+        // blocks.
         let formattedBase = "1문단\n\n  - 중첩 1\n    - 중첩 2\n\n\n3문단"
         let formattedOurs = "1문단 수정\n\n  - 중첩 1\n    - 중첩 2\n\n\n3문단"
         let formattedTheirs = "1문단\n\n  - 중첩 1\n    - 중첩 2\n\n\n3문단 수정"
@@ -148,7 +154,7 @@ import XCTest
         let store = ProjectStore(root: root)
         let session = ProjectSession(
             store: store,
-            defaults: UserDefaults(suiteName: UUID().uuidString)!,
+            defaults: try XCTUnwrap(UserDefaults(suiteName: UUID().uuidString)),
             autosaveDelay: .seconds(3600)
         )
         var project = projectFixture()
@@ -244,7 +250,10 @@ import XCTest
             files: files
         )
         XCTAssertNotEqual(c1.sha, c2.sha)
-        XCTAssertTrue(c2.parentSHAs.isEmpty, "Different branch with similar display name must not inherit c1 as fallback parent")
+        XCTAssertTrue(
+            c2.parentSHAs.isEmpty,
+            "Different branch with similar display name must not inherit c1 as fallback parent"
+        )
 
         let c1Next = try ProjectGitRepository.commitManuscript(
             at: root,
@@ -265,7 +274,7 @@ import XCTest
         let store = ProjectStore(root: root)
         let session = ProjectSession(
             store: store,
-            defaults: UserDefaults(suiteName: UUID().uuidString)!,
+            defaults: try XCTUnwrap(UserDefaults(suiteName: UUID().uuidString)),
             autosaveDelay: .seconds(3600)
         )
         var project = projectFixture()
@@ -299,7 +308,8 @@ import XCTest
         XCTAssertEqual(blobText, "백업 전 초고 본문\n")
         XCTAssertEqual(restoredSHA, v1SHA)
 
-        // Subsequent commit on the restored project must have a valid existing parent SHA, and bogus parent SHAs must be dropped.
+        // Subsequent commit on the restored project must have a valid existing parent SHA, and bogus parent SHAs must
+        // be dropped.
         let bogusParent = String(repeating: "deadbeef", count: 5)
         let nextCommit = try await store.commitManuscriptGitVersion(
             projectID: restored.id,
@@ -320,7 +330,7 @@ import XCTest
         let store = ProjectStore(root: root)
         let session = ProjectSession(
             store: store,
-            defaults: UserDefaults(suiteName: UUID().uuidString)!,
+            defaults: try XCTUnwrap(UserDefaults(suiteName: UUID().uuidString)),
             autosaveDelay: .seconds(3600)
         )
         var project = projectFixture()
@@ -359,7 +369,8 @@ import XCTest
         )
         XCTAssertEqual(session.selectedDocument?.body, mainBody)
         XCTAssertEqual(
-            try ManuscriptBranchState.loadValid(in: XCTUnwrap(session.activeProject?.userData), documentID: docID).activeBranch,
+            try ManuscriptBranchState.loadValid(in: XCTUnwrap(session.activeProject?.userData), documentID: docID)
+                .activeBranch,
             "본편"
         )
 
@@ -369,7 +380,8 @@ import XCTest
         XCTAssertEqual(session.selectedDocument?.body, altBody)
         XCTAssertEqual(editor.serialize(), altBody)
         XCTAssertEqual(
-            try ManuscriptBranchState.loadValid(in: XCTUnwrap(session.activeProject?.userData), documentID: docID).activeBranch,
+            try ManuscriptBranchState.loadValid(in: XCTUnwrap(session.activeProject?.userData), documentID: docID)
+                .activeBranch,
             "다른 결말"
         )
 
@@ -379,7 +391,8 @@ import XCTest
         XCTAssertEqual(session.selectedDocument?.body, mainBody)
         XCTAssertEqual(editor.serialize(), mainBody)
         XCTAssertEqual(
-            try ManuscriptBranchState.loadValid(in: XCTUnwrap(session.activeProject?.userData), documentID: docID).activeBranch,
+            try ManuscriptBranchState.loadValid(in: XCTUnwrap(session.activeProject?.userData), documentID: docID)
+                .activeBranch,
             "본편"
         )
     }
@@ -392,7 +405,7 @@ import XCTest
         let store = ProjectStore(root: root)
         let session = ProjectSession(
             store: store,
-            defaults: UserDefaults(suiteName: UUID().uuidString)!,
+            defaults: try XCTUnwrap(UserDefaults(suiteName: UUID().uuidString)),
             autosaveDelay: .seconds(3600)
         )
         let docA = WritingDocument(id: WritingDocumentID(), title: "1장", body: "1장 정상 원고\n", kind: .manuscript)
@@ -418,7 +431,8 @@ import XCTest
             XCTAssertEqual(error as? ManuscriptVersionError, .invalidRecord)
         }
 
-        // 2. Corrupting docA's branch state must cause loadValid and capture to fail closed without overwriting the bytes.
+        // 2. Corrupting docA's branch state must cause loadValid and capture to fail closed without overwriting the
+        // bytes.
         let branchKeyA = ManuscriptBranchState.userDataKey(for: docA.id)
         let corruptBranchBytes = Data("corrupt-branch-state".utf8)
         try session.updateProjectUserData([branchKeyA: corruptBranchBytes], projectID: project.id)
@@ -457,7 +471,7 @@ import XCTest
         let store = ProjectStore(root: root)
         let session = ProjectSession(
             store: store,
-            defaults: UserDefaults(suiteName: UUID().uuidString)!,
+            defaults: try XCTUnwrap(UserDefaults(suiteName: UUID().uuidString)),
             autosaveDelay: .seconds(3600)
         )
         var project = projectFixture()

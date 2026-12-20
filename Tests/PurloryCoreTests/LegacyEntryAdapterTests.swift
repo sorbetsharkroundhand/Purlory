@@ -1,6 +1,6 @@
+import PurloryCore
 @testable import PurloryIntelligence
 import XCTest
-import PurloryCore
 
 final class LegacyEntryAdapterTests: XCTestCase {
     func testProjectionPreservesLiteralContentAndPopulatedLegacyValue() {
@@ -12,7 +12,8 @@ final class LegacyEntryAdapterTests: XCTestCase {
             for body in bodies {
                 let character = CharacterCard(
                     name: "강", aliases: "주인공", note: "사용자 기록",
-                    locked: true, autoRegistered: false)
+                    locked: true, autoRegistered: false
+                )
                 let entry = JournalEntry(
                     title: " \t\u{1100}\u{1161}\u{11BC} 원고\r\n", createdAt: Date(timeIntervalSince1970: 123),
                     body: body, folderID: UUID(), titleIsCustom: true, kind: kind,
@@ -21,7 +22,9 @@ final class LegacyEntryAdapterTests: XCTestCase {
                     narrativeOverrides: [NarrativeOverride(kind: .sceneTitle, key: "장면", value: "사용자 제목")],
                     recordedConversations: [RecordedConversation(
                         participants: [character.id], utf16Start: 0, utf16End: 2,
-                        firstLine: "안녕", lastLine: "잘 가", contentHash: "기존 해시")])
+                        firstLine: "안녕", lastLine: "잘 가", contentHash: "기존 해시"
+                    )]
+                )
                 let before = entry
                 let document = LegacyEntryAdapter.document(from: entry)
                 XCTAssertEqual(document.id.rawValue, entry.id)
@@ -36,8 +39,8 @@ final class LegacyEntryAdapterTests: XCTestCase {
         }
     }
 
-    func testRepeatedAdaptationAndContentEditsRetainLegacyIdentity() {
-        let id = UUID(uuidString: "00000000-0000-0000-0000-000000000101")!
+    func testRepeatedAdaptationAndContentEditsRetainLegacyIdentity() throws {
+        let id = try XCTUnwrap(UUID(uuidString: "00000000-0000-0000-0000-000000000101"))
         var entry = JournalEntry(id: id, title: "초안", body: "처음")
         let first = LegacyEntryAdapter.document(from: entry)
         let repeated = LegacyEntryAdapter.document(from: entry)

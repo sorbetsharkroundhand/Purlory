@@ -89,7 +89,7 @@ public struct VaultV2RegistryStore: Sendable {
 
     public init(root: URL, fileSystem: any ProjectFileSystem = LocalProjectFileSystem()) {
         self.root = root.standardizedFileURL.resolvingSymlinksInPath()
-        self.files = fileSystem
+        files = fileSystem
     }
 
     public var registryURL: URL {
@@ -131,11 +131,10 @@ public struct VaultV2RegistryStore: Sendable {
         var registry = (try? load()) ?? VaultV2ActiveRegistry()
         let key = VaultV2ActiveRegistry.key(for: projectID)
         let existingBookmark = registry.vaults[key]?.bookmarkData
-        let bookmarkData: Data?
-        if createSecurityBookmark {
-            bookmarkData = Self.makeSecurityScopedBookmark(for: canonical) ?? existingBookmark
+        let bookmarkData: Data? = if createSecurityBookmark {
+            Self.makeSecurityScopedBookmark(for: canonical) ?? existingBookmark
         } else {
-            bookmarkData = existingBookmark
+            existingBookmark
         }
         let entry = VaultV2RegisteredVault(
             projectID: projectID,

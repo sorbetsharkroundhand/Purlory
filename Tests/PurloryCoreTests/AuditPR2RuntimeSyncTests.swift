@@ -1,10 +1,10 @@
 import Foundation
 import os
-import XCTest
 @testable import PurloryCore
 @testable import PurloryFoundation
 @testable import PurloryStorage
 @testable import PurloryWorkspaceUI
+import XCTest
 
 @MainActor
 final class AuditPR2RuntimeSyncTests: XCTestCase {
@@ -31,17 +31,19 @@ final class AuditPR2RuntimeSyncTests: XCTestCase {
         return dir
     }
 
+    private struct SessionFixture {
+        let root: URL
+        let location: PurloryStorageLocation
+        let store: ProjectStore
+        let session: ProjectSession
+        let project: WritingProject
+        let defaults: UserDefaults
+        let suite: String
+    }
+
     private func makeSessionFixture(
         documents: [WritingDocument]? = nil
-    ) async throws -> (
-        root: URL,
-        location: PurloryStorageLocation,
-        store: ProjectStore,
-        session: ProjectSession,
-        project: WritingProject,
-        defaults: UserDefaults,
-        suite: String
-    ) {
+    ) async throws -> SessionFixture {
         let root = try makeTempDir("fixture")
         let location = PurloryStorageLocation(rootDirectory: root)
         let store = ProjectStore(root: location.projectsDirectory)
@@ -49,11 +51,19 @@ final class AuditPR2RuntimeSyncTests: XCTestCase {
         let defaults = UserDefaults(suiteName: suite)!
         let session = ProjectSession(store: store, defaults: defaults, autosaveDelay: .seconds(3600))
         let docs = documents ?? [
-            WritingDocument(id: WritingDocumentID(), title: "1장", body: "baseA\n", kind: .manuscript),
+            WritingDocument(id: WritingDocumentID(), title: "1장", body: "baseA\n", kind: .manuscript)
         ]
         let project = WritingProject(id: WritingProjectID(), title: "런타임 감사 소설", mode: .fiction, documents: docs)
         try await session.saveAndActivate(project)
-        return (root, location, store, session, project, defaults, suite)
+        return SessionFixture(
+            root: root,
+            location: location,
+            store: store,
+            session: session,
+            project: project,
+            defaults: defaults,
+            suite: suite
+        )
     }
 
     // MARK: - P0-7: Marked text committed during willTransition must not be lost on sync or reopen
@@ -77,7 +87,12 @@ final class AuditPR2RuntimeSyncTests: XCTestCase {
         // Device B deletes docB so Device A's next sync triggers a structural reload.
         let deviceBRoot = try makeTempDir("sync-ime-b").appendingPathComponent("VaultB", isDirectory: true)
         let storeB = VaultV2Store(vaultRoot: deviceBRoot)
-        _ = try await storeB.save(WritingProject(id: fixture.project.id, title: fixture.project.title, mode: .fiction, documents: []))
+        _ = try await storeB.save(WritingProject(
+            id: fixture.project.id,
+            title: fixture.project.title,
+            mode: .fiction,
+            documents: []
+        ))
         let engineB = VaultCloudKitSyncEngine(
             store: storeB,
             policy: .managedCloudKit(),
@@ -95,7 +110,7 @@ final class AuditPR2RuntimeSyncTests: XCTestCase {
             guard let session, let committed = pendingMarkedText else { return }
             pendingMarkedText = nil
             try? session.applyDocumentEdits([
-                ProjectDocumentEdit(key: keyA, expectedBody: "baseA\n", body: committed),
+                ProjectDocumentEdit(key: keyA, expectedBody: "baseA\n", body: committed)
             ])
         }
 
@@ -132,7 +147,7 @@ final class AuditPR2RuntimeSyncTests: XCTestCase {
             guard let session, let committed = pendingMarkedText else { return }
             pendingMarkedText = nil
             try? session.applyDocumentEdits([
-                ProjectDocumentEdit(key: key, expectedBody: "baseA\n", body: committed),
+                ProjectDocumentEdit(key: key, expectedBody: "baseA\n", body: committed)
             ])
         }
 
@@ -150,7 +165,7 @@ final class AuditPR2RuntimeSyncTests: XCTestCase {
 
         // Subsequent edit + saveNow() must succeed with ZERO CAS conflict!
         try fixture.session.applyDocumentEdits([
-            ProjectDocumentEdit(key: key, expectedBody: "재열기 조합\n", body: "재열기 조합 이후\n"),
+            ProjectDocumentEdit(key: key, expectedBody: "재열기 조합\n", body: "재열기 조합 이후\n")
         ])
         try await fixture.session.saveNow()
         XCTAssertEqual(
@@ -230,7 +245,10 @@ final class AuditPR2RuntimeSyncTests: XCTestCase {
             storageLocation: fixture.location,
             cloudKitTransportFactory: { AuditPR2MockCloudKitTransport(server: server, fetchGate: fetchGate) }
         )
-        let vaultDest = fixture.location.vaultsDirectory.appendingPathComponent("StructuralSyncVault", isDirectory: true)
+        let vaultDest = fixture.location.vaultsDirectory.appendingPathComponent(
+            "StructuralSyncVault",
+            isDirectory: true
+        )
         _ = try await runtime.migrateActiveProjectToVaultV2(session: fixture.session, destinationURL: vaultDest)
         try runtime.updateSyncPolicy(.managedCloudKit(), session: fixture.session)
         await runtime.syncCloudKitNow(session: fixture.session)
@@ -293,7 +311,7 @@ final class AuditPR2RuntimeSyncTests: XCTestCase {
 
         let key = ProjectDocumentKey(projectID: fixture.project.id, documentID: docID)
         try fixture.session.applyDocumentEdits([
-            ProjectDocumentEdit(key: key, expectedBody: "offlineDuringSuspend\n", body: "afterResumeEdit\n"),
+            ProjectDocumentEdit(key: key, expectedBody: "offlineDuringSuspend\n", body: "afterResumeEdit\n")
         ])
         try await fixture.session.saveNow()
 
@@ -324,7 +342,7 @@ final class AuditPR2RuntimeSyncTests: XCTestCase {
                 externalDiskBody: "baseA\n",
                 baseContentHash: ProjectDigest.hash(Data("baseA\n".utf8)),
                 externalContentHash: ProjectDigest.hash(Data("baseA\n".utf8))
-            ),
+            )
         ])
         setupRuntime.detach()
 
@@ -366,7 +384,10 @@ final class AuditPR2RuntimeSyncTests: XCTestCase {
         readGate.release()
         await attachTask.value
 
-        XCTAssertNil(runtime.activeVaultStore, "Delayed attachIfAdopted must NOT re-attach old Vault after switching to v1")
+        XCTAssertNil(
+            runtime.activeVaultStore,
+            "Delayed attachIfAdopted must NOT re-attach old Vault after switching to v1"
+        )
         XCTAssertEqual(runtime.boundProjectID, v1Project.id)
         runtime.detach()
     }
@@ -390,7 +411,10 @@ final class AuditPR2RuntimeSyncTests: XCTestCase {
         _ = try await storeB.save(projectB)
 
         // Make store.root (where vault-registry.json is written) read-only!
-        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: fixture.location.projectsDirectory.path)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o555],
+            ofItemAtPath: fixture.location.projectsDirectory.path
+        )
         chmodRestores.append((fixture.location.projectsDirectory, 0o755))
 
         let runtime = VaultWorkspaceRuntime(storageLocation: fixture.location)
@@ -432,7 +456,12 @@ final class AuditPR2RuntimeSyncTests: XCTestCase {
         // Device B deletes docB so Device A's sync triggers a structural reload.
         let deviceBRoot = try makeTempDir("inflight-ime-b").appendingPathComponent("VaultB", isDirectory: true)
         let storeB = VaultV2Store(vaultRoot: deviceBRoot)
-        _ = try await storeB.save(WritingProject(id: fixture.project.id, title: fixture.project.title, mode: .fiction, documents: []))
+        _ = try await storeB.save(WritingProject(
+            id: fixture.project.id,
+            title: fixture.project.title,
+            mode: .fiction,
+            documents: []
+        ))
         let engineB = VaultCloudKitSyncEngine(
             store: storeB,
             policy: .managedCloudKit(),
@@ -451,7 +480,7 @@ final class AuditPR2RuntimeSyncTests: XCTestCase {
             guard let session, let committed = pendingMarkedText else { return }
             pendingMarkedText = nil
             try? session.applyDocumentEdits([
-                ProjectDocumentEdit(key: keyA, expectedBody: "baseA\n", body: committed),
+                ProjectDocumentEdit(key: keyA, expectedBody: "baseA\n", body: committed)
             ])
         }
 
@@ -478,8 +507,9 @@ final class AuditPR2RuntimeSyncTests: XCTestCase {
 
     // MARK: - P2-2: Body-only incremental save must stay O(|dirty|) in didCommitPersistence
 
-    func testP2_2_IncrementalBodyOnlySaveUpdatesOnlyDirtyDocumentHashesWithoutRebuildingFullMirroredBaseline() async throws {
-        let docs = (1...20).map { i in
+    func testP2_2_IncrementalBodyOnlySaveUpdatesOnlyDirtyDocumentHashesWithoutRebuildingFullMirroredBaseline(
+    ) async throws {
+        let docs = (1 ... 20).map { i in
             WritingDocument(id: WritingDocumentID(), title: "장면 \(i)", body: "본문 \(i)\n", kind: .manuscript)
         }
         let fixture = try await makeSessionFixture(documents: docs)
@@ -497,12 +527,16 @@ final class AuditPR2RuntimeSyncTests: XCTestCase {
         let targetDoc = docs[7]
         let key = ProjectDocumentKey(projectID: fixture.project.id, documentID: targetDoc.id)
         try fixture.session.applyDocumentEdits([
-            ProjectDocumentEdit(key: key, expectedBody: "본문 8\n", body: "본문 8 수정\n"),
+            ProjectDocumentEdit(key: key, expectedBody: "본문 8\n", body: "본문 8 수정\n")
         ])
         try await fixture.session.saveNow()
 
         let baselineMetaBuildsAfter = await persistence.metadataSignatureBuildCount
-        XCTAssertEqual(baselineMetaBuildsAfter, baselineMetaBuildsBefore, "Body-only save must skip MetadataSignature rebuild")
+        XCTAssertEqual(
+            baselineMetaBuildsAfter,
+            baselineMetaBuildsBefore,
+            "Body-only save must skip MetadataSignature rebuild"
+        )
         XCTAssertEqual(
             runtime.mirroredBaselineBuildCount,
             runtimeMirroredBuildsBefore,
@@ -620,10 +654,21 @@ private final class AuditPR2GatedReadFileSystem: ProjectFileSystem, @unchecked S
         self.gate = gate
     }
 
-    func createDirectory(at url: URL) throws { try local.createDirectory(at: url) }
-    func writeAtomically(_ data: Data, to url: URL) throws { try local.writeAtomically(data, to: url) }
-    func fileExists(at url: URL) -> Bool { local.fileExists(at: url) }
-    func version(of url: URL) throws -> ProjectFileVersion? { try local.version(of: url) }
+    func createDirectory(at url: URL) throws {
+        try local.createDirectory(at: url)
+    }
+
+    func writeAtomically(_ data: Data, to url: URL) throws {
+        try local.writeAtomically(data, to: url)
+    }
+
+    func fileExists(at url: URL) -> Bool {
+        local.fileExists(at: url)
+    }
+
+    func version(of url: URL) throws -> ProjectFileVersion? {
+        try local.version(of: url)
+    }
 
     func read(_ url: URL) throws -> Data {
         if url.lastPathComponent == matchFilename {
@@ -635,9 +680,18 @@ private final class AuditPR2GatedReadFileSystem: ProjectFileSystem, @unchecked S
 
 private actor AuditPR2InMemoryCredentialStore: ProjectGitCredentialStore {
     private var storage: [WritingProjectID: ProjectGitRemoteCredentials] = [:]
-    func loadCredentials(for projectID: WritingProjectID) async throws -> ProjectGitRemoteCredentials? { storage[projectID] }
-    func saveCredentials(_ credentials: ProjectGitRemoteCredentials, for projectID: WritingProjectID) async throws { storage[projectID] = credentials }
-    func deleteCredentials(for projectID: WritingProjectID) async throws { storage[projectID] = nil }
+    func loadCredentials(for projectID: WritingProjectID) async throws
+        -> ProjectGitRemoteCredentials? {
+        storage[projectID]
+    }
+
+    func saveCredentials(_ credentials: ProjectGitRemoteCredentials, for projectID: WritingProjectID) async throws {
+        storage[projectID] = credentials
+    }
+
+    func deleteCredentials(for projectID: WritingProjectID) async throws {
+        storage[projectID] = nil
+    }
 }
 
 private final class AuditPR2GatedGitHTTPTransport: ProjectGitHTTPTransport, @unchecked Sendable {
@@ -734,7 +788,7 @@ private actor AuditPR2MockCloudKitServer {
     func fetchChanges(stateData: Data?) -> VaultCloudKitFetchChangesResult {
         let since: Int = {
             guard let stateData,
-                  let text = String(data: stateData, encoding: .utf8),
+                  let text = String(bytes: stateData, encoding: .utf8),
                   text.hasPrefix("tok-"),
                   let n = Int(text.dropFirst(4))
             else { return 0 }
@@ -770,7 +824,8 @@ private struct AuditPR2MockCloudKitTransport: VaultCloudKitSyncTransport {
         self.fetchGate = fetchGate
     }
 
-    func sendChanges(_ changes: [VaultCloudKitPendingChange], stateData: Data?) async throws -> VaultCloudKitSendBatchResult {
+    func sendChanges(_ changes: [VaultCloudKitPendingChange],
+                     stateData: Data?) async throws -> VaultCloudKitSendBatchResult {
         await server.sendChanges(changes)
     }
 

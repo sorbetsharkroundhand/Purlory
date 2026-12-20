@@ -15,36 +15,42 @@ public struct ManuscriptThreeWayMerge: Equatable, Sendable {
         public let theirs: String
     }
 
-    fileprivate struct BlockPiece: Equatable, Sendable {
+    fileprivate struct BlockPiece: Equatable {
         let content: String
         let nonFinalSeparator: String
         let finalSeparator: String
     }
 
-    fileprivate enum Segment: Equatable, Sendable {
+    fileprivate enum Segment: Equatable {
         case raw(String)
         case clean(BlockPiece)
         case conflict(Conflict, oursSeparator: BlockPiece, theirsSeparator: BlockPiece)
     }
 
-    private struct ParagraphUnit: Equatable, Sendable {
+    private struct ParagraphUnit: Equatable {
         let content: String
         let trailingSeparator: String
     }
 
-    private struct EditHunk: Equatable, Sendable {
+    private struct EditHunk: Equatable {
         let baseRange: Range<Int>
         let targetRange: Range<Int>
     }
 
-    private static let blankLineSeparatorRegex = try! NSRegularExpression(
-        pattern: "\\r?\\n[\\t ]*\\r?\\n(?:[\\t ]*\\r?\\n)*"
-    )
+    private static let blankLineSeparatorRegex: NSRegularExpression = {
+        do {
+            return try NSRegularExpression(pattern: "\\r?\\n[\\t ]*\\r?\\n(?:[\\t ]*\\r?\\n)*")
+        } catch {
+            preconditionFailure("Invalid static regex: \(error)")
+        }
+    }()
 
     public let conflicts: [Conflict]
     private let segments: [Segment]
 
-    public var hasConflicts: Bool { !conflicts.isEmpty }
+    public var hasConflicts: Bool {
+        !conflicts.isEmpty
+    }
 
     public func resolvedText(using resolutions: [Int: Resolution] = [:]) -> String {
         if segments.count == 1, case .raw(let text) = segments[0] {
@@ -83,7 +89,7 @@ public struct ManuscriptThreeWayMerge: Equatable, Sendable {
                 case .both:
                     let a = conflict.ours
                     let b = conflict.theirs
-                    if !a.isEmpty && !b.isEmpty {
+                    if !a.isEmpty, !b.isEmpty {
                         let sep = Self.isBlankLineSeparator(oursSep.nonFinalSeparator) ? oursSep.nonFinalSeparator : "\n\n"
                         pieces.append(BlockPiece(
                             content: a + sep + b,
@@ -186,8 +192,10 @@ public struct ManuscriptThreeWayMerge: Equatable, Sendable {
                 hunkBaseStart = min(nextO.baseRange.lowerBound, nextT.baseRange.lowerBound)
             } else if let nextO {
                 hunkBaseStart = nextO.baseRange.lowerBound
+            } else if let nextT {
+                hunkBaseStart = nextT.baseRange.lowerBound
             } else {
-                hunkBaseStart = nextT!.baseRange.lowerBound
+                break
             }
 
             while bCursor < hunkBaseStart {
@@ -207,7 +215,7 @@ public struct ManuscriptThreeWayMerge: Equatable, Sendable {
                 while true {
                     if i < oursHunks.count,
                        oursHunks[i].baseRange.lowerBound < bEnd
-                        || groupT.contains(where: { hunksConflict(oursHunks[i], $0) }) {
+                       || groupT.contains(where: { hunksConflict(oursHunks[i], $0) }) {
                         bEnd = max(bEnd, oursHunks[i].baseRange.upperBound)
                         groupO.append(oursHunks[i])
                         i += 1
@@ -215,7 +223,7 @@ public struct ManuscriptThreeWayMerge: Equatable, Sendable {
                     }
                     if j < theirsHunks.count,
                        theirsHunks[j].baseRange.lowerBound < bEnd
-                        || groupO.contains(where: { hunksConflict($0, theirsHunks[j]) }) {
+                       || groupO.contains(where: { hunksConflict($0, theirsHunks[j]) }) {
                         bEnd = max(bEnd, theirsHunks[j].baseRange.upperBound)
                         groupT.append(theirsHunks[j])
                         j += 1
@@ -226,15 +234,16 @@ public struct ManuscriptThreeWayMerge: Equatable, Sendable {
 
                 let bStart = bCursor
                 let oStart = oCursor
-                let lastO = groupO.last!
+                guard let lastO = groupO.last, let lastT = groupT.last else {
+                    preconditionFailure("Conflict groups are initialized with one hunk each")
+                }
                 let oEnd = lastO.targetRange.upperBound + (bEnd - lastO.baseRange.upperBound)
                 let tStart = tCursor
-                let lastT = groupT.last!
                 let tEnd = lastT.targetRange.upperBound + (bEnd - lastT.baseRange.upperBound)
 
-                let baseSlice = baseUnits[bStart..<bEnd]
-                let oursSlice = oursUnits[oStart..<oEnd]
-                let theirsSlice = theirsUnits[tStart..<tEnd]
+                let baseSlice = baseUnits[bStart ..< bEnd]
+                let oursSlice = oursUnits[oStart ..< oEnd]
+                let theirsSlice = theirsUnits[tStart ..< tEnd]
 
                 bCursor = bEnd
                 oCursor = oEnd
@@ -257,15 +266,14 @@ public struct ManuscriptThreeWayMerge: Equatable, Sendable {
                     ))
                 }
             } else {
-                let takeOurs: Bool
-                if let nextO, let nextT {
+                let takeOurs: Bool = if let nextO, let nextT {
                     if nextO.baseRange.lowerBound != nextT.baseRange.lowerBound {
-                        takeOurs = nextO.baseRange.lowerBound < nextT.baseRange.lowerBound
+                        nextO.baseRange.lowerBound < nextT.baseRange.lowerBound
                     } else {
-                        takeOurs = nextO.baseRange.isEmpty
+                        nextO.baseRange.isEmpty
                     }
                 } else {
-                    takeOurs = nextO != nil
+                    nextO != nil
                 }
 
                 if takeOurs, let hunk = nextO {
@@ -310,8 +318,8 @@ public struct ManuscriptThreeWayMerge: Equatable, Sendable {
             case .insert(let idx, _, _): inserted.insert(idx)
             }
         }
-        let unremovedO = (0..<oursUnits.count).filter { !removed.contains($0) }
-        let uninsertedT = (0..<theirsUnits.count).filter { !inserted.contains($0) }
+        let unremovedO = (0 ..< oursUnits.count).filter { !removed.contains($0) }
+        let uninsertedT = (0 ..< theirsUnits.count).filter { !inserted.contains($0) }
         guard !unremovedO.isEmpty else {
             let conflict = Conflict(
                 id: 0,
@@ -336,8 +344,8 @@ public struct ManuscriptThreeWayMerge: Equatable, Sendable {
 
         for (oAnchor, tAnchor) in zip(unremovedO, uninsertedT) {
             if oCursor < oAnchor || tCursor < tAnchor {
-                let oSlice = oursUnits[oCursor..<oAnchor]
-                let tSlice = theirsUnits[tCursor..<tAnchor]
+                let oSlice = oursUnits[oCursor ..< oAnchor]
+                let tSlice = theirsUnits[tCursor ..< tAnchor]
                 let conflict = Conflict(
                     id: conflicts.count,
                     base: "",
@@ -364,8 +372,8 @@ public struct ManuscriptThreeWayMerge: Equatable, Sendable {
         }
 
         if oCursor < oursUnits.count || tCursor < theirsUnits.count {
-            let oSlice = oursUnits[oCursor..<oursUnits.count]
-            let tSlice = theirsUnits[tCursor..<theirsUnits.count]
+            let oSlice = oursUnits[oCursor ..< oursUnits.count]
+            let tSlice = theirsUnits[tCursor ..< theirsUnits.count]
             let conflict = Conflict(
                 id: conflicts.count,
                 base: "",
@@ -430,8 +438,8 @@ public struct ManuscriptThreeWayMerge: Equatable, Sendable {
             case .insert(let idx, _, _): inserted.insert(idx)
             }
         }
-        let unremovedBase = (0..<base.count).filter { !removed.contains($0) }
-        let uninsertedTarget = (0..<target.count).filter { !inserted.contains($0) }
+        let unremovedBase = (0 ..< base.count).filter { !removed.contains($0) }
+        let uninsertedTarget = (0 ..< target.count).filter { !inserted.contains($0) }
         let baseToTarget = Dictionary(uniqueKeysWithValues: zip(unremovedBase, uninsertedTarget))
 
         var hunks: [EditHunk] = []
@@ -443,20 +451,20 @@ public struct ManuscriptThreeWayMerge: Equatable, Sendable {
                     b += 1
                     t += 1
                 } else {
-                    hunks.append(EditHunk(baseRange: b..<b, targetRange: t..<matchedT))
+                    hunks.append(EditHunk(baseRange: b ..< b, targetRange: t ..< matchedT))
                     t = matchedT
                 }
             } else if b < base.count {
                 var bNext = b + 1
-                while bNext < base.count && baseToTarget[bNext] == nil {
+                while bNext < base.count, baseToTarget[bNext] == nil {
                     bNext += 1
                 }
-                let tNext = bNext < base.count ? baseToTarget[bNext]! : target.count
-                hunks.append(EditHunk(baseRange: b..<bNext, targetRange: t..<tNext))
+                let tNext = (bNext < base.count ? baseToTarget[bNext] : nil) ?? target.count
+                hunks.append(EditHunk(baseRange: b ..< bNext, targetRange: t ..< tNext))
                 b = bNext
                 t = tNext
             } else {
-                hunks.append(EditHunk(baseRange: base.count..<base.count, targetRange: t..<target.count))
+                hunks.append(EditHunk(baseRange: base.count ..< base.count, targetRange: t ..< target.count))
                 t = target.count
             }
         }
@@ -464,14 +472,17 @@ public struct ManuscriptThreeWayMerge: Equatable, Sendable {
     }
 
     private static func hunksConflict(_ hO: EditHunk, _ hT: EditHunk) -> Bool {
-        if max(hO.baseRange.lowerBound, hT.baseRange.lowerBound) < min(hO.baseRange.upperBound, hT.baseRange.upperBound) {
+        if max(hO.baseRange.lowerBound, hT.baseRange.lowerBound) < min(
+            hO.baseRange.upperBound,
+            hT.baseRange.upperBound
+        ) {
             return true
         }
-        if hO.baseRange.isEmpty && hT.baseRange.isEmpty && hO.baseRange.lowerBound == hT.baseRange.lowerBound {
+        if hO.baseRange.isEmpty, hT.baseRange.isEmpty, hO.baseRange.lowerBound == hT.baseRange.lowerBound {
             return true
         }
-        if hO.targetRange.isEmpty && hT.targetRange.isEmpty
-            && (hO.baseRange.upperBound == hT.baseRange.lowerBound || hT.baseRange.upperBound == hO.baseRange.lowerBound) {
+        if hO.targetRange.isEmpty, hT.targetRange.isEmpty,
+           (hO.baseRange.upperBound == hT.baseRange.lowerBound || hT.baseRange.upperBound == hO.baseRange.lowerBound) {
             return true
         }
         return false

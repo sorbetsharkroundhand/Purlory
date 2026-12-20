@@ -1,0 +1,24 @@
+# Purlory SwiftFormat configuration
+# Formatting rules live here; SwiftLint disables overlapping rules.
+
+--swiftversion 6.0
+--indent 4
+--tabwidth 4
+--maxwidth 120
+--smarttabs disabled
+--trimwhitespace always
+--stripunusedargs closure-only
+--semicolons never
+--trailingcommas never
+--importgrouping alpha
+--self remove
+--wraparguments preserve
+--wrapparameters preserve
+--wrapcollections before-first
+--closingparen balanced
+--elseposition same-line
+--ifdef no-indent
+--linebreaks lf
+--header ignore
+--disable wrapSwitchCases,preferKeyPath,opaqueGenericParameters,sortSwitchCases,wrapMultilineStatementBraces,propertyTypes,enumNamespaces,preferForLoop,hoistTry,hoistAwait,hoistPatternLet,redundantLetError,unusedArguments,redundantParens,redundantRawValues,redundantPattern,redundantType,preferCountWhere,isEmpty
+--exclude .build,build,Packages/PurloryKoreanBackend/Artifacts,.stitch,Distribution

@@ -1,11 +1,11 @@
-@testable import PurloryIntelligence
-@testable import PurloryDocumentEngine
 import AppKit
 import CoreText
+@testable import PurloryCore
+@testable import PurloryDocumentEngine
+@testable import PurloryIntelligence
+@testable import PurloryWorkspaceUI
 import SwiftUI
 import XCTest
-@testable import PurloryCore
-@testable import PurloryWorkspaceUI
 
 @MainActor
 final class PurloryFontsTests: XCTestCase {
@@ -22,23 +22,28 @@ final class PurloryFontsTests: XCTestCase {
 
     func testUIFontCoversAllModernHangulWithoutFallback() {
         let font = PurloryFonts.ui(13)
-        let characters = Array(UInt16(0xAC00)...UInt16(0xD7A3))
+        let characters = Array(UInt16(0xAC00) ... UInt16(0xD7A3))
         var glyphs = [CGGlyph](repeating: 0, count: characters.count)
         XCTAssertTrue(CTFontGetGlyphsForCharacters(font, characters, &glyphs, characters.count))
         XCTAssertFalse(glyphs.contains(0))
     }
 
     func testUIFontResolvesRealVariableWeights() throws {
-        for (weight, expected): (NSFont.Weight, Double) in [(.regular, 400), (.medium, 500), (.semibold, 600), (.bold, 700)] {
+        for (weight, expected): (NSFont.Weight, Double) in [
+            (.regular, 400),
+            (.medium, 500),
+            (.semibold, 600),
+            (.bold, 700)
+        ] {
             let font = PurloryFonts.ui(13, weight: weight)
             let variation = try XCTUnwrap(CTFontCopyVariation(font) as? [NSNumber: NSNumber])
             let axes = try XCTUnwrap(CTFontCopyVariationAxes(font) as? [[CFString: Any]])
             let axis = try XCTUnwrap(axes.first {
-                ($0[kCTFontVariationAxisIdentifierKey] as? NSNumber)?.uint32Value == 0x77676874
+                ($0[kCTFontVariationAxisIdentifierKey] as? NSNumber)?.uint32Value == 0x7767_6874
             })
             let defaultValue = try XCTUnwrap(axis[kCTFontVariationAxisDefaultValueKey] as? NSNumber)
             // Core Text omits a variation when it equals the font's axis default.
-            XCTAssertEqual((variation[NSNumber(value: 0x77676874)] ?? defaultValue).doubleValue,
+            XCTAssertEqual((variation[NSNumber(value: 0x7767_6874)] ?? defaultValue).doubleValue,
                            expected, accuracy: 0.01)
         }
     }
@@ -56,7 +61,7 @@ final class PurloryFontsTests: XCTestCase {
 
     func testBodyFontCoversAllModernHangulWithoutFallback() {
         let font = PurloryFonts.serif(18)
-        let characters = Array(UInt16(0xAC00)...UInt16(0xD7A3))
+        let characters = Array(UInt16(0xAC00) ... UInt16(0xD7A3))
         var glyphs = [CGGlyph](repeating: 0, count: characters.count)
         XCTAssertTrue(CTFontGetGlyphsForCharacters(font, characters, &glyphs, characters.count))
         XCTAssertFalse(glyphs.contains(0))
@@ -66,7 +71,7 @@ final class PurloryFontsTests: XCTestCase {
         for (weight, expected): (NSFont.Weight, Double) in [(.regular, 400), (.medium, 500), (.bold, 700)] {
             let font = PurloryFonts.serif(18, weight: weight)
             let variation = try XCTUnwrap(CTFontCopyVariation(font) as? [NSNumber: NSNumber])
-            XCTAssertEqual(try XCTUnwrap(variation[NSNumber(value: 0x77676874)]).doubleValue,
+            XCTAssertEqual(try XCTUnwrap(variation[NSNumber(value: 0x7767_6874)]).doubleValue,
                            expected, accuracy: 0.01)
         }
     }
@@ -106,12 +111,12 @@ final class PurloryFontsTests: XCTestCase {
             let range = (editor.string as NSString).range(of: "굵은")
             let font = try XCTUnwrap(storage.attribute(.font, at: range.location, effectiveRange: nil) as? NSFont)
             let variation = try XCTUnwrap(CTFontCopyVariation(font) as? [NSNumber: NSNumber])
-            XCTAssertEqual(variation[NSNumber(value: 0x77676874)]?.doubleValue, 700)
+            XCTAssertEqual(variation[NSNumber(value: 0x7767_6874)]?.doubleValue, 700)
             XCTAssertEqual(editor.serialize(), markdown)
         }
     }
 
-#if compiler(>=6.2)
+    #if compiler(>=6.2)
     func testSwiftUIUIFontUsesAuditedCopyDespiteAnotherRegisteredVersion() throws {
         guard #available(macOS 26, *) else {
             throw XCTSkip("Public SwiftUI font resolution requires macOS 26")
@@ -127,7 +132,7 @@ final class PurloryFontsTests: XCTestCase {
         let resolved = PurloryFonts.uiFont(13, .semibold).resolve(in: EnvironmentValues().fontResolutionContext)
         XCTAssertEqual(CTFontCopyAttribute(resolved.ctFont, kCTFontURLAttribute) as? URL, original)
         let variation = try XCTUnwrap(CTFontCopyVariation(resolved.ctFont) as? [NSNumber: NSNumber])
-        XCTAssertEqual(variation[NSNumber(value: 0x77676874)]?.doubleValue, 600)
+        XCTAssertEqual(variation[NSNumber(value: 0x7767_6874)]?.doubleValue, 600)
     }
 
     func testSwiftUISerifUsesAuditedCopyDespiteAnotherRegisteredVersion() throws {
@@ -145,7 +150,7 @@ final class PurloryFontsTests: XCTestCase {
         let resolved = PurloryFonts.serifUI(20, .semibold).resolve(in: EnvironmentValues().fontResolutionContext)
         XCTAssertEqual(CTFontCopyAttribute(resolved.ctFont, kCTFontURLAttribute) as? URL, original)
         let variation = try XCTUnwrap(CTFontCopyVariation(resolved.ctFont) as? [NSNumber: NSNumber])
-        XCTAssertEqual(variation[NSNumber(value: 0x77676874)]?.doubleValue, 600)
+        XCTAssertEqual(variation[NSNumber(value: 0x7767_6874)]?.doubleValue, 600)
     }
-#endif
+    #endif
 }

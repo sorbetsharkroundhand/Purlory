@@ -14,22 +14,25 @@ final class WritingDiagnosticsDecorationLayer {
         let quote: String
 
         init(finding: WritingDiagnosticsFinding) {
-            self.id = finding.id
-            self.profileRevision = finding.stamp.profileRevision
-            self.providerRevision = finding.stamp.providerRevision
-            self.ruleRevision = finding.stamp.ruleRevision
-            self.windowDigest = finding.stamp.windowDigest
-            self.quote = finding.evidence.quote
+            id = finding.id
+            profileRevision = finding.stamp.profileRevision
+            providerRevision = finding.stamp.providerRevision
+            ruleRevision = finding.stamp.ruleRevision
+            windowDigest = finding.stamp.windowDigest
+            quote = finding.evidence.quote
         }
     }
+
     private struct CachedResolution {
         var sourceRange: WritingDiagnosticRange
         var nativeRange: NSRange?
     }
+
     private struct PendingEdit {
         let oldRange: NSRange
         let delta: Int
     }
+
     private var ranges: [NSRange] = []
     private var revision: UInt64 = 0
     private var identity: ProjectRuntimeIdentity?
@@ -96,7 +99,12 @@ final class WritingDiagnosticsDecorationLayer {
         rebaseRebuildCount += 1
     }
 
-    func prepareResolutionCache(revision: UInt64, identity: ProjectRuntimeIdentity?, storageLength: Int, validMapping: Bool) {
+    func prepareResolutionCache(
+        revision: UInt64,
+        identity: ProjectRuntimeIdentity?,
+        storageLength: Int,
+        validMapping: Bool
+    ) {
         guard validMapping else {
             resolvedRanges.removeAll(keepingCapacity: true)
             pendingEdits.removeAll(keepingCapacity: true)
@@ -143,6 +151,7 @@ final class WritingDiagnosticsDecorationLayer {
         self.ranges = normalized
         return changed
     }
+
     func visible(_ range: NSRange, revision: UInt64, identity: ProjectRuntimeIdentity?, marked: NSRange?) -> [NSRange] {
         lastQueryVisits = 0
         guard revision == self.revision, identity != nil, identity == self.identity else { return [] }
@@ -153,9 +162,10 @@ final class WritingDiagnosticsDecorationLayer {
             if ranges[middle].upperBound <= range.location { lower = middle + 1 } else { upper = middle }
         }
         var visible: [NSRange] = []
-        while lower < ranges.count && ranges[lower].location < range.upperBound {
+        while lower < ranges.count, ranges[lower].location < range.upperBound {
             lastQueryVisits += 1
-            let candidate = ranges[lower]; lower += 1
+            let candidate = ranges[lower]
+            lower += 1
             if let marked, NSIntersectionRange(marked, candidate).length > 0 { continue }
             let clipped = NSIntersectionRange(range, candidate)
             if clipped.length > 0 { visible.append(clipped) }
@@ -174,20 +184,27 @@ extension BlockTextView {
             && writingProjectionCapture.mappedRevision == revision
             && writingProjectionCapture.mappedIdentity == identity
         writingDecorations.prepareResolutionCache(
-            revision: revision, identity: identity, storageLength: storageLength, validMapping: validMapping)
+            revision: revision, identity: identity, storageLength: storageLength, validMapping: validMapping
+        )
         var ranges: [NSRange] = []
         if validMapping {
-            for finding in findings where finding.diagnostic.category == .correctness && finding.diagnostic.severity == .correctness {
+            for finding in findings
+                where finding.diagnostic.category == .correctness && finding.diagnostic.severity == .correctness {
                 guard finding.stamp.nativeRevision == revision, finding.stamp.runtime == identity,
                       finding.sourceRanges.count == 1, let source = finding.sourceRanges.first,
-                      finding.evidence.documentID == identity?.key.documentID, finding.evidence.utf16Hint == source.location else { continue }
+                      finding.evidence.documentID == identity?.key.documentID,
+                      finding.evidence.utf16Hint == source.location else { continue }
                 let key = WritingDiagnosticsDecorationLayer.ResolutionKey(finding: finding)
                 if let cached = writingDecorations.cachedResolution(for: key, source: source) {
                     if let resolved = cached { ranges.append(resolved) }
                     continue
                 }
                 writingDecorationLookupCount += 1
-                guard let native = nativeRange(forSource: source, revision: revision, expectedQuote: finding.evidence.quote) else {
+                guard let native = nativeRange(
+                    forSource: source,
+                    revision: revision,
+                    expectedQuote: finding.evidence.quote
+                ) else {
                     writingDecorations.storeResolution(nil, for: key, source: source)
                     continue
                 }
@@ -199,12 +216,18 @@ extension BlockTextView {
             needsDisplay = true
         }
     }
+
     func writingDecorationRanges(visible: NSRange) -> [NSRange] {
         guard !isWritingDiagnosticsSuppressedByWorkspace else { return [] }
         let length = textStorage?.length ?? 0
-        guard visible.location >= 0, visible.location <= length, visible.length >= 0, visible.length <= length - visible.location else { return [] }
-        return writingDecorations.visible(visible, revision: writingNativeRevision, identity: writingRuntimeIdentityProvider?(),
-            marked: hasMarkedText() ? markedRange() : nil)
+        guard visible.location >= 0, visible.location <= length, visible.length >= 0,
+              visible.length <= length - visible.location else { return [] }
+        return writingDecorations.visible(
+            visible,
+            revision: writingNativeRevision,
+            identity: writingRuntimeIdentityProvider?(),
+            marked: hasMarkedText() ? markedRange() : nil
+        )
     }
 }
 
@@ -221,7 +244,11 @@ extension PurloryLayoutManager {
         dangerColor.setStroke()
         for range in ranges {
             let glyphs = glyphRange(forCharacterRange: range, actualCharacterRange: nil)
-            enumerateEnclosingRects(forGlyphRange: glyphs, withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0), in: container) { rect, _ in
+            enumerateEnclosingRects(
+                forGlyphRange: glyphs,
+                withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0),
+                in: container
+            ) { rect, _ in
                 let line = NSBezierPath()
                 line.lineWidth = 0.75
                 line.move(to: NSPoint(x: origin.x + rect.minX, y: origin.y + rect.maxY - 1))

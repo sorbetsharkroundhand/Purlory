@@ -1,8 +1,8 @@
 import AppKit
-import XCTest
 @testable import PurloryCore
 @testable import PurloryDocumentEngine
 @testable import PurloryWorkspaceUI
+import XCTest
 
 /// Regression coverage for GitHub Issue #321:
 /// Canonical multiline display math (`$$...$$`) live editing lifecycle,
@@ -13,13 +13,13 @@ import XCTest
 final class MultilineMathLifecycleTests: XCTestCase {
     private var windows: [NSWindow] = []
 
-    override func tearDown() {
+    override func tearDown() async throws {
         for window in windows {
             window.contentView = nil
             window.close()
         }
         windows.removeAll()
-        super.tearDown()
+        try await super.tearDown()
     }
 
     private func makeEditor() -> BlockTextView {
@@ -114,7 +114,7 @@ final class MultilineMathLifecycleTests: XCTestCase {
 
     // MARK: 1. Typing `$$` + Enter creation + body typing + clean exits
 
-    func testTypingDoubleDollarAndEnterOpensMultilineMathAndExitsCleanlyViaClosingDelimiter() throws {
+    func testTypingDoubleDollarAndEnterOpensMultilineMathAndExitsCleanlyViaClosingDelimiter() {
         let view = makeEditor()
         view.load(markdown: "")
 
@@ -122,7 +122,11 @@ final class MultilineMathLifecycleTests: XCTestCase {
         view.insertNewline(nil)
 
         let afterOpen = paragraphDescriptors(in: view)
-        XCTAssertEqual(afterOpen.map(\.text), ["$$", "", "$$"], "Typing $$ + Enter should create open/mid/close multiline math scaffold")
+        XCTAssertEqual(
+            afterOpen.map(\.text),
+            ["$$", "", "$$"],
+            "Typing $$ + Enter should create open/mid/close multiline math scaffold"
+        )
         XCTAssertEqual(afterOpen.map(\.block), [.math, .math, .math])
         XCTAssertEqual(afterOpen.map(\.delim), ["open", "mid", "close"])
         XCTAssertEqual(allMathGroupRanges(in: view).count, 1)
@@ -151,7 +155,7 @@ final class MultilineMathLifecycleTests: XCTestCase {
         XCTAssertEqual(view.serialize(), "$$\na + b\nc + d\n$$\nBody after math")
     }
 
-    func testTypingDoubleDollarAndEnterThenTrailingEmptyLineEnterExitsToProse() throws {
+    func testTypingDoubleDollarAndEnterThenTrailingEmptyLineEnterExitsToProse() {
         let view = makeEditor()
         view.load(markdown: "")
 
@@ -247,7 +251,11 @@ final class MultilineMathLifecycleTests: XCTestCase {
         XCTAssertEqual(descriptors.map(\.block), [.p, .math, .math, .math, .math, .p])
         XCTAssertEqual(descriptors.map(\.delim), [nil, "open", "mid", "mid", "close", nil])
         XCTAssertEqual(allMathGroupRanges(in: view).count, 1)
-        XCTAssertEqual(view.mathRenders.count, 1, "Caret landed on Outro, so pasted multiline math should render immediately")
+        XCTAssertEqual(
+            view.mathRenders.count,
+            1,
+            "Caret landed on Outro, so pasted multiline math should render immediately"
+        )
         XCTAssertEqual(view.serialize(), pasted)
     }
 
@@ -507,13 +515,20 @@ final class MultilineMathLifecycleTests: XCTestCase {
         view.setSelectedRange(NSRange(location: insideBrace, length: 0))
 
         // Start Hangul composition inside multiline math.
-        view.setMarkedText("ㅎ", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        view.setMarkedText(
+            "ㅎ",
+            selectedRange: NSRange(location: 1, length: 0),
+            replacementRange: NSRange(location: NSNotFound, length: 0)
+        )
         XCTAssertTrue(view.hasMarkedText())
 
         // Command+Enter must NOT intercept while Hangul composition is active.
         let window = try XCTUnwrap(view.window)
         let cmdEnter = try XCTUnwrap(makeCommandEnterEvent(for: window))
-        XCTAssertFalse(view.handleMathEditingKey(cmdEnter), "Math editing keys must yield while Hangul marked text is active")
+        XCTAssertFalse(
+            view.handleMathEditingKey(cmdEnter),
+            "Math editing keys must yield while Hangul marked text is active"
+        )
         XCTAssertTrue(view.hasMarkedText())
 
         // Commit Hangul syllable.
@@ -526,7 +541,11 @@ final class MultilineMathLifecycleTests: XCTestCase {
         view.load(markdown: "")
         typeText("$$", into: view)
         XCTAssertEqual(paragraphDescriptors(in: view).map(\.block), [.p])
-        view.setMarkedText("ㄱ", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        view.setMarkedText(
+            "ㄱ",
+            selectedRange: NSRange(location: 1, length: 0),
+            replacementRange: NSRange(location: NSNotFound, length: 0)
+        )
         XCTAssertTrue(view.hasMarkedText())
         XCTAssertEqual(paragraphDescriptors(in: view).map(\.block), [.p])
         view.unmarkText()
@@ -652,7 +671,8 @@ final class MultilineMathLifecycleTests: XCTestCase {
         XCTAssertEqual(initial.map(\.delim), [nil, nil, "open", "mid", "close", nil])
         XCTAssertEqual(allMathGroupRanges(in: view).count, 1)
 
-        // Pressing Enter inside the multiline block must NOT affect the adjacent single-line `$$y^2$$` or inline `$x$` / `$z$`.
+        // Pressing Enter inside the multiline block must NOT affect the adjacent single-line `$$y^2$$` or inline `$x$`
+        // / `$z$`.
         let ns = view.string as NSString
         let abEnd = ns.range(of: "a + b").upperBound
         view.setSelectedRange(NSRange(location: abEnd, length: 0))
@@ -680,8 +700,8 @@ final class MultilineMathLifecycleTests: XCTestCase {
 
     func testMultilineMathTypingStaysIncrementalInLargeDocument() {
         let view = makeEditor()
-        let prefix = (0..<400).map { "Prose paragraph \($0)." }.joined(separator: "\n")
-        let suffix = (400..<800).map { "Prose paragraph \($0)." }.joined(separator: "\n")
+        let prefix = (0 ..< 400).map { "Prose paragraph \($0)." }.joined(separator: "\n")
+        let suffix = (400 ..< 800).map { "Prose paragraph \($0)." }.joined(separator: "\n")
         view.load(markdown: "\(prefix)\n$$\na + b\n$$\n\(suffix)")
 
         let ns = view.string as NSString
@@ -692,8 +712,16 @@ final class MultilineMathLifecycleTests: XCTestCase {
         view.insertNewline(nil)
         typeText("c + d", into: view)
 
-        XCTAssertEqual(view.mediaIndexBuildCount, buildsBefore, "Multiline math editing must not rebuild the full paragraph index")
-        XCTAssertLessThan(view.lastMediaIndexUpdateParagraphs, 12, "Paragraph index update must remain local to the math block")
+        XCTAssertEqual(
+            view.mediaIndexBuildCount,
+            buildsBefore,
+            "Multiline math editing must not rebuild the full paragraph index"
+        )
+        XCTAssertLessThan(
+            view.lastMediaIndexUpdateParagraphs,
+            12,
+            "Paragraph index update must remain local to the math block"
+        )
         XCTAssertLessThan(view.lastMediaRenderParagraphCount, 24, "Render refresh must stay bounded to the local scope")
     }
 }

@@ -1,14 +1,12 @@
-@testable import PurloryIntelligence
-import XCTest
-
 @testable import PurloryCore
+@testable import PurloryIntelligence
 @testable import PurloryWorkspaceUI
+import XCTest
 
 /// 감지 언어 지식(렉시콘) 회귀 테스트 (PLAN §7) — 조사 표의 정렬 불변식과
 /// 제외 집합 병합을 고정한다. Apple 형태소 분석기가 한국어 품사를 못 주는
 /// 환경에서 이 데이터가 곧 문법이므로, 데이터가 무너지면 감지가 무너진다.
 final class CharacterLexiconTests: XCTestCase {
-
     func test조사표는_긴_표면형_먼저() {
         // 길이 내림차순 정렬 — "서연에게서"를 "서연" + "에서"로 잘못 벗기는
         // 짧은 조사 선매칭을 구조적으로 막는 불변식이다.
@@ -17,7 +15,8 @@ final class CharacterLexiconTests: XCTestCase {
         for (index, particle) in particles.enumerated() where index > 0 {
             XCTAssertGreaterThanOrEqual(
                 particles[index - 1].suffix.count, particle.suffix.count,
-                "\(particle.suffix)가 \(particles[index - 1].suffix)보다 앞에 있으면 안 된다")
+                "\(particle.suffix)가 \(particles[index - 1].suffix)보다 앞에 있으면 안 된다"
+            )
         }
 
         let first = particles.first?.suffix
@@ -53,7 +52,8 @@ final class CharacterLexiconTests: XCTestCase {
         XCTAssertTrue(merged.excluded.contains("등대"))
         XCTAssertTrue(merged.excluded.contains("그녀")) // 기본값 보존
         XCTAssertEqual(
-            merged.particles.count, CharacterLexicon.base.particles.count) // 언어 구조는 불변
+            merged.particles.count, CharacterLexicon.base.particles.count
+        ) // 언어 구조는 불변
 
         // 빈 확장분은 원본 그대로 — 매 감지 패스의 할당을 아끼는 빠른 경로.
         let untouched = CharacterLexicon.base.mergingUserStopwords([])

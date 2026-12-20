@@ -1,13 +1,12 @@
 import AppKit
 import Foundation
-import XCTest
 @testable import PurloryCore
 @testable import PurloryFoundation
 @testable import PurloryStorage
 @testable import PurloryWorkspaceUI
+import XCTest
 
 final class P1HotPathAndStorageTests: XCTestCase {
-
     // MARK: - 1. DocumentSource zero-materialization equality & overflow safety
 
     func testDocumentSourceEqualityDoesNotMaterializeStrings() {
@@ -30,10 +29,10 @@ final class P1HotPathAndStorageTests: XCTestCase {
     }
 
     func testDocumentSourceCartesianTreeBuilderPreservesOrderAndOffsets() throws {
-        let chunks = (0..<2_000).map { "문단 \($0)\n" }
+        let chunks = (0 ..< 2000).map { "문단 \($0)\n" }
         let source = DocumentSource(chunks: chunks)
-        XCTAssertEqual(source.chunkCount, 2_000)
-        XCTAssertEqual(source.newlineCount, 2_000)
+        XCTAssertEqual(source.chunkCount, 2000)
+        XCTAssertEqual(source.newlineCount, 2000)
         XCTAssertEqual(source.materializationCount, 0)
         let first = try source.substring(in: NSRange(location: 0, length: ("문단 0\n" as NSString).length))
         XCTAssertEqual(first, "문단 0\n")
@@ -67,7 +66,11 @@ final class P1HotPathAndStorageTests: XCTestCase {
         updated.documents[1].source = unmaterializedB
 
         try await store.save(updated)
-        XCTAssertEqual(unmaterializedB.materializationCount, 0, "Saving an edited sibling must not materialize unchanged documents")
+        XCTAssertEqual(
+            unmaterializedB.materializationCount,
+            0,
+            "Saving an edited sibling must not materialize unchanged documents"
+        )
     }
 
     func testProjectStorePersistsCanonicallyEquivalentButByteDistinctUnicodeEdit() async throws {
@@ -112,16 +115,30 @@ final class P1HotPathAndStorageTests: XCTestCase {
             private let base = LocalProjectFileSystem()
             private let lock = NSLock()
             private var paths: [String] = []
-            var readPaths: [String] { lock.withLock { paths } }
+            var readPaths: [String] {
+                lock.withLock { paths }
+            }
 
-            func fileExists(at url: URL) -> Bool { base.fileExists(at: url) }
-            func createDirectory(at url: URL) throws { try base.createDirectory(at: url) }
+            func fileExists(at url: URL) -> Bool {
+                base.fileExists(at: url)
+            }
+
+            func createDirectory(at url: URL) throws {
+                try base.createDirectory(at: url)
+            }
+
             func read(_ url: URL) throws -> Data {
                 lock.withLock { paths.append(url.lastPathComponent) }
                 return try base.read(url)
             }
-            func writeAtomically(_ data: Data, to url: URL) throws { try base.writeAtomically(data, to: url) }
-            func version(of url: URL) throws -> ProjectFileVersion? { try base.version(of: url) }
+
+            func writeAtomically(_ data: Data, to url: URL) throws {
+                try base.writeAtomically(data, to: url)
+            }
+
+            func version(of url: URL) throws -> ProjectFileVersion? {
+                try base.version(of: url)
+            }
         }
 
         let seedStore = ProjectStore(root: root)
@@ -139,7 +156,11 @@ final class P1HotPathAndStorageTests: XCTestCase {
         XCTAssertEqual(summary.id, project.id)
         XCTAssertEqual(summary.title, "장편 초고")
         XCTAssertEqual(summary.mode, .fiction)
-        XCTAssertEqual(spyFS.readPaths, ["project.json"], "projectSummary must only read project.json, never document blobs")
+        XCTAssertEqual(
+            spyFS.readPaths,
+            ["project.json"],
+            "projectSummary must only read project.json, never document blobs"
+        )
     }
 
     // MARK: - 4. Nested quote bar geometry stays left of paragraph text indent
@@ -147,7 +168,7 @@ final class P1HotPathAndStorageTests: XCTestCase {
     @MainActor
     func testNestedQuoteBarXStaysLeftOfParagraphHeadIndent() {
         let editor = BlockTextView(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
-        for indent in 0...6 {
+        for indent in 0 ... 6 {
             let attrs = editor.styleAttributes(for: .quote, checked: false, indent: indent)
             let ps = attrs[.paragraphStyle] as? NSParagraphStyle
             let textIndent = ps?.firstLineHeadIndent ?? 0

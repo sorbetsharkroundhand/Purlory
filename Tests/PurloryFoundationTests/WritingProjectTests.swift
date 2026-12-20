@@ -1,10 +1,11 @@
-import XCTest
 @testable import PurloryFoundation
+import XCTest
 
 final class WritingProjectTests: XCTestCase {
     func testMissingTrashFieldDecodesAsEmptyAndRoundTripsTrash() throws {
         let document = WritingDocument(
-            id: WritingDocumentID(), title: "Draft", body: "body", kind: .manuscript)
+            id: WritingDocumentID(), title: "Draft", body: "body", kind: .manuscript
+        )
         let legacyJSON = """
         {"id":{"rawValue":"00000000-0000-0000-0000-000000000001"},"title":"Old","mode":"general","documents":[]}
         """
@@ -13,10 +14,12 @@ final class WritingProjectTests: XCTestCase {
 
         let project = WritingProject(
             id: WritingProjectID(), title: "New", mode: .general,
-            documents: [document], trashedDocumentIDs: [document.id])
+            documents: [document], trashedDocumentIDs: [document.id]
+        )
         XCTAssertEqual(
             try JSONDecoder().decode(WritingProject.self, from: JSONEncoder().encode(project)),
-            project)
+            project
+        )
     }
 
     func testBothModesRoundTripOrderedDocumentsWithoutRewritingBodies() throws {
@@ -32,10 +35,13 @@ final class WritingProjectTests: XCTestCase {
                 documents: zip(bodies, kinds).enumerated().map { index, pair in
                     WritingDocument(
                         id: WritingDocumentID(), title: "문서 \(index)",
-                        body: pair.0, kind: pair.1)
-                })
+                        body: pair.0, kind: pair.1
+                    )
+                }
+            )
             let decoded = try JSONDecoder().decode(
-                WritingProject.self, from: JSONEncoder().encode(project))
+                WritingProject.self, from: JSONEncoder().encode(project)
+            )
             XCTAssertEqual(decoded.id, project.id)
             XCTAssertEqual(decoded.title, project.title)
             XCTAssertEqual(decoded.mode, mode)
@@ -51,17 +57,20 @@ final class WritingProjectTests: XCTestCase {
     }
 
     func testIdentitySurvivesBodyEditAndEncoding() throws {
-        let projectUUID = UUID(uuidString: "00000000-0000-0000-0000-000000000101")!
-        let documentUUID = UUID(uuidString: "00000000-0000-0000-0000-000000000102")!
+        let projectUUID = try XCTUnwrap(UUID(uuidString: "00000000-0000-0000-0000-000000000101"))
+        let documentUUID = try XCTUnwrap(UUID(uuidString: "00000000-0000-0000-0000-000000000102"))
         var project = WritingProject(
             id: WritingProjectID(rawValue: projectUUID), title: "장편", mode: .fiction,
             documents: [WritingDocument(
                 id: WritingDocumentID(rawValue: documentUUID), title: "초안",
-                body: "처음", kind: .manuscript)])
+                body: "처음", kind: .manuscript
+            )]
+        )
         let editedBody = "수정\r\n\u{1100}\u{1161}\u{11BC} 👋"
         project.documents[0].body = editedBody
         let decoded = try JSONDecoder().decode(
-            WritingProject.self, from: JSONEncoder().encode(project))
+            WritingProject.self, from: JSONEncoder().encode(project)
+        )
         XCTAssertEqual(decoded.id.rawValue, projectUUID)
         XCTAssertEqual(decoded.documents[0].id.rawValue, documentUUID)
         XCTAssertEqual(decoded.documents[0].body, editedBody)

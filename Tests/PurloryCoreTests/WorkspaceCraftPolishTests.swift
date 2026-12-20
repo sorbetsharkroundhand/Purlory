@@ -1,11 +1,11 @@
 import AppKit
-import QuartzCore
-import SwiftUI
-import XCTest
 @testable import PurloryCore
 @testable import PurloryDocumentEngine
 @testable import PurloryFoundation
 @testable import PurloryWorkspaceUI
+import QuartzCore
+import SwiftUI
+import XCTest
 
 @MainActor
 final class WorkspaceCraftPolishTests: XCTestCase {
@@ -14,7 +14,7 @@ final class WorkspaceCraftPolishTests: XCTestCase {
         let docs = [
             WritingDocument(id: WritingDocumentID(), title: "인간문제", body: "", kind: .manuscript),
             WritingDocument(id: WritingDocumentID(), title: "Untitled", body: "", kind: .manuscript),
-            WritingDocument(id: WritingDocumentID(), title: "Chapter 1", body: "", kind: .manuscript),
+            WritingDocument(id: WritingDocumentID(), title: "Chapter 1", body: "", kind: .manuscript)
         ]
         bar.configure(
             documents: docs,
@@ -32,7 +32,10 @@ final class WorkspaceCraftPolishTests: XCTestCase {
         )
         bar.layoutSubtreeIfNeeded()
         let activeTab = try XCTUnwrap(bar.tabs.last)
-        let measured = ceil(("Chapter 1" as NSString).size(withAttributes: [.font: PurloryFonts.ui(11.5, weight: .semibold)]).width)
+        let measured = ceil(("Chapter 1" as NSString).size(withAttributes: [.font: PurloryFonts.ui(
+            11.5,
+            weight: .semibold
+        )]).width)
         XCTAssertGreaterThanOrEqual(activeTab.bounds.width - 27 - 29, measured)
     }
 
@@ -103,11 +106,12 @@ final class WorkspaceCraftPolishTests: XCTestCase {
 
     func testDarkSurfacesMaintainThreeStepElevationAndReadableChromeTokens() {
         let dark = PurloryTheme.dark
-        XCTAssertEqual(dark.workspaceSurface.hexValue, 0x0E0E0D)
-        XCTAssertEqual(dark.cardSurface.hexValue, 0x141413)
-        XCTAssertEqual(dark.editorSurface.hexValue, 0x1B1B19)
-        XCTAssertLessThan(dark.workspaceSurface.relativeLuminance, dark.cardSurface.relativeLuminance)
-        XCTAssertLessThan(dark.cardSurface.relativeLuminance, dark.editorSurface.relativeLuminance)
+        // Finalized DESIGN.md Obsidian dark tokens: desk #0C0F11 < paper #111416 < frame/card #191C1E.
+        XCTAssertEqual(dark.workspaceSurface.hexValue, 0x0C0F11)
+        XCTAssertEqual(dark.editorSurface.hexValue, 0x111416)
+        XCTAssertEqual(dark.cardSurface.hexValue, 0x191C1E)
+        XCTAssertLessThan(dark.workspaceSurface.relativeLuminance, dark.editorSurface.relativeLuminance)
+        XCTAssertLessThan(dark.editorSurface.relativeLuminance, dark.cardSurface.relativeLuminance)
 
         for theme in [PurloryTheme.light, .dark] {
             XCTAssertGreaterThanOrEqual(theme.footerInk.contrastRatio(against: theme.editorSurface), 4.5)
@@ -148,8 +152,20 @@ final class WorkspaceCraftPolishTests: XCTestCase {
         view.configure(
             theme: .dark,
             actions: [
-                WorkspacePouchAction(id: "selected", label: "Selected", symbol: "folder", selected: { true }, perform: {}),
-                WorkspacePouchAction(id: "idle", label: "Idle", symbol: "magnifyingglass", selected: { false }, perform: {}),
+                WorkspacePouchAction(
+                    id: "selected",
+                    label: "Selected",
+                    symbol: "folder",
+                    selected: { true },
+                    perform: {}
+                ),
+                WorkspacePouchAction(
+                    id: "idle",
+                    label: "Idle",
+                    symbol: "magnifyingglass",
+                    selected: { false },
+                    perform: {}
+                )
             ]
         )
         let contour = try XCTUnwrap(view.layer?.sublayers?.compactMap { $0 as? CAShapeLayer }.first)
@@ -181,7 +197,9 @@ final class WorkspaceCraftPolishTests: XCTestCase {
         let window = NSWindow(contentRect: editor.frame, styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = editor
-        defer { window.contentView = nil; window.close() }
+        defer { window.contentView = nil
+            window.close()
+        }
         window.makeFirstResponder(editor)
 
         // Case 1: mid-document empty paragraph after H1
@@ -201,7 +219,11 @@ final class WorkspaceCraftPolishTests: XCTestCase {
         let emptyGeom = try XCTUnwrap(editor.caretLineGeometry())
 
         let bodyDefaultBaseline = layoutManager.defaultBaselineOffset(for: editor.bodyFont)
-        XCTAssertEqual(emptyGeom.baselineY - emptyGeom.fragment.minY, typedGeom.baselineY - typedGeom.fragment.minY, accuracy: 0.1)
+        XCTAssertEqual(
+            emptyGeom.baselineY - emptyGeom.fragment.minY,
+            typedGeom.baselineY - typedGeom.fragment.minY,
+            accuracy: 0.1
+        )
         XCTAssertEqual(emptyGeom.baselineY - emptyGeom.fragment.minY, bodyDefaultBaseline, accuracy: 0.1)
         XCTAssertFalse(editor.caretView.isHidden)
         XCTAssertLessThanOrEqual(editor.caretView.frame.maxY, typedGeom.fragment.minY)

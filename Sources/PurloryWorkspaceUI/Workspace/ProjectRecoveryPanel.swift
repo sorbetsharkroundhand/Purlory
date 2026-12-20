@@ -12,7 +12,7 @@ enum ProjectRecoveryPanel {
         defer { isPresenting = false }
         do {
             return try await ProjectRecoveryFlow(session: session).run { preview in
-                return makePreviewAlert(preview).runModal() == .alertFirstButtonReturn
+                makePreviewAlert(preview).runModal() == .alertFirstButtonReturn
             }
         } catch {
             session.reportError(error)

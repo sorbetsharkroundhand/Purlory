@@ -66,7 +66,8 @@ public struct CharacterCard: Identifiable, Codable, Equatable, Sendable {
         self.name = name
         self.aliases = aliases
         self.note = note
-        self.role = role; self.traits = traits
+        self.role = role
+        self.traits = traits
         self.motivation = motivation
         self.goal = goal
         self.conflict = conflict
@@ -148,7 +149,9 @@ public struct JournalEntry: Identifiable, Codable, Equatable, Sendable {
     }
 
     /// 옵셔널 kind의 확정값 — 레거시(nil)는 전부 일반 글쓰기.
-    public var resolvedKind: EntryKind { kind ?? .journal }
+    public var resolvedKind: EntryKind {
+        kind ?? .journal
+    }
 
     /// 자동으로 붙는 기본 제목들 — 이 이름이면 본문에서 파생해도 사용자 의도를 해치지 않는다.
     package static let placeholderTitles: Set<String> = ["새 저널", "새 소설", "저널", "제목 없음", ""]

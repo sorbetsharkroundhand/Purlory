@@ -1,8 +1,8 @@
 import AppKit
 import CoreText
-import SwiftUI
 import PurloryDocumentEngine
 import PurloryIntelligence
+import SwiftUI
 
 /// Built-in curated warm literary theme presets selectable in Settings and the workspace pouch.
 public enum PurloryThemePreset: String, CaseIterable, Identifiable, Sendable {
@@ -11,32 +11,34 @@ public enum PurloryThemePreset: String, CaseIterable, Identifiable, Sendable {
     case sepia
     case sage
 
-    public var id: String { rawValue }
+    public var id: String {
+        rawValue
+    }
 
     public var label: String {
         switch self {
-        case .purlory: return "기본 (종이·호박)"
-        case .claude: return "Claude (양피지·클레이)"
-        case .sepia: return "세피아 (고서·월넛)"
-        case .sage: return "서재 (린넨·세이지)"
+        case .purlory: "기본 (슬레이트·스틸)"
+        case .claude: "Claude (양피지·클레이)"
+        case .sepia: "세피아 (고서·월넛)"
+        case .sage: "서재 (린넨·세이지)"
         }
     }
 
     public var shortLabel: String {
         switch self {
-        case .purlory: return "기본"
-        case .claude: return "Claude"
-        case .sepia: return "세피아"
-        case .sage: return "서재"
+        case .purlory: "기본"
+        case .claude: "Claude"
+        case .sepia: "세피아"
+        case .sage: "서재"
         }
     }
 
     public var subtitle: String {
         switch self {
-        case .purlory: return "따뜻한 미색 종이와 은은한 호박색 포인트"
-        case .claude: return "부드러운 양피지와 따뜻한 테라코타 클레이"
-        case .sepia: return "오래된 책 같은 고서 세피아와 월넛 잉크"
-        case .sage: return "차분한 린넨 종이와 깊은 서재 세이지"
+        case .purlory: "차분한 쿨 슬레이트와 스틸 블루 포인트"
+        case .claude: "부드러운 양피지와 따뜻한 테라코타 클레이"
+        case .sepia: "오래된 책 같은 고서 세피아와 월넛 잉크"
+        case .sage: "차분한 린넨 종이와 깊은 서재 세이지"
         }
     }
 
@@ -67,16 +69,30 @@ public enum PurloryThemePreset: String, CaseIterable, Identifiable, Sendable {
 
 /// Editorial paper and botanical purlory, shared by AppKit and SwiftUI.
 /// Small meaningful text retains AA contrast rather than the mockup's decorative opacity.
-public struct PurloryTheme: Equatable, @unchecked Sendable {  // NSColor 불변 보관만 하므로 안전
+public struct PurloryTheme: Equatable, @unchecked Sendable { // NSColor 불변 보관만 하므로 안전
     /// Manuscript surfaces remain opaque, including with a custom palette.
-    public var editorSurface: NSColor { glassWin.withAlphaComponent(1) }
-    public var editorSurfaceC: Color { Color(nsColor: editorSurface) }
-    public var workspaceSurface: NSColor { toolbar.withAlphaComponent(1) }
-    public var workspaceSurfaceC: Color { Color(nsColor: workspaceSurface) }
-    public var cardSurface: NSColor { sidebarTint.withAlphaComponent(1) }
-    public var cardSurfaceC: Color { Color(nsColor: cardSurface) }
-    var workspaceTerracotta: NSColor {
-        NSColor(hex: isDark ? 0xE18464 : 0xA64726)
+    public var editorSurface: NSColor {
+        glassWin.withAlphaComponent(1)
+    }
+
+    public var editorSurfaceC: Color {
+        Color(nsColor: editorSurface)
+    }
+
+    public var workspaceSurface: NSColor {
+        toolbar.withAlphaComponent(1)
+    }
+
+    public var workspaceSurfaceC: Color {
+        Color(nsColor: workspaceSurface)
+    }
+
+    public var cardSurface: NSColor {
+        sidebarTint.withAlphaComponent(1)
+    }
+
+    public var cardSurfaceC: Color {
+        Color(nsColor: cardSurface)
     }
 
     /// Whether this theme represents a dark appearance, including custom dark palettes.
@@ -131,9 +147,9 @@ public struct PurloryTheme: Equatable, @unchecked Sendable {  // NSColor 불변 
     /// 그림자는 정의상 항상 검정 알파라 토큰으로 만들지 않는다 (예외, #56).
     public let knob: NSColor
 
-    /// Curated warm literary amber/ochre accent paired with warm paper and charcoal surfaces.
-    public static let accentSeed: UInt32 = 0xD4A15A
-    static let accentLight = NSColor(hex: 0x7D5318)
+    /// Stitch steel accent seeds (Light #305C84, Dark #A6CFFF).
+    public static let accentSeed: UInt32 = 0xA6CFFF
+    static let accentLight = NSColor(hex: 0x305C84)
     private static let claudeAccentLight = NSColor(hex: 0xA64726)
     private static let claudeAccentDark = NSColor(hex: 0xE18464)
     private static let sepiaAccentLight = NSColor(hex: 0x8B421F)
@@ -141,83 +157,165 @@ public struct PurloryTheme: Equatable, @unchecked Sendable {  // NSColor 불변 
     private static let sageAccentLight = NSColor(hex: 0x2B5E42)
     private static let sageAccentDark = NSColor(hex: 0x8FBD9A)
 
+    /// Obsidian capsule rail tokens (DESIGN.md §2: Pearl #12151B, Obsidian #0C0F11; resting glyphs #E1E2E5).
+    public var railSurface: NSColor {
+        NSColor(hex: isDark ? 0x0C0F11 : 0x12151B)
+    }
+
+    public var railSurfaceC: Color {
+        Color(nsColor: railSurface)
+    }
+
+    public var railIconIdle: NSColor {
+        NSColor(hex: 0xE1E2E5)
+    }
+
+    public var railActiveBg: NSColor {
+        NSColor(hex: 0xF8F9FC)
+    }
+
+    public var railActiveInk: NSColor {
+        NSColor(hex: 0x191C1E)
+    }
+
+    /// Outer rounded 24pt Aluminum frame housing (DESIGN.md §2: Pearl #D8DADD / Obsidian #191C1E).
+    public var frameSurface: NSColor {
+        NSColor(hex: isDark ? 0x191C1E : 0xD8DADD)
+    }
+
+    public var frameSurfaceC: Color {
+        Color(nsColor: frameSurface)
+    }
+
+    /// Subtle continuous edge rim on floating rail, 24pt frame, and 14pt paper sheet.
+    public var rimColor: NSColor {
+        isDark ? NSColor.white.withAlphaComponent(0.08) : NSColor.black.withAlphaComponent(0.08)
+    }
+
+    public var rimColorC: Color {
+        Color(nsColor: rimColor)
+    }
+
+    public var frameRim: NSColor {
+        isDark ? NSColor.white.withAlphaComponent(0.09) : NSColor(hex: 0x76777C, alpha: 0.24)
+    }
+
+    public var railRim: NSColor {
+        isDark ? NSColor.white.withAlphaComponent(0.10) : NSColor(hex: 0x12151B, alpha: 0.14)
+    }
+
+    public var railRimC: Color {
+        Color(nsColor: railRim)
+    }
+
+    /// Obsidian uses a 6% white top edge; Pearl uses a hairline seam (DESIGN.md §2).
+    public var paperRim: NSColor {
+        isDark ? NSColor.white.withAlphaComponent(0.06) : NSColor(hex: 0xC6C6CB, alpha: 0.85)
+    }
+
+    public var paperRimC: Color {
+        Color(nsColor: paperRim)
+    }
+
+    /// Selected row surface & foreground (DESIGN.md §2: Pearl #DFEAF5/#193D5D, Obsidian #223B50/#D5EAFF).
+    public var selectedRowBg: NSColor {
+        NSColor(hex: isDark ? 0x223B50 : 0xDFEAF5)
+    }
+
+    public var selectedRowBgC: Color {
+        Color(nsColor: selectedRowBg)
+    }
+
+    public var selectedRowInk: NSColor {
+        NSColor(hex: isDark ? 0xD5EAFF : 0x193D5D)
+    }
+
+    public var selectedRowInkC: Color {
+        Color(nsColor: selectedRowInk)
+    }
+
+    /// Focus mode (08 Option 2) rounded active paragraph background wash (zero border, radius 16pt).
+    public var focusParagraphWash: NSColor {
+        isDark ? NSColor(hex: 0xE1E2E5, alpha: 0.055) : NSColor(hex: 0x191C1E, alpha: 0.045)
+    }
+
     public static let light = PurloryTheme(
         isDark: false,
-        ink: NSColor(hex: 0x191816),
-        ink2: NSColor(hex: 0x4E4B45),
-        ink3: NSColor(hex: 0x6A665E),
-        caret: NSColor(hex: 0x191816),
-        mutedInk: NSColor(hex: 0x8C877E),
+        ink: NSColor(hex: 0x191C1E),
+        ink2: NSColor(hex: 0x45474B),
+        ink3: NSColor(hex: 0x484B52),
+        caret: accentLight,
+        mutedInk: NSColor(hex: 0x686D75),
         // Decorative only; suggestions use a separate readable foreground.
-        ghost: NSColor(hex: 0xA8A298),
-        ghostSuggestion: NSColor(hex: 0x57544E),
+        ghost: NSColor(hex: 0x9BA0A8),
+        ghostSuggestion: NSColor(hex: 0x555961),
         blue: accentLight,
-        sep: NSColor(hex: 0x191816, alpha: 0.07),
-        sepStrong: NSColor(hex: 0x191816, alpha: 0.13),
-        borderHairline: NSColor(hex: 0x191816, alpha: 0.13),
-        hover: NSColor(hex: 0x191816, alpha: 0.04),
-        activeBg: accentLight.withAlphaComponent(0.10),
-        chip: NSColor(hex: 0x191816, alpha: 0.028),
+        sep: NSColor(hex: 0x191C1E, alpha: 0.07),
+        sepStrong: NSColor(hex: 0x191C1E, alpha: 0.14),
+        borderHairline: NSColor(hex: 0xC6C6CB),
+        hover: NSColor(hex: 0xE7E8EB),
+        activeBg: NSColor(hex: 0xDFEAF5),
+        chip: NSColor(hex: 0x191C1E, alpha: 0.045),
         chipBorder: .clear,
-        pill: NSColor(hex: 0xFBF9F4, alpha: 0.92),
-        pillBorder: NSColor(hex: 0xE4DFD4),
-        kbd: NSColor(hex: 0xF4F1EA),
-        codeBg: NSColor(hex: 0x191816, alpha: 0.04),
-        glassWin: NSColor(hex: 0xFAF8F3),
-        toolbar: NSColor(hex: 0xF5F2EA, alpha: 0.78),
-        sidebarTint: NSColor(hex: 0xF4F1EA),
-        statusbar: NSColor(hex: 0xF4F1E9, alpha: 0.80),
-        inactiveEditorSurface: NSColor(hex: 0xF6F4EE),
-        activeToolSurface: NSColor(hex: 0xF7F5EE),
-        inactiveToolSurface: NSColor(hex: 0xEFECE4),
-        activeLine: NSColor(hex: 0x191816, alpha: 0.038),
+        pill: NSColor(hex: 0xECEEF1, alpha: 0.98),
+        pillBorder: NSColor(hex: 0x191C1E, alpha: 0.09),
+        kbd: NSColor(hex: 0xECEEF1),
+        codeBg: NSColor(hex: 0x191C1E, alpha: 0.045),
+        glassWin: NSColor(hex: 0xF8F9FC),
+        toolbar: NSColor(hex: 0xC6C6CB, alpha: 1.0),
+        sidebarTint: NSColor(hex: 0xD8DADD),
+        statusbar: NSColor(hex: 0xECEEF1, alpha: 1.0),
+        inactiveEditorSurface: NSColor(hex: 0xF2F4F7),
+        activeToolSurface: NSColor(hex: 0xECEEF1),
+        inactiveToolSurface: NSColor(hex: 0xE1E2E6),
+        activeLine: accentLight.withAlphaComponent(0.06),
         activeLineOutline: nil,
         selection: accentLight.withAlphaComponent(0.16),
         selectionBorder: accentLight.withAlphaComponent(0.45),
         novel: accentLight,
-        novelBg: accentLight.withAlphaComponent(0.08),
-        danger: NSColor(hex: 0xC2281E),
-        dangerBg: NSColor(hex: 0xC2281E, alpha: 0.14),
-        warning: NSColor(hex: 0x995900),
+        novelBg: NSColor(hex: 0xDFEAF5),
+        danger: NSColor(hex: 0xBA1A1A),
+        dangerBg: NSColor(hex: 0xBA1A1A, alpha: 0.12),
+        warning: NSColor(hex: 0x8F5300),
         knob: NSColor.white
     )
 
     public static let dark = PurloryTheme(
         isDark: true,
-        ink: NSColor(hex: 0xF2EFE9),
-        ink2: NSColor(hex: 0xB2ADA4),
-        ink3: NSColor(hex: 0x9E9990),
-        caret: NSColor(hex: 0xF2EFE9),
-        mutedInk: NSColor(hex: 0x6E6B64),
-        ghost: NSColor(hex: 0x5C5953),
-        ghostSuggestion: NSColor(hex: 0xA8A39A),
+        ink: NSColor(hex: 0xE1E2E5),
+        ink2: NSColor(hex: 0xC6C6CB),
+        ink3: NSColor(hex: 0x9FA4AD),
+        caret: NSColor(hex: accentSeed),
+        mutedInk: NSColor(hex: 0x969DA6),
+        ghost: NSColor(hex: 0x686D75),
+        ghostSuggestion: NSColor(hex: 0x9FA6B0),
         blue: NSColor(hex: accentSeed),
-        sep: NSColor(hex: 0xF2EFE9, alpha: 0.062),
-        sepStrong: NSColor(hex: 0xF2EFE9, alpha: 0.115),
-        borderHairline: NSColor(hex: 0xF2EFE9, alpha: 0.115),
-        hover: NSColor(hex: 0xF2EFE9, alpha: 0.045),
-        activeBg: NSColor(hex: accentSeed, alpha: 0.13),
-        chip: NSColor(hex: 0xF2EFE9, alpha: 0.028),
+        sep: NSColor(hex: 0xFFFFFF, alpha: 0.07),
+        sepStrong: NSColor(hex: 0xFFFFFF, alpha: 0.14),
+        borderHairline: NSColor(hex: 0x45474B),
+        hover: NSColor(hex: 0x282A2D),
+        activeBg: NSColor(hex: 0x223B50),
+        chip: NSColor(hex: 0xFFFFFF, alpha: 0.05),
         chipBorder: .clear,
-        pill: NSColor(hex: 0x1C1C1A, alpha: 0.94),
-        pillBorder: NSColor(white: 1, alpha: 0.10),
-        kbd: NSColor(hex: 0xF2EFE9, alpha: 0.06),
-        codeBg: NSColor(hex: 0xF2EFE9, alpha: 0.045),
-        glassWin: NSColor(hex: 0x1B1B19),
-        toolbar: NSColor(hex: 0x0E0E0D, alpha: 0.72),
-        sidebarTint: NSColor(hex: 0x141413),
-        statusbar: NSColor(hex: 0x141413, alpha: 0.82),
-        inactiveEditorSurface: NSColor(hex: 0x171715),
-        activeToolSurface: NSColor(hex: 0x181816),
-        inactiveToolSurface: NSColor(hex: 0x131312),
-        activeLine: NSColor(hex: 0xF2EFE9, alpha: 0.038),
+        pill: NSColor(hex: 0x222529, alpha: 0.98),
+        pillBorder: NSColor(hex: 0xFFFFFF, alpha: 0.10),
+        kbd: NSColor(hex: 0x282A2D),
+        codeBg: NSColor(hex: 0xFFFFFF, alpha: 0.055),
+        glassWin: NSColor(hex: 0x111416),
+        toolbar: NSColor(hex: 0x0C0F11, alpha: 1.0),
+        sidebarTint: NSColor(hex: 0x191C1E),
+        statusbar: NSColor(hex: 0x191C1E, alpha: 1.0),
+        inactiveEditorSurface: NSColor(hex: 0x15181B),
+        activeToolSurface: NSColor(hex: 0x1D2022),
+        inactiveToolSurface: NSColor(hex: 0x191C1E),
+        activeLine: NSColor(hex: accentSeed, alpha: 0.06),
         activeLineOutline: nil,
-        selection: NSColor(hex: accentSeed, alpha: 0.24),
-        selectionBorder: NSColor(hex: accentSeed, alpha: 0.52),
+        selection: NSColor(hex: accentSeed, alpha: 0.22),
+        selectionBorder: NSColor(hex: accentSeed, alpha: 0.50),
         novel: NSColor(hex: accentSeed),
-        novelBg: NSColor(hex: accentSeed, alpha: 0.11),
-        danger: NSColor(hex: 0xFF6961),
-        dangerBg: NSColor(hex: 0xFF6961, alpha: 0.18),
+        novelBg: NSColor(hex: 0x223B50),
+        danger: NSColor(hex: 0xFFB4AB),
+        dangerBg: NSColor(hex: 0xBA1A1A, alpha: 0.22),
         warning: NSColor(hex: 0xFFB340),
         knob: NSColor.white
     )
@@ -469,13 +567,13 @@ public struct PurloryTheme: Equatable, @unchecked Sendable {  // NSColor 불변 
     public static func of(_ scheme: ColorScheme, preset: PurloryThemePreset) -> PurloryTheme {
         switch preset {
         case .purlory:
-            return scheme == .dark ? .dark : .light
+            scheme == .dark ? .dark : .light
         case .claude:
-            return scheme == .dark ? .claudeDark : .claudeLight
+            scheme == .dark ? .claudeDark : .claudeLight
         case .sepia:
-            return scheme == .dark ? .sepiaDark : .sepiaLight
+            scheme == .dark ? .sepiaDark : .sepiaLight
         case .sage:
-            return scheme == .dark ? .sageDark : .sageLight
+            scheme == .dark ? .sageDark : .sageLight
         }
     }
 
@@ -484,15 +582,31 @@ public struct PurloryTheme: Equatable, @unchecked Sendable {  // NSColor 불변 
         of(scheme).tinted(with: palette, dark: scheme == .dark)
     }
 
-    // SwiftUI 크롬용 브리지.
-    public var inkC: Color { Color(nsColor: ink) }
-    public var ink2C: Color { Color(nsColor: ink2) }
-    public var caretC: Color { Color(nsColor: caret) }
-    public var mutedInkC: Color { Color(nsColor: mutedInk) }
-    public var inactiveEditorSurfaceC: Color { Color(nsColor: inactiveEditorSurface) }
-    public var activeToolSurfaceC: Color { Color(nsColor: activeToolSurface) }
-    public var inactiveToolSurfaceC: Color { Color(nsColor: inactiveToolSurface) }
-    public var borderHairlineC: Color { Color(nsColor: borderHairline) }
+    /// SwiftUI 크롬용 브리지.
+    public var inkC: Color {
+        Color(nsColor: ink)
+    }
+
+    public var ink2C: Color {
+        Color(nsColor: ink2)
+    }
+
+    public var mutedInkC: Color {
+        Color(nsColor: mutedInk)
+    }
+
+    public var inactiveEditorSurfaceC: Color {
+        Color(nsColor: inactiveEditorSurface)
+    }
+
+    public var activeToolSurfaceC: Color {
+        Color(nsColor: activeToolSurface)
+    }
+
+    public var borderHairlineC: Color {
+        Color(nsColor: borderHairline)
+    }
+
     /// Reference chrome ink; Increase Contrast retains the accessible application token.
     func workspaceMuted(increaseContrast: Bool) -> NSColor {
         increaseContrast ? ink3 : mutedInk
@@ -501,7 +615,10 @@ public struct PurloryTheme: Equatable, @unchecked Sendable {  // NSColor 불변 
     var workspaceMuted: NSColor {
         workspaceMuted(increaseContrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast)
     }
-    var workspaceMutedC: Color { Color(nsColor: workspaceMuted) }
+
+    var workspaceMutedC: Color {
+        Color(nsColor: workspaceMuted)
+    }
 
     /// Readable secondary text for floating panels (Quick Command Palette, Selection Polish).
     /// Always meets AA (>= 4.5:1) in standard mode and strengthens to `ink2` under Increase Contrast.
@@ -597,10 +714,9 @@ public struct PurloryTheme: Equatable, @unchecked Sendable {  // NSColor 불변 
 
         for darken in directions {
             var candidate = base
-            for surface in surfaces {
-                if Self.composited(candidate, over: surface).contrastRatio(against: surface) < target {
-                    candidate = candidate.adjustedForContrast(against: surface, target: target, darken: darken)
-                }
+            for surface in surfaces
+                where Self.composited(candidate, over: surface).contrastRatio(against: surface) < target {
+                candidate = candidate.adjustedForContrast(against: surface, target: target, darken: darken)
             }
             let ratio = minContrast(candidate)
             if ratio >= target { return candidate }
@@ -651,7 +767,7 @@ public struct PurloryTheme: Equatable, @unchecked Sendable {  // NSColor 불변 
         let candidate = NSColor(hex: isDark ? 0x8E8980 : 0x6E6A62)
         let surfaces = [
             editorSurface, cardSurface, workspaceSurface,
-            inactiveEditorSurface, activeToolSurface, inactiveToolSurface,
+            inactiveEditorSurface, activeToolSurface, inactiveToolSurface
         ]
         if surfaces.allSatisfy({ candidate.contrastRatio(against: $0) >= 4.5 }) {
             return candidate
@@ -662,98 +778,89 @@ public struct PurloryTheme: Equatable, @unchecked Sendable {  // NSColor 불변 
     var footerInk: NSColor {
         footerInk(increaseContrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast)
     }
-    var footerInkC: Color { Color(nsColor: footerInk) }
+
+    var footerInkC: Color {
+        Color(nsColor: footerInk)
+    }
 
     var footerInkHover: NSColor {
         NSColor(hex: isDark ? 0xC8C3B9 : 0x3A3834)
     }
-    var footerInkHoverC: Color { Color(nsColor: footerInkHover) }
 
-    private var usesClaudeHairlineRim: Bool {
-        borderHairline != sepStrong
+    var footerInkHoverC: Color {
+        Color(nsColor: footerInkHover)
     }
 
-    var tileRimTop: Color {
-        let increaseContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
-        if usesClaudeHairlineRim {
-            if isDark {
-                return increaseContrast ? Color(nsColor: ink.withAlphaComponent(0.24)) : sepStrongC
-            }
-            return increaseContrast
-                ? Color(nsColor: ink.withAlphaComponent(0.22))
-                : Color(nsColor: NSColor(hex: 0xFAF8F2, alpha: 0.85))
-        }
-        if isDark {
-            return .white.opacity(increaseContrast ? 0.24 : 0.09)
-        }
-        return increaseContrast ? Color(nsColor: NSColor(hex: 0x191816, alpha: 0.22)) : .white.opacity(0.75)
+    public var ink3C: Color {
+        Color(nsColor: ink3)
     }
 
-    var tileRimBottom: Color {
-        let increaseContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
-        if usesClaudeHairlineRim {
-            if isDark {
-                return increaseContrast ? Color(nsColor: ink.withAlphaComponent(0.14)) : borderHairlineC.opacity(0.78)
-            }
-            return increaseContrast
-                ? Color(nsColor: ink.withAlphaComponent(0.18))
-                : borderHairlineC.opacity(0.92)
-        }
-        if isDark {
-            return .white.opacity(increaseContrast ? 0.14 : 0.025)
-        }
-        return Color(nsColor: NSColor(hex: 0x191816, alpha: increaseContrast ? 0.18 : 0.08))
+    public var blueC: Color {
+        Color(nsColor: blue)
     }
 
-    public var ink3C: Color { Color(nsColor: ink3) }
-    public var ghostC: Color { Color(nsColor: ghost) }
-    public var ghostSuggestionC: Color { Color(nsColor: ghostSuggestion) }
-    public var blueC: Color { Color(nsColor: blue) }
-    public var sepC: Color { Color(nsColor: sep) }
-    public var sepStrongC: Color { Color(nsColor: sepStrong) }
-    public var hoverC: Color { Color(nsColor: hover) }
-    public var activeBgC: Color { Color(nsColor: activeBg) }
-    public var chipC: Color { Color(nsColor: chip) }
-    public var chipBorderC: Color { Color(nsColor: chipBorder) }
-    public var pillC: Color { Color(nsColor: pill) }
-    public var pillBorderC: Color { Color(nsColor: pillBorder) }
-    public var kbdC: Color { Color(nsColor: kbd) }
-    public var glassWinC: Color { Color(nsColor: glassWin) }
-    public var toolbarC: Color { Color(nsColor: toolbar) }
-    public var sidebarTintC: Color { Color(nsColor: sidebarTint) }
-    public var statusbarC: Color { Color(nsColor: statusbar) }
-    public var novelC: Color { Color(nsColor: novel) }
-    public var novelBgC: Color { Color(nsColor: novelBg) }
-    public var dangerC: Color { Color(nsColor: danger) }
-    public var dangerBgC: Color { Color(nsColor: dangerBg) }
-    public var warningC: Color { Color(nsColor: warning) }
-    public var knobC: Color { Color(nsColor: knob) }
+    public var sepC: Color {
+        Color(nsColor: sep)
+    }
 
+    public var sepStrongC: Color {
+        Color(nsColor: sepStrong)
+    }
 
-    /// 토큰 전체 동등성 — `.equatable()`·조기 종료 등 diffing 최적화의 전제 (#54).
-    public static func == (lhs: PurloryTheme, rhs: PurloryTheme) -> Bool {
-        lhs.isDark == rhs.isDark
-            && lhs.ink == rhs.ink && lhs.ink2 == rhs.ink2 && lhs.ink3 == rhs.ink3
-            && lhs.caret == rhs.caret && lhs.mutedInk == rhs.mutedInk
-            && lhs.ghost == rhs.ghost && lhs.ghostSuggestion == rhs.ghostSuggestion
-            && lhs.blue == rhs.blue
-            && lhs.sep == rhs.sep && lhs.sepStrong == rhs.sepStrong
-            && lhs.borderHairline == rhs.borderHairline
-            && lhs.hover == rhs.hover && lhs.activeBg == rhs.activeBg
-            && lhs.chip == rhs.chip && lhs.chipBorder == rhs.chipBorder
-            && lhs.pill == rhs.pill && lhs.pillBorder == rhs.pillBorder
-            && lhs.kbd == rhs.kbd && lhs.codeBg == rhs.codeBg
-            && lhs.glassWin == rhs.glassWin && lhs.toolbar == rhs.toolbar
-            && lhs.sidebarTint == rhs.sidebarTint && lhs.statusbar == rhs.statusbar
-            && lhs.inactiveEditorSurface == rhs.inactiveEditorSurface
-            && lhs.activeToolSurface == rhs.activeToolSurface
-            && lhs.inactiveToolSurface == rhs.inactiveToolSurface
-            && lhs.activeLine == rhs.activeLine && lhs.activeLineOutline == rhs.activeLineOutline
-            && lhs.selection == rhs.selection
-            && lhs.selectionBorder == rhs.selectionBorder
-            && lhs.novel == rhs.novel && lhs.novelBg == rhs.novelBg
-            && lhs.danger == rhs.danger && lhs.dangerBg == rhs.dangerBg
-            && lhs.warning == rhs.warning && lhs.knob == rhs.knob
+    public var hoverC: Color {
+        Color(nsColor: hover)
+    }
+
+    public var activeBgC: Color {
+        Color(nsColor: activeBg)
+    }
+
+    public var chipC: Color {
+        Color(nsColor: chip)
+    }
+
+    public var chipBorderC: Color {
+        Color(nsColor: chipBorder)
+    }
+
+    public var pillC: Color {
+        Color(nsColor: pill)
+    }
+
+    public var pillBorderC: Color {
+        Color(nsColor: pillBorder)
+    }
+
+    public var toolbarC: Color {
+        Color(nsColor: toolbar)
+    }
+
+    public var statusbarC: Color {
+        Color(nsColor: statusbar)
+    }
+
+    public var novelC: Color {
+        Color(nsColor: novel)
+    }
+
+    public var novelBgC: Color {
+        Color(nsColor: novelBg)
+    }
+
+    public var dangerC: Color {
+        Color(nsColor: danger)
+    }
+
+    public var dangerBgC: Color {
+        Color(nsColor: dangerBg)
+    }
+
+    public var warningC: Color {
+        Color(nsColor: warning)
+    }
+
+    public var knobC: Color {
+        Color(nsColor: knob)
     }
 }
 
@@ -825,7 +932,7 @@ extension NSColor {
         var brightness = hsb.brightnessComponent
         var result = self
         // 0.02씩 옮기며 목표 대비를 처음 넘는 지점에서 멈춘다 (최대 50회).
-        for _ in 0..<50 {
+        for _ in 0 ..< 50 {
             if result.contrastRatio(against: background) >= target { return result }
             brightness += darken ? -0.02 : 0.02
             if brightness < 0 || brightness > 1 { break }
@@ -833,7 +940,8 @@ extension NSColor {
                 hue: hsb.hueComponent,
                 saturation: hsb.saturationComponent,
                 brightness: brightness,
-                alpha: hsb.alphaComponent)
+                alpha: hsb.alphaComponent
+            )
         }
         return result
     }
@@ -843,7 +951,7 @@ extension NSColor {
 
 /// 사용자 색상 팔레트 — 밝기 순 5단계 (라이트/다크 각각 한 벌).
 ///
-    /// **배경·표면에만 쓴다.** 글자색(ink 계열)은 팔레트가 바뀌어도 그대로다 —
+/// **배경·표면에만 쓴다.** 글자색(ink 계열)은 팔레트가 바뀌어도 그대로다 —
 /// 가독성을 팔레트에 맡기면 읽을 수 없는 조합이 너무 쉽게 나온다. 액센트
 /// (아이콘·강조 글자)만 팔레트에서 **색상은 물려받되 명도는 대비에 맞춰**
 /// 파생한다 (`NSColor.adjustedForContrast`).
@@ -853,9 +961,6 @@ public struct PurloryPalette: Equatable, Sendable, Codable {
     public var hexes: [UInt32]
 
     public static let slotCount = 5
-
-    /// 슬롯 이름 — 설정 UI의 라벨.
-    public static let slotLabels = ["창·툴바", "사이드바", "칩·배지", "액센트", "선택·강조"]
 
     public init(hexes: [UInt32]) {
         // 길이가 어긋난 저장값(구 버전·손상)에서도 UI가 무너지지 않게 보정한다.
@@ -867,10 +972,12 @@ public struct PurloryPalette: Equatable, Sendable, Codable {
     }
 
     public static let lightDefault = PurloryPalette(
-        hexes: [0xFFEC87, 0xE8E164, 0xE9FF7A, 0xB2EB7F, 0x9FFF92])
+        hexes: [0xFFEC87, 0xE8E164, 0xE9FF7A, 0xB2EB7F, 0x9FFF92]
+    )
 
     public static let darkDefault = PurloryPalette(
-        hexes: [0x618C03, 0x4F7302, 0x465902, 0x252601, 0x402929])
+        hexes: [0x618C03, 0x4F7302, 0x465902, 0x252601, 0x402929]
+    )
 
     public static func `default`(dark: Bool) -> PurloryPalette {
         dark ? .darkDefault : .lightDefault
@@ -894,7 +1001,8 @@ extension PurloryTheme {
         let accentBase = palette.color(3)
         let accent = accentBase.adjustedForContrast(
             against: dark ? NSColor(hex: 0x141416) : .white,
-            target: 4.5, darken: !dark)
+            target: 4.5, darken: !dark
+        )
         let surface = palette.color(dark ? 3 : 0)
         let foreground = surface.accessibleForeground()
         var lineTint = palette.color(4, alpha: 0.18)
@@ -951,13 +1059,13 @@ extension PurloryTheme {
 
     /// Resolve once with the theme, never in the prediction or drawing hot path.
     private func readableSuggestion(on surface: NSColor, coveredBy tint: NSColor,
-        toward foreground: NSColor) -> NSColor {
+                                    toward foreground: NSColor) -> NSColor {
         let highlighted = Self.covered(surface, by: tint)
-        for step in 0...50 {
+        for step in 0 ... 50 {
             let candidate = ghostSuggestion.blended(withFraction: CGFloat(step) / 50,
-                of: foreground) ?? foreground
+                                                    of: foreground) ?? foreground
             if candidate.contrastRatio(against: surface) >= 4.65,
-                Self.covered(candidate, by: tint).contrastRatio(against: highlighted) >= 4.65 {
+               Self.covered(candidate, by: tint).contrastRatio(against: highlighted) >= 4.65 {
                 return candidate
             }
         }
@@ -970,14 +1078,14 @@ extension PurloryTheme {
 
     private static func covered(_ color: NSColor, by tint: NSColor) -> NSColor {
         guard let base = color.usingColorSpace(.sRGB),
-            let overlay = tint.usingColorSpace(.sRGB) else { return color }
+              let overlay = tint.usingColorSpace(.sRGB) else { return color }
         let alpha = overlay.alphaComponent
         // Match the caret layer's source-over composition, rather than NSColor's
         // color-space-dependent blending utility.
         return NSColor(srgbRed: base.redComponent * (1 - alpha) + overlay.redComponent * alpha,
-            green: base.greenComponent * (1 - alpha) + overlay.greenComponent * alpha,
-            blue: base.blueComponent * (1 - alpha) + overlay.blueComponent * alpha,
-            alpha: 1)
+                       green: base.greenComponent * (1 - alpha) + overlay.greenComponent * alpha,
+                       blue: base.blueComponent * (1 - alpha) + overlay.blueComponent * alpha,
+                       alpha: 1)
     }
 }
 
@@ -1013,6 +1121,7 @@ public final class PaletteSettings: ObservableObject {
             evaluateContrast()
         }
     }
+
     @Published public var dark: PurloryPalette {
         didSet {
             save(dark, key: Keys.dark)
@@ -1058,7 +1167,8 @@ public final class PaletteSettings: ObservableObject {
         if lightWorst < 4.5 || darkWorst < 4.5 {
             contrastWarning = String(
                 format: "이 팔레트는 본문 글자와 배경 대비가 %.1f:1이에요 — 작은 글자가 읽기 어려울 수 있어요 (권장 4.5:1 이상).",
-                min(lightWorst, darkWorst))
+                min(lightWorst, darkWorst)
+            )
         } else {
             contrastWarning = nil
         }
@@ -1110,9 +1220,8 @@ public final class PaletteSettings: ObservableObject {
     /// 화면이 쓸 테마 — 꺼져 있으면 기본 테마 그대로, 켜져 있으면 팔레트를 입힌다.
     public func theme(for scheme: ColorScheme) -> PurloryTheme {
         if let cache = themeCache,
-            cache.lightPalette == light, cache.darkPalette == dark,
-            cache.enabled == enabled, cache.preset == preset
-        {
+           cache.lightPalette == light, cache.darkPalette == dark,
+           cache.enabled == enabled, cache.preset == preset {
             return scheme == .dark ? cache.dark : cache.light
         }
         let lightTheme = enabled
@@ -1150,7 +1259,8 @@ public final class PaletteSettings: ObservableObject {
 
     private func save(_ palette: PurloryPalette, key: String) {
         defaults.set(
-            palette.hexes.map { String(format: "%06X", $0) }, forKey: key)
+            palette.hexes.map { String(format: "%06X", $0) }, forKey: key
+        )
     }
 }
 
@@ -1161,10 +1271,22 @@ public enum PurloryRadius {
     public static let xs: CGFloat = 4
     /// 작은 칩·툴팁.
     public static let sm: CGFloat = 7
-    /// 행·카드 기본 (8–10을 흡수).
-    public static let md: CGFloat = 9
-    /// 패널·시트 (11–12를 흡수).
-    public static let lg: CGFloat = 13
+    /// 행·카드 기본 (9–10).
+    public static let md: CGFloat = 10
+    /// 원고지 베이·내부 패널 (Stitch 14px).
+    public static let paper: CGFloat = 14
+    /// 패널·팝오버 (Stitch 18px).
+    public static let lg: CGFloat = 18
+    /// 레일 선택 키 (DESIGN.md §4: 20 - 4 = 16pt).
+    public static let railSelectedKey: CGFloat = 16
+    /// 외곽 프레임 (DESIGN.md §4: 24pt).
+    public static let frame: CGFloat = 24
+    /// 레일 외곽 캡슐 (DESIGN.md §4: 26pt).
+    public static let rail: CGFloat = 26
+    /// 모달 시트 (DESIGN.md §4: 26pt).
+    public static let sheet: CGFloat = 26
+    /// 버튼·액션 pill.
+    public static let pill: CGFloat = 999
 }
 
 /// 간격 단위 토큰 (#32) — 4pt 그리드 기준. 패딩 숫자의 의미를 통일한다.
@@ -1173,7 +1295,6 @@ public enum PurlorySpacing {
     public static let sm: CGFloat = 6
     public static let md: CGFloat = 10
     public static let lg: CGFloat = 14
-    public static let xl: CGFloat = 20
 }
 
 /// 고도(그림자) 토큰 (#32) — 유리 크롬의 미세한 층감. 색이 아니라 오프셋·블러 조합.

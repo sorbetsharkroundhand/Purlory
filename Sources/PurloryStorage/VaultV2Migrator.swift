@@ -86,7 +86,10 @@ public enum VaultV2Migrator {
 
         try fileSystem.createDirectory(at: destParent)
         let canonicalParent = destParent.standardizedFileURL.resolvingSymlinksInPath()
-        let canonicalDest = canonicalParent.appendingPathComponent(standardizedDest.lastPathComponent, isDirectory: true)
+        let canonicalDest = canonicalParent.appendingPathComponent(
+            standardizedDest.lastPathComponent,
+            isDirectory: true
+        )
         try VaultV2PathSafety.rejectSymlink(canonicalDest)
         guard !FileManager.default.fileExists(atPath: canonicalDest.path) else {
             throw ProjectStoreError.projectAlreadyExists
@@ -292,15 +295,15 @@ public enum VaultV2Migrator {
     }
 }
 
-package struct ProjectMigrationSnapshot: Sendable {
+package struct ProjectMigrationSnapshot {
     let project: WritingProject
     let assets: [String: Data]
     let legacySource: Data?
 }
 
-extension ProjectStore {
+package extension ProjectStore {
     /// Read-only atomic snapshot of a v1 project bundle for non-destructive migration.
-    package func verifiedMigrationSnapshot(id: WritingProjectID) throws -> ProjectMigrationSnapshot {
+    func verifiedMigrationSnapshot(id: WritingProjectID) throws -> ProjectMigrationSnapshot {
         try withStoreLock {
             let manifest = try readManifest(id: id)
             let project = try materialize(manifest)

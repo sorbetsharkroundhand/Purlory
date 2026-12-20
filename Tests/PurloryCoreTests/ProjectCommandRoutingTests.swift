@@ -1,9 +1,9 @@
+import Foundation
+@testable import PurloryCore
 @testable import PurloryIntelligence
 @testable import PurloryStorage
-import Foundation
-import XCTest
-@testable import PurloryCore
 @testable import PurloryWorkspaceUI
+import XCTest
 
 @MainActor
 final class ProjectCommandRoutingTests: XCTestCase {
@@ -51,7 +51,8 @@ final class ProjectCommandRoutingTests: XCTestCase {
 
         XCTAssertEqual(
             session.activeProject?.documents.first(where: { $0.id == originalID })?.title,
-            "Opening")
+            "Opening"
+        )
         XCTAssertTrue(session.activeProject?.trashedDocumentIDs.contains(selectedID) == true)
         XCTAssertEqual(session.selectedDocumentID, originalID)
     }
@@ -73,7 +74,8 @@ final class ProjectCommandRoutingTests: XCTestCase {
             documentID: secondID,
             title: "Second",
             snippet: "A needle appears.",
-            query: "needle")
+            query: "needle"
+        )
         let requests = ProjectEditorRequests()
 
         requests.jump(to: result, in: session)
@@ -81,7 +83,8 @@ final class ProjectCommandRoutingTests: XCTestCase {
         XCTAssertEqual(session.selectedDocumentID, secondID)
         XCTAssertEqual(
             requests.searchJump,
-            EditorSearchJump(documentID: secondID, query: "needle", sequence: 1))
+            EditorSearchJump(documentID: secondID, query: "needle", sequence: 1)
+        )
         XCTAssertEqual(requests.editorFocusRequest, 1)
     }
 
@@ -92,7 +95,8 @@ final class ProjectCommandRoutingTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = ProjectStore(root: url)
         let session = ProjectSession(
-            store: store, defaults: defaults, autosaveDelay: .seconds(60))
+            store: store, defaults: defaults, autosaveDelay: .seconds(60)
+        )
         try await ProjectCreationCoordinator(session: session)
             .createProject(title: "Draft", mode: .general)
         session.updateSelectedDocumentBody("Saved through command")

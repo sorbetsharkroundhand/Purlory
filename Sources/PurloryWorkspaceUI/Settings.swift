@@ -1,18 +1,18 @@
 import Foundation
-import SwiftUI
 import PurloryInference
 import PurloryIntelligence
+import SwiftUI
 
 /// 값은 `UserDefaults`에 보존된다. UI(SettingsView)는 이 객체에 바인딩하고,
 /// 추론 쪽에는 `parameters` 스냅샷만 넘긴다.
 @MainActor
-public final class CompletionSettings: ObservableObject {    /// 입력이 멈춘 뒤 제안을 트리거하기까지 대기(ms) — PLAN §5 "수백 ms".
+public final class CompletionSettings: ObservableObject { // 입력이 멈춘 뒤 제안을 트리거하기까지 대기(ms) — PLAN §5 "수백 ms".
     public static let defaultDebounceMilliseconds = 350
     /// 커서 앞에서 프롬프트로 쓰는 최대 문자 수 (저널 = Fast 모드, PLAN §10).
-    public static let defaultContextCharacters = 1_200
+    public static let defaultContextCharacters = 1200
     /// 소설의 컨텍스트 창 상한 (Smart/Story, PLAN §10) — KV 재사용(PLAN §12)이
     /// 있어야 부담 없는 크기라 M5에서 함께 도입한다.
-    nonisolated public static let defaultNovelContextCharacters = 4_000
+    public nonisolated static let defaultNovelContextCharacters = 4000
     /// 본문 줄 간격 배율 기본값 — 글자 크기에 비례한 줄 간격(18.5pt 기준 11.5pt).
     public static let defaultLineHeightMultiple: Double = 1.62
     public static let minLineHeightMultiple: Double = 1.25
@@ -22,6 +22,7 @@ public final class CompletionSettings: ObservableObject {    /// 입력이 멈�
     public static var defaultLineSpacing: Double {
         resolvedLineSpacing(fontSize: defaultFontSize, multiple: defaultLineHeightMultiple)
     }
+
     /// 글자 크기와 줄 간격 배율로 TextKit `lineSpacing`(pt)을 계산한다 (0.5pt 단위).
     public static func resolvedLineSpacing(fontSize: Double, multiple: Double) -> Double {
         let clampedFont = min(maxFontSize, max(minFontSize, fontSize.isFinite ? fontSize : defaultFontSize))
@@ -29,6 +30,7 @@ public final class CompletionSettings: ObservableObject {    /// 입력이 멈�
         let raw = max(0, clampedFont * (clampedMultiple - 1.0))
         return (raw * 2.0).rounded() / 2.0
     }
+
     /// 본문 기본 글자 크기(pt) 기본값 — 디자인 기준. 모든 블록이 이 값에 비례한다.
     public static let defaultFontSize = 18.5
     /// 글자 크기 허용 범위 — ⌘+/⌘−·Settings 공용.
@@ -68,102 +70,123 @@ public final class CompletionSettings: ObservableObject {    /// 입력이 멈�
     @Published public var autocompleteEnabled: Bool {
         didSet { defaults.set(autocompleteEnabled, forKey: Keys.enabled) }
     }
+
     @Published public private(set) var authorization: CompletionAuthorization {
         didSet { defaults.set(authorization.rawValue, forKey: Keys.authorization) }
     }
+
     @Published public var modelID: String {
         didSet { defaults.set(modelID, forKey: Keys.modelID) }
     }
+
     @Published public var promptStyle: PromptStyle {
         didSet { defaults.set(promptStyle.rawValue, forKey: Keys.promptStyle) }
     }
+
     @Published public var debounceMilliseconds: Int {
         didSet { defaults.set(debounceMilliseconds, forKey: Keys.debounceMilliseconds) }
     }
+
     @Published public var maxTokens: Int {
         didSet { defaults.set(maxTokens, forKey: Keys.maxTokens) }
     }
+
     @Published public var temperature: Double {
         didSet { defaults.set(temperature, forKey: Keys.temperature) }
     }
+
     @Published public var topP: Double {
         didSet { defaults.set(topP, forKey: Keys.topP) }
     }
+
     @Published public var contextCharacters: Int {
         didSet { defaults.set(contextCharacters, forKey: Keys.contextCharacters) }
     }
+
     /// 소설 종류 문서의 컨텍스트 창 상한 (PLAN §10).
     @Published public var novelContextCharacters: Int {
         didSet { defaults.set(novelContextCharacters, forKey: Keys.novelContextCharacters) }
     }
+
     @Published public var ghostContextMode: GhostContextMode {
         didSet { defaults.set(ghostContextMode.rawValue, forKey: Keys.ghostContextMode) }
     }
+
     /// KV 프리필 재사용 (PLAN §12) — 이상 동작 시 사용자가 끌 수 있는 킬 스위치.
     @Published public var kvCacheEnabled: Bool {
         didSet { defaults.set(kvCacheEnabled, forKey: Keys.kvCache) }
     }
+
     /// 본문 줄 간격 배율(예: 1.62×) — 글자 크기에 비례해 실제 줄 간격(pt)을 계산한다.
     @Published public var lineHeightMultiple: Double {
         didSet {
             let normalized = Self.normalizeLineHeightMultiple(lineHeightMultiple)
-            if normalized != lineHeightMultiple { lineHeightMultiple = normalized; return }
+            if normalized != lineHeightMultiple { lineHeightMultiple = normalized
+                return
+            }
             defaults.set(lineHeightMultiple, forKey: Keys.lineHeightMultiple)
         }
     }
+
     /// 현재 글자 크기와 줄 간격 배율에서 파생된 실제 TextKit `lineSpacing`(pt).
     public var effectiveLineSpacing: Double {
         Self.resolvedLineSpacing(fontSize: editorFontSize, multiple: lineHeightMultiple)
     }
+
     public static func stepLineHeightMultiple(_ current: Double, delta: Double) -> Double {
         normalizeLineHeightMultiple(current + delta)
     }
+
     public func adjustLineHeightMultiple(by delta: Double) {
         let next = Self.stepLineHeightMultiple(lineHeightMultiple, delta: delta)
         guard next != lineHeightMultiple else { return }
         lineHeightMultiple = next
     }
+
     public func resetLineHeightMultiple() {
         guard !isDefaultLineHeightMultiple else { return }
         lineHeightMultiple = Self.defaultLineHeightMultiple
     }
+
     public var isDefaultLineHeightMultiple: Bool {
         abs(lineHeightMultiple - Self.defaultLineHeightMultiple) < 0.0001
     }
-    public var canIncreaseLineHeightMultiple: Bool {
-        lineHeightMultiple < Self.maxLineHeightMultiple - 0.0001
-    }
-    public var canDecreaseLineHeightMultiple: Bool {
-        lineHeightMultiple > Self.minLineHeightMultiple + 0.0001
-    }
+
     private static func finiteNumericDouble(from raw: Any) -> Double? {
         if CFGetTypeID(raw as CFTypeRef) == CFBooleanGetTypeID() { return nil }
         guard let number = raw as? NSNumber else { return nil }
         let value = number.doubleValue
         return value.isFinite ? value : nil
     }
+
     private static func normalizeLineHeightMultiple(_ value: Double) -> Double {
         guard value.isFinite else { return defaultLineHeightMultiple }
         let clamped = min(maxLineHeightMultiple, max(minLineHeightMultiple, value))
         return (clamped * 100.0).rounded() / 100.0
     }
+
     /// 저자 이름(필명) — EPUB 내보내기의 `<dc:creator>`에 실린다. 비워 두면
     /// 저자 정보를 아예 넣지 않는다(빈 저자명보다 없는 편이 낫다).
     @Published public var authorName: String {
         didSet { defaults.set(authorName, forKey: Keys.authorName) }
     }
+
     /// 본문 기본 글자 크기(pt) — 모든 블록이 이 값에 비례한다(⌘+/⌘−).
     @Published public var editorFontSize: Double {
         didSet {
             let clamped = min(Self.maxFontSize, max(Self.minFontSize, editorFontSize))
-            if clamped != editorFontSize { editorFontSize = clamped; return }
+            if clamped != editorFontSize { editorFontSize = clamped
+                return
+            }
             defaults.set(editorFontSize, forKey: Keys.fontSize)
         }
     }
+
     /// Controls whether writing diagnostic underlines are drawn inside the editor during drafting.
     @Published public var showsWritingDiagnosticsInEditor: Bool {
         didSet { defaults.set(showsWritingDiagnosticsInEditor, forKey: Keys.showsWritingDiagnosticsInEditor) }
     }
+
     public init(defaults: UserDefaults = .standard, memoryPolicy: ModelMemoryPolicy = .current) {
         self.defaults = defaults
         let base = CompletionParameters()
@@ -172,74 +195,77 @@ public final class CompletionSettings: ObservableObject {    /// 입력이 멈�
             .flatMap(CompletionAuthorization.init(rawValue:))
         let legacyConfirmed = defaults.object(forKey: Keys.initialModelConfirmed) as? Bool
         if let storedAuthorization {
-            self.authorization = storedAuthorization
-            self.autocompleteEnabled = storedAuthorization == .enabled
+            authorization = storedAuthorization
+            autocompleteEnabled = storedAuthorization == .enabled
         } else if legacyConfirmed == true {
             let enabled = storedAutocomplete ?? true
             let authorization: CompletionAuthorization = enabled ? .enabled : .disabled
             self.authorization = authorization
-            self.autocompleteEnabled = enabled
+            autocompleteEnabled = enabled
             defaults.set(authorization.rawValue, forKey: Keys.authorization)
         } else {
-            self.authorization = .unconfigured
-            self.autocompleteEnabled = false
+            authorization = .unconfigured
+            autocompleteEnabled = false
             defaults.set(CompletionAuthorization.unconfigured.rawValue, forKey: Keys.authorization)
         }
         // Preserve saved selections even if policy now refuses their use.
-        self.modelID = defaults.string(forKey: Keys.modelID) ?? memoryPolicy.defaultModelID ?? ""
-        self.promptStyle =
+        modelID = defaults.string(forKey: Keys.modelID) ?? memoryPolicy.defaultModelID ?? ""
+        promptStyle =
             defaults.string(forKey: Keys.promptStyle)
-            .flatMap(PromptStyle.init(rawValue:)) ?? base.promptStyle
-        self.ghostContextMode = defaults.string(forKey: Keys.ghostContextMode)
+                .flatMap(PromptStyle.init(rawValue:)) ?? base.promptStyle
+        ghostContextMode = defaults.string(forKey: Keys.ghostContextMode)
             .flatMap(GhostContextMode.init(rawValue:)) ?? .current
-        self.debounceMilliseconds =
+        debounceMilliseconds =
             defaults.object(forKey: Keys.debounceMilliseconds) as? Int
-            ?? Self.defaultDebounceMilliseconds
-        self.maxTokens = defaults.object(forKey: Keys.maxTokens) as? Int ?? base.maxTokens
-        self.temperature =
+                ?? Self.defaultDebounceMilliseconds
+        maxTokens = defaults.object(forKey: Keys.maxTokens) as? Int ?? base.maxTokens
+        temperature =
             defaults.object(forKey: Keys.temperature) as? Double ?? base.temperature
-        self.topP = defaults.object(forKey: Keys.topP) as? Double ?? base.topP
-        self.contextCharacters =
+        topP = defaults.object(forKey: Keys.topP) as? Double ?? base.topP
+        contextCharacters =
             defaults.object(forKey: Keys.contextCharacters) as? Int
-            ?? Self.defaultContextCharacters
-        self.novelContextCharacters =
+                ?? Self.defaultContextCharacters
+        novelContextCharacters =
             defaults.object(forKey: Keys.novelContextCharacters) as? Int
-            ?? Self.defaultNovelContextCharacters
-        self.kvCacheEnabled =
+                ?? Self.defaultNovelContextCharacters
+        kvCacheEnabled =
             defaults.object(forKey: Keys.kvCache) as? Bool ?? base.kvCacheEnabled
         let rawFontSize = defaults.object(forKey: Keys.fontSize) as? Double ?? Self.defaultFontSize
-        let loadedFontSize = min(Self.maxFontSize, max(Self.minFontSize, rawFontSize.isFinite ? rawFontSize : Self.defaultFontSize))
-        self.editorFontSize = loadedFontSize
+        let loadedFontSize = min(
+            Self.maxFontSize,
+            max(Self.minFontSize, rawFontSize.isFinite ? rawFontSize : Self.defaultFontSize)
+        )
+        editorFontSize = loadedFontSize
         // Users who only customized editor.fontSize without editor.lineSpacing deliberately adopt
         // the proportional defaultLineHeightMultiple (1.62x) so large/small fonts keep optical rhythm.
         if let storedRaw = defaults.object(forKey: Keys.lineHeightMultiple) {
             if let storedMultiple = Self.finiteNumericDouble(from: storedRaw) {
                 let normalized = Self.normalizeLineHeightMultiple(storedMultiple)
-                self.lineHeightMultiple = normalized
+                lineHeightMultiple = normalized
                 if normalized != storedMultiple {
                     defaults.set(normalized, forKey: Keys.lineHeightMultiple)
                 }
             } else {
-                self.lineHeightMultiple = Self.defaultLineHeightMultiple
+                lineHeightMultiple = Self.defaultLineHeightMultiple
                 defaults.set(Self.defaultLineHeightMultiple, forKey: Keys.lineHeightMultiple)
             }
         } else if let legacyRaw = defaults.object(forKey: Keys.lineSpacing) {
             if let legacyPt = Self.finiteNumericDouble(from: legacyRaw) {
                 let safePt = max(0, legacyPt)
                 let migrated = Self.normalizeLineHeightMultiple((loadedFontSize + safePt) / max(1, loadedFontSize))
-                self.lineHeightMultiple = migrated
+                lineHeightMultiple = migrated
                 defaults.set(migrated, forKey: Keys.lineHeightMultiple)
             } else {
-                self.lineHeightMultiple = Self.defaultLineHeightMultiple
+                lineHeightMultiple = Self.defaultLineHeightMultiple
                 defaults.set(Self.defaultLineHeightMultiple, forKey: Keys.lineHeightMultiple)
             }
         } else {
-            self.lineHeightMultiple = Self.defaultLineHeightMultiple
+            lineHeightMultiple = Self.defaultLineHeightMultiple
         }
-        self.showsWritingDiagnosticsInEditor =
+        showsWritingDiagnosticsInEditor =
             defaults.object(forKey: Keys.showsWritingDiagnosticsInEditor) as? Bool
-            ?? true
-        self.authorName = defaults.string(forKey: Keys.authorName) ?? ""
+                ?? true
+        authorName = defaults.string(forKey: Keys.authorName) ?? ""
     }
 
     /// Records a deliberate Settings choice and keeps the legacy Boolean in sync.

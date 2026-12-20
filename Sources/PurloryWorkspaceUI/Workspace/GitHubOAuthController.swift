@@ -8,7 +8,7 @@ import PurloryStorage
 @Observable
 @MainActor
 final class GitHubOAuthController {
-    enum State: Equatable, Sendable {
+    enum State: Equatable {
         case signedOut
         case requestingCode
         case awaitingAuthorization(GitHubDeviceCodeResponse)
@@ -50,12 +50,12 @@ final class GitHubOAuthController {
         self.environment = environment
         self.sleep = sleep
         self.now = now
-        self.customClientID = defaults.string(forKey: GitHubOAuthConfiguration.userDefaultsClientIDKey) ?? ""
+        customClientID = defaults.string(forKey: GitHubOAuthConfiguration.userDefaultsClientIDKey) ?? ""
     }
 
     var resolvedClientID: String? {
         // Touch `customClientID` so `@Observable` views refresh when user saves/clears it.
-        let _ = customClientID
+        _ = customClientID
         return GitHubOAuthConfiguration.resolveClientID(
             explicit: nil,
             environment: environment,
@@ -159,7 +159,7 @@ final class GitHubOAuthController {
         authorizationTask?.cancel()
         let task = Task { @MainActor [weak self] in
             guard let self else { return }
-            await self.runBrowserAuthorization(
+            await runBrowserAuthorization(
                 generation: generation,
                 openURL: openURL,
                 copyToClipboard: copyToClipboard

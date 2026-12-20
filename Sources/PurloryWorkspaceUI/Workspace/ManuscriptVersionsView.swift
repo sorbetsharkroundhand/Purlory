@@ -1,10 +1,10 @@
 import AppKit
-import SwiftUI
-import PurloryFoundation
-import PurloryStorage
 import PurloryDocumentEngine
+import PurloryFoundation
 import PurloryInference
 import PurloryIntelligence
+import PurloryStorage
+import SwiftUI
 
 /// Progressive-disclosure version control for manuscripts:
 /// 1. Save Version  2. Compare Versions  3. Split Branch  4. Merge Drafts  5. Restore Version.
@@ -15,13 +15,18 @@ struct ManuscriptVersionsView: View {
     let requests: ProjectEditorRequests
     let theme: PurloryTheme
     let close: () -> Void
-    var remoteBackup: ProjectRemoteBackupController? = nil
-    var openRemoteBackup: (() -> Void)? = nil
+    var remoteBackup: ProjectRemoteBackupController?
+    var openRemoteBackup: (() -> Void)?
 
     @State private var versions: [ManuscriptVersion] = []
     @State private var branchState = ManuscriptBranchState(documentID: WritingDocumentID())
     @State private var comparison: ManuscriptComparison?
-    @State private var mergePreview: (branch: String, identity: ProjectRuntimeIdentity, sourceHeadID: UUID, merge: ManuscriptThreeWayMerge)?
+    @State private var mergePreview: (
+        branch: String,
+        identity: ProjectRuntimeIdentity,
+        sourceHeadID: UUID,
+        merge: ManuscriptThreeWayMerge
+    )?
     @State private var mergeResolutions: [Int: ManuscriptThreeWayMerge.Resolution] = [:]
     @State private var label = ""
     @State private var newBranchName = ""
@@ -31,11 +36,17 @@ struct ManuscriptVersionsView: View {
 
     private var availableBranches: [String] {
         var names = branchState.branches.map(\.name)
-        for v in versions where !names.contains(v.branchName) { names.append(v.branchName) }
+        for v in versions where !names.contains(v.branchName) {
+            names.append(v.branchName)
+        }
         if names.isEmpty { names.append(ManuscriptVersion.defaultBranchName) }
         return names
     }
-    private var hasMultipleBranches: Bool { availableBranches.count > 1 }
+
+    private var hasMultipleBranches: Bool {
+        availableBranches.count > 1
+    }
+
     private var visibleVersions: [ManuscriptVersion] {
         guard hasMultipleBranches else { return versions }
         return versions.filter { $0.branchName == branchState.activeBranch }
@@ -89,7 +100,10 @@ struct ManuscriptVersionsView: View {
         .background(theme.editorSurfaceC)
         .accessibilityElement(children: .contain)
         .onAppear { refresh() }
-        .onChange(of: session.runtimeIdentity?.key) { _, _ in comparison = nil; mergePreview = nil; refresh() }
+        .onChange(of: session.runtimeIdentity?.key) { _, _ in comparison = nil
+            mergePreview = nil
+            refresh()
+        }
     }
 
     // MARK: - Header & Toolbars
@@ -206,7 +220,7 @@ struct ManuscriptVersionsView: View {
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .stroke(theme.sepStrongC, lineWidth: 1)
                 )
-                .onSubmit { if !saving && session.isEditorEditable { capture(scene: false) } }
+                .onSubmit { if !saving, session.isEditorEditable { capture(scene: false) } }
 
             Button {
                 capture(scene: false)
@@ -246,8 +260,10 @@ struct ManuscriptVersionsView: View {
             .buttonStyle(EditorialPrimaryButtonStyle(theme: theme))
             .disabled(newBranchName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || saving)
             .accessibilityIdentifier("purlory.versions.branch-confirm")
-            Button("취소") { showingBranchPrompt = false; newBranchName = "" }
-                .buttonStyle(EditorialGhostButtonStyle(theme: theme))
+            Button("취소") { showingBranchPrompt = false
+                newBranchName = ""
+            }
+            .buttonStyle(EditorialGhostButtonStyle(theme: theme))
         }
         .padding(10)
         .background(theme.cardSurfaceC, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
@@ -284,8 +300,8 @@ struct ManuscriptVersionsView: View {
                                     .lineLimit(1)
                             }
                             Text((version.scope == .document ? "문서 · " : "장면 · ")
-                                 + (hasMultipleBranches ? "\(version.branchName) · " : "")
-                                 + version.createdAt.formatted(date: .abbreviated, time: .shortened))
+                                + (hasMultipleBranches ? "\(version.branchName) · " : "")
+                                + version.createdAt.formatted(date: .abbreviated, time: .shortened))
                                 .purloryUIFont(10)
                                 .foregroundStyle(theme.ink3C)
                         }
@@ -345,7 +361,6 @@ struct ManuscriptVersionsView: View {
         }
     }
 
-    @ViewBuilder
     private func comparisonWorkbench(_ comparison: ManuscriptComparison) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
@@ -395,22 +410,26 @@ struct ManuscriptVersionsView: View {
                         }
                         .padding(12)
                         .background(theme.cardSurfaceC, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(theme.sepStrongC, lineWidth: 1))
+                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(
+                            theme.sepStrongC,
+                            lineWidth: 1
+                        ))
                     }
                 }
             }
         }
     }
 
-    @ViewBuilder
     private func mergeWorkbench(_ branch: String, merge: ManuscriptThreeWayMerge) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("‘\(branch)’ 흐름을 ‘\(branchState.activeBranch)’에 합치기")
                     .purloryUIFont(13, .semibold)
                 Spacer()
-                Button("취소") { mergePreview = nil; mergeResolutions = [:] }
-                    .buttonStyle(EditorialGhostButtonStyle(theme: theme))
+                Button("취소") { mergePreview = nil
+                    mergeResolutions = [:]
+                }
+                .buttonStyle(EditorialGhostButtonStyle(theme: theme))
                 Button {
                     confirmMerge(from: branch)
                 } label: {
@@ -430,7 +449,10 @@ struct ManuscriptVersionsView: View {
                         .padding(12)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(theme.cardSurfaceC, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(theme.sepStrongC, lineWidth: 1))
+                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(
+                            theme.sepStrongC,
+                            lineWidth: 1
+                        ))
                 }
             } else {
                 Text("\(merge.conflicts.count)개 문단에서 두 흐름의 내용이 다릅니다. 남길 문단을 선택해 주세요.")
@@ -456,7 +478,10 @@ struct ManuscriptVersionsView: View {
                             }
                             .padding(12)
                             .background(theme.cardSurfaceC, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(theme.sepStrongC, lineWidth: 1))
+                            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(
+                                theme.sepStrongC,
+                                lineWidth: 1
+                            ))
                         }
                     }
                 }
@@ -478,70 +503,101 @@ struct ManuscriptVersionsView: View {
               !editor.hasMarkedText(), editor.serialize().utf16.elementsEqual(source.body.utf16) else { return nil }
         return editor.writingProjectionCapture.nativeRows.sourceOffset(forNative: editor.selectedRange().location)
     }
+
     private func canRestore(_ comparison: ManuscriptComparison) -> Bool {
         session.isEditorEditable && comparison.identity == session.runtimeIdentity && !saving
             && requests.editor(for: comparison.identity.key)?.undoManager != nil
     }
+
     private func refresh() {
-        guard let source = session.selectedDocumentSnapshot else { versions = []; return }
+        guard let source = session.selectedDocumentSnapshot else { versions = []
+            return
+        }
         branchState = ManuscriptBranchState.load(in: source.userData, documentID: source.identity.key.documentID)
         do { versions = try ManuscriptVersion.list(in: source.userData, documentID: source.identity.key.documentID) }
         catch { message = ManuscriptVersionError.invalidRecord.localizedDescription }
     }
+
     private func capture(scene: Bool) {
         let offset = scene ? sceneOffset : nil
         guard !scene || offset != nil else { return }
         let identity = session.runtimeIdentity, versionLabel = label
-        saving = true; message = nil
+        saving = true
+        message = nil
         Task { @MainActor in
             defer { saving = false }
             do {
                 guard session.runtimeIdentity == identity else { throw ProjectSessionError.staleRuntime }
-                _ = try await ManuscriptVersionActions.capture(session: session, requests: requests, sceneAt: offset, label: versionLabel)
-                label = ""; message = "원고 기록을 저장했습니다."; refresh()
+                _ = try await ManuscriptVersionActions.capture(
+                    session: session,
+                    requests: requests,
+                    sceneAt: offset,
+                    label: versionLabel
+                )
+                label = ""
+                message = "원고 기록을 저장했습니다."
+                refresh()
             } catch { message = error.localizedDescription }
         }
     }
+
     private func createBranch() {
         let targetName = newBranchName
         let base = comparison?.version
         let identity = session.runtimeIdentity
-        saving = true; message = nil
+        saving = true
+        message = nil
         Task { @MainActor in
             defer { saving = false }
             do {
                 guard session.runtimeIdentity == identity else { throw ProjectSessionError.staleRuntime }
-                _ = try await ManuscriptVersionActions.createBranch(name: targetName, from: base, session: session, requests: requests)
-                newBranchName = ""; showingBranchPrompt = false; comparison = nil
-                message = "‘\(targetName)’ 흐름으로 분기했습니다."; refresh()
+                _ = try await ManuscriptVersionActions.createBranch(
+                    name: targetName,
+                    from: base,
+                    session: session,
+                    requests: requests
+                )
+                newBranchName = ""
+                showingBranchPrompt = false
+                comparison = nil
+                message = "‘\(targetName)’ 흐름으로 분기했습니다."
+                refresh()
             } catch { message = error.localizedDescription }
         }
     }
+
     private func switchBranch(to branch: String) {
-        saving = true; message = nil
+        saving = true
+        message = nil
         Task { @MainActor in
             defer { saving = false }
             do {
                 try await ManuscriptVersionActions.switchBranch(to: branch, session: session, requests: requests)
-                comparison = nil; mergePreview = nil
-                message = "‘\(branch)’ 흐름으로 전환했습니다."; refresh()
+                comparison = nil
+                mergePreview = nil
+                message = "‘\(branch)’ 흐름으로 전환했습니다."
+                refresh()
             } catch { message = error.localizedDescription }
         }
     }
+
     private func startMerge(from branch: String) {
         guard let source = session.selectedDocumentSnapshot else { return }
         do {
             let preview = try ManuscriptVersionActions.previewMerge(from: branch, in: source)
             mergeResolutions = [:]
             mergePreview = (branch, source.identity, preview.sourceHead.id, preview.merge)
-            comparison = nil; message = nil
+            comparison = nil
+            message = nil
         } catch { message = error.localizedDescription }
     }
+
     private func confirmMerge(from branch: String) {
         let chosen = mergeResolutions
         let expectedIdentity = mergePreview?.identity
         let expectedHeadID = mergePreview?.sourceHeadID
-        saving = true; message = nil
+        saving = true
+        message = nil
         Task { @MainActor in
             defer { saving = false }
             do {
@@ -553,20 +609,29 @@ struct ManuscriptVersionsView: View {
                     session: session,
                     requests: requests
                 )
-                mergePreview = nil; mergeResolutions = [:]
-                message = "‘\(branch)’ 흐름을 현재 원고에 합쳤습니다."; refresh()
+                mergePreview = nil
+                mergeResolutions = [:]
+                message = "‘\(branch)’ 흐름을 현재 원고에 합쳤습니다."
+                refresh()
             } catch { message = error.localizedDescription }
         }
     }
+
     private func compare(_ version: ManuscriptVersion) {
         guard let source = session.selectedDocumentSnapshot else { return }
-        do { mergePreview = nil; comparison = try version.comparison(with: source); message = nil }
-        catch { comparison = nil; message = error.localizedDescription }
+        do { mergePreview = nil
+            comparison = try version.comparison(with: source)
+            message = nil
+        } catch { comparison = nil
+            message = error.localizedDescription
+        }
     }
+
     private func restore(_ comparison: ManuscriptComparison, change: Int? = nil) {
         do {
             try ManuscriptVersionActions.restore(comparison, change: change, session: session, requests: requests)
-            self.comparison = nil; message = "복원했습니다. 편집기의 실행 취소로 되돌릴 수 있습니다."
+            self.comparison = nil
+            message = "복원했습니다. 편집기의 실행 취소로 되돌릴 수 있습니다."
         } catch { message = error.localizedDescription }
     }
 }

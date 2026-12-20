@@ -3,16 +3,15 @@ import Combine
 import Foundation
 import MLX
 import MLXLMCommon
-import XCTest
 @testable import PurloryCore
 @testable import PurloryDocumentEngine
+import XCTest
 @_spi(Benchmark) @testable import PurloryInference
 @testable import PurloryIntelligence
 @testable import PurloryKoreanBackend
 @testable import PurloryWorkspaceUI
 
 final class P0Cluster2SafetyTests: XCTestCase {
-
     // MARK: - 1. Future Knowledge Leakage in knowledgeChrono
 
     func testKnowledgeChronoExcludesCurrentSceneAndFutureFlashbackScenes() {
@@ -43,7 +42,7 @@ final class P0Cluster2SafetyTests: XCTestCase {
             ]),
             h3: SceneInsights(knowledge: [
                 KnowledgeDelta(characterID: jihun.id, stance: .knows, fact: "미래 원고의 회상 비밀", sceneHash: h3)
-            ]),
+            ])
         ]
         let segments: [String: SceneSegmentation] = [
             h2: SceneSegmentation(segments: [
@@ -76,7 +75,10 @@ final class P0Cluster2SafetyTests: XCTestCase {
         let facts = Set(chronoKnown.map(\.fact))
         XCTAssertTrue(facts.contains("열쇠를 발견했다"), "Earlier scene written before cursor should remain visible")
         XCTAssertFalse(facts.contains("현재 씬 후반부 비밀"), "Current scene post-cursor delta must not leak")
-        XCTAssertFalse(facts.contains("미래 원고의 회상 비밀"), "Future scene in discourse must never leak even if marked flashback")
+        XCTAssertFalse(
+            facts.contains("미래 원고의 회상 비밀"),
+            "Future scene in discourse must never leak even if marked flashback"
+        )
 
         var report: [ContextReport.Item] = []
         let position = snapshot.position(at: cursorInScene2)
@@ -183,7 +185,7 @@ final class P0Cluster2SafetyTests: XCTestCase {
     // MARK: - 4. BackgroundIndexer foreground yield & resignActive observer teardown
 
     @MainActor
-    func testBackgroundIndexerYieldsToForegroundCompletionAndRemovesObserverOnShutdown() async {
+    func testBackgroundIndexerYieldsToForegroundCompletionAndRemovesObserverOnShutdown() async throws {
         let key = ProjectDocumentKey(projectID: WritingProjectID(), documentID: WritingDocumentID())
         let document = ProjectDocumentSnapshot(
             identity: ProjectRuntimeIdentity(key: key, generation: 1),
@@ -194,7 +196,10 @@ final class P0Cluster2SafetyTests: XCTestCase {
         )
         let passStarted = expectation(description: "Pass entered persistence load")
         let persistence = YieldTestPersistence(passStarted: passStarted)
-        let settings = CompletionSettings(defaults: UserDefaults(suiteName: "Purlory.P0Cluster2.\(UUID().uuidString)")!)
+        let settings =
+            CompletionSettings(
+                defaults: try XCTUnwrap(UserDefaults(suiteName: "Purlory.P0Cluster2.\(UUID().uuidString)"))
+            )
         settings.autocompleteEnabled = false
         let indexer = BackgroundIndexer(engine: CompletionEngine(), settings: settings, sidecarPersistence: persistence)
         indexer.attach(documentProvider: { document })
@@ -231,7 +236,10 @@ final class P0Cluster2SafetyTests: XCTestCase {
         )
         let hydrateStarted = expectation(description: "Initial hydration began")
         let persistence = YieldTestPersistence(passStarted: hydrateStarted)
-        let settings = CompletionSettings(defaults: UserDefaults(suiteName: "Purlory.P0Cluster2.Resume.\(UUID().uuidString)")!)
+        let settings =
+            CompletionSettings(
+                defaults: try XCTUnwrap(UserDefaults(suiteName: "Purlory.P0Cluster2.Resume.\(UUID().uuidString)"))
+            )
         settings.autocompleteEnabled = true
         let indexer = BackgroundIndexer(engine: CompletionEngine(), settings: settings, sidecarPersistence: persistence)
         defer { indexer.shutdown() }
@@ -251,10 +259,10 @@ final class P0Cluster2SafetyTests: XCTestCase {
         // Wait up to 6.5s for both restarted hydration and the 5s fast idle pass.
         var hydrated = false
         var resumedPass = false
-        for _ in 0..<65 {
+        for _ in 0 ..< 65 {
             hydrated = indexer.snapshot != nil
             resumedPass = indexer.passGeneration > generationAfterYield
-            if hydrated && resumedPass { break }
+            if hydrated, resumedPass { break }
             try await Task.sleep(for: .milliseconds(100))
         }
         XCTAssertTrue(hydrated, "Canceled hydration must restart when foreground completion becomes idle")
@@ -272,7 +280,10 @@ final class P0Cluster2SafetyTests: XCTestCase {
             mode: .fiction
         )
         let persistence = YieldTestPersistence(passStarted: nil)
-        let settings = CompletionSettings(defaults: UserDefaults(suiteName: "Purlory.P0Cluster2.Pressure.\(UUID().uuidString)")!)
+        let settings =
+            CompletionSettings(
+                defaults: try XCTUnwrap(UserDefaults(suiteName: "Purlory.P0Cluster2.Pressure.\(UUID().uuidString)"))
+            )
         settings.autocompleteEnabled = true
         let indexer = BackgroundIndexer(engine: CompletionEngine(), settings: settings, sidecarPersistence: persistence)
         defer { indexer.shutdown() }
@@ -283,12 +294,16 @@ final class P0Cluster2SafetyTests: XCTestCase {
         let generationWhilePaused = indexer.passGeneration
         NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: nil)
         try await Task.sleep(for: .milliseconds(150))
-        XCTAssertEqual(indexer.passGeneration, generationWhilePaused, "Deactivation must not start a pass while memory pressure is active")
+        XCTAssertEqual(
+            indexer.passGeneration,
+            generationWhilePaused,
+            "Deactivation must not start a pass while memory pressure is active"
+        )
 
         indexer.setMemoryPressurePaused(false)
         let generationAfterRecovery = indexer.passGeneration
         NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: nil)
-        for _ in 0..<20 {
+        for _ in 0 ..< 20 {
             if indexer.passGeneration > generationAfterRecovery { break }
             try await Task.sleep(for: .milliseconds(50))
         }
@@ -302,7 +317,11 @@ final class P0Cluster2SafetyTests: XCTestCase {
         let generationAfterShutdown = indexer.passGeneration
         NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: nil)
         try await Task.sleep(for: .milliseconds(150))
-        XCTAssertEqual(indexer.passGeneration, generationAfterShutdown, "Terminal shutdown() must remove the deactivation observer")
+        XCTAssertEqual(
+            indexer.passGeneration,
+            generationAfterShutdown,
+            "Terminal shutdown() must remove the deactivation observer"
+        )
     }
 
     @MainActor
@@ -317,7 +336,10 @@ final class P0Cluster2SafetyTests: XCTestCase {
         )
         let resetLoadStarted = expectation(description: "Full reset entered persistence load")
         let persistence = YieldTestPersistence(passStarted: resetLoadStarted)
-        let settings = CompletionSettings(defaults: UserDefaults(suiteName: "Purlory.P0Cluster2.FullReset.\(UUID().uuidString)")!)
+        let settings =
+            CompletionSettings(
+                defaults: try XCTUnwrap(UserDefaults(suiteName: "Purlory.P0Cluster2.FullReset.\(UUID().uuidString)"))
+            )
         settings.autocompleteEnabled = true
         let indexer = BackgroundIndexer(engine: CompletionEngine(), settings: settings, sidecarPersistence: persistence)
         defer { indexer.shutdown() }
@@ -351,7 +373,12 @@ final class P0Cluster2SafetyTests: XCTestCase {
             mode: .fiction
         )
         let persistence = YieldTestPersistence(passStarted: nil)
-        let settings = CompletionSettings(defaults: UserDefaults(suiteName: "Purlory.P0Cluster2.EnqueuedShutdown.\(UUID().uuidString)")!)
+        let settings =
+            CompletionSettings(
+                defaults: try XCTUnwrap(
+                    UserDefaults(suiteName: "Purlory.P0Cluster2.EnqueuedShutdown.\(UUID().uuidString)")
+                )
+            )
         settings.autocompleteEnabled = true
         let indexer = BackgroundIndexer(engine: CompletionEngine(), settings: settings, sidecarPersistence: persistence)
         indexer._testGateStateProvider = { (.critical, false) }
@@ -381,7 +408,12 @@ final class P0Cluster2SafetyTests: XCTestCase {
         )
         let resetLoadStarted = expectation(description: "Full reset entered persistence load")
         let persistence = YieldTestPersistence(passStarted: resetLoadStarted)
-        let settings = CompletionSettings(defaults: UserDefaults(suiteName: "Purlory.P0Cluster2.DeactDuringReset.\(UUID().uuidString)")!)
+        let settings =
+            CompletionSettings(
+                defaults: try XCTUnwrap(
+                    UserDefaults(suiteName: "Purlory.P0Cluster2.DeactDuringReset.\(UUID().uuidString)")
+                )
+            )
         settings.autocompleteEnabled = true
         let indexer = BackgroundIndexer(engine: CompletionEngine(), settings: settings, sidecarPersistence: persistence)
         defer { indexer.shutdown() }
@@ -401,12 +433,16 @@ final class P0Cluster2SafetyTests: XCTestCase {
         )
 
         await persistence.release()
-        for _ in 0..<200 {
-            if indexer.passGeneration > resetGeneration && !indexer.isIndexing { break }
+        for _ in 0 ..< 200 {
+            if indexer.passGeneration > resetGeneration, !indexer.isIndexing { break }
             try await Task.sleep(for: .milliseconds(10))
         }
         let afterReset = indexer.passGeneration
-        XCTAssertGreaterThan(afterReset, resetGeneration, "Manual full reset must finish its deep pass after sidecar reset")
+        XCTAssertGreaterThan(
+            afterReset,
+            resetGeneration,
+            "Manual full reset must finish its deep pass after sidecar reset"
+        )
         XCTAssertFalse(indexer.isIndexing)
         XCTAssertNotEqual(indexer.manualPhase, .queued, "Manual phase must leave .queued once the reset pass settles")
 
@@ -430,7 +466,10 @@ final class P0Cluster2SafetyTests: XCTestCase {
         )
         let resetLoadStarted = expectation(description: "Full reset entered persistence load")
         let persistence = YieldTestPersistence(passStarted: resetLoadStarted)
-        let settings = CompletionSettings(defaults: UserDefaults(suiteName: "Purlory.P0Cluster2.StaleReset.\(UUID().uuidString)")!)
+        let settings =
+            CompletionSettings(
+                defaults: try XCTUnwrap(UserDefaults(suiteName: "Purlory.P0Cluster2.StaleReset.\(UUID().uuidString)"))
+            )
         settings.autocompleteEnabled = true
         let indexer = BackgroundIndexer(engine: CompletionEngine(), settings: settings, sidecarPersistence: persistence)
         defer { indexer.shutdown() }
@@ -439,7 +478,10 @@ final class P0Cluster2SafetyTests: XCTestCase {
 
         indexer.requestFullPass()
         await fulfillment(of: [resetLoadStarted], timeout: 3)
-        _ = indexer._testBeginPassForOwnership(scope: .project(projectID: key.projectID, documentID: key.documentID), body: document.body)
+        _ = indexer._testBeginPassForOwnership(
+            scope: .project(projectID: key.projectID, documentID: key.documentID),
+            body: document.body
+        )
         let afterExternalBump = indexer.passGeneration
 
         await persistence.release()
@@ -461,7 +503,7 @@ final class P0Cluster2SafetyTests: XCTestCase {
             system: "sys",
             user: "usr",
             applyChatTemplate: { throw MLXLMCommon.TokenizerError.missingChatTemplate },
-            encode: { Array(0..<$0.count) }
+            encode: { Array(0 ..< $0.count) }
         )
         XCTAssertEqual(cost, ("sys\n\nusr").count)
         XCTAssertNotEqual(cost, .max)
@@ -525,12 +567,20 @@ private final class RetainmentTestKoreanFactory: KoreanNativeFactory, @unchecked
         return Handle(factory: self)
     }
 
-    func recordClose() { lock.withLock { closed += 1 } }
-    func snapshot() -> (opened: Int, closed: Int) { lock.withLock { (opened, closed) } }
+    func recordClose() {
+        lock.withLock { closed += 1 }
+    }
+
+    func snapshot() -> (opened: Int, closed: Int) {
+        lock.withLock { (opened, closed) }
+    }
 
     private final class Handle: KoreanNativeHandle {
         let factory: RetainmentTestKoreanFactory
-        init(factory: RetainmentTestKoreanFactory) { self.factory = factory }
+        init(factory: RetainmentTestKoreanFactory) {
+            self.factory = factory
+        }
+
         func analyze(_ text: String, admission: @Sendable () -> Bool) throws -> KoreanNativeAnalysis {
             let range = NSRange(location: 0, length: text.utf16.count)
             return KoreanNativeAnalysis(
@@ -539,7 +589,10 @@ private final class RetainmentTestKoreanFactory: KoreanNativeFactory, @unchecked
                 candidates: []
             )
         }
-        func close() { factory.recordClose() }
+
+        func close() {
+            factory.recordClose()
+        }
     }
 }
 
@@ -572,5 +625,6 @@ private actor YieldTestPersistence: KnowledgeSidecarPersisting {
     func replaceWithFresh(scope: StoryMemoryScope, generation: Int) async throws -> KnowledgeSidecar {
         KnowledgeSidecar(scope: scope)
     }
+
     func pruneLegacyOrphans(keeping documentIDs: Set<WritingDocumentID>) async {}
 }

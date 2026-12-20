@@ -1,12 +1,13 @@
-@testable import PurloryIntelligence
 import AppKit
-import XCTest
 @testable import PurloryCore
+@testable import PurloryIntelligence
 @testable import PurloryWorkspaceUI
+import XCTest
 
 @MainActor final class WorkspaceOriginalParagraphTests: XCTestCase {
     func testReadOnlyMappingKeepsCodeFencesWithTheirOwnBlock() async throws {
-        let h = try await SourceNavigationHarness(short: true); defer { h.close() }
+        let h = try await SourceNavigationHarness(short: true)
+        defer { h.close() }
         let original = "```\nx\n```\nAfter"
         h.fixture.session.updateSelectedDocumentBody(original)
         let editor = try await h.editor(), native = editor.string as NSString

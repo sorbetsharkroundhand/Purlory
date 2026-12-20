@@ -12,8 +12,13 @@ struct WorkspacePouchIndexGeometry: Equatable {
     let opensInward: Bool
     let attachmentInset: CGFloat
     let materialFrame: CGRect
-    var exposedWidth: CGFloat { frame.width - attachmentInset }
-    var controlsMidX: CGFloat { attachmentInset + exposedWidth / 2 }
+    var exposedWidth: CGFloat {
+        frame.width - attachmentInset
+    }
+
+    var controlsMidX: CGFloat {
+        attachmentInset + exposedWidth / 2
+    }
 
     init(window: CGRect, screen: CGRect, progress: CGFloat, hover: CGFloat) {
         let progress = min(1, max(0, progress))
@@ -38,7 +43,8 @@ struct WorkspacePouchIndexGeometry: Equatable {
     var path: NSBezierPath {
         let path = outline(mirrored: false)
         if opensInward {
-            path.line(to: CGPoint(x: -34 + slide, y: height)); path.close()
+            path.line(to: CGPoint(x: -34 + slide, y: height))
+            path.close()
             mirror(path)
         } else {
             // Fill only the rounded corner's cutout; keep the glass over the
@@ -53,7 +59,9 @@ struct WorkspacePouchIndexGeometry: Equatable {
         return path
     }
 
-    var outerEdge: NSBezierPath { outline(mirrored: opensInward) }
+    var outerEdge: NSBezierPath {
+        outline(mirrored: opensInward)
+    }
 
     private func outline(mirrored: Bool) -> NSBezierPath {
         let path = NSBezierPath()

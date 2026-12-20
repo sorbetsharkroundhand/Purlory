@@ -39,7 +39,8 @@ public final class ImportProjectCoordinator {
     }
 
     @discardableResult
-    public func importFolder(from directory: URL, legacyMode: WritingMode, legacyFileName: String? = nil) async throws -> WritingProjectID {
+    public func importFolder(from directory: URL, legacyMode: WritingMode,
+                             legacyFileName: String? = nil) async throws -> WritingProjectID {
         let scoped = directory.startAccessingSecurityScopedResource()
         defer { if scoped { directory.stopAccessingSecurityScopedResource() } }
         try ProjectPaths.rejectSymlink(directory)
@@ -47,9 +48,10 @@ public final class ImportProjectCoordinator {
             return try await importProject(from: directory)
         }
         let selectedSource = try legacyFileName.map { try ProjectPaths.checked($0, under: directory) }
-        guard let source = try selectedSource ?? LegacyProjectMigrator.source(in: directory) else { throw LegacyStartupError.noLegacyLibrary }
+        guard let source = try selectedSource ?? LegacyProjectMigrator.source(in: directory)
+        else { throw LegacyStartupError.noLegacyLibrary }
         return try await importLegacy(from: source,
-            mode: legacyMode, title: "Imported Project").projectID
+                                      mode: legacyMode, title: "Imported Project").projectID
     }
 
     static func containsProjectManifest(in directory: URL) -> Bool {

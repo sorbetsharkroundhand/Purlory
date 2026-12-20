@@ -64,5 +64,7 @@ struct LegacyBoundaryFixture {
 @MainActor
 final class LegacyUndoWindow: NSWindow {
     let testUndo = UndoManager()
-    override var undoManager: UndoManager? { testUndo }
+    override var undoManager: UndoManager? {
+        testUndo
+    }
 }

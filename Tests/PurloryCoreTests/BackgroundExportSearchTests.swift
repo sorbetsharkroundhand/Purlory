@@ -1,9 +1,8 @@
+@testable import PurloryCore
 @testable import PurloryIntelligence
 @testable import PurloryStorage
-import XCTest
-
-@testable import PurloryCore
 @testable import PurloryWorkspaceUI
+import XCTest
 
 /// 저장·내보내기·검색의 백그라운드 전환 (이슈 #33 / #65 Phase 4).
 ///
@@ -28,6 +27,7 @@ final class BackgroundExportSearchTests: XCTestCase {
         } catch {}
         XCTAssertEqual(try Data(contentsOf: destination), Data([9, 8, 7]))
     }
+
     func testProjectEpubIncludesResolvedAsset() async throws {
         let root = try temporaryProjectRoot()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -40,7 +40,7 @@ final class BackgroundExportSearchTests: XCTestCase {
         let destination = root.appendingPathComponent("project.epub")
         try await EpubExporter.exportAsync(project.documents[0], assets: catalog, to: destination)
         XCTAssertEqual(try epubMember("OEBPS/images/a.png", in: destination), Data([1, 2, 3]))
-        let chapter = String(decoding: try epubMember("OEBPS/chapter0.xhtml", in: destination), as: UTF8.self)
+        let chapter = try XCTUnwrap(String(bytes: epubMember("OEBPS/chapter0.xhtml", in: destination), encoding: .utf8))
         XCTAssertTrue(chapter.contains("images/a.png"))
         XCTAssertTrue(chapter.contains("x^2"))
         XCTAssertTrue(chapter.contains("y=2x"))
@@ -56,7 +56,8 @@ final class BackgroundExportSearchTests: XCTestCase {
     func testEPUB비동기내보내기는파일을만들고진행률을보고한다() async throws {
         let entry = JournalEntry(
             title: "배경 내보내기",
-            body: "# 1장\n첫 문장입니다.\n\n# 2장\n두 번째 문장.")
+            body: "# 1장\n첫 문장입니다.\n\n# 2장\n두 번째 문장."
+        )
         let destination = makeTempRoot()
             .appendingPathComponent("book.epub")
         defer { try? FileManager.default.removeItem(at: destination.deletingLastPathComponent()) }
@@ -67,7 +68,8 @@ final class BackgroundExportSearchTests: XCTestCase {
             entry, to: destination,
             progress: { value in
                 box.append(value)
-            })
+            }
+        )
         progressValues = box.snapshot()
 
         XCTAssertTrue(FileManager.default.fileExists(atPath: destination.path))
@@ -76,7 +78,7 @@ final class BackgroundExportSearchTests: XCTestCase {
     }
 
     func test취소된내보내기는CancellationError로끝난다() async throws {
-        let longBody = (0..<2000).map { "# \($0)장\n내용 \($0)" }.joined(separator: "\n\n")
+        let longBody = (0 ..< 2000).map { "# \($0)장\n내용 \($0)" }.joined(separator: "\n\n")
         let entry = JournalEntry(title: "긴 원고", body: longBody)
         let destination = makeTempRoot().appendingPathComponent("book.epub")
         defer { try? FileManager.default.removeItem(at: destination.deletingLastPathComponent()) }
@@ -92,7 +94,8 @@ final class BackgroundExportSearchTests: XCTestCase {
             // 기대 경로 — 조용히 끝난다.
             XCTAssertFalse(
                 FileManager.default.fileExists(atPath: destination.path),
-                "취소된 내보내기가 결과물을 남겼다")
+                "취소된 내보내기가 결과물을 남겼다"
+            )
         }
     }
 }

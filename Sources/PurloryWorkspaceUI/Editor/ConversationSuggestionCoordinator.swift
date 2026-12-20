@@ -1,6 +1,6 @@
 import Foundation
-import PurloryIntelligence
 import PurloryFoundation
+import PurloryIntelligence
 
 /// Manages idle dialogue-block detection, suggestion identity scoping, and dismissal memory for `CompletionController`.
 @MainActor
@@ -27,12 +27,12 @@ final class ConversationSuggestionCoordinator {
             guard var block = ConversationDetector.blockEnding(at: text.length, in: text) else { return }
             let prefixStart = caretLocation - text.length
             block.utf16Range =
-                (block.utf16Range.lowerBound + prefixStart)..<(block.utf16Range.upperBound + prefixStart)
-            guard !self.dismissedHashes.contains(block.contentHash),
+                (block.utf16Range.lowerBound + prefixStart) ..< (block.utf16Range.upperBound + prefixStart)
+            guard !dismissedHashes.contains(block.contentHash),
                   !recordedHashes().contains(block.contentHash)
             else { return }
-            self.suggestionIdentity = capturedIdentity
-            self.current = block
+            suggestionIdentity = capturedIdentity
+            current = block
             onPublish(block)
         }
     }

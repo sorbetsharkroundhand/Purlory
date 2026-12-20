@@ -10,7 +10,9 @@ struct WorkspacePresentationState {
     var marginVisible = false
     var mapVisible = false
 
-    var contextVisible: Bool { outlineVisible || marginVisible || mapVisible || toolSection != nil }
+    var contextVisible: Bool {
+        outlineVisible || marginVisible || mapVisible || toolSection != nil
+    }
 
     var toolSection: SidebarSection? {
         switch SidebarSection(rawValue: rawToolSection) {

@@ -1,10 +1,10 @@
 import CloudKit
 import Foundation
-import XCTest
 @testable import PurloryCore
 @testable import PurloryFoundation
 @testable import PurloryStorage
 @testable import PurloryWorkspaceUI
+import XCTest
 
 @MainActor
 final class ReauditPR1StorageTests: XCTestCase {
@@ -31,17 +31,19 @@ final class ReauditPR1StorageTests: XCTestCase {
         return dir
     }
 
+    private struct SessionFixture {
+        let root: URL
+        let location: PurloryStorageLocation
+        let store: ProjectStore
+        let session: ProjectSession
+        let project: WritingProject
+        let defaults: UserDefaults
+        let suite: String
+    }
+
     private func makeSessionFixture(
         documents: [WritingDocument]? = nil
-    ) async throws -> (
-        root: URL,
-        location: PurloryStorageLocation,
-        store: ProjectStore,
-        session: ProjectSession,
-        project: WritingProject,
-        defaults: UserDefaults,
-        suite: String
-    ) {
+    ) async throws -> SessionFixture {
         let root = try makeTempDir("fixture")
         let location = PurloryStorageLocation(rootDirectory: root)
         let store = ProjectStore(root: location.projectsDirectory)
@@ -50,11 +52,19 @@ final class ReauditPR1StorageTests: XCTestCase {
         let session = ProjectSession(store: store, defaults: defaults, autosaveDelay: .seconds(3600))
         let docs = documents ?? [
             WritingDocument(id: WritingDocumentID(), title: "S0", body: "base\n", kind: .manuscript),
-            WritingDocument(id: WritingDocumentID(), title: "S1", body: "sibling\n", kind: .manuscript),
+            WritingDocument(id: WritingDocumentID(), title: "S1", body: "sibling\n", kind: .manuscript)
         ]
         let project = WritingProject(id: WritingProjectID(), title: "재감사 소설", mode: .fiction, documents: docs)
         try await session.saveAndActivate(project)
-        return (root, location, store, session, project, defaults, suite)
+        return SessionFixture(
+            root: root,
+            location: location,
+            store: store,
+            session: session,
+            project: project,
+            defaults: defaults,
+            suite: suite
+        )
     }
 
     // MARK: - P0-B: Directory / ancestor-symlink substitution never drops manifest or deletes CloudKit record
@@ -89,7 +99,10 @@ final class ReauditPR1StorageTests: XCTestCase {
         }
 
         let manifest = try await store.manifest()
-        XCTAssertTrue(manifest.documents.contains { $0.id == docA }, "Tracked doc ID must survive directory substitution")
+        XCTAssertTrue(
+            manifest.documents.contains { $0.id == docA },
+            "Tracked doc ID must survive directory substitution"
+        )
 
         let engine = VaultCloudKitSyncEngine(
             store: store,
@@ -136,7 +149,10 @@ final class ReauditPR1StorageTests: XCTestCase {
         }
 
         let manifest = try await store.manifest()
-        XCTAssertTrue(manifest.documents.contains { $0.id == docA }, "Tracked doc ID under symlinked folder must survive")
+        XCTAssertTrue(
+            manifest.documents.contains { $0.id == docA },
+            "Tracked doc ID under symlinked folder must survive"
+        )
 
         let engine = VaultCloudKitSyncEngine(
             store: store,
@@ -146,7 +162,11 @@ final class ReauditPR1StorageTests: XCTestCase {
         )
         do { _ = try await engine.syncNow() } catch { /* Expected */ }
         let remote = await server.record(documentID: docA)
-        XCTAssertEqual(remote?.payload, Data("base\n".utf8), "CloudKit remote record under symlinked folder must NOT be deleted")
+        XCTAssertEqual(
+            remote?.payload,
+            Data("base\n".utf8),
+            "CloudKit remote record under symlinked folder must NOT be deleted"
+        )
     }
 
     // MARK: - P0-D: Missing or empty conflict journals fail saves instead of reporting .saved
@@ -158,18 +178,29 @@ final class ReauditPR1StorageTests: XCTestCase {
             defer { fixture.defaults.removePersistentDomain(forName: fixture.suite) }
 
             let runtime = VaultWorkspaceRuntime(storageLocation: fixture.location)
-            let vaultDest = fixture.location.vaultsDirectory.appendingPathComponent("ExtJournal-\(mutation)", isDirectory: true)
+            let vaultDest = fixture.location.vaultsDirectory.appendingPathComponent(
+                "ExtJournal-\(mutation)",
+                isDirectory: true
+            )
             _ = try await runtime.migrateActiveProjectToVaultV2(session: fixture.session, destinationURL: vaultDest)
 
             let docA = fixture.project.documents[0].id
             let keyA = ProjectDocumentKey(projectID: fixture.project.id, documentID: docA)
             try Data("peer\n".utf8).write(to: vaultDest.appendingPathComponent("S0.md"), options: .atomic)
-            try fixture.session.applyDocumentEdits([ProjectDocumentEdit(key: keyA, expectedBody: "base\n", body: "local\n")])
+            try fixture.session.applyDocumentEdits([ProjectDocumentEdit(
+                key: keyA,
+                expectedBody: "base\n",
+                body: "local\n"
+            )])
             do { try await fixture.session.saveNow() } catch {}
             XCTAssertEqual(runtime.pendingExternalConflictCount, 1)
             runtime.detach()
 
-            let restarted = ProjectSession(store: fixture.store, defaults: fixture.defaults, autosaveDelay: .seconds(3600))
+            let restarted = ProjectSession(
+                store: fixture.store,
+                defaults: fixture.defaults,
+                autosaveDelay: .seconds(3600)
+            )
             try await restarted.loadActiveProject()
             try restarted.applyDocumentEdits([ProjectDocumentEdit(key: keyA, expectedBody: nil, body: "local-2\n")])
 
@@ -182,9 +213,17 @@ final class ReauditPR1StorageTests: XCTestCase {
 
             do {
                 try await restarted.saveNow()
-                let verify = ProjectSession(store: fixture.store, defaults: fixture.defaults, autosaveDelay: .seconds(3600))
+                let verify = ProjectSession(
+                    store: fixture.store,
+                    defaults: fixture.defaults,
+                    autosaveDelay: .seconds(3600)
+                )
                 try await verify.loadActiveProject()
-                XCTAssertEqual(verify.document(docA)?.body, "local-2\n", "External \(mutation): must not report saved if lost")
+                XCTAssertEqual(
+                    verify.document(docA)?.body,
+                    "local-2\n",
+                    "External \(mutation): must not report saved if lost"
+                )
             } catch {
                 XCTAssertEqual(restarted.savePhase, .failed)
             }
@@ -200,7 +239,10 @@ final class ReauditPR1StorageTests: XCTestCase {
                 storageLocation: fixture.location,
                 cloudKitTransportFactory: { ReauditMockCKTransport(server: server) }
             )
-            let vaultDest = fixture.location.vaultsDirectory.appendingPathComponent("CKJournal-\(mutation)", isDirectory: true)
+            let vaultDest = fixture.location.vaultsDirectory.appendingPathComponent(
+                "CKJournal-\(mutation)",
+                isDirectory: true
+            )
             _ = try await runtime.migrateActiveProjectToVaultV2(session: fixture.session, destinationURL: vaultDest)
             try runtime.updateSyncPolicy(.managedCloudKit(), session: fixture.session)
             await runtime.syncCloudKitNow(session: fixture.session)
@@ -208,12 +250,20 @@ final class ReauditPR1StorageTests: XCTestCase {
             let docA = fixture.project.documents[0].id
             let keyA = ProjectDocumentKey(projectID: fixture.project.id, documentID: docA)
             await server.simulateRemoteRevision(documentID: docA, body: "peer\n")
-            try fixture.session.applyDocumentEdits([ProjectDocumentEdit(key: keyA, expectedBody: "base\n", body: "local\n")])
+            try fixture.session.applyDocumentEdits([ProjectDocumentEdit(
+                key: keyA,
+                expectedBody: "base\n",
+                body: "local\n"
+            )])
             await runtime.syncCloudKitNow(session: fixture.session)
             XCTAssertEqual(runtime.pendingCloudKitConflictCount, 1)
             runtime.detach()
 
-            let restarted = ProjectSession(store: fixture.store, defaults: fixture.defaults, autosaveDelay: .seconds(3600))
+            let restarted = ProjectSession(
+                store: fixture.store,
+                defaults: fixture.defaults,
+                autosaveDelay: .seconds(3600)
+            )
             try await restarted.loadActiveProject()
             try restarted.applyDocumentEdits([ProjectDocumentEdit(key: keyA, expectedBody: nil, body: "local-2\n")])
 
@@ -226,9 +276,17 @@ final class ReauditPR1StorageTests: XCTestCase {
 
             do {
                 try await restarted.saveNow()
-                let verify = ProjectSession(store: fixture.store, defaults: fixture.defaults, autosaveDelay: .seconds(3600))
+                let verify = ProjectSession(
+                    store: fixture.store,
+                    defaults: fixture.defaults,
+                    autosaveDelay: .seconds(3600)
+                )
                 try await verify.loadActiveProject()
-                XCTAssertEqual(verify.document(docA)?.body, "local-2\n", "CloudKit \(mutation): must not report saved if lost")
+                XCTAssertEqual(
+                    verify.document(docA)?.body,
+                    "local-2\n",
+                    "CloudKit \(mutation): must not report saved if lost"
+                )
             } catch {
                 XCTAssertEqual(restarted.savePhase, .failed)
             }
@@ -251,8 +309,16 @@ final class ReauditPR1StorageTests: XCTestCase {
             let manifest = try await store.save(project)
 
             let loc = PurloryStorageLocation(rootDirectory: root.appendingPathComponent("app", isDirectory: true))
-            let session = ProjectSession(store: ProjectStore(root: loc.projectsDirectory), defaults: UserDefaults(suiteName: "p-\(UUID())")!, autosaveDelay: .seconds(3600))
-            try await session.adoptPersistence(VaultV2ProjectPersistence(store: store), project: project, catalog: ProjectAssetCatalog(projectID: project.id, verifiedAssets: [:]))
+            let session = ProjectSession(
+                store: ProjectStore(root: loc.projectsDirectory),
+                defaults: try XCTUnwrap(UserDefaults(suiteName: "p-\(UUID())")),
+                autosaveDelay: .seconds(3600)
+            )
+            try await session.adoptPersistence(
+                VaultV2ProjectPersistence(store: store),
+                project: project,
+                catalog: ProjectAssetCatalog(projectID: project.id, verifiedAssets: [:])
+            )
 
             try Data("peer\n".utf8).write(to: originalURL, options: .atomic)
             let conflict = VaultV2Conflict(
@@ -275,7 +341,12 @@ final class ReauditPR1StorageTests: XCTestCase {
                 }
             }
             do {
-                try await coord.resolveConflict(conflict.id, resolution: .saveBothAsCopy(copyTitle: "Twin"), vaultStore: store, session: session)
+                try await coord.resolveConflict(
+                    conflict.id,
+                    resolution: .saveBothAsCopy(copyTitle: "Twin"),
+                    vaultStore: store,
+                    session: session
+                )
                 XCTFail("Expected conflict error during concurrent edit")
             } catch {}
             fs.beforeWrite = nil
@@ -298,15 +369,23 @@ final class ReauditPR1StorageTests: XCTestCase {
             let manifest = try await store.save(project)
 
             let loc = PurloryStorageLocation(rootDirectory: root.appendingPathComponent("app", isDirectory: true))
-            let session = ProjectSession(store: ProjectStore(root: loc.projectsDirectory), defaults: UserDefaults(suiteName: "p-\(UUID())")!, autosaveDelay: .seconds(3600))
-            try await session.adoptPersistence(VaultV2ProjectPersistence(store: store), project: project, catalog: ProjectAssetCatalog(projectID: project.id, verifiedAssets: [:]))
+            let session = ProjectSession(
+                store: ProjectStore(root: loc.projectsDirectory),
+                defaults: try XCTUnwrap(UserDefaults(suiteName: "p-\(UUID())")),
+                autosaveDelay: .seconds(3600)
+            )
+            try await session.adoptPersistence(
+                VaultV2ProjectPersistence(store: store),
+                project: project,
+                catalog: ProjectAssetCatalog(projectID: project.id, verifiedAssets: [:])
+            )
 
             try session.applyDocumentEdits([
                 ProjectDocumentEdit(
                     key: ProjectDocumentKey(projectID: project.id, documentID: docA.id),
                     expectedBody: "base\n",
                     body: "local\n"
-                ),
+                )
             ])
             try Data("peer\n".utf8).write(to: originalURL, options: .atomic)
             let conflict = VaultV2Conflict(
@@ -332,15 +411,27 @@ final class ReauditPR1StorageTests: XCTestCase {
                 }
             }
             do {
-                try await coord.resolveConflict(conflict.id, resolution: .saveBothAsCopy(copyTitle: "Twin"), vaultStore: store, session: session)
+                try await coord.resolveConflict(
+                    conflict.id,
+                    resolution: .saveBothAsCopy(copyTitle: "Twin"),
+                    vaultStore: store,
+                    session: session
+                )
                 XCTFail("Expected manifest write failure")
             } catch {}
             fs.beforeWrite = nil
 
             XCTAssertTrue(injectedManifestFailure, "Fault hook must actually fire on project.json after S0.md rewrite")
             XCTAssertEqual(coord.pendingConflicts.count, 1)
-            XCTAssertEqual(try String(contentsOf: originalURL, encoding: .utf8), "peer\n", "Original must roll back to peer")
-            XCTAssertFalse(FileManager.default.fileExists(atPath: twinURL.path), "Copy must be removed after verified rollback")
+            XCTAssertEqual(
+                try String(contentsOf: originalURL, encoding: .utf8),
+                "peer\n",
+                "Original must roll back to peer"
+            )
+            XCTAssertFalse(
+                FileManager.default.fileExists(atPath: twinURL.path),
+                "Copy must be removed after verified rollback"
+            )
         }
     }
 
@@ -355,8 +446,16 @@ final class ReauditPR1StorageTests: XCTestCase {
             let manifest = try await store.save(project)
 
             let loc = PurloryStorageLocation(rootDirectory: root.appendingPathComponent("app", isDirectory: true))
-            let session = ProjectSession(store: ProjectStore(root: loc.projectsDirectory), defaults: UserDefaults(suiteName: "p-\(UUID())")!, autosaveDelay: .seconds(3600))
-            try await session.adoptPersistence(VaultV2ProjectPersistence(store: store), project: project, catalog: ProjectAssetCatalog(projectID: project.id, verifiedAssets: [:]))
+            let session = ProjectSession(
+                store: ProjectStore(root: loc.projectsDirectory),
+                defaults: try XCTUnwrap(UserDefaults(suiteName: "p-\(UUID())")),
+                autosaveDelay: .seconds(3600)
+            )
+            try await session.adoptPersistence(
+                VaultV2ProjectPersistence(store: store),
+                project: project,
+                catalog: ProjectAssetCatalog(projectID: project.id, verifiedAssets: [:])
+            )
 
             let keyA = ProjectDocumentKey(projectID: project.id, documentID: docA.id)
             try session.applyDocumentEdits([ProjectDocumentEdit(key: keyA, expectedBody: "base\n", body: "local\n")])
@@ -393,8 +492,16 @@ final class ReauditPR1StorageTests: XCTestCase {
         let manifest = try await store.save(project)
 
         let loc = PurloryStorageLocation(rootDirectory: root.appendingPathComponent("app", isDirectory: true))
-        let session = ProjectSession(store: ProjectStore(root: loc.projectsDirectory), defaults: UserDefaults(suiteName: "p-\(UUID())")!, autosaveDelay: .seconds(3600))
-        try await session.adoptPersistence(VaultV2ProjectPersistence(store: store), project: project, catalog: ProjectAssetCatalog(projectID: project.id, verifiedAssets: [:]))
+        let session = ProjectSession(
+            store: ProjectStore(root: loc.projectsDirectory),
+            defaults: try XCTUnwrap(UserDefaults(suiteName: "p-\(UUID())")),
+            autosaveDelay: .seconds(3600)
+        )
+        try await session.adoptPersistence(
+            VaultV2ProjectPersistence(store: store),
+            project: project,
+            catalog: ProjectAssetCatalog(projectID: project.id, verifiedAssets: [:])
+        )
 
         let keyA = ProjectDocumentKey(projectID: project.id, documentID: docA.id)
         try session.applyDocumentEdits([ProjectDocumentEdit(key: keyA, expectedBody: "base\n", body: "local\n")])
@@ -417,7 +524,12 @@ final class ReauditPR1StorageTests: XCTestCase {
         // Now external editor deletes the file completely!
         try FileManager.default.removeItem(at: originalURL)
         do {
-            try await coord.resolveConflict(conflict.id, resolution: .acceptExternal, vaultStore: store, session: session)
+            try await coord.resolveConflict(
+                conflict.id,
+                resolution: .acceptExternal,
+                vaultStore: store,
+                session: session
+            )
             XCTFail("acceptExternal for an empty-file conflict must NOT accept external deletion")
         } catch {}
         XCTAssertEqual(coord.pendingConflicts.count, 1)
@@ -477,8 +589,16 @@ final class ReauditPR1StorageTests: XCTestCase {
         let persistence = VaultV2ProjectPersistence(store: store)
         await persistence.seedBaseline(project: project, manifest: manifest)
         let loc = PurloryStorageLocation(rootDirectory: root.appendingPathComponent("app", isDirectory: true))
-        let session = ProjectSession(store: ProjectStore(root: loc.projectsDirectory), defaults: UserDefaults(suiteName: "p-\(UUID())")!, autosaveDelay: .seconds(3600))
-        try await session.adoptPersistence(persistence, project: project, catalog: ProjectAssetCatalog(projectID: project.id, verifiedAssets: [:]))
+        let session = ProjectSession(
+            store: ProjectStore(root: loc.projectsDirectory),
+            defaults: try XCTUnwrap(UserDefaults(suiteName: "p-\(UUID())")),
+            autosaveDelay: .seconds(3600)
+        )
+        try await session.adoptPersistence(
+            persistence,
+            project: project,
+            catalog: ProjectAssetCatalog(projectID: project.id, verifiedAssets: [:])
+        )
 
         let keyA = ProjectDocumentKey(projectID: project.id, documentID: docA.id)
         try session.applyDocumentEdits([ProjectDocumentEdit(key: keyA, expectedBody: "base\n", body: "first\n")])
@@ -494,7 +614,11 @@ final class ReauditPR1StorageTests: XCTestCase {
         } catch {}
         fs.beforeWrite = nil
 
-        XCTAssertEqual(try String(contentsOf: originalURL, encoding: .utf8), "base\n", "Failed manifest commit must roll back .md")
+        XCTAssertEqual(
+            try String(contentsOf: originalURL, encoding: .utf8),
+            "base\n",
+            "Failed manifest commit must roll back .md"
+        )
         try session.applyDocumentEdits([ProjectDocumentEdit(key: keyA, expectedBody: "first\n", body: "second\n")])
         try await session.saveNow()
         XCTAssertEqual(session.savePhase, .saved)
@@ -567,7 +691,10 @@ final class ReauditPR1StorageTests: XCTestCase {
         try FileManager.default.removeItem(at: lockURL)
 
         _ = try await store.load()
-        XCTAssertFalse(FileManager.default.fileExists(atPath: lockURL.path), "Read-only load() must not recreate .vault.lock")
+        XCTAssertFalse(
+            FileManager.default.fileExists(atPath: lockURL.path),
+            "Read-only load() must not recreate .vault.lock"
+        )
 
         try Data("stray\n".utf8).write(to: vaultURL.appendingPathComponent("stray.md"))
         do {
@@ -575,13 +702,16 @@ final class ReauditPR1StorageTests: XCTestCase {
             XCTFail("Expected invalidManifest for foreign projectID")
         } catch {}
         XCTAssertEqual(try Data(contentsOf: manifestURL), beforeManifest)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: lockURL.path), "Rejected foreign open must not recreate .vault.lock")
+        XCTAssertFalse(
+            FileManager.default.fileExists(atPath: lockURL.path),
+            "Rejected foreign open must not recreate .vault.lock"
+        )
     }
 
     // MARK: - P2: Conflict-bearing saves visit only excluded document IDs (O(|conflicts|))
 
     func testP2_ConflictBodyRefreshVisitsOnlyExcludedDocuments() async throws {
-        let docs = (0..<200).map { i in
+        let docs = (0 ..< 200).map { i in
             WritingDocument(id: WritingDocumentID(), title: "S\(i)", body: "body-\(i)\n", kind: .manuscript)
         }
         let fixture = try await makeSessionFixture(documents: docs)
@@ -597,13 +727,17 @@ final class ReauditPR1StorageTests: XCTestCase {
         let siblingKey = ProjectDocumentKey(projectID: fixture.project.id, documentID: siblingDoc.id)
 
         try Data("external-42\n".utf8).write(to: vaultDest.appendingPathComponent("S42.md"), options: .atomic)
-        try fixture.session.applyDocumentEdits([ProjectDocumentEdit(key: conflictKey, expectedBody: "body-42\n", body: "local-42\n")])
+        try fixture.session.applyDocumentEdits([ProjectDocumentEdit(
+            key: conflictKey,
+            expectedBody: "body-42\n",
+            body: "local-42\n"
+        )])
         do { try await fixture.session.saveNow() } catch {}
         XCTAssertEqual(runtime.pendingExternalConflictCount, 1)
 
         try fixture.session.applyDocumentEdits([
             ProjectDocumentEdit(key: conflictKey, expectedBody: "local-42\n", body: "local-42-next\n"),
-            ProjectDocumentEdit(key: siblingKey, expectedBody: "body-150\n", body: "sibling-150-next\n"),
+            ProjectDocumentEdit(key: siblingKey, expectedBody: "body-150\n", body: "sibling-150-next\n")
         ])
         try await fixture.session.saveNow()
 
@@ -626,10 +760,21 @@ private final class ReauditFaultFileSystem: ProjectFileSystem, @unchecked Sendab
         set { lock.withLock { _beforeWrite = newValue } }
     }
 
-    func createDirectory(at url: URL) throws { try local.createDirectory(at: url) }
-    func read(_ url: URL) throws -> Data { try local.read(url) }
-    func fileExists(at url: URL) -> Bool { local.fileExists(at: url) }
-    func version(of url: URL) throws -> ProjectFileVersion? { try local.version(of: url) }
+    func createDirectory(at url: URL) throws {
+        try local.createDirectory(at: url)
+    }
+
+    func read(_ url: URL) throws -> Data {
+        try local.read(url)
+    }
+
+    func fileExists(at url: URL) -> Bool {
+        local.fileExists(at: url)
+    }
+
+    func version(of url: URL) throws -> ProjectFileVersion? {
+        try local.version(of: url)
+    }
 
     func writeAtomically(_ data: Data, to url: URL) throws {
         if let hook = beforeWrite {
@@ -721,9 +866,12 @@ private actor ReauditMockCKServer {
 
 private final class ReauditMockCKTransport: VaultCloudKitSyncTransport, @unchecked Sendable {
     let server: ReauditMockCKServer
-    init(server: ReauditMockCKServer) { self.server = server }
+    init(server: ReauditMockCKServer) {
+        self.server = server
+    }
 
-    func sendChanges(_ changes: [VaultCloudKitPendingChange], stateData: Data?) async throws -> VaultCloudKitSendBatchResult {
+    func sendChanges(_ changes: [VaultCloudKitPendingChange],
+                     stateData: Data?) async throws -> VaultCloudKitSendBatchResult {
         await server.sendChanges(changes)
     }
 
@@ -744,7 +892,8 @@ private actor ReauditDeleteThenFailFetchTransport: VaultCloudKitSyncTransport {
         failNextFetch = value
     }
 
-    func sendChanges(_ changes: [VaultCloudKitPendingChange], stateData: Data?) async throws -> VaultCloudKitSendBatchResult {
+    func sendChanges(_ changes: [VaultCloudKitPendingChange],
+                     stateData: Data?) async throws -> VaultCloudKitSendBatchResult {
         var saved: [VaultCloudKitRecord] = []
         var deleted: [VaultCloudKitRecordID] = []
         for change in changes {

@@ -1,8 +1,8 @@
-import SwiftUI
-import PurloryFoundation
 import PurloryDocumentEngine
+import PurloryFoundation
 import PurloryInference
 import PurloryIntelligence
+import SwiftUI
 
 /// Existing author-data tools use the project owner directly, without a legacy store.
 struct ProjectWriterToolsView: View {
@@ -11,15 +11,15 @@ struct ProjectWriterToolsView: View {
     @ObservedObject var editorRequests: ProjectEditorRequests
     let section: SidebarSection
     let theme: PurloryTheme
-    var spatial: SpatialWorkspaceController? = nil
-    var indexer: BackgroundIndexer? = nil
+    var spatial: SpatialWorkspaceController?
+    var indexer: BackgroundIndexer?
     var embedded = false
     @State private var errorMessage: String?
 
     var body: some View {
         Group {
             if let snapshot = session.selectedDocumentSnapshot,
-                let writer = try? read(snapshot) {
+               let writer = try? read(snapshot) {
                 Group {
                     if embedded { content(writer, snapshot) }
                     else { ScrollView { content(writer, snapshot) } }
@@ -67,8 +67,9 @@ struct ProjectWriterToolsView: View {
                 ProjectCandidateReviewList(indexer: indexer, session: session, snapshot: snapshot, theme: theme)
             }
             TextField("장르 (예: 판타지 · 로맨스 · 추리)", text: binding(
-                writer.genre ?? "", snapshot: snapshot, get: { $0.genre ?? "" }, edit: { .genre($0) }))
-                .textFieldStyle(.roundedBorder).accessibilityIdentifier("purlory.writer.genre")
+                writer.genre ?? "", snapshot: snapshot, get: { $0.genre ?? "" }, edit: { .genre($0) }
+            ))
+            .textFieldStyle(.roundedBorder).accessibilityIdentifier("purlory.writer.genre")
             Text("직접 적은 설정은 이 문서에 저장돼요.")
                 .foregroundStyle(theme.ink3C)
             let knowledge = activeKnowledge(for: snapshot)
@@ -76,13 +77,27 @@ struct ProjectWriterToolsView: View {
             ForEach(writer.characters) { card in
                 let understanding = knowledge.map { CharacterSummarizer.understanding(of: card.id, snapshot: $0) } ?? []
                 let chronicle = knowledge.map { CharacterSummarizer.chronicle(of: card.id, snapshot: $0) } ?? []
-                let knowledgeLines = knowledge.map { CharacterSummarizer.knowledgeLines(of: card.id, snapshot: $0) } ?? []
-                let relations = knowledge.map { CharacterSummarizer.relationLines(of: card.id, snapshot: $0, names: names) } ?? []
-                let conversations = knowledge.map { CharacterSummarizer.conversationLines(of: card, snapshot: $0, names: names) } ?? []
-                compactCard(card.id.uuidString, title: card.name.isEmpty ? "새 인물" : card.name, detail: card.note, term: card.name) {
+                let knowledgeLines = knowledge
+                    .map { CharacterSummarizer.knowledgeLines(of: card.id, snapshot: $0) } ?? []
+                let relations = knowledge.map { CharacterSummarizer.relationLines(
+                    of: card.id,
+                    snapshot: $0,
+                    names: names
+                ) } ?? []
+                let conversations = knowledge.map { CharacterSummarizer.conversationLines(
+                    of: card,
+                    snapshot: $0,
+                    names: names
+                ) } ?? []
+                compactCard(
+                    card.id.uuidString,
+                    title: card.name.isEmpty ? "새 인물" : card.name,
+                    detail: card.note,
+                    term: card.name
+                ) {
                     CharacterCardRow(
                         card: binding(card, snapshot: snapshot,
-                            get: { $0.characters.first { $0.id == card.id } }, edit: { .character($0) }),
+                                      get: { $0.characters.first { $0.id == card.id } }, edit: { .character($0) }),
                         theme: theme,
                         understanding: understanding,
                         chronicle: chronicle,
@@ -92,7 +107,10 @@ struct ProjectWriterToolsView: View {
                         onJump: { query in jumpToQuery(query, in: snapshot) },
                         onDelete: { apply(.removeCharacter(card.id), identity: snapshot.identity) }
                     )
-                    if !card.name.isEmpty { evidence(EvidenceAnchor(documentID: writer.documentID, quote: card.name), snapshot) }
+                    if !card.name.isEmpty { evidence(
+                        EvidenceAnchor(documentID: writer.documentID, quote: card.name),
+                        snapshot
+                    ) }
                 }
             }
             if snapshot.mode == .fiction {
@@ -104,10 +122,12 @@ struct ProjectWriterToolsView: View {
                 .accessibilityIdentifier("purlory.writer.add-character")
             }
             if !writer.rejectedCharacterNames.isEmpty {
-                Divider(); Text("거부한 인물 후보")
+                Divider()
+                Text("거부한 인물 후보")
                 ForEach(Array(writer.rejectedCharacterNames.enumerated()), id: \.offset) { _, name in
                     HStack {
-                        Text(name); Spacer()
+                        Text(name)
+                        Spacer()
                         Button("복원") { apply(.restoreName(name), identity: snapshot.identity) }
                     }
                 }
@@ -117,63 +137,98 @@ struct ProjectWriterToolsView: View {
 
     @ViewBuilder private func records(_ writer: WriterDocumentData, _ snapshot: ProjectDocumentSnapshot) -> some View {
         Text("작가 수정과 기록").purloryUIFont(12, .semibold)
-        if writer.narrativeOverrides.isEmpty && writer.decisions.isEmpty && writer.recordedConversations.isEmpty {
+        if writer.narrativeOverrides.isEmpty, writer.decisions.isEmpty, writer.recordedConversations.isEmpty {
             Text("아직 저장된 수정이나 기록이 없어요.").foregroundStyle(theme.ink3C)
         }
         ForEach(Array(writer.narrativeOverrides.enumerated()), id: \.offset) { index, value in
-            compactCard("override.\(value.id)", title: overrideLabel(value.kind), detail: value.value, term: value.anchor ?? "") {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text("\(overrideLabel(value.kind)) · \(index + 1)")
-                    Spacer()
-                    removeButton("수정 삭제") { apply(.removeOverride(value.kind, value.key), identity: snapshot.identity) }
+            compactCard(
+                "override.\(value.id)",
+                title: overrideLabel(value.kind),
+                detail: value.value,
+                term: value.anchor ?? ""
+            ) {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("\(overrideLabel(value.kind)) · \(index + 1)")
+                        Spacer()
+                        removeButton("수정 삭제") { apply(
+                            .removeOverride(value.kind, value.key),
+                            identity: snapshot.identity
+                        ) }
+                    }
+                    TextField("수정 내용", text: binding(value.value, snapshot: snapshot,
+                                                     get: { $0.narrativeOverrides.last { $0.id == value.id }?.value },
+                                                     edit: {
+                                                         var updated = value
+                                                         updated.value = $0
+                                                         updated.updatedAt = .now
+                                                         return .override(updated)
+                                                     }), axis: .vertical).textFieldStyle(.roundedBorder)
+                    if let quote = value.anchor, !quote.isEmpty {
+                        evidence(EvidenceAnchor(documentID: writer.documentID, quote: quote), snapshot)
+                    }
                 }
-                TextField("수정 내용", text: binding(value.value, snapshot: snapshot,
-                    get: { $0.narrativeOverrides.last { $0.id == value.id }?.value }, edit: {
-                        var updated = value; updated.value = $0; updated.updatedAt = .now
-                        return .override(updated)
-                    }), axis: .vertical).textFieldStyle(.roundedBorder)
-                if let quote = value.anchor, !quote.isEmpty {
-                    evidence(EvidenceAnchor(documentID: writer.documentID, quote: quote), snapshot)
-                }
-            }
-            Divider()
+                Divider()
             }
         }
         ForEach(writer.decisions) { value in
-            compactCard("decision.\(value.id)", title: decisionLabel(value.kind), detail: value.statement, term: value.evidence.first?.quote ?? "") {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text(decisionLabel(value.kind)); Spacer()
-                    removeButton("판정 삭제") { apply(.removeDecision(value.id), identity: snapshot.identity) }
+            compactCard(
+                "decision.\(value.id)",
+                title: decisionLabel(value.kind),
+                detail: value.statement,
+                term: value.evidence.first?.quote ?? ""
+            ) {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text(decisionLabel(value.kind))
+                        Spacer()
+                        removeButton("판정 삭제") { apply(.removeDecision(value.id), identity: snapshot.identity) }
+                    }
+                    TextField("작가 판정", text: binding(value.statement, snapshot: snapshot,
+                                                     get: { $0.decisions.first { $0.id == value.id }?.statement },
+                                                     edit: {
+                                                         var updated = value
+                                                         updated.statement = $0
+                                                         return .decision(updated)
+                                                     }), axis: .vertical).textFieldStyle(.roundedBorder)
+                    ForEach(Array(value.evidence.enumerated()), id: \.offset) { _, anchor in
+                        evidence(anchor, snapshot)
+                    }
                 }
-                TextField("작가 판정", text: binding(value.statement, snapshot: snapshot,
-                    get: { $0.decisions.first { $0.id == value.id }?.statement }, edit: {
-                        var updated = value; updated.statement = $0; return .decision(updated)
-                    }), axis: .vertical).textFieldStyle(.roundedBorder)
-                ForEach(Array(value.evidence.enumerated()), id: \.offset) { _, anchor in evidence(anchor, snapshot) }
-            }
-            Divider()
+                Divider()
             }
         }
         ForEach(writer.recordedConversations) { record in
             compactCard("record.\(record.id)", title: "기록한 대화", detail: record.firstLine, term: record.firstLine) {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text("기록한 대화"); Spacer()
-                    removeButton("대화 기록 삭제") { apply(.removeRecord(record.id), identity: snapshot.identity) }
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("기록한 대화")
+                        Spacer()
+                        removeButton("대화 기록 삭제") { apply(.removeRecord(record.id), identity: snapshot.identity) }
+                    }
+                    Text("\(record.firstLine) … \(record.lastLine)").textSelection(.enabled)
+                    evidence(EvidenceAnchor(documentID: writer.documentID, quote: record.firstLine), snapshot)
                 }
-                Text("\(record.firstLine) … \(record.lastLine)").textSelection(.enabled)
-                evidence(EvidenceAnchor(documentID: writer.documentID, quote: record.firstLine), snapshot)
-            }
-            Divider()
+                Divider()
             }
         }
     }
 
-    @ViewBuilder private func compactCard<Content: View>(_ id: String, title: String, detail: String, term: String, @ViewBuilder content: @escaping () -> Content) -> some View {
-        if let spatial { WorkspaceCompactCard(model: spatial, id: id, title: title, detail: detail, term: term, theme: theme, content: content) }
-        else { content() }
+    @ViewBuilder private func compactCard<Content: View>(
+        _ id: String,
+        title: String,
+        detail: String,
+        term: String,
+        @ViewBuilder content: @escaping () -> Content
+    ) -> some View {
+        if let spatial { WorkspaceCompactCard(
+            model: spatial,
+            id: id,
+            title: title,
+            term: term,
+            theme: theme,
+            content: content
+        ) } else { content() }
     }
 
     @ViewBuilder private func context(_ writer: WriterDocumentData, _ snapshot: ProjectDocumentSnapshot) -> some View {
@@ -207,7 +262,10 @@ struct ProjectWriterToolsView: View {
                     .purloryUIFont(10, .medium).foregroundStyle(theme.ink3C)
             }
             ForEach(Array(report.items.enumerated()), id: \.offset) { _, item in
-                let pinned = !item.stableKey.isEmpty && NarrativeOverrides(writer.narrativeOverrides).value(.contextPin, key: item.stableKey) != nil
+                let pinned = !item.stableKey.isEmpty && NarrativeOverrides(writer.narrativeOverrides).value(
+                    .contextPin,
+                    key: item.stableKey
+                ) != nil
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 6) {
                         Text(item.kind.rawValue)
@@ -230,8 +288,14 @@ struct ProjectWriterToolsView: View {
                             }
                             .controlSize(.mini)
                             Button("제외") {
-                                apply(.override(NarrativeOverride(kind: .contextExclude, key: item.stableKey, value: "제외")),
-                                    identity: snapshot.identity)
+                                apply(
+                                    .override(NarrativeOverride(
+                                        kind: .contextExclude,
+                                        key: item.stableKey,
+                                        value: "제외"
+                                    )),
+                                    identity: snapshot.identity
+                                )
                             }
                             .controlSize(.mini)
                         }
@@ -242,8 +306,11 @@ struct ProjectWriterToolsView: View {
                     } else if let quote = item.jumpQuery {
                         evidence(EvidenceAnchor(documentID: writer.documentID, quote: quote), snapshot)
                     } else if let offset = item.jumpUTF16,
-                        let quote = SourceAnchor.jumpSnippet(in: snapshot.body, atUTF16: offset) {
-                        evidence(EvidenceAnchor(documentID: writer.documentID, quote: quote, utf16Hint: offset), snapshot)
+                              let quote = SourceAnchor.jumpSnippet(in: snapshot.body, atUTF16: offset) {
+                        evidence(
+                            EvidenceAnchor(documentID: writer.documentID, quote: quote, utf16Hint: offset),
+                            snapshot
+                        )
                     }
                 }
                 Divider()
@@ -254,7 +321,8 @@ struct ProjectWriterToolsView: View {
             Text("제외한 항목").purloryUIFont(12, .semibold)
             ForEach(Array(excluded.enumerated()), id: \.offset) { _, value in
                 HStack {
-                    Text(WriterContextFormatting.readableExclusion(value.key)); Spacer()
+                    Text(WriterContextFormatting.readableExclusion(value.key))
+                    Spacer()
                     Button("복원") { apply(.removeOverride(.contextExclude, value.key), identity: snapshot.identity) }
                 }
             }
@@ -267,7 +335,12 @@ struct ProjectWriterToolsView: View {
         let anchor = EvidenceAnchor(documentID: snapshot.identity.key.documentID, quote: resolved)
         if let reference = OriginalSourceReference.exact(anchor, in: project) {
             let inspection = ProjectSourceInspection(session: session)
-            if let token = inspection.capture() { editorRequests.jump(to: reference, inspection: inspection, token: token, in: session) }
+            if let token = inspection.capture() { editorRequests.jump(
+                to: reference,
+                inspection: inspection,
+                token: token,
+                in: session
+            ) }
         } else {
             editorRequests.issueJump(documentID: snapshot.identity.key.documentID, query: resolved)
         }
@@ -279,7 +352,12 @@ struct ProjectWriterToolsView: View {
             Button("원문 보기") {
                 guard session.runtimeIdentity == snapshot.identity else { return }
                 let inspection = ProjectSourceInspection(session: session)
-                if let token = inspection.capture() { editorRequests.jump(to: reference, inspection: inspection, token: token, in: session) }
+                if let token = inspection.capture() { editorRequests.jump(
+                    to: reference,
+                    inspection: inspection,
+                    token: token,
+                    in: session
+                ) }
             }
         } else { Text("원문을 찾을 수 없어요. 설정은 보관돼요.").foregroundStyle(theme.ink3C) }
     }
@@ -300,7 +378,7 @@ struct ProjectWriterToolsView: View {
         let field = WriterToolMutation(identity: snapshot.identity)
         return Binding(get: {
             guard let current = session.selectedDocumentSnapshot, current.identity.key == snapshot.identity.key,
-                let writer = try? read(current) else { return initial }
+                  let writer = try? read(current) else { return initial }
             return get(writer) ?? initial
         }, set: { value in
             do { try field.perform(edit(value), in: session) }

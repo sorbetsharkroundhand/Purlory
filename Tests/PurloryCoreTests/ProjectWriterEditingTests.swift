@@ -1,34 +1,49 @@
+@testable import PurloryCore
 @testable import PurloryIntelligence
 @testable import PurloryStorage
-import XCTest
-@testable import PurloryCore
 @testable import PurloryWorkspaceUI
+import XCTest
 
 @MainActor
 final class ProjectWriterEditingTests: XCTestCase {
-    // Catches writer edits losing existing ownership rules or durable relaunch/delete state.
+    /// Catches writer edits losing existing ownership rules or durable relaunch/delete state.
     func testWriterAddEditDeleteRelaunchKeepsBodyAndUnknownDataWithoutModel() async throws {
         try await withWriterSession { session, store, defaults in
-            var project = projectFixture(); project.userData["future-choice"] = Data([7])
+            var project = projectFixture()
+            project.userData["future-choice"] = Data([7])
             try await session.saveAndActivate(project)
             @MainActor func edit(_ action: ProjectWriterEdit) throws {
                 try ProjectWriterEditing.perform(action, in: session, identity: XCTUnwrap(session.runtimeIdentity))
             }
             try edit(.genre("  판타지  "))
             var card = CharacterCard(name: "유정", autoRegistered: true)
-            try edit(.character(card)); card.note = "작가 설정"; try edit(.character(card))
+            try edit(.character(card))
+            card.note = "작가 설정"
+            try edit(.character(card))
             let pin = NarrativeOverride(kind: .contextPin, key: "card|known", value: "고정")
-            try edit(.override(pin)); try edit(.override(pin))
-            try edit(.rejectName("제외할 이름")); try edit(.rejectName("제외할 이름"))
-            let record = RecordedConversation(utf16Start: 0, utf16End: 2, firstLine: "첫말", lastLine: "끝말", contentHash: "conversation")
+            try edit(.override(pin))
+            try edit(.override(pin))
+            try edit(.rejectName("제외할 이름"))
+            try edit(.rejectName("제외할 이름"))
+            let record = RecordedConversation(
+                utf16Start: 0,
+                utf16End: 2,
+                firstLine: "첫말",
+                lastLine: "끝말",
+                contentHash: "conversation"
+            )
             try edit(.record(record))
             let beforeNoOp = session.runtimeIdentity
             try edit(.record(record))
             XCTAssertEqual(session.runtimeIdentity, beforeNoOp)
-            let decisions = [WriterDecision(kind: .intentional, targetID: "x", statement: "의도한 설정"),
-                             WriterDecision(kind: .dismissed, targetID: "x", statement: "제안 숨기기"),
-                             WriterDecision(kind: .confirmed, targetID: "y", statement: "확인한 설정")]
-            for decision in decisions { try edit(.decision(decision)) }
+            let decisions = [
+                WriterDecision(kind: .intentional, targetID: "x", statement: "의도한 설정"),
+                WriterDecision(kind: .dismissed, targetID: "x", statement: "제안 숨기기"),
+                WriterDecision(kind: .confirmed, targetID: "y", statement: "확인한 설정")
+            ]
+            for decision in decisions {
+                try edit(.decision(decision))
+            }
             let writer = try read(session)
             XCTAssertEqual(writer.genre, "판타지")
             XCTAssertEqual(writer.characters.first?.locked, true)
@@ -42,30 +57,50 @@ final class ProjectWriterEditingTests: XCTestCase {
             XCTAssertEqual(try read(reopened), writer)
             XCTAssertEqual(reopened.selectedDocument?.body, project.documents[0].body)
             XCTAssertEqual(reopened.activeProject?.userData["future-choice"], Data([7]))
-            try edit(.removeCharacter(card.id)); try edit(.removeOverride(.contextPin, pin.key))
-            try edit(.restoreName("제외할 이름")); try edit(.removeRecord(record.id))
-            for decision in decisions { try edit(.removeDecision(decision.id)) }
+            try edit(.removeCharacter(card.id))
+            try edit(.removeOverride(.contextPin, pin.key))
+            try edit(.restoreName("제외할 이름"))
+            try edit(.removeRecord(record.id))
+            for decision in decisions {
+                try edit(.removeDecision(decision.id))
+            }
             try edit(.genre("  "))
             try await session.flush()
             let durable = try await store.load(id: project.id)
-            let empty = try WriterDocumentData.decode(durable.userData[WriterDocumentData.key(for: project.documents[0].id)], documentID: project.documents[0].id)
+            let empty = try WriterDocumentData.decode(
+                durable.userData[WriterDocumentData.key(for: project.documents[0].id)],
+                documentID: project.documents[0].id
+            )
             XCTAssertEqual(empty, WriterDocumentData(documentID: project.documents[0].id))
             XCTAssertEqual(durable.userData["future-choice"], Data([7]))
         }
     }
 
-    // Catches a stale tool/report callback mutating B or a later return to A.
+    /// Catches a stale tool/report callback mutating B or a later return to A.
     func testCapturedWriterActionsCannotCrossABARuntime() async throws {
         try await withWriterSession { session, _, _ in
-            let a = projectFixture(); var b = a; b.id = WritingProjectID()
+            let a = projectFixture()
+            var b = a
+            b.id = WritingProjectID()
             try await session.saveAndActivate(a)
             let captured = try XCTUnwrap(session.runtimeIdentity)
             try await session.saveAndActivate(b)
             for returnToA in [false, true] {
                 if returnToA { try await session.activateProject(id: a.id) }
-                let actions: [ProjectWriterEdit] = [.genre("wrong"), .character(CharacterCard(name: "wrong")),
-                    .override(NarrativeOverride(kind: .contextExclude, key: "wrong", value: "wrong")),
-                    .decision(WriterDecision(kind: .intentional, targetID: "wrong", statement: "wrong"))]
+                let actions: [ProjectWriterEdit] = [
+                    .genre("wrong"),
+                    .character(CharacterCard(name: "wrong")),
+                    .override(NarrativeOverride(
+                        kind: .contextExclude,
+                        key: "wrong",
+                        value: "wrong"
+                    )),
+                    .decision(WriterDecision(
+                        kind: .intentional,
+                        targetID: "wrong",
+                        statement: "wrong"
+                    ))
+                ]
                 for action in actions {
                     XCTAssertThrowsError(try ProjectWriterEditing.perform(action, in: session, identity: captured))
                 }
@@ -75,7 +110,7 @@ final class ProjectWriterEditingTests: XCTestCase {
         }
     }
 
-    // Catches edit fallback replacing an unreadable writer record with an empty one.
+    /// Catches edit fallback replacing an unreadable writer record with an empty one.
     func testBadRecordIsPreservedOnEditFailure() async throws {
         try await withWriterSession { session, _, _ in
             var project = projectFixture()
@@ -97,9 +132,17 @@ final class ProjectWriterEditingTests: XCTestCase {
 }
 
 @MainActor
-private func withWriterSession(_ body: @MainActor (ProjectSession, ProjectStore, UserDefaults) async throws -> Void) async throws {
-    let root = try temporaryProjectRoot(), suite = "purlory.writer-editing.\(UUID())", defaults = UserDefaults(suiteName: suite)!
-    defer { try? FileManager.default.removeItem(at: root); defaults.removePersistentDomain(forName: suite) }
-    let store = ProjectStore(root: root), session = ProjectSession(store: ProjectStore(root: root), defaults: defaults, autosaveDelay: .seconds(3600))
+private func withWriterSession(_ body: @MainActor (ProjectSession, ProjectStore, UserDefaults) async throws
+    -> Void) async throws {
+    let root = try temporaryProjectRoot(), suite = "purlory.writer-editing.\(UUID())",
+        defaults = UserDefaults(suiteName: suite)!
+    defer { try? FileManager.default.removeItem(at: root)
+        defaults.removePersistentDomain(forName: suite)
+    }
+    let store = ProjectStore(root: root), session = ProjectSession(
+        store: ProjectStore(root: root),
+        defaults: defaults,
+        autosaveDelay: .seconds(3600)
+    )
     try await body(session, store, defaults)
 }

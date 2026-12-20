@@ -1,24 +1,28 @@
-@testable import PurloryIntelligence
 import AppKit
-import XCTest
 @testable import PurloryCore
+@testable import PurloryIntelligence
 @testable import PurloryWorkspaceUI
+import XCTest
 
 @MainActor
 final class TypingUndoTests: XCTestCase {
     func testResponderUndoAndRedoUseTheActiveDocumentHistory() async throws {
-        let h = try await SourceNavigationHarness(); defer { h.close() }
+        let h = try await SourceNavigationHarness()
+        defer { h.close() }
         h.fixture.session.updateSelectedDocumentBody("")
         let view = try await h.editor(), manager = try XCTUnwrap(view.undoManager)
-        h.window.makeKeyAndOrderFront(nil); h.window.makeFirstResponder(view)
-        manager.removeAllActions(); manager.groupsByEvent = true
+        h.window.makeKeyAndOrderFront(nil)
+        h.window.makeFirstResponder(view)
+        manager.removeAllActions()
+        manager.groupsByEvent = true
         type("Earlier recent", into: view, manager: manager)
         XCTAssertTrue(manager.canUndo)
-        XCTAssertTrue(view.tryToPerform(Selector(("undo:")), with: nil))
+        XCTAssertTrue(view.tryToPerform(#selector(BlockTextView.undo(_:)), with: nil))
         XCTAssertEqual(view.serialize(), "Earlier ")
-        XCTAssertTrue(view.tryToPerform(Selector(("redo:")), with: nil))
+        XCTAssertTrue(view.tryToPerform(#selector(BlockTextView.redo(_:)), with: nil))
         XCTAssertEqual(view.serialize(), "Earlier recent")
     }
+
     func testContinuousTypingKeepsEarlierWordsWhenUndoingLastWord() async throws {
         let h = try await SourceNavigationHarness()
         defer { h.close() }
@@ -162,7 +166,7 @@ final class TypingUndoTests: XCTestCase {
         type("Earlier ", into: view, manager: manager)
         for marked in ["ㅎ", "하", "한"] {
             view.setMarkedText(marked, selectedRange: NSRange(location: 1, length: 0),
-                replacementRange: NSRange(location: NSNotFound, length: 0))
+                               replacementRange: NSRange(location: NSNotFound, length: 0))
             drainEvent(manager)
             XCTAssertTrue(view.hasMarkedText())
             XCTAssertEqual(view.string, "Earlier " + marked)
@@ -182,9 +186,11 @@ final class TypingUndoTests: XCTestCase {
         // Native typing coalescence requires the real groupsByEvent contract.
         for (offset, character) in text.enumerated() {
             let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
-                timestamp: startingAt + Double(offset) * 0.01, windowNumber: view.window!.windowNumber,
-                context: nil, characters: String(character), charactersIgnoringModifiers: String(character),
-                isARepeat: false, keyCode: character == "\n" ? 36 : 0)!
+                                         timestamp: startingAt + Double(offset) * 0.01,
+                                         windowNumber: view.window!.windowNumber,
+                                         context: nil, characters: String(character),
+                                         charactersIgnoringModifiers: String(character),
+                                         isARepeat: false, keyCode: character == "\n" ? 36 : 0)!
             view.keyDown(with: event)
             drainEvent(manager)
         }

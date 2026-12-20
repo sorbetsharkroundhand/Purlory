@@ -1,13 +1,11 @@
 import Foundation
-import XCTest
-@testable import PurloryFoundation
 @testable import PurloryDocumentEngine
-
+@testable import PurloryFoundation
+import XCTest
 
 /// MathScanner golden 테스트 — 인라인 `$…$`, 한 줄 display `$$…$$`,
 /// 이스케이프·통화 오인 방지 (이슈 #20 완료 조건 2).
 final class MathScannerTests: XCTestCase {
-
     private func latexes(_ line: String, skipping skips: [NSRange] = []) -> [String] {
         MathScanner.regions(in: line, skipping: skips).map(\.latex)
     }
@@ -88,10 +86,11 @@ final class MathScannerTests: XCTestCase {
 
     func test코드스팬_제외범위() {
         let line = "`$x$`와 $y$"
-        let tickRange = NSRange(location: 0, length: 5)  // `$x$` 전체
+        let tickRange = NSRange(location: 0, length: 5) // `$x$` 전체
         XCTAssertEqual(MathScanner.regions(in: line, skipping: [tickRange]).count, 1)
         XCTAssertEqual(
-            MathScanner.regions(in: line, skipping: [tickRange]).last?.latex, "y")
+            MathScanner.regions(in: line, skipping: [tickRange]).last?.latex, "y"
+        )
     }
 
     // MARK: 타이핑 변환 (커서 직전 닫힘)
@@ -153,7 +152,10 @@ final class MathScannerTests: XCTestCase {
         let validAfterLink = "[첫째](https://a/$p) $x$"
         let validNS = validAfterLink as NSString
         let validDest1 = validNS.range(of: "](https://a/$p)")
-        XCTAssertEqual(MathScanner.closingInline(in: validAfterLink, atCaret: validNS.length, skipping: [validDest1])?.latex, "x")
+        XCTAssertEqual(
+            MathScanner.closingInline(in: validAfterLink, atCaret: validNS.length, skipping: [validDest1])?.latex,
+            "x"
+        )
 
         let displayCrossing = "$$a [링크](https://a/$$1) b$$"
         let dispNS = displayCrossing as NSString

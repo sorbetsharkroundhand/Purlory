@@ -1,6 +1,6 @@
-import SwiftUI
-import PurloryFoundation
 import PurloryDocumentEngine
+import PurloryFoundation
+import SwiftUI
 
 /// Attaches the prepared read-only map to the actual project and background reader.
 struct StoryMapWorkspacePanel: View {
@@ -10,20 +10,31 @@ struct StoryMapWorkspacePanel: View {
     @ObservedObject var requests: ProjectEditorRequests
     let theme: PurloryTheme
     @StateObject private var controller: StoryMapController
-    private struct RefreshID: Equatable { let identity: ProjectRuntimeIdentity?; let generation: Int }
+    private struct RefreshID: Equatable { let identity: ProjectRuntimeIdentity?
+        let generation: Int
+    }
+
     init(session: ProjectSession, indexer: BackgroundIndexer, completion: CompletionController,
          requests: ProjectEditorRequests, theme: PurloryTheme) {
-        self.session = session; self.indexer = indexer; self.completion = completion; self.requests = requests; self.theme = theme
+        self.session = session
+        self.indexer = indexer
+        self.completion = completion
+        self.requests = requests
+        self.theme = theme
         _controller = StateObject(wrappedValue: StoryMapController(session: session))
     }
+
     var body: some View {
         StoryMapView(controller: controller, session: session, requests: requests, theme: theme)
             .task(id: RefreshID(identity: session.runtimeIdentity, generation: indexer.snapshotGeneration)) {
                 controller.update(knowledge: indexer.snapshot, knowledgeOrigin: indexer.snapshotRuntimeIdentity,
-                    generation: indexer.snapshotGeneration)
+                                  generation: indexer.snapshotGeneration)
             }
             .onAppear {
-                completion.observeForegroundCompletion(owner: controller) { [weak controller] busy in controller?.setForegroundBusy(busy) }
+                completion
+                    .observeForegroundCompletion(owner: controller) { [weak controller] busy in
+                        controller?.setForegroundBusy(busy)
+                    }
             }
             .onReceive(completion.isMemoryPressurePausedChanges) { controller.setPolicyPaused($0) }
             .onChange(of: controller.prepared) { _, _ in notePosition() }
@@ -33,6 +44,7 @@ struct StoryMapWorkspacePanel: View {
             }
             .onDisappear { controller.stop() }
     }
+
     private func notePosition() {
         let identity = session.runtimeIdentity
         let offset = identity.flatMap { requests.nativeEditor?.storyMapSourcePosition(identity: $0) }
@@ -77,23 +89,31 @@ struct StoryMapView: View {
         .accessibilityElement(children: .contain).accessibilityIdentifier("purlory.story-map")
         .accessibilityLabel("이야기 지도")
     }
+
     private func filters(_ projection: StoryMapProjection) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Menu {
                     Button("모든 플롯") { controller.filter(threadID: nil, characterID: controller.selectedCharacterID) }
                     ForEach(projection.threads) { item in
-                        Button(item.title) { controller.filter(threadID: item.id, characterID: controller.selectedCharacterID) }
+                        Button(item.title) { controller.filter(
+                            threadID: item.id,
+                            characterID: controller.selectedCharacterID
+                        ) }
                     }
                 } label: {
                     Label(projection.threads.first { $0.id == controller.selectedThreadID }?.title
-                        ?? (controller.selectedThreadID == nil ? "모든 플롯" : "선택한 플롯"), systemImage: "line.3.horizontal.decrease")
+                        ?? (controller.selectedThreadID == nil ? "모든 플롯" : "선택한 플롯"),
+                        systemImage: "line.3.horizontal.decrease")
                 }
                 .accessibilityIdentifier("purlory.story-map.plot")
                 Menu {
                     Button("모든 인물") { controller.filter(threadID: controller.selectedThreadID, characterID: nil) }
                     ForEach(projection.characters) { item in
-                        Button(item.title) { controller.filter(threadID: controller.selectedThreadID, characterID: item.id) }
+                        Button(item.title) { controller.filter(
+                            threadID: controller.selectedThreadID,
+                            characterID: item.id
+                        ) }
                     }
                 } label: {
                     Label(projection.characters.first { $0.id == controller.selectedCharacterID }?.title
@@ -109,43 +129,50 @@ struct StoryMapView: View {
             if controller.order == .chronology { notice("확인된 시간 관계를 따르며, 불확실한 순서는 원고순으로 보여요.") }
         }
     }
+
     private func sourceRow(_ row: StoryMapProjection.Row, prepared: PreparedStoryMap) -> some View {
-        let isSlowScene = row.kind == .scene && row.eventCount == 0 && (row.sourceRange.count >= 400 || row.lengthRatio >= 0.35)
+        let isSlowScene = row.kind == .scene && row
+            .eventCount == 0 && (row.sourceRange.count >= 400 || row.lengthRatio >= 0.35)
         let percentText = "\(Int((row.progressRatio * 100).rounded()))%"
         return StoryMapActionButton(identifier: "purlory.story-map.row.\(row.id)", title: row.title, theme: theme,
-            detail: row.kind == .event ? row.evidence.quote : nil, help: "원문: " + row.evidence.quote,
-            label: "\(row.kind == .scene ? "장면" : "사건"), \(row.title)",
-            marker: row.kind == .event ? String(repeating: "● ", count: max(1, min(3, row.laneSlots.count))) : "",
-            current: controller.currentSceneID == row.sceneID && row.kind == .scene) {
-                requests.jump(to: row, prepared: prepared, in: session)
-            }
-            .frame(maxWidth: .infinity).frame(height: row.kind == .scene ? 38 : 64)
-            .overlay(alignment: .trailing) {
-                if row.kind == .scene {
-                    HStack(spacing: 4) {
-                        if isSlowScene {
-                            Text("호흡 점검")
-                                .font(PurloryFonts.monoUI(9))
-                                .foregroundStyle(theme.ink3C)
-                                .padding(.horizontal, 5).padding(.vertical, 2)
-                                .background(theme.hoverC, in: Capsule())
-                        }
-                        Text("사건 \(row.eventCount)")
-                            .font(PurloryFonts.monoUI(9.5))
-                            .foregroundStyle(row.eventCount > 0 ? theme.ink2C : theme.ink3C)
-                            .padding(.horizontal, 6).padding(.vertical, 2)
-                            .background(theme.hoverC, in: Capsule())
-                        Text(percentText)
-                            .font(PurloryFonts.monoUI(9.5))
-                            .foregroundStyle(theme.ink2C)
-                            .padding(.horizontal, 6).padding(.vertical, 2)
+                                    detail: row.kind == .event ? row.evidence.quote : nil,
+                                    help: "원문: " + row.evidence.quote,
+                                    label: "\(row.kind == .scene ? "장면" : "사건"), \(row.title)",
+                                    marker: row.kind == .event ? String(
+                                        repeating: "● ",
+                                        count: max(1, min(3, row.laneSlots.count))
+                                    ) : "",
+                                    current: controller.currentSceneID == row.sceneID && row.kind == .scene) {
+            requests.jump(to: row, prepared: prepared, in: session)
+        }
+        .frame(maxWidth: .infinity).frame(height: row.kind == .scene ? 38 : 64)
+        .overlay(alignment: .trailing) {
+            if row.kind == .scene {
+                HStack(spacing: 4) {
+                    if isSlowScene {
+                        Text("호흡 점검")
+                            .font(PurloryFonts.monoUI(9))
+                            .foregroundStyle(theme.ink3C)
+                            .padding(.horizontal, 5).padding(.vertical, 2)
                             .background(theme.hoverC, in: Capsule())
                     }
-                    .padding(.trailing, 8)
-                    .allowsHitTesting(false)
+                    Text("사건 \(row.eventCount)")
+                        .font(PurloryFonts.monoUI(9.5))
+                        .foregroundStyle(row.eventCount > 0 ? theme.ink2C : theme.ink3C)
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(theme.hoverC, in: Capsule())
+                    Text(percentText)
+                        .font(PurloryFonts.monoUI(9.5))
+                        .foregroundStyle(theme.ink2C)
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(theme.hoverC, in: Capsule())
                 }
+                .padding(.trailing, 8)
+                .allowsHitTesting(false)
             }
+        }
     }
+
     private var statusText: String {
         switch controller.status {
         case .idle: "원고의 장면이 여기에 보여요."
@@ -154,5 +181,8 @@ struct StoryMapView: View {
         case .unavailable: "지도를 준비하지 못했어요. 원고를 편집하면 다시 확인해요."
         }
     }
-    private func notice(_ text: String) -> some View { Text(text).purloryUIFont(11).foregroundStyle(theme.ink3C) }
+
+    private func notice(_ text: String) -> some View {
+        Text(text).purloryUIFont(11).foregroundStyle(theme.ink3C)
+    }
 }

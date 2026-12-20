@@ -1,6 +1,6 @@
 import Foundation
-import PurloryFoundation
 import PurloryDocumentEngine
+import PurloryFoundation
 
 /// Prepared original evidence only. Build off the prediction path; query scans
 /// the bounded recent window and binary-searches per-character occurrences.
@@ -11,16 +11,19 @@ public struct OriginalNameAnchorIndex: Sendable, Equatable {
         public let stableKey: String
         fileprivate let mention: Int
     }
-    private struct Name: Sendable, Equatable {
+
+    private struct Name: Equatable {
         let text: String
         let characterID: UUID
     }
-    private struct Relative: Sendable, Equatable {
+
+    private struct Relative: Equatable {
         let characterID: UUID
         let quote: String
         let range: Range<Int>
         let mention: Int
     }
+
     public let documentID: UUID
     private let names: [Name]
     private let scenes: [String: [Relative]]
@@ -67,23 +70,27 @@ public struct OriginalNameAnchorIndex: Sendable, Equatable {
             for value in relative {
                 let start = scene.utf16Range.lowerBound
                 let evidence = EvidenceAnchor(documentID: WritingDocumentID(rawValue: documentID),
-                    sceneHash: scene.contentHash, quote: value.quote,
-                    utf16Hint: start + value.range.lowerBound)
+                                              sceneHash: scene.contentHash, quote: value.quote,
+                                              utf16Hint: start + value.range.lowerBound)
                 let key = "original-name|\(value.characterID.uuidString)|\(DocumentOutline.stableHash(value.quote))"
                 occurrences[value.characterID, default: []].append(Anchor(evidence: evidence,
-                    utf16Range: (start + value.range.lowerBound)..<(start + value.range.upperBound),
-                    stableKey: key, mention: start + value.mention))
+                                                                          utf16Range: (
+                                                                              start + value.range.lowerBound
+                                                                          ) ..<
+                                                                              (start + value.range.upperBound),
+                                                                          stableKey: key,
+                                                                          mention: start + value.mention))
             }
         }
         return Self(documentID: documentID, names: boundedNames, scenes: scenes,
-            occurrences: occurrences.mapValues { $0.sorted { $0.mention < $1.mention } },
-            extractedSceneCount: extracted)
+                    occurrences: occurrences.mapValues { $0.sorted { $0.mention < $1.mention } },
+                    extractedSceneCount: extracted)
     }
 
     public func latest(in window: String, startingAt windowStart: Int) -> Anchor? {
         guard windowStart >= 0,
-            let visible = Self.matches(window, names: names).max(by: { $0.range.lowerBound < $1.range.lowerBound }),
-            let candidates = occurrences[visible.id] else { return nil }
+              let visible = Self.matches(window, names: names).max(by: { $0.range.lowerBound < $1.range.lowerBound }),
+              let candidates = occurrences[visible.id] else { return nil }
         var low = 0, high = candidates.count
         while low < high {
             let mid = (low + high) / 2
@@ -103,12 +110,12 @@ public struct OriginalNameAnchorIndex: Sendable, Equatable {
             let raw = text[piece]
             let quote = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !quote.isEmpty,
-                let range = raw.range(of: quote) else { continue }
+                  let range = raw.range(of: quote) else { continue }
             let offset = text[..<range.lowerBound].utf16.count
             for match in matches(quote, names: names) {
                 result.append(Relative(characterID: match.id, quote: quote,
-                    range: offset..<(offset + quote.utf16.count),
-                    mention: offset + match.range.lowerBound))
+                                       range: offset ..< (offset + quote.utf16.count),
+                                       mention: offset + match.range.lowerBound))
             }
         }
         return result
@@ -122,15 +129,19 @@ public struct OriginalNameAnchorIndex: Sendable, Equatable {
         for name in names {
             var start = text.startIndex
             while start < text.endIndex,
-                let range = text.range(of: name.text, range: start..<text.endIndex) {
+                  let range = text.range(of: name.text, range: start ..< text.endIndex) {
                 start = range.upperBound
-                guard range.lowerBound == text.startIndex || !word(text[text.index(before: range.lowerBound)]) else { continue }
+                guard range.lowerBound == text.startIndex || !word(text[text.index(before: range.lowerBound)])
+                else { continue }
                 var end = range.upperBound
-                while end < text.endIndex, word(text[end]) { end = text.index(after: end) }
-                let suffix = String(text[range.upperBound..<end])
-                guard suffix.isEmpty || CharacterLexicon.base.particles.contains(where: { $0.suffix == suffix }) else { continue }
+                while end < text.endIndex, word(text[end]) {
+                    end = text.index(after: end)
+                }
+                let suffix = String(text[range.upperBound ..< end])
+                guard suffix.isEmpty || CharacterLexicon.base.particles.contains(where: { $0.suffix == suffix })
+                else { continue }
                 let offset = text[..<range.lowerBound].utf16.count
-                let location = offset..<(offset + text[range].utf16.count)
+                let location = offset ..< (offset + text[range].utf16.count)
                 guard !result.contains(where: { $0.range.overlaps(location) }) else { continue }
                 result.append((name.characterID, location))
             }

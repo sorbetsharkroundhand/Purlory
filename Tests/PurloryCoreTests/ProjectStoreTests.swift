@@ -1,11 +1,11 @@
+@testable import PurloryCore
 @testable import PurloryIntelligence
 @testable import PurloryStorage
-import XCTest
-@testable import PurloryCore
 @testable import PurloryWorkspaceUI
+import XCTest
 
 final class ProjectStoreTests: XCTestCase {
-    // Catches dropped manuscript/trash/source records and unverified or mutable asset storage.
+    /// Catches dropped manuscript/trash/source records and unverified or mutable asset storage.
     func testAddAssetPersistsVerifiedBytesAndRetainsExistingDocuments() async throws {
         let root = try temporaryProjectRoot()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -24,7 +24,10 @@ final class ProjectStoreTests: XCTestCase {
         XCTAssertEqual(catalog.projectID, project.id)
         XCTAssertEqual(catalog.data(for: "images/a.png"), Data([1, 2, 3]))
         XCTAssertEqual(replacement.data(for: "images/a.png"), Data([4, 5]))
-        let oldBlob = root.appendingPathComponent("\(project.id.rawValue.uuidString)/Assets/039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81")
+        let oldBlob = root
+            .appendingPathComponent(
+                "\(project.id.rawValue.uuidString)/Assets/039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81"
+            )
         XCTAssertEqual(try Data(contentsOf: oldBlob), Data([1, 2, 3]))
         let recovered = try await store.previousProject(id: project.id)
         XCTAssertEqual(recovered, project)
@@ -39,20 +42,23 @@ final class ProjectStoreTests: XCTestCase {
         let manifestURL = root.appendingPathComponent("\(project.id.rawValue.uuidString)/project.json")
         let original = try Data(contentsOf: manifestURL)
         for reference in ["../outside", "/tmp/outside", "images/../outside", "images//a.png"] {
-            do { try await store.addAsset(Data([1]), reference: reference, to: project.id); XCTFail("Unsafe reference accepted") }
-            catch ProjectStoreError.unsafePath {}
+            do { try await store.addAsset(Data([1]), reference: reference, to: project.id)
+                XCTFail("Unsafe reference accepted")
+            } catch ProjectStoreError.unsafePath {}
         }
         let failing = ProjectStore(root: root, fileSystem: FailingProjectFiles(fragment: "project.json"))
-        do { try await failing.addAsset(Data([1]), reference: "images/a.png", to: project.id); XCTFail("Failed commit accepted") }
-        catch {}
+        do { try await failing.addAsset(Data([1]), reference: "images/a.png", to: project.id)
+            XCTFail("Failed commit accepted")
+        } catch {}
         XCTAssertEqual(try Data(contentsOf: manifestURL), original)
         let assets = root.appendingPathComponent("\(project.id.rawValue.uuidString)/Assets")
         let outside = try temporaryProjectRoot()
         defer { try? FileManager.default.removeItem(at: outside) }
         try FileManager.default.moveItem(at: assets, to: assets.appendingPathExtension("saved"))
         try FileManager.default.createSymbolicLink(at: assets, withDestinationURL: outside)
-        do { try await store.addAsset(Data([2]), reference: "images/b.png", to: project.id); XCTFail("Symlink write accepted") }
-        catch ProjectStoreError.unsafePath {}
+        do { try await store.addAsset(Data([2]), reference: "images/b.png", to: project.id)
+            XCTFail("Symlink write accepted")
+        } catch ProjectStoreError.unsafePath {}
         XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: outside.path).isEmpty)
         XCTAssertEqual(try Data(contentsOf: manifestURL), original)
     }
@@ -65,12 +71,16 @@ final class ProjectStoreTests: XCTestCase {
         try await store.save(project)
         try await store.addAsset(Data([1, 2, 3]), reference: "images/a.png", to: project.id)
         let catalog = try await store.assetCatalog(id: project.id)
-        let blob = root.appendingPathComponent("\(project.id.rawValue.uuidString)/Assets/039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81")
+        let blob = root
+            .appendingPathComponent(
+                "\(project.id.rawValue.uuidString)/Assets/039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81"
+            )
         try Data([9]).write(to: blob)
         XCTAssertEqual(catalog.data(for: "images/a.png"), Data([1, 2, 3]))
         XCTAssertNil(catalog.data(for: "../outside"))
-        do { _ = try await store.assetCatalog(id: project.id); XCTFail("Damaged asset published") }
-        catch ProjectStoreError.damagedFile {}
+        do { _ = try await store.assetCatalog(id: project.id)
+            XCTFail("Damaged asset published")
+        } catch ProjectStoreError.damagedFile {}
     }
 
     func testActivateAndLoadReturnsExactlyTheDurableActiveProject() async throws {
@@ -122,7 +132,8 @@ final class ProjectStoreTests: XCTestCase {
             documents: ids.map {
                 WritingDocument(id: $0, title: "Draft", body: "body", kind: .manuscript)
             },
-            trashedDocumentIDs: Set(ids))
+            trashedDocumentIDs: Set(ids)
+        )
 
         try await store.save(project)
 
@@ -130,11 +141,13 @@ final class ProjectStoreTests: XCTestCase {
         let manifestURL = projectFolder.appendingPathComponent("project.json")
         let firstManifest = try Data(contentsOf: manifestURL)
         let json = try XCTUnwrap(
-            JSONSerialization.jsonObject(with: firstManifest) as? [String: Any])
+            JSONSerialization.jsonObject(with: firstManifest) as? [String: Any]
+        )
         let encodedTrash = try XCTUnwrap(json["trashedDocumentIDs"] as? [[String: String]])
         XCTAssertEqual(
             encodedTrash.compactMap { $0["rawValue"] },
-            uuidStrings.sorted())
+            uuidStrings.sorted()
+        )
 
         var sameProject = project
         sameProject.trashedDocumentIDs = Set(ids.reversed())
@@ -142,7 +155,8 @@ final class ProjectStoreTests: XCTestCase {
 
         XCTAssertEqual(try Data(contentsOf: manifestURL), firstManifest)
         XCTAssertFalse(FileManager.default.fileExists(
-            atPath: projectFolder.appendingPathComponent("previous-project.json").path))
+            atPath: projectFolder.appendingPathComponent("previous-project.json").path
+        ))
     }
 
     func testManifestMissingTrashFieldLoadsWithEmptyTrash() async throws {
@@ -152,9 +166,11 @@ final class ProjectStoreTests: XCTestCase {
         let project = projectFixture()
         try await store.save(project)
         let manifestURL = root.appendingPathComponent(
-            "\(project.id.rawValue.uuidString)/project.json")
+            "\(project.id.rawValue.uuidString)/project.json"
+        )
         var json = try XCTUnwrap(
-            JSONSerialization.jsonObject(with: Data(contentsOf: manifestURL)) as? [String: Any])
+            JSONSerialization.jsonObject(with: Data(contentsOf: manifestURL)) as? [String: Any]
+        )
         json.removeValue(forKey: "trashedDocumentIDs")
         try JSONSerialization.data(withJSONObject: json).write(to: manifestURL)
 
@@ -174,8 +190,7 @@ final class ProjectStoreTests: XCTestCase {
         do {
             try await store.save(project)
             XCTFail("Saved a trash ID that does not belong to the project")
-        } catch ProjectStoreError.invalidManifest {
-        }
+        } catch ProjectStoreError.invalidManifest {}
     }
 
     func testLoadRejectsTrashIDMissingFromManifestDocuments() async throws {
@@ -185,18 +200,20 @@ final class ProjectStoreTests: XCTestCase {
         let project = projectFixture()
         try await store.save(project)
         let manifestURL = root.appendingPathComponent(
-            "\(project.id.rawValue.uuidString)/project.json")
+            "\(project.id.rawValue.uuidString)/project.json"
+        )
         var json = try XCTUnwrap(
-            JSONSerialization.jsonObject(with: Data(contentsOf: manifestURL)) as? [String: Any])
+            JSONSerialization.jsonObject(with: Data(contentsOf: manifestURL)) as? [String: Any]
+        )
         json["trashedDocumentIDs"] = [try JSONSerialization.jsonObject(
-            with: JSONEncoder().encode(WritingDocumentID()))]
+            with: JSONEncoder().encode(WritingDocumentID())
+        )]
         try JSONSerialization.data(withJSONObject: json).write(to: manifestURL)
 
         do {
             _ = try await store.load(id: project.id)
             XCTFail("Loaded a trash ID that does not belong to the manifest")
-        } catch ProjectStoreError.invalidManifest {
-        }
+        } catch ProjectStoreError.invalidManifest {}
     }
 
     func testDerivedIntelligenceUsesStableProjectAndDocumentIDs() async throws {
@@ -205,18 +222,22 @@ final class ProjectStoreTests: XCTestCase {
         let documentID = WritingDocumentID()
         let projectA = WritingProject(
             id: WritingProjectID(), title: "Renamable A", mode: .fiction,
-            documents: [.init(id: documentID, title: "Same title", body: "A", kind: .manuscript)])
+            documents: [.init(id: documentID, title: "Same title", body: "A", kind: .manuscript)]
+        )
         let projectB = WritingProject(
             id: WritingProjectID(), title: "Renamable B", mode: .fiction,
-            documents: [.init(id: documentID, title: "Same title", body: "B", kind: .manuscript)])
+            documents: [.init(id: documentID, title: "Same title", body: "B", kind: .manuscript)]
+        )
         let store = ProjectStore(root: root)
         try await store.save(projectA)
         try await store.save(projectB)
 
         try await store.writeIntelligence(
-            Data("project-a".utf8), projectID: projectA.id, documentID: documentID)
+            Data("project-a".utf8), projectID: projectA.id, documentID: documentID
+        )
         try await store.writeIntelligence(
-            Data("project-b".utf8), projectID: projectB.id, documentID: documentID)
+            Data("project-b".utf8), projectID: projectB.id, documentID: documentID
+        )
 
         let dataA = try await store.readIntelligence(projectID: projectA.id, documentID: documentID)
         let dataB = try await store.readIntelligence(projectID: projectB.id, documentID: documentID)
@@ -281,13 +302,17 @@ final class ProjectStoreTests: XCTestCase {
             documents[0]["relativePath"] = path
             json["documents"] = documents
             try JSONSerialization.data(withJSONObject: json).write(to: manifestURL)
-            do { _ = try await store.load(id: project.id); XCTFail("프로젝트 밖 경로 허용") } catch {}
+            do { _ = try await store.load(id: project.id)
+                XCTFail("프로젝트 밖 경로 허용")
+            } catch {}
         }
         try original.write(to: manifestURL)
         let documentsURL = folder.appendingPathComponent("Documents")
         try FileManager.default.removeItem(at: documentsURL)
         try FileManager.default.createSymbolicLink(at: documentsURL, withDestinationURL: root)
-        do { try await store.save(project); XCTFail("심볼릭 링크 경유 저장 허용") } catch {}
+        do { try await store.save(project)
+            XCTFail("심볼릭 링크 경유 저장 허용")
+        } catch {}
     }
 
     func testCorruptCurrentRevisionCanReadPreviousWithoutMutatingEither() async throws {
@@ -302,7 +327,9 @@ final class ProjectStoreTests: XCTestCase {
         let manifest = root.appendingPathComponent("\(original.id.rawValue.uuidString)/project.json")
         let broken = Data("broken".utf8)
         try broken.write(to: manifest)
-        do { _ = try await store.load(id: original.id); XCTFail("손상 파일을 정상으로 표시") } catch {}
+        do { _ = try await store.load(id: original.id)
+            XCTFail("손상 파일을 정상으로 표시")
+        } catch {}
         let recovered = try await store.previousProject(id: original.id)
         XCTAssertEqual(recovered, original)
         XCTAssertEqual(try Data(contentsOf: manifest), broken)
@@ -317,7 +344,12 @@ func temporaryProjectRoot() throws -> URL {
 
 func projectFixture() -> WritingProject {
     WritingProject(id: WritingProjectID(), title: "글 모음", mode: .general, documents: [
-        WritingDocument(id: WritingDocumentID(), title: "초안", body: "원고 고유 문장\r\n\u{1100}\u{1161} 👩🏽‍💻\n![그림](images/a.png)\n$E=mc^2$\n", kind: .manuscript),
+        WritingDocument(
+            id: WritingDocumentID(),
+            title: "초안",
+            body: "원고 고유 문장\r\n\u{1100}\u{1161} 👩🏽‍💻\n![그림](images/a.png)\n$E=mc^2$\n",
+            kind: .manuscript
+        ),
         WritingDocument(id: WritingDocumentID(), title: "메모", body: " \t\r\n", kind: .note)
     ])
 }
@@ -325,9 +357,18 @@ func projectFixture() -> WritingProject {
 struct FailingProjectFiles: ProjectFileSystem {
     let fragment: String
     let real = LocalProjectFileSystem()
-    func createDirectory(at url: URL) throws { try real.createDirectory(at: url) }
-    func read(_ url: URL) throws -> Data { try real.read(url) }
-    func fileExists(at url: URL) -> Bool { real.fileExists(at: url) }
+    func createDirectory(at url: URL) throws {
+        try real.createDirectory(at: url)
+    }
+
+    func read(_ url: URL) throws -> Data {
+        try real.read(url)
+    }
+
+    func fileExists(at url: URL) -> Bool {
+        real.fileExists(at: url)
+    }
+
     func writeAtomically(_ data: Data, to url: URL) throws {
         if fragment.hasSuffix("/") ? url.path.contains(fragment) : url.lastPathComponent == fragment {
             throw CocoaError(.fileWriteOutOfSpace)

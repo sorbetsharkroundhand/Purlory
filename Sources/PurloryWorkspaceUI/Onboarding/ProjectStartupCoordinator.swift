@@ -10,7 +10,9 @@ public final class ProjectStartupCoordinator {
     private let storageLocation: PurloryStorageLocation
 
     public init(session: ProjectSession, store: ProjectStore, storageLocation: PurloryStorageLocation = .standard) {
-        self.session = session; self.store = store; self.storageLocation = storageLocation
+        self.session = session
+        self.store = store
+        self.storageLocation = storageLocation
     }
 
     public func bootstrap() async throws {

@@ -1,5 +1,5 @@
-import SwiftUI
 import PurloryFoundation
+import SwiftUI
 
 /// Transient editor requests shared by the project workspace and menu commands. Manuscript
 /// state remains exclusively owned by `ProjectSession`.
@@ -9,8 +9,8 @@ public final class ProjectEditorRequests: ObservableObject {
     @Published public private(set) var searchFocusRequest = 0
     @Published public private(set) var renameRequest = 0
     @Published public internal(set) var searchJump: EditorSearchJump?
-    @Published internal var sourceReturnPoint: SourceWritingPosition?
-    @Published internal var sourceNavigationError: String?
+    @Published var sourceReturnPoint: SourceWritingPosition?
+    @Published var sourceNavigationError: String?
     weak var nativeEditor: BlockTextView?
     var nativeEditorKey: ProjectDocumentKey?
     var askSupport: AskPurlorySupport?
@@ -19,7 +19,12 @@ public final class ProjectEditorRequests: ObservableObject {
     weak var pouch: WorkspacePouchController?
     weak var registeredSession: ProjectSession?
     var pendingSpatialJump: (jump: EditorSearchJump, identity: ProjectRuntimeIdentity)?
-    private final class EditorReference { weak var editor: BlockTextView?; init(_ editor: BlockTextView) { self.editor = editor } }
+    private final class EditorReference { weak var editor: BlockTextView?
+        init(_ editor: BlockTextView) {
+            self.editor = editor
+        }
+    }
+
     private var editors: [ProjectDocumentKey: EditorReference] = [:]
     var workspaceHover: ((BlockTextView, ProjectDocumentKey, Int) -> Void)?
     var workspaceHoverEnd: (() -> Void)?
@@ -33,8 +38,15 @@ public final class ProjectEditorRequests: ObservableObject {
             scheduleSpatialNavigation()
         }
     }
-    func editor(for key: ProjectDocumentKey) -> BlockTextView? { editors[key]?.editor }
-    var registeredEditors: [ProjectDocumentKey: BlockTextView] { editors.compactMapValues(\.editor) }
+
+    func editor(for key: ProjectDocumentKey) -> BlockTextView? {
+        editors[key]?.editor
+    }
+
+    var registeredEditors: [ProjectDocumentKey: BlockTextView] {
+        editors.compactMapValues(\.editor)
+    }
+
     func installSpatialInteraction(_ editor: BlockTextView, key: ProjectDocumentKey, session: ProjectSession) {
         guard let spatialWorkspace, key.projectID == session.activeProject?.id else { return }
         editor.workspaceFind = { [weak self, weak editor] action in
@@ -54,28 +66,38 @@ public final class ProjectEditorRequests: ObservableObject {
         }
         if let existing = editor.workspaceInteraction as? WorkspaceEditorInteraction, existing.key == key { return }
         editor.workspaceInteraction = WorkspaceEditorInteraction(editor: editor, key: key,
-            session: session, requests: self, model: spatialWorkspace)
+                                                                 session: session, requests: self,
+                                                                 model: spatialWorkspace)
         editor.updateTrackingAreas()
     }
+
     private var consumedSearchFocusRequest = 0
 
     public init() {}
 
-    public func focusEditor() { editorFocusRequest += 1 }
-    public func focusSearch() { searchFocusRequest += 1 }
+    public func focusEditor() {
+        editorFocusRequest += 1
+    }
+
+    public func focusSearch() {
+        searchFocusRequest += 1
+    }
+
     func consumeSearchFocusRequest() -> Bool {
         guard searchFocusRequest != consumedSearchFocusRequest else { return false }
         consumedSearchFocusRequest = searchFocusRequest
         return true
     }
 
-    public func beginRename() { renameRequest += 1 }
+    public func beginRename() {
+        renameRequest += 1
+    }
 
     public func jump(to result: ProjectSearchResult, in session: ProjectSession) {
         guard let project = session.activeProject,
-            project.id == result.projectID,
-            !project.trashedDocumentIDs.contains(result.documentID),
-            project.documents.contains(where: { $0.id == result.documentID })
+              project.id == result.projectID,
+              !project.trashedDocumentIDs.contains(result.documentID),
+              project.documents.contains(where: { $0.id == result.documentID })
         else { return }
         session.selectDocument(result.documentID)
         issueJump(documentID: result.documentID, query: result.query)
@@ -85,11 +107,13 @@ public final class ProjectEditorRequests: ObservableObject {
         searchJump = EditorSearchJump(
             documentID: documentID,
             query: query,
-            sequence: (searchJump?.sequence ?? 0) + 1)
+            sequence: (searchJump?.sequence ?? 0) + 1
+        )
         if let spatialWorkspace, let session = registeredSession {
             spatialWorkspace.open(documentID)
             if let identity = session.runtimeIdentity, identity.key.documentID == documentID, let searchJump {
-                pendingSpatialJump = (searchJump, identity); scheduleSpatialNavigation()
+                pendingSpatialJump = (searchJump, identity)
+                scheduleSpatialNavigation()
             }
         }
         focusEditor()
@@ -102,9 +126,9 @@ import UniformTypeIdentifiers
 struct ProjectNavigatorDragRegion: NSViewRepresentable {
     let node: ProjectNavigationNode?
     let owner: ProjectNavigatorController
-    var onClick: (() -> Void)? = nil
-    var onDoubleClick: (() -> Void)? = nil
-    var backgroundDrop: ProjectNavigationDrop? = nil
+    var onClick: (() -> Void)?
+    var onDoubleClick: (() -> Void)?
+    var backgroundDrop: ProjectNavigationDrop?
 
     func makeNSView(context: Context) -> ProjectNavigatorRowDragView {
         ProjectNavigatorRowDragView()
@@ -139,12 +163,22 @@ final class ProjectNavigatorRowDragView: NSView {
     var onClick: (() -> Void)?
     var onDoubleClick: (() -> Void)?
 
-    override var isFlipped: Bool { true }
-    override var mouseDownCanMoveWindow: Bool { false }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override var isFlipped: Bool {
+        true
+    }
+
+    override var mouseDownCanMoveWindow: Bool {
+        false
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        true
+    }
 
     override func mouseDown(with event: NSEvent) {
-        guard let node else { super.mouseDown(with: event); return }
+        guard let node else { super.mouseDown(with: event)
+            return
+        }
         if event.clickCount >= 2, let onDoubleClick {
             enclosingSpatialCanvas?.cancelInteraction()
             owner?.cancelDrag()
@@ -251,10 +285,6 @@ struct ProjectNavigatorTrashView: View {
         navigator.organization.folders.filter { navigator.organization.trashBundles[$0.id] != nil }
     }
 
-    private var bundledDocuments: Set<WritingDocumentID> {
-        navigator.organization.trashBundles.values.reduce(into: Set<WritingDocumentID>()) { $0.formUnion($1.documents) }
-    }
-
     static func standaloneDocuments(
         in project: WritingProject,
         trashBundles: [UUID: ProjectNavigation.TrashBundle]
@@ -359,7 +389,8 @@ struct ProjectNavigatorTrashView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(document.title).purloryUIFont(12, .medium).foregroundStyle(theme.inkC).lineLimit(1)
                 if let folderID = navigator.organization.documentFolders[document.id] {
-                    Text(navigator.organization.path(folderID)).purloryUIFont(10).foregroundStyle(theme.workspaceMutedC).lineLimit(1)
+                    Text(navigator.organization.path(folderID)).purloryUIFont(10).foregroundStyle(theme.workspaceMutedC)
+                        .lineLimit(1)
                 }
             }
             Spacer(minLength: 4)

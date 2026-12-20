@@ -12,22 +12,29 @@ public struct ProjectDocumentRecord: Codable, Equatable, Sendable {
 public struct ProjectFileRecord: Codable, Equatable, Sendable {
     public var relativePath: String
     public var contentHash: String
-    package init(relativePath: String, contentHash: String) { self.relativePath = relativePath; self.contentHash = contentHash }
-
+    package init(relativePath: String, contentHash: String) {
+        self.relativePath = relativePath
+        self.contentHash = contentHash
+    }
 }
 
 public struct ProjectAssetRecord: Codable, Equatable, Sendable {
     public var reference: String
     public var file: ProjectFileRecord
-    package init(reference: String, file: ProjectFileRecord) { self.reference = reference; self.file = file }
-
+    package init(reference: String, file: ProjectFileRecord) {
+        self.reference = reference
+        self.file = file
+    }
 }
 
 /// 원문은 별도 파일에 두어 manifest 교체 전까지 이전 세대를 보존한다 (PLAN §5.2).
 public struct ProjectManifest: Codable, Equatable, Sendable {
     /// Older schema-1 apps must refuse writes rather than discard durable UserData references.
     public static let currentSchemaVersion = 2
-    package static func supportsSchema(_ version: Int) -> Bool { version == 1 || version == currentSchemaVersion }
+    package static func supportsSchema(_ version: Int) -> Bool {
+        version == 1 || version == currentSchemaVersion
+    }
+
     public var schemaVersion: Int = currentSchemaVersion
     public var id: WritingProjectID
     public var title: String
@@ -80,7 +87,8 @@ public struct ProjectManifest: Codable, Equatable, Sendable {
         mode = try container.decode(WritingMode.self, forKey: .mode)
         documents = try container.decode([ProjectDocumentRecord].self, forKey: .documents)
         trashedDocumentIDs = try container.decodeIfPresent(
-            Set<WritingDocumentID>.self, forKey: .trashedDocumentIDs) ?? []
+            Set<WritingDocumentID>.self, forKey: .trashedDocumentIDs
+        ) ?? []
         assets = try container.decodeIfPresent([ProjectAssetRecord].self, forKey: .assets) ?? []
         legacySource = try container.decodeIfPresent(ProjectFileRecord.self, forKey: .legacySource)
         userData = try container.decodeIfPresent([String: ProjectFileRecord].self, forKey: .userData) ?? [:]
@@ -95,7 +103,8 @@ public struct ProjectManifest: Codable, Equatable, Sendable {
         try container.encode(documents, forKey: .documents)
         try container.encode(
             trashedDocumentIDs.sorted { $0.rawValue.uuidString < $1.rawValue.uuidString },
-            forKey: .trashedDocumentIDs)
+            forKey: .trashedDocumentIDs
+        )
         try container.encode(assets, forKey: .assets)
         try container.encodeIfPresent(legacySource, forKey: .legacySource)
         try container.encode(userData, forKey: .userData)

@@ -57,10 +57,6 @@ public struct VaultV2GitDiff: Equatable, Sendable {
         self.deletedPaths = deletedPaths
         self.modifiedFiles = modifiedFiles
     }
-
-    public var isEmpty: Bool {
-        addedPaths.isEmpty && deletedPaths.isEmpty && modifiedFiles.isEmpty
-    }
 }
 
 public struct VaultV2GitRestoreResult: Equatable, Sendable {
@@ -475,7 +471,7 @@ package enum VaultV2GitRepository {
     *~
     """
 
-    package struct BuiltVaultTree: Sendable {
+    package struct BuiltVaultTree {
         package let rootTreeSHA: String
         package let includedPaths: [String]
     }
@@ -760,8 +756,8 @@ package enum VaultV2GitRepository {
         }
         if resolvedParents.isEmpty, updateBranchHead,
            files.fileExists(at: refURL),
-           let existing = String(data: try files.read(refURL), encoding: .utf8)?
-               .trimmingCharacters(in: .whitespacesAndNewlines),
+           let existing = String(bytes: try files.read(refURL), encoding: .utf8)?
+           .trimmingCharacters(in: .whitespacesAndNewlines),
            ProjectGitRepository.commitObjectExists(sha: existing, at: vaultRoot, files: files) {
             resolvedParents = [existing]
         }
@@ -795,7 +791,10 @@ package enum VaultV2GitRepository {
             let headURL = try ProjectPaths.checked(".git/HEAD", under: vaultRoot)
             try files.writeAtomically(Data("ref: refs/heads/\(validatedBranch)\n".utf8), to: headURL)
         } else {
-            let syncRefURL = try ProjectPaths.checked(".git/refs/heads/remote-sync/\(validatedBranch)", under: vaultRoot)
+            let syncRefURL = try ProjectPaths.checked(
+                ".git/refs/heads/remote-sync/\(validatedBranch)",
+                under: vaultRoot
+            )
             try files.createDirectory(at: syncRefURL.deletingLastPathComponent())
             try files.writeAtomically(Data((commitSHA + "\n").utf8), to: syncRefURL)
         }
@@ -821,8 +820,8 @@ package enum VaultV2GitRepository {
         let validatedBranch = try validateBranchRefName(branch)
         let refURL = try ProjectPaths.checked(".git/refs/heads/\(validatedBranch)", under: vaultRoot)
         guard files.fileExists(at: refURL),
-              let headSHA = String(data: try files.read(refURL), encoding: .utf8)?
-                  .trimmingCharacters(in: .whitespacesAndNewlines),
+              let headSHA = String(bytes: try files.read(refURL), encoding: .utf8)?
+              .trimmingCharacters(in: .whitespacesAndNewlines),
               ProjectGitRepository.isValidSHA(headSHA) else {
             return []
         }
@@ -888,13 +887,13 @@ package enum VaultV2GitRepository {
             guard let nul = body[index...].firstIndex(of: 0) else {
                 throw ProjectStoreError.damagedFile(treeSHA)
             }
-            let header = String(data: body[index..<nul], encoding: .utf8) ?? ""
+            let header = String(bytes: body[index ..< nul], encoding: .utf8) ?? ""
             let shaStart = body.index(after: nul)
             guard body.distance(from: shaStart, to: body.endIndex) >= 20 else {
                 throw ProjectStoreError.damagedFile(treeSHA)
             }
             let shaEnd = body.index(shaStart, offsetBy: 20)
-            let entrySHA = body[shaStart..<shaEnd].map { String(format: "%02x", $0) }.joined()
+            let entrySHA = body[shaStart ..< shaEnd].map { String(format: "%02x", $0) }.joined()
             index = shaEnd
 
             guard let space = header.firstIndex(of: " ") else {
@@ -948,8 +947,8 @@ package enum VaultV2GitRepository {
                 relativePath: path,
                 beforeHash: ProjectDigest.hash(before),
                 afterHash: ProjectDigest.hash(after),
-                beforeText: isMarkdown ? String(data: before, encoding: .utf8) : nil,
-                afterText: isMarkdown ? String(data: after, encoding: .utf8) : nil
+                beforeText: isMarkdown ? String(bytes: before, encoding: .utf8) : nil,
+                afterText: isMarkdown ? String(bytes: after, encoding: .utf8) : nil
             ))
         }
 
@@ -988,7 +987,7 @@ package enum VaultV2GitRepository {
         let currentDurable = try scanDurableVaultFiles(at: vaultRoot, files: files)
 
         var safety: VaultV2GitSnapshotRecord?
-        if createSafetySnapshotFirst && !currentDurable.isEmpty {
+        if createSafetySnapshotFirst, !currentDurable.isEmpty {
             safety = try commitVaultSnapshot(
                 at: vaultRoot,
                 branch: branch,
@@ -1001,7 +1000,7 @@ package enum VaultV2GitRepository {
         // Write restored durable files atomically (manifest last for consistency).
         var restoredPaths: [String] = []
         for (path, data) in targetFiles.sorted(by: { $0.key < $1.key })
-        where path != VaultV2Layout.manifestRelativePath {
+            where path != VaultV2Layout.manifestRelativePath {
             let destURL = try VaultV2PathSafety.checked(path, under: vaultRoot)
             try files.createDirectory(at: destURL.deletingLastPathComponent())
             try files.writeAtomically(data, to: destURL)
@@ -1055,7 +1054,7 @@ package enum VaultV2GitRepository {
         branch: String,
         body: Data
     ) -> ProjectGitCommitRecord? {
-        guard let text = String(data: body, encoding: .utf8) else { return nil }
+        guard let text = String(bytes: body, encoding: .utf8) else { return nil }
         let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         var treeSHA: String?
         var parents: [String] = []
@@ -1079,11 +1078,10 @@ package enum VaultV2GitRepository {
             }
         }
         guard let resolvedTreeSHA = treeSHA else { return nil }
-        let message: String
-        if let start = messageStartIndex, start < lines.count {
-            message = lines[start...].joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        let message: String = if let start = messageStartIndex, start < lines.count {
+            lines[start...].joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
         } else {
-            message = ""
+            ""
         }
         return ProjectGitCommitRecord(
             sha: sha,

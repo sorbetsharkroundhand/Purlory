@@ -3,7 +3,7 @@ import Foundation
 import PurloryFoundation
 import PurloryIntelligence
 
-struct SourceSearchInput: Sendable {
+struct SourceSearchInput {
     let query: String
     let project: WritingProject
     let origin: ProjectRuntimeIdentity
@@ -56,13 +56,13 @@ final class SourceSearchController: ObservableObject {
         self.pageSize = max(1, pageSize)
         let index = session.sourceSearchIndex
         if let build {
-            self.buildPage = { input, offset, limit in
+            buildPage = { input, offset, limit in
                 let all = try await build(input)
                 let start = min(offset, all.count)
                 let end = min(start + limit, all.count)
                 return SourceSearchPage(
                     query: SearchQueryParser.parse(input.query),
-                    hits: Array(all[start..<end]),
+                    hits: Array(all[start ..< end]),
                     offset: offset,
                     limit: limit,
                     totalCount: all.count,
@@ -72,7 +72,7 @@ final class SourceSearchController: ObservableObject {
                 )
             }
         } else {
-            self.buildPage = { input, offset, limit in
+            buildPage = { input, offset, limit in
                 try await SourceSearch.search(
                     query: input.query,
                     in: input.project,
@@ -101,17 +101,24 @@ final class SourceSearchController: ObservableObject {
     func search(query raw: String, scope: SourceSearchScope) {
         cancelRequest()
         guard !isInvalidated, session.runtimeIdentity == origin, session.isEditorEditable,
-              let project = session.activeProject else { invalidate(); return }
+              let project = session.activeProject else { invalidate()
+            return
+        }
         let query = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { didChange?(); return }
+        guard !query.isEmpty else { didChange?()
+            return
+        }
         guard query.utf16.count <= 500 else {
-            errorMessage = "검색어를 조금 줄여 주세요."; didChange?(); return
+            errorMessage = "검색어를 조금 줄여 주세요."
+            didChange?()
+            return
         }
         let parsed = SearchQueryParser.parse(query)
         parsedQuery = parsed
         let input = SourceSearchInput(query: query, project: project, origin: origin, cursor: cursor, scope: scope)
         let current = ticket, delay = delay, buildPage = buildPage, pageSize = pageSize
-        isSearching = true; didChange?()
+        isSearching = true
+        didChange?()
         task = Task { [weak self] in
             do {
                 try await Task.sleep(for: delay)
@@ -123,21 +130,22 @@ final class SourceSearchController: ObservableObject {
                     try await worker.value
                 } onCancel: { worker.cancel() }
                 try Task.checkCancellation()
-                guard let self, self.ticket == current, !self.isInvalidated,
-                      self.session.runtimeIdentity == input.origin else { return }
-                self.task = nil
-                self.isSearching = false
-                self.preparedInput = input
-                self.parsedQuery = page.query
-                self.hits = page.hits
-                self.totalHitCount = page.totalCount
-                self.hasMore = page.hasMore
-                self.didChange?()
+                guard let self, ticket == current, !self.isInvalidated,
+                      session.runtimeIdentity == input.origin else { return }
+                task = nil
+                isSearching = false
+                preparedInput = input
+                parsedQuery = page.query
+                hits = page.hits
+                totalHitCount = page.totalCount
+                hasMore = page.hasMore
+                didChange?()
             } catch {
-                guard let self, self.ticket == current, !self.isInvalidated else { return }
-                self.task = nil; self.isSearching = false
-                if !(error is CancellationError) { self.errorMessage = "검색할 수 없어요. 다시 시도해 주세요." }
-                self.didChange?()
+                guard let self, ticket == current, !self.isInvalidated else { return }
+                task = nil
+                isSearching = false
+                if !(error is CancellationError) { errorMessage = "검색할 수 없어요. 다시 시도해 주세요." }
+                didChange?()
             }
         }
     }
@@ -167,37 +175,42 @@ final class SourceSearchController: ObservableObject {
                     try await worker.value
                 } onCancel: { worker.cancel() }
                 try Task.checkCancellation()
-                guard let self, self.ticket == current, !self.isInvalidated,
-                      self.session.runtimeIdentity == input.origin else { return }
-                self.loadMoreTask = nil
-                self.isLoadingMore = false
-                var existingIDs = Set(self.hits.map(\.id))
-                var merged = self.hits
+                guard let self, ticket == current, !self.isInvalidated,
+                      session.runtimeIdentity == input.origin else { return }
+                loadMoreTask = nil
+                isLoadingMore = false
+                var existingIDs = Set(hits.map(\.id))
+                var merged = hits
                 for hit in page.hits where existingIDs.insert(hit.id).inserted {
                     merged.append(hit)
                 }
-                self.hits = merged
-                self.totalHitCount = page.totalCount
-                self.hasMore = page.hasMore
-                self.didChange?()
+                hits = merged
+                totalHitCount = page.totalCount
+                hasMore = page.hasMore
+                didChange?()
             } catch {
-                guard let self, self.ticket == current, !self.isInvalidated else { return }
-                self.loadMoreTask = nil
-                self.isLoadingMore = false
+                guard let self, ticket == current, !self.isInvalidated else { return }
+                loadMoreTask = nil
+                isLoadingMore = false
                 if !(error is CancellationError) {
-                    self.errorMessage = "추가 결과를 불러올 수 없어요. 다시 시도해 주세요."
+                    errorMessage = "추가 결과를 불러올 수 없어요. 다시 시도해 주세요."
                 }
-                self.didChange?()
+                didChange?()
             }
         }
     }
 
-    func dismiss() { invalidate(); subscriptions.removeAll() }
+    func dismiss() {
+        invalidate()
+        subscriptions.removeAll()
+    }
 
     private func cancelRequest() {
         ticket += 1
-        task?.cancel(); task = nil
-        loadMoreTask?.cancel(); loadMoreTask = nil
+        task?.cancel()
+        task = nil
+        loadMoreTask?.cancel()
+        loadMoreTask = nil
         hits = []
         totalHitCount = 0
         hasMore = false
@@ -210,7 +223,9 @@ final class SourceSearchController: ObservableObject {
 
     private func invalidate() {
         guard !isInvalidated else { return }
-        cancelRequest(); isInvalidated = true
-        didChange?(); didInvalidate?()
+        cancelRequest()
+        isInvalidated = true
+        didChange?()
+        didInvalidate?()
     }
 }

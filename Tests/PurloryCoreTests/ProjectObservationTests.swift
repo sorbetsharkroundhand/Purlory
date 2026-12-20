@@ -1,14 +1,19 @@
 import Observation
-import XCTest
-@testable import PurloryFoundation
 @testable import PurloryCore
+@testable import PurloryFoundation
 @testable import PurloryWorkspaceUI
+import XCTest
 
 final class ObservationFlag: @unchecked Sendable {
     private let lock = NSLock()
     private var value = false
-    var changed: Bool { lock.withLock { value } }
-    func mark() { lock.withLock { value = true } }
+    var changed: Bool {
+        lock.withLock { value }
+    }
+
+    func mark() {
+        lock.withLock { value = true }
+    }
 }
 
 @MainActor
@@ -42,7 +47,11 @@ final class ProjectObservationTests: XCTestCase {
         withObservationTracking { _ = session.selectedDocument?.source } onChange: { sourceChanged.mark() }
         withObservationTracking { _ = session.runtimeIdentity } onChange: { identityChanged.mark() }
         let source = DocumentSource(chunks: ["Changed ", "원고"])
-        session.updateDocumentSource(source, for: try XCTUnwrap(session.runtimeIdentity?.key), activationEpoch: session.activationEpoch)
+        session.updateDocumentSource(
+            source,
+            for: try XCTUnwrap(session.runtimeIdentity?.key),
+            activationEpoch: session.activationEpoch
+        )
         XCTAssertTrue(sourceChanged.changed)
         XCTAssertTrue(identityChanged.changed)
         XCTAssertEqual(source.materializationCount, 0)
@@ -71,13 +80,19 @@ final class ProjectObservationTests: XCTestCase {
             defaults.removePersistentDomain(forName: suite)
         }
     }
+
     private func fixture() async throws -> Fixture {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let suite = "Purlory-observation-\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         let session = ProjectSession(store: ProjectStore(root: root), defaults: defaults, autosaveDelay: .seconds(3600))
         let document = WritingDocument(id: WritingDocumentID(), title: "Draft", body: "Original", kind: .manuscript)
-        try await session.saveAndActivate(WritingProject(id: WritingProjectID(), title: "Project", mode: .general, documents: [document]))
+        try await session.saveAndActivate(WritingProject(
+            id: WritingProjectID(),
+            title: "Project",
+            mode: .general,
+            documents: [document]
+        ))
         return Fixture(session: session, root: root, defaults: defaults, suite: suite)
     }
 }

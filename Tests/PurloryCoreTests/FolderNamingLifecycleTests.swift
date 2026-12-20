@@ -1,8 +1,7 @@
-@testable import PurloryIntelligence
-import XCTest
-
 @testable import PurloryCore
+@testable import PurloryIntelligence
 @testable import PurloryWorkspaceUI
+import XCTest
 
 /// 폴더 이름 생성 태스크 수명주기 (이슈 #47).
 ///
@@ -11,10 +10,9 @@ import XCTest
 /// 물러나 stale 결과를 적용하지 않는다.
 @MainActor
 final class FolderNamingLifecycleTests: XCTestCase {
-
-    func test취소시스피너를즉시해제하고태스크를끝낸다() async throws {
+    func test취소시스피너를즉시해제하고태스크를끝낸다() async {
         let settings = CompletionSettings()
-        settings.autocompleteEnabled = false  // 실제 네트워크 유발 방지
+        settings.autocompleteEnabled = false // 실제 네트워크 유발 방지
         let completion = CompletionController(settings: settings)
         let folderID = UUID()
 
@@ -25,7 +23,8 @@ final class FolderNamingLifecycleTests: XCTestCase {
         XCTAssertTrue(task.isCancelled, "행 소멸 취소가 태스크에 전파되지 않았다")
         XCTAssertFalse(
             completion.namingFolderIDs.contains(folderID),
-            "취소 후에도 스피너가 남아 있다")
+            "취소 후에도 스피너가 남아 있다"
+        )
 
         // 취소된 태스크는 스스로 물러난다 — 결과 적용 없이 종료 대기.
         _ = await task.result

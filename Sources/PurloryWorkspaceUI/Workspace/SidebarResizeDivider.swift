@@ -1,7 +1,7 @@
 import AppKit
-import SwiftUI
 import PurloryInference
 import PurloryIntelligence
+import SwiftUI
 
 /// 사이드바-에디터 사이 커스텀 분할 divider — 근접 감지·확대 히트영역·리사이즈 커서.
 ///
@@ -69,20 +69,31 @@ final class DividerHandleView: NSView {
     var onDragPreview: ((CGFloat?) -> Void)?
     var onDragSettled: (() -> Void)?
 
-    // NSAccessibility 프로토콜 위트니스 중 상위에 선언이 있는 것(isAccessibility·
-    // Role·Label)만 override이고, 값·증감(NSAccessibilityValue/Incrementor
-    // 프로토콜 기본 구현)은 키워드 없이 대체한다.
-    override func isAccessibilityElement() -> Bool { true }
-    override func accessibilityRole() -> NSAccessibility.Role? { .slider }
-    override func accessibilityLabel() -> String? { "사이드바 너비" }
+    /// NSAccessibility 프로토콜 위트니스 중 상위에 선언이 있는 것(isAccessibility·
+    /// Role·Label)만 override이고, 값·증감(NSAccessibilityValue/Incrementor
+    /// 프로토콜 기본 구현)은 키워드 없이 대체한다.
+    override func isAccessibilityElement() -> Bool {
+        true
+    }
+
+    override func accessibilityRole() -> NSAccessibility.Role? {
+        .slider
+    }
+
+    override func accessibilityLabel() -> String? {
+        "사이드바 너비"
+    }
+
     override func accessibilityValue() -> Any? {
         Int(currentWidth?() ?? 0)
     }
-    // 증감은 NSAccessibilityIncrementor/Decrementor 프로토콜 기본 구현 대체 —
-    // 상위 클래스 선언이 없어 override 키워드를 쓰지 않는다.
+
+    /// 증감은 NSAccessibilityIncrementor/Decrementor 프로토콜 기본 구현 대체 —
+    /// 상위 클래스 선언이 없어 override 키워드를 쓰지 않는다.
     func accessibilityIncrement() {
         adjust(by: 20)
     }
+
     func accessibilityDecrement() {
         if (currentWidth?() ?? minWidth) <= minWidth + 0.5, let onCollapse {
             onCollapse()
@@ -98,10 +109,17 @@ final class DividerHandleView: NSView {
         onWidthChange(next)
         // 값 변화를 VoiceOver에 알린다 — 슬라이더 규약 (요구사항 §33의 로컬 원칙).
         NSAccessibility.post(
-            element: self, notification: .valueChanged)
+            element: self, notification: .valueChanged
+        )
     }
-    var idleLineColor: NSColor = .clear { didSet { needsDisplay = true } }
-    var nearLineColor: NSColor = .clear { didSet { needsDisplay = true } }
+
+    var idleLineColor: NSColor = .clear {
+        didSet { needsDisplay = true }
+    }
+
+    var nearLineColor: NSColor = .clear {
+        didSet { needsDisplay = true }
+    }
 
     /// 확대 히트영역 반폭 — near/dragging에서 여기까지 클릭을 잡고 resize 커서.
     private let expandedHalf: CGFloat = 9
@@ -112,7 +130,10 @@ final class DividerHandleView: NSView {
     private var state: State = .idle {
         didSet { if oldValue != state { needsDisplay = true } }
     }
-    private var isActive: Bool { state != .idle }
+
+    private var isActive: Bool {
+        state != .idle
+    }
 
     private var trackingArea: NSTrackingArea?
     private var dragStartMouseX: CGFloat = 0
@@ -127,14 +148,15 @@ final class DividerHandleView: NSView {
         let area = NSTrackingArea(
             rect: bounds,
             options: [.activeInKeyWindow, .mouseEnteredAndExited, .mouseMoved],
-            owner: self, userInfo: nil)
+            owner: self, userInfo: nil
+        )
         addTrackingArea(area)
         trackingArea = area
     }
 
-    // idle에선 ±3pt만, near/dragging에선 ±9pt만 claim한다. 그 밖의 점은 nil을
-    // 반환해 아래 패널(사이드바·에디터)로 클릭이 통과한다 — 넓은 존이 평상시
-    // 다른 interaction을 가로채지 않게 하는 핵심.
+    /// idle에선 ±3pt만, near/dragging에선 ±9pt만 claim한다. 그 밖의 점은 nil을
+    /// 반환해 아래 패널(사이드바·에디터)로 클릭이 통과한다 — 넓은 존이 평상시
+    /// 다른 interaction을 가로채지 않게 하는 핵심.
     override func hitTest(_ point: NSPoint) -> NSView? {
         let local = convert(point, from: superview)
         guard bounds.contains(local) else { return nil }

@@ -1,14 +1,14 @@
 import Foundation
 import PurloryInference
 
-extension ContextAssembler {
-    package static func assembleRaw(
+package extension ContextAssembler {
+    static func assembleRaw(
         prefix: String, prefixStartUTF16: Int, style: PromptStyle,
         mode: GhostContextMode, counter: TokenCounter?, budget: Int?,
         document: DocumentContext?, knowledge: KnowledgeSnapshot?,
         originalNameAnchors: OriginalNameAnchorIndex?
     ) -> (prompt: AssembledPrompt, report: ContextReport) {
-        var window = String(prefix.suffix(12_000))
+        var window = String(prefix.suffix(12000))
         func prompt(_ text: String, quote: String? = nil) -> AssembledPrompt {
             let evidence = quote.map { "[이전 원문]\n" + $0 + "\n\n" } ?? ""
             switch style {
@@ -27,18 +27,18 @@ extension ContextAssembler {
         }
         let end = max(0, prefixStartUTF16) + prefix.utf16.count
         var report = ContextReport(items: [], contextMode: mode,
-            rawUTF16Range: (end - window.utf16.count)..<end)
+                                   rawUTF16Range: (end - window.utf16.count) ..< end)
         let controls = Controls(knowledge)
         if mode == .rawWithNameAnchor, document?.kind == .novel,
-            let index = originalNameAnchors, index.documentID == document?.entryID,
-            let anchor = index.latest(in: window, startingAt: end - window.utf16.count),
-            controls.allows(anchor.stableKey),
-            counter.map({ cost(window, counter: $0, quote: anchor.evidence.quote)
-                <= max(0, budget ?? defaultPromptTokenBudget) }) ?? true {
+           let index = originalNameAnchors, index.documentID == document?.entryID,
+           let anchor = index.latest(in: window, startingAt: end - window.utf16.count),
+           controls.allows(anchor.stableKey),
+           counter.map({ cost(window, counter: $0, quote: anchor.evidence.quote)
+                   <= max(0, budget ?? defaultPromptTokenBudget) }) ?? true {
             report.items.append(.init(kind: .originalNameAnchor, text: anchor.evidence.quote,
-                jumpQuery: anchor.evidence.quote, jumpUTF16: anchor.evidence.utf16Hint,
-                stableKey: anchor.stableKey, pinned: controls.pinned(anchor.stableKey),
-                evidence: anchor.evidence))
+                                      jumpQuery: anchor.evidence.quote, jumpUTF16: anchor.evidence.utf16Hint,
+                                      stableKey: anchor.stableKey, pinned: controls.pinned(anchor.stableKey),
+                                      evidence: anchor.evidence))
             if style == .continuation { report.fixedPrefix = "[이전 원문]\n" + anchor.evidence.quote + "\n\n" }
             return (prompt(window, quote: anchor.evidence.quote), report)
         }
@@ -47,7 +47,7 @@ extension ContextAssembler {
 
     /// Prefer a word boundary, but always make progress for unbroken input.
     /// String indices preserve grapheme clusters; source ranges use UTF-16.
-    package static func rawSuffixTrimmed(_ text: String) -> String {
+    static func rawSuffixTrimmed(_ text: String) -> String {
         guard !text.isEmpty else { return text }
         let keep = Int(Double(text.count) * 0.8)
         guard keep > 0 else { return "" }

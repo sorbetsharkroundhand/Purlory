@@ -1,7 +1,7 @@
 import AppKit
-import XCTest
 @testable import PurloryCore
 @testable import PurloryWorkspaceUI
+import XCTest
 
 @MainActor final class WorkspaceMotionContinuityTests: XCTestCase {
     func testCollapsedPouchTracksEachPointerMoveAtItsGrabOffset() async throws {
@@ -10,7 +10,8 @@ import XCTest
             defer { h.close() }
             h.window.makeKeyAndOrderFront(nil)
             let pouch = try XCTUnwrap(h.requests.pouch)
-            pouch.collapse(); pouch.reduceMotion = reduced
+            pouch.collapse()
+            pouch.reduceMotion = reduced
             let panel = try XCTUnwrap(pouch.panel)
             let screen = try XCTUnwrap(h.window.screen ?? NSScreen.main).visibleFrame
             let start = CGPoint(x: panel.frame.minX + 8, y: panel.frame.minY + 11)
@@ -44,9 +45,9 @@ import XCTest
         let rect = try XCTUnwrap(canvas.hosts[.document(id)]?.frame)
         let existing = Set(NSApp.windows.map(ObjectIdentifier.init))
         canvas.beginPanelDrag(.document(id), event: try event(.leftMouseDown, in: canvas,
-            at: CGPoint(x: rect.midX, y: rect.minY + 16)))
+                                                              at: CGPoint(x: rect.midX, y: rect.minY + 16)))
         canvas.continuePanelDrag(try event(.leftMouseDragged, in: canvas,
-            at: CGPoint(x: rect.midX, y: rect.minY + 100)))
+                                           at: CGPoint(x: rect.midX, y: rect.minY + 100)))
         let pill = try XCTUnwrap(NSApp.windows.compactMap { $0 as? NSPanel }.first {
             !existing.contains(ObjectIdentifier($0)) && $0.contentView is NSVisualEffectView
         })
@@ -67,10 +68,12 @@ import XCTest
         let editor = try await h.editor()
         var time = 0.0
         canvas.frameAnimationTime = { time }
-        model.toggle(.characters); await h.layout()
+        model.toggle(.characters)
+        await h.layout()
         let host = try XCTUnwrap(canvas.hosts[.document(id)])
         let destination = try XCTUnwrap(canvas.geometry.tiles[.document(id)])
-        time = 0.04; canvas.stepFrames()
+        time = 0.04
+        canvas.stepFrames()
         let visible = host.frame
         XCTAssertNotEqual(visible, destination)
         let point = CGPoint(x: visible.minX + 40, y: visible.minY + 16)
@@ -80,9 +83,11 @@ import XCTest
         XCTAssertEqual(model.baseDragGeometry?.tiles[.document(id)], visible)
         let column = try XCTUnwrap(model.layout.columns.firstIndex { $0.slots.contains { $0.tile == .document(id) } })
         XCTAssertEqual(model.baseDragGeometry?.columns[column], visible,
-            "Column drop boundaries must follow the same visible frame as their tile")
+                       "Column drop boundaries must follow the same visible frame as their tile")
         canvas.finishPanelDrag(try event(.leftMouseUp, in: canvas, at: point))
-        time = 1; canvas.stepFrames(); await h.layout()
+        time = 1
+        canvas.stepFrames()
+        await h.layout()
         XCTAssertEqual(host.frame, destination)
         let retained = try await h.editor()
         XCTAssertTrue(retained === editor)
@@ -98,18 +103,24 @@ import XCTest
         let original = host.frame
         var time = 0.0
         canvas.frameAnimationTime = { time }
-        model.toggle(.characters); await h.layout()
-        time = 0.04; canvas.stepFrames()
+        model.toggle(.characters)
+        await h.layout()
+        time = 0.04
+        canvas.stepFrames()
         let previousWidth = host.frame.width
-        time = 0.05; canvas.stepFrames()
+        time = 0.05
+        canvas.stepFrames()
         let reversing = host.frame
         XCTAssertLessThan(reversing.width, previousWidth)
-        model.toggle(.characters); await h.layout()
+        model.toggle(.characters)
+        await h.layout()
         XCTAssertEqual(host.frame, reversing)
-        time = 0.051; canvas.stepFrames()
+        time = 0.051
+        canvas.stepFrames()
         XCTAssertLessThan(host.frame.width, reversing.width,
-            "Retargeting must carry the current velocity before gently reversing")
-        time = 1; canvas.stepFrames()
+                          "Retargeting must carry the current velocity before gently reversing")
+        time = 1
+        canvas.stepFrames()
         XCTAssertEqual(host.frame, original)
     }
 
@@ -120,8 +131,10 @@ import XCTest
         let id = try XCTUnwrap(h.fixture.session.selectedDocumentID)
         var time = 0.0
         canvas.frameAnimationTime = { time }
-        model.toggle(.characters); await h.layout()
-        time = 0.04; canvas.stepFrames()
+        model.toggle(.characters)
+        await h.layout()
+        time = 0.04
+        canvas.stepFrames()
         canvas.reduceMotion = true
         canvas.stepFrames()
         XCTAssertEqual(canvas.hosts[.document(id)]?.frame, canvas.geometry.tiles[.document(id)])
@@ -133,20 +146,28 @@ import XCTest
         h.fixture.session.updateSelectedDocumentBody(String(repeating: "A short manuscript paragraph.\n", count: 120))
         h.window.makeKeyAndOrderFront(nil)
         let editor = try await h.editor()
-        h.window.makeFirstResponder(editor); await h.layout()
+        h.window.makeFirstResponder(editor)
+        await h.layout()
         let scroll = try XCTUnwrap(editor.enclosingScrollView)
         scroll.contentView.scroll(to: CGPoint(x: 0, y: 180))
         let model = try XCTUnwrap(h.requests.spatialWorkspace), canvas = try XCTUnwrap(model.canvas)
         var time = 0.0
         canvas.frameAnimationTime = { time }
-        model.toggle(.characters); await h.layout()
-        time = 0.04; canvas.stepFrames(); await h.layout()
+        model.toggle(.characters)
+        await h.layout()
+        time = 0.04
+        canvas.stepFrames()
+        await h.layout()
         XCTAssertEqual(scroll.contentView.bounds.minY, 180, accuracy: 0.1)
         scroll.contentView.scroll(to: CGPoint(x: 0, y: 260))
-        time = 0.08; canvas.stepFrames(); await h.layout()
+        time = 0.08
+        canvas.stepFrames()
+        await h.layout()
         XCTAssertEqual(scroll.contentView.bounds.minY, 260, accuracy: 0.1,
-            "Reflow must preserve a reader's newer scroll input, not a stale starting offset")
-        time = 1; canvas.stepFrames(); await h.layout()
+                       "Reflow must preserve a reader's newer scroll input, not a stale starting offset")
+        time = 1
+        canvas.stepFrames()
+        await h.layout()
         XCTAssertEqual(scroll.contentView.bounds.minY, 260, accuracy: 0.1)
     }
 
@@ -175,7 +196,7 @@ import XCTest
         try await Task.sleep(for: .milliseconds(300))
         XCTAssertTrue(model.isDragging)
         XCTAssertEqual(host.alphaValue, 0.35, accuracy: 0.01,
-            "Canceled snapshot completion must not overwrite the next gesture's appearance")
+                       "Canceled snapshot completion must not overwrite the next gesture's appearance")
         canvas.cancelInteraction()
         XCTAssertEqual(host.alphaValue, 1)
     }
@@ -189,8 +210,10 @@ import XCTest
         let b = try XCTUnwrap(h.fixture.session.createDocument(title: "Target"))
         h.fixture.session.updateSelectedDocumentBody("> Target\nAnother paragraph\n")
         let model = try XCTUnwrap(h.requests.spatialWorkspace)
-        var split = model.layout; split.move(.document(b), to: .after(.document(a)))
-        model.setLayout(split); await h.layout()
+        var split = model.layout
+        split.move(.document(b), to: .after(.document(a)))
+        model.setLayout(split)
+        await h.layout()
         let project = try XCTUnwrap(h.fixture.session.activeProject?.id)
         let source = try XCTUnwrap(h.requests.editor(for: .init(projectID: project, documentID: a)))
         let target = try XCTUnwrap(h.requests.editor(for: .init(projectID: project, documentID: b)))
@@ -201,13 +224,13 @@ import XCTest
         let offset = (source.string as NSString).range(of: "이동🙂").location
         let grip = try XCTUnwrap(interaction.paragraphGrip(at: offset))
         XCTAssertTrue(interaction.mouseDown(try event(.leftMouseDown, in: source,
-            at: CGPoint(x: grip.midX, y: grip.midY), modifiers: [.option])))
+                                                      at: CGPoint(x: grip.midX, y: grip.midY), modifiers: [.option])))
         for y in [rect.minY + 1, rect.maxY - 1] {
             XCTAssertTrue(interaction.mouseDragged(try event(.leftMouseDragged, in: target,
-                at: CGPoint(x: rect.midX, y: y), modifiers: [.option])))
+                                                             at: CGPoint(x: rect.midX, y: y), modifiers: [.option])))
             try await Task.sleep(for: .milliseconds(60))
             XCTAssertTrue(try XCTUnwrap(target.textStorage).isEqual(to: original),
-                "Insertion feedback must not rewrite manuscript paragraph attributes")
+                          "Insertion feedback must not rewrite manuscript paragraph attributes")
             XCTAssertEqual(targetInteraction.paragraphRect(at: 0), rect)
         }
         interaction.detach()
@@ -218,7 +241,8 @@ import XCTest
     private func event(_ type: NSEvent.EventType, in view: NSView, at point: CGPoint,
                        modifiers: NSEvent.ModifierFlags = []) throws -> NSEvent {
         try XCTUnwrap(NSEvent.mouseEvent(with: type, location: view.convert(point, to: nil),
-            modifierFlags: modifiers, timestamp: 1, windowNumber: try XCTUnwrap(view.window).windowNumber,
-            context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+                                         modifierFlags: modifiers, timestamp: 1,
+                                         windowNumber: try XCTUnwrap(view.window).windowNumber,
+                                         context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
     }
 }

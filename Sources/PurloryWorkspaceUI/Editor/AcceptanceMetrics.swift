@@ -1,6 +1,6 @@
 import Foundation
-import PurloryFoundation
 import PurloryDocumentEngine
+import PurloryFoundation
 import PurloryInference
 
 /// 실사용 수락률 지표 (M7, PLAN §13 온라인 지표) — **로컬 전용, 원격 전송 절대
@@ -14,16 +14,16 @@ import PurloryInference
 /// 기록은 제안 단위 사건(노출·수락·거절)이라 분당 몇 건 수준 — 키 입력 경로가
 /// 아니다. 그래도 파일 IO는 전용 직렬 큐로 보내 메인을 안 막는다.
 public enum AcceptanceMetrics {
-
     public enum Event: String, Codable, Sendable {
-        case shown  // 고스트가 화면에 나타남
-        case acceptedFull = "accepted_full"  // Tab 전체 수락
-        case acceptedWord = "accepted_word"  // → 한 단어 수락 (단어마다 1건)
-        case dismissed  // 편집·Esc·커서 이동으로 사라짐
+        case shown // 고스트가 화면에 나타남
+        case acceptedFull = "accepted_full" // Tab 전체 수락
+        case acceptedWord = "accepted_word" // → 한 단어 수락 (단어마다 1건)
+        case dismissed // 편집·Esc·커서 이동으로 사라짐
     }
 
     private static let queue = DispatchQueue(
-        label: "purlory.metrics", qos: .utility)
+        label: "purlory.metrics", qos: .utility
+    )
 
     /// One displayed suggestion; decisions keep its original measured strategy.
     public struct Opportunity: Sendable {
@@ -35,10 +35,14 @@ public enum AcceptanceMetrics {
         public let modelID: String?
         public init(mode: String, contextMode: GhostContextMode, latencyMs: Int,
                     firstChunkMs: Int?, modelID: String?) {
-            self.mode = mode; self.contextMode = contextMode; self.latencyMs = latencyMs
-            self.firstChunkMs = firstChunkMs; self.modelID = modelID
+            self.mode = mode
+            self.contextMode = contextMode
+            self.latencyMs = latencyMs
+            self.firstChunkMs = firstChunkMs
+            self.modelID = modelID
         }
     }
+
     private struct Record: Encodable {
         let ts: String
         let event: Event
@@ -49,12 +53,13 @@ public enum AcceptanceMetrics {
         let firstChunkMs: Int?
         let modelID: String?
     }
+
     public static func log(_ event: Event, opportunity: Opportunity,
                            storageLocation: PurloryStorageLocation = .standard) {
         append(Record(ts: ISO8601DateFormatter().string(from: .now), event: event,
-            mode: opportunity.mode, latencyMs: opportunity.latencyMs,
-            contextMode: opportunity.contextMode, opportunityID: opportunity.id,
-            firstChunkMs: opportunity.firstChunkMs, modelID: opportunity.modelID), to: storageLocation)
+                      mode: opportunity.mode, latencyMs: opportunity.latencyMs,
+                      contextMode: opportunity.contextMode, opportunityID: opportunity.id,
+                      firstChunkMs: opportunity.firstChunkMs, modelID: opportunity.modelID), to: storageLocation)
     }
 
     /// 사건 한 줄 append — 실패는 조용히 버린다 (지표가 글쓰기를 방해하면 본말전도).
@@ -63,9 +68,10 @@ public enum AcceptanceMetrics {
         storageLocation: PurloryStorageLocation = .standard
     ) {
         append(Record(ts: ISO8601DateFormatter().string(from: .now), event: event,
-            mode: mode, latencyMs: latencyMs, contextMode: nil, opportunityID: nil,
-            firstChunkMs: nil, modelID: nil), to: storageLocation)
+                      mode: mode, latencyMs: latencyMs, contextMode: nil, opportunityID: nil,
+                      firstChunkMs: nil, modelID: nil), to: storageLocation)
     }
+
     private static func append(_ record: Record, to storageLocation: PurloryStorageLocation) {
         let url = storageLocation.metricsFileURL
         queue.async {
@@ -73,7 +79,8 @@ public enum AcceptanceMetrics {
             data.append(0x0A)
             if !FileManager.default.fileExists(atPath: url.path) {
                 try? FileManager.default.createDirectory(
-                    at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    at: url.deletingLastPathComponent(), withIntermediateDirectories: true
+                )
                 try? data.write(to: url)
                 return
             }
@@ -123,6 +130,7 @@ public enum AcceptanceMetrics {
             let values = latencies.sorted()
             return values[(values.count - 1) / 2]
         }
+
         fileprivate mutating func note(_ event: Event, latency: Int?) {
             switch event {
             case .shown:
@@ -144,9 +152,9 @@ public enum AcceptanceMetrics {
         }
         for line in text.split(separator: "\n") {
             guard let data = line.data(using: .utf8),
-                let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                let eventRaw = json["event"] as? String,
-                let event = Event(rawValue: eventRaw)
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let eventRaw = json["event"] as? String,
+                  let event = Event(rawValue: eventRaw)
             else { continue }
             let mode = json["mode"] as? String ?? "?"
             var modeStats = summary.byMode[mode] ?? (0, 0)

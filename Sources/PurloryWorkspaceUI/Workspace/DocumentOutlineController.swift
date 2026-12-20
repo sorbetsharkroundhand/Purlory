@@ -3,7 +3,7 @@ import Foundation
 import PurloryFoundation
 import PurloryIntelligence
 
-struct PreparedDocumentOutline: Equatable, Sendable {
+struct PreparedDocumentOutline: Equatable {
     let identity: ProjectRuntimeIdentity
     let projection: DocumentOutlineProjection
 }
@@ -26,9 +26,13 @@ final class DocumentOutlineController: ObservableObject {
         try await Task.sleep(for: .milliseconds(350))
     }, project: (@Sendable (ProjectDocumentSnapshot) async throws -> DocumentOutlineProjection)? = nil) {
         let worker = DocumentOutlineProjector()
-        self.project = project ?? { try await worker.project($0) }; self.sleep = sleep
+        self.project = project ?? { try await worker.project($0) }
+        self.sleep = sleep
         if observeEnergy {
-            for name in [Notification.Name.NSProcessInfoPowerStateDidChange, ProcessInfo.thermalStateDidChangeNotification] {
+            for name in [
+                Notification.Name.NSProcessInfoPowerStateDidChange,
+                ProcessInfo.thermalStateDidChangeNotification
+            ] {
                 NotificationCenter.default.publisher(for: name).sink { [weak self] _ in
                     Task { @MainActor in self?.refreshEnergyPolicy() }
                 }.store(in: &observations)
@@ -36,57 +40,86 @@ final class DocumentOutlineController: ObservableObject {
             refreshEnergyPolicy()
         }
     }
+
     func update(_ next: ProjectDocumentSnapshot?) {
         guard snapshot?.identity != next?.identity else { return }
-        snapshot = next; schedule()
+        snapshot = next
+        schedule()
     }
+
     func setForegroundBusy(_ busy: Bool) {
         guard foregroundBusy != busy else { return }
-        foregroundBusy = busy; schedule()
+        foregroundBusy = busy
+        schedule()
     }
+
     func setPolicyPaused(_ paused: Bool) {
         guard policyPaused != paused else { return }
-        policyPaused = paused; schedule()
+        policyPaused = paused
+        schedule()
     }
+
     private func refreshEnergyPolicy() {
         let info = ProcessInfo.processInfo
         setPolicyPaused(info.isLowPowerModeEnabled || info.thermalState == .serious || info.thermalState == .critical)
     }
+
     private func invalidate() {
-        epoch &+= 1; workTask?.cancel(); workTask = nil
+        epoch &+= 1
+        workTask?.cancel()
+        workTask = nil
         if prepared != nil { prepared = nil }
         if currentHeadingID != nil { currentHeadingID = nil }
     }
+
     private func setStatus(_ next: Status) {
         if status != next { status = next }
     }
+
     private func schedule() {
         invalidate()
-        guard let snapshot else { setStatus(.idle); return }
-        guard !foregroundBusy, !policyPaused else { setStatus(.paused); return }
+        guard let snapshot else { setStatus(.idle)
+            return
+        }
+        guard !foregroundBusy, !policyPaused else { setStatus(.paused)
+            return
+        }
         setStatus(.checking)
         let owned = epoch, sleep = sleep, project = project
         workTask = Task(priority: .utility) { [weak self] in
             do {
-                try await sleep(); try Task.checkCancellation()
+                try await sleep()
+                try Task.checkCancellation()
                 let projection = try await project(snapshot)
-                guard let self, !Task.isCancelled, self.epoch == owned,
+                guard let self, !Task.isCancelled, epoch == owned,
                       self.snapshot?.identity == snapshot.identity else { return }
-                self.prepared = .init(identity: snapshot.identity, projection: projection)
-                self.setStatus(.idle); self.workTask = nil
+                prepared = .init(identity: snapshot.identity, projection: projection)
+                setStatus(.idle)
+                workTask = nil
             } catch {
-                guard let self, !Task.isCancelled, self.epoch == owned else { return }
-                self.setStatus(.unavailable); self.workTask = nil
+                guard let self, !Task.isCancelled, epoch == owned else { return }
+                setStatus(.unavailable)
+                workTask = nil
             }
         }
     }
-    func stop() { snapshot = nil; invalidate(); setStatus(.idle) }
+
+    func stop() {
+        snapshot = nil
+        invalidate()
+        setStatus(.idle)
+    }
+
     func notePosition(_ offset: Int?, identity: ProjectRuntimeIdentity?) {
-        let next: Int?
-        if let prepared, prepared.identity == identity, let offset, offset >= 0 {
-            next = prepared.projection.currentHeading(at: offset)?.id
-        } else { next = nil }
+        let next: Int? = if let prepared, prepared.identity == identity, let offset, offset >= 0 {
+            prepared.projection.currentHeading(at: offset)?.id
+        } else { nil }
         if currentHeadingID != next { currentHeadingID = next }
     }
-    func waitForCurrentWork() async { while let task = workTask { await task.value } }
+
+    func waitForCurrentWork() async {
+        while let task = workTask {
+            await task.value
+        }
+    }
 }

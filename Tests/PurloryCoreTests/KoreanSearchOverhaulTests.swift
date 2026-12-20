@@ -1,16 +1,15 @@
-import Foundation
-import SQLite3
 import Combine
-import XCTest
+import Foundation
 @testable import PurloryCore
-@testable import PurloryFoundation
-@testable import PurloryStorage
 @testable import PurloryDocumentEngine
+@testable import PurloryFoundation
 @testable import PurloryIntelligence
+@testable import PurloryStorage
 @testable import PurloryWorkspaceUI
+import SQLite3
+import XCTest
 
 final class KoreanSearchOverhaulTests: XCTestCase {
-
     // MARK: - 1. Korean Inflection Recall via Kiwi & 2-Char / English Parity
 
     func testKoreanInflectionRecallMatchesBaseAndConjugatedFormsBidirectionally() async throws {
@@ -58,8 +57,14 @@ final class KoreanSearchOverhaulTests: XCTestCase {
         XCTAssertTrue(basePage.usedLemmatization)
         let matchedTexts = basePage.hits.map(\.matchedText)
         XCTAssertTrue(matchedTexts.contains { $0.contains("달렸") }, "Expected '달렸다' in \(matchedTexts)")
-        XCTAssertTrue(matchedTexts.contains { $0.contains("달리") && $0.contains("고") }, "Expected '달리고' in \(matchedTexts)")
-        XCTAssertTrue(matchedTexts.contains { $0.contains("달리") && $0.contains("는") }, "Expected '달리는' in \(matchedTexts)")
+        XCTAssertTrue(
+            matchedTexts.contains { $0.contains("달리") && $0.contains("고") },
+            "Expected '달리고' in \(matchedTexts)"
+        )
+        XCTAssertTrue(
+            matchedTexts.contains { $0.contains("달리") && $0.contains("는") },
+            "Expected '달리는' in \(matchedTexts)"
+        )
         XCTAssertTrue(basePage.hits.allSatisfy { $0.documentID == doc1.id })
 
         // Reverse direction: inflected query "달렸다" also recalls "달리고" / "달리는" via shared lemma
@@ -222,7 +227,11 @@ final class KoreanSearchOverhaulTests: XCTestCase {
             options: SourceSearchOptions(scope: .project, limit: 20),
             index: index
         )
-        XCTAssertEqual(dedupPage.hits.count, 2, "Exact '달리다' and lemma '달렸다' must appear once each without duplicate ranges")
+        XCTAssertEqual(
+            dedupPage.hits.count,
+            2,
+            "Exact '달리다' and lemma '달렸다' must appear once each without duplicate ranges"
+        )
         XCTAssertEqual(dedupPage.hits[0].matchedText, "달리다")
         XCTAssertEqual(dedupPage.hits[0].reason, .literal)
         XCTAssertEqual(dedupPage.hits[1].matchedText, "달렸다")
@@ -240,7 +249,7 @@ final class KoreanSearchOverhaulTests: XCTestCase {
         XCTAssertEqual(parsed.negatedTerms, [.init(text: "폭풍", isPhrase: false, isNegated: true)])
         XCTAssertEqual(parsed.filters, [
             .init(field: .tag, value: "추격", isNegated: false),
-            .init(field: .scene, value: "항구의 밤", isNegated: false),
+            .init(field: .scene, value: "항구의 밤", isNegated: false)
         ])
         XCTAssertTrue(parsed.warnings.isEmpty)
 
@@ -252,7 +261,7 @@ final class KoreanSearchOverhaulTests: XCTestCase {
             "tag:",
             "scene:",
             "AND OR NOT NEAR * ^ ( ) : \"unclosed -",
-            "\"차가운 바람\" AND (foo:bar)",
+            "\"차가운 바람\" AND (foo:bar)"
         ] {
             let safe = SearchQueryParser.parse(malformed)
             XCTAssertEqual(safe.raw, malformed)
@@ -358,8 +367,8 @@ final class KoreanSearchOverhaulTests: XCTestCase {
         let store = ProjectStore(root: root)
 
         // Create 5 documents x 52 occurrences = 260 total hits (well beyond old 100/200 caps)
-        let documents = (0..<5).map { docIndex in
-            let lines = (0..<52).map { lineIndex in
+        let documents = (0 ..< 5).map { docIndex in
+            let lines = (0 ..< 52).map { lineIndex in
                 "문서\(docIndex) 줄\(lineIndex): 어두운 골목 끝에서 은빛 나침반이 반짝였다."
             }.joined(separator: "\n")
             return WritingDocument(
@@ -431,7 +440,7 @@ final class KoreanSearchOverhaulTests: XCTestCase {
             options: SourceSearchOptions(scope: .project, offset: 150, limit: 50),
             index: index
         )
-        XCTAssertEqual(replay.hits.map(\.id), Array(collected[150..<200]).map(\.id))
+        XCTAssertEqual(replay.hits.map(\.id), Array(collected[150 ..< 200]).map(\.id))
     }
 
     // MARK: - 5. Incremental Update, Cancellation, Schema Upgrade v1->v2 & Corrupt DB Recovery
@@ -454,23 +463,44 @@ final class KoreanSearchOverhaulTests: XCTestCase {
 
         // Seed a legacy v1 knowledge.sqlite3 with a valid sidecar record
         let dbURL = root.appendingPathComponent("\(project.id.rawValue.uuidString)/Intelligence/knowledge.sqlite3")
-        try FileManager.default.createDirectory(at: dbURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(
+            at: dbURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
         var sidecar = KnowledgeSidecar(scope: .project(projectID: project.id, documentID: doc1.id))
         sidecar.generation = 42
         let sidecarData = try JSONEncoder().encode(sidecar)
         try executeSQLite(at: dbURL) { db in
             try exec(db, "CREATE TABLE sidecars(scope TEXT PRIMARY KEY, metadata BLOB NOT NULL)")
-            try exec(db, "CREATE TABLE scene_records(scope TEXT NOT NULL, hash TEXT NOT NULL, digest TEXT NOT NULL, payload BLOB NOT NULL, PRIMARY KEY(scope,hash))")
-            try exec(db, "CREATE TABLE sources(id INTEGER PRIMARY KEY, scope TEXT NOT NULL UNIQUE, document_id TEXT NOT NULL, digest TEXT NOT NULL, body TEXT NOT NULL, literal_fallback INTEGER NOT NULL)")
-            try exec(db, "CREATE VIRTUAL TABLE source_fts USING fts5(body, content='sources', content_rowid='id', tokenize='trigram')")
+            try exec(
+                db,
+                "CREATE TABLE scene_records(scope TEXT NOT NULL, hash TEXT NOT NULL, digest TEXT NOT NULL, payload BLOB NOT NULL, PRIMARY KEY(scope,hash))"
+            )
+            try exec(
+                db,
+                "CREATE TABLE sources(id INTEGER PRIMARY KEY, scope TEXT NOT NULL UNIQUE, document_id TEXT NOT NULL, digest TEXT NOT NULL, body TEXT NOT NULL, literal_fallback INTEGER NOT NULL)"
+            )
+            try exec(
+                db,
+                "CREATE VIRTUAL TABLE source_fts USING fts5(body, content='sources', content_rowid='id', tokenize='trigram')"
+            )
             try exec(db, "PRAGMA user_version=1")
             var stmt: OpaquePointer?
             let key = "\(project.id.rawValue.uuidString)/\(doc1.id.rawValue.uuidString)"
-            XCTAssertEqual(sqlite3_prepare_v2(db, "INSERT INTO sidecars(scope,metadata) VALUES(?,?)", -1, &stmt, nil), SQLITE_OK)
+            XCTAssertEqual(
+                sqlite3_prepare_v2(db, "INSERT INTO sidecars(scope,metadata) VALUES(?,?)", -1, &stmt, nil),
+                SQLITE_OK
+            )
             defer { sqlite3_finalize(stmt) }
             let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
             _ = key.withCString { sqlite3_bind_text(stmt, 1, $0, -1, transient) }
-            _ = sidecarData.withUnsafeBytes { sqlite3_bind_blob(stmt, 2, $0.baseAddress, Int32(sidecarData.count), transient) }
+            _ = sidecarData.withUnsafeBytes { sqlite3_bind_blob(
+                stmt,
+                2,
+                $0.baseAddress,
+                Int32(sidecarData.count),
+                transient
+            ) }
             XCTAssertEqual(sqlite3_step(stmt), SQLITE_DONE)
         }
 
@@ -564,7 +594,7 @@ final class KoreanSearchOverhaulTests: XCTestCase {
         let f = try await LegacyBoundaryFixture()
         defer { f.cleanUp() }
 
-        let body = (0..<120).map { "문장 \($0): 은하수가 밤하늘에 펼쳐졌다." }.joined(separator: "\n")
+        let body = (0 ..< 120).map { "문장 \($0): 은하수가 밤하늘에 펼쳐졌다." }.joined(separator: "\n")
         f.session.updateSelectedDocumentBody(body)
         let identity = try XCTUnwrap(f.session.runtimeIdentity)
 
@@ -714,7 +744,8 @@ final class KoreanSearchOverhaulTests: XCTestCase {
         XCTAssertFalse(docPage2.hasMore)
         XCTAssertEqual(docPage2.results.map(\.documentID), [doc3.id])
 
-        // 6. Thermal / low-power pause gracefully disables heavy Kiwi lemmatization while keeping exact search functional
+        // 6. Thermal / low-power pause gracefully disables heavy Kiwi lemmatization while keeping exact search
+        // functional
         await index.setThermalOrLowPowerPaused(true)
         let constrainedPage = try await SourceSearch.search(
             query: "항구",
@@ -849,7 +880,8 @@ final class KoreanSearchOverhaulTests: XCTestCase {
         try await store.save(project)
         let index = ProjectSourceIndex(store: store)
 
-        // Empty-body title matches (both exact "달리다 초고" and inflected "어둠 속을 달렸다") AND inflected notes match ("달렸다") must all be returned
+        // Empty-body title matches (both exact "달리다 초고" and inflected "어둠 속을 달렸다") AND inflected notes match ("달렸다")
+        // must all be returned
         let page = try await SourceSearch.search(
             query: "달리다",
             in: project,
@@ -860,8 +892,14 @@ final class KoreanSearchOverhaulTests: XCTestCase {
         )
         let matchedDocIDs = Set(page.hits.map(\.documentID))
         XCTAssertTrue(matchedDocIDs.contains(emptyExactStub.id), "Empty-body exact title hit must not be dropped")
-        XCTAssertTrue(matchedDocIDs.contains(emptyInflectedStub.id), "Empty-body inflected title hit must not be dropped")
-        XCTAssertTrue(matchedDocIDs.contains(notesDoc.id), "Inflected Korean term in character notes must match via Kiwi lemmas")
+        XCTAssertTrue(
+            matchedDocIDs.contains(emptyInflectedStub.id),
+            "Empty-body inflected title hit must not be dropped"
+        )
+        XCTAssertTrue(
+            matchedDocIDs.contains(notesDoc.id),
+            "Inflected Korean term in character notes must match via Kiwi lemmas"
+        )
 
         // Empty-body title hit must still have valid snippet & title highlight
         let emptyHit = try XCTUnwrap(page.hits.first { $0.documentID == emptyExactStub.id })
@@ -891,9 +929,9 @@ final class KoreanSearchOverhaulTests: XCTestCase {
         let store = ProjectStore(root: root)
 
         var docs: [WritingDocument] = []
-        for idx in 0..<26 {
+        for idx in 0 ..< 26 {
             var lines = ["# 제\(idx + 1)장"]
-            for lineIdx in 0..<12 {
+            for lineIdx in 0 ..< 12 {
                 lines.append("장면 \(idx + 1)-\(lineIdx + 1): 오래된 은빛 나침반이 조용히 북쪽을 가리켰다.")
             }
             docs.append(WritingDocument(
@@ -1022,7 +1060,7 @@ final class KoreanSearchOverhaulTests: XCTestCase {
         let store = ProjectStore(root: root)
 
         var docs: [WritingDocument] = []
-        for idx in 0..<40 {
+        for idx in 0 ..< 40 {
             let repeated = String(repeating: "항구의 오래된 유물 조각을 조사했다.\n", count: 8)
             docs.append(WritingDocument(
                 id: WritingDocumentID(),
@@ -1053,7 +1091,8 @@ final class KoreanSearchOverhaulTests: XCTestCase {
         let missesAfterOracle = await index.searchSessionCacheMissCount
         XCTAssertEqual(missesAfterOracle, 1)
 
-        // Request 10-doc slices; session cache hits AND only 10 snippets materialize per page (out of 320 total occurrences).
+        // Request 10-doc slices; session cache hits AND only 10 snippets materialize per page (out of 320 total
+        // occurrences).
         let page1 = try await ProjectSearch.search(
             query: "유물",
             in: project,
@@ -1074,8 +1113,8 @@ final class KoreanSearchOverhaulTests: XCTestCase {
         XCTAssertTrue(page1.hasMore)
         XCTAssertEqual(page2.results.count, 10)
         XCTAssertEqual(page2.materializedResultCount, 10)
-        XCTAssertEqual(page1.results.map(\.documentID), Array(fullOracle.results[0..<10]).map(\.documentID))
-        XCTAssertEqual(page2.results.map(\.documentID), Array(fullOracle.results[10..<20]).map(\.documentID))
+        XCTAssertEqual(page1.results.map(\.documentID), Array(fullOracle.results[0 ..< 10]).map(\.documentID))
+        XCTAssertEqual(page2.results.map(\.documentID), Array(fullOracle.results[10 ..< 20]).map(\.documentID))
 
         let hitsAfterPages = await index.searchSessionCacheHitCount
         XCTAssertEqual(hitsAfterPages, 2)
@@ -1090,7 +1129,7 @@ final class KoreanSearchOverhaulTests: XCTestCase {
 
         let docs = [
             WritingDocument(id: WritingDocumentID(), title: "1장", body: "나침반이 북쪽을 가리켰다. 나침반을 잡았다.", kind: .manuscript),
-            WritingDocument(id: WritingDocumentID(), title: "2장", body: "낡은 나침반이 반짝였다.", kind: .manuscript),
+            WritingDocument(id: WritingDocumentID(), title: "2장", body: "낡은 나침반이 반짝였다.", kind: .manuscript)
         ]
         let project = WritingProject(id: WritingProjectID(), title: "경계 검증", mode: .fiction, documents: docs)
         try await store.save(project)
@@ -1172,7 +1211,7 @@ final class KoreanSearchOverhaulTests: XCTestCase {
 
         let docs = [
             WritingDocument(id: WritingDocumentID(), title: "1장", body: "나침반 하나, 나침반 둘, 나침반 셋.", kind: .manuscript),
-            WritingDocument(id: WritingDocumentID(), title: "2장", body: "나침반 넷.", kind: .manuscript),
+            WritingDocument(id: WritingDocumentID(), title: "2장", body: "나침반 넷.", kind: .manuscript)
         ]
         let project = WritingProject(id: WritingProjectID(), title: "오버플로 검증", mode: .fiction, documents: docs)
         try await store.save(project)

@@ -20,7 +20,7 @@ enum KnowledgeAnalysisPipeline {
             let sentence = line.trimmingCharacters(in: .whitespaces)
             snippets.append(sentence)
             total += sentence.count
-            if snippets.count >= 8 || total > 1_000 { break }
+            if snippets.count >= 8 || total > 1000 { break }
         }
         guard !snippets.isEmpty else { return nil }
         let note =
@@ -28,7 +28,8 @@ enum KnowledgeAnalysisPipeline {
                 system: KnowledgePromptCatalog.profileSystem,
                 user: KnowledgePromptCatalog.profileUser(name: name, snippets: snippets),
                 maxTokens: 96,
-                parameters: parameters)) ?? ""
+                parameters: parameters
+            )) ?? ""
         let collapsed = note
             .replacingOccurrences(of: "\n", with: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -52,15 +53,15 @@ enum KnowledgeAnalysisPipeline {
         gateStateProvider: (@Sendable () -> (thermalState: ProcessInfo.ThermalState, lowPowerModeEnabled: Bool))? = nil,
         publish: @Sendable @escaping (KnowledgeSnapshot) async -> Void,
         publishMetrics: @Sendable @escaping (BackgroundIndexer.KnowledgeMetrics) -> Void = { _ in },
-        /// 씬 단위 결정적 진행 (처리한 수, 전체 더티 수) — "지금 읽기" 표시용 (#35).
+        // 씬 단위 결정적 진행 (처리한 수, 전체 더티 수) — "지금 읽기" 표시용 (#35).
         progress: (@Sendable (Int, Int) -> Void)? = nil,
-        /// 게이트(열·저전력)로 보류될 때 사유 보고 (#35).
+        // 게이트(열·저전력)로 보류될 때 사유 보고 (#35).
         onBlocked: (@Sendable (String) -> Void)? = nil,
-        /// The only sidecar publication boundary. It revalidates pass ownership before
-        /// and after the write, so cancelled or switched work cannot keep publishing.
+        // The only sidecar publication boundary. It revalidates pass ownership before
+        // and after the write, so cancelled or switched work cannot keep publishing.
         commit: @Sendable @escaping (KnowledgeSidecar, Set<String>?) async -> Bool
     ) async {
-        // 게이트 차단은 조용히 return하지 않고 이유를 남긴다 (#35).
+        /// 게이트 차단은 조용히 return하지 않고 이유를 남긴다 (#35).
         func gateOrReport(_ deepFlag: Bool) -> Bool {
             let state = gateStateProvider?() ?? (
                 thermalState: ProcessInfo.processInfo.thermalState,
@@ -69,16 +70,16 @@ enum KnowledgeAnalysisPipeline {
             if KnowledgeSnapshotAssembler.gateAllows(
                 deep: deepFlag,
                 thermalState: state.thermalState,
-                lowPowerModeEnabled: state.lowPowerModeEnabled)
-            {
+                lowPowerModeEnabled: state.lowPowerModeEnabled
+            ) {
                 return true
             }
             if let reason = KnowledgeSnapshotAssembler.gateBlockReason(
                 deep: deepFlag,
                 thermalState: state.thermalState,
-                lowPowerModeEnabled: state.lowPowerModeEnabled),
-                let onBlocked
-            {
+                lowPowerModeEnabled: state.lowPowerModeEnabled
+            ),
+                let onBlocked {
                 onBlocked(reason)
             }
             return false
@@ -90,13 +91,15 @@ enum KnowledgeAnalysisPipeline {
         // 커서 거리순 순회 — 씬 분할로 씬이 수십 개가 되면, 쓰고 있는 자리
         // 근처의 이해가 먼저 준비돼야 한다. 스냅샷·저장은 해시 키라 처리
         // 순서와 무관하고, 선점당해도 "가까운 것부터 남는" 성질이 생긴다.
-        let orderedScenes: [DocumentOutline.Scene]
-        if let caretUTF16 {
-            orderedScenes = outline.scenes.sorted {
-                KnowledgeSnapshotAssembler.distance(from: $0, to: caretUTF16) < KnowledgeSnapshotAssembler.distance(from: $1, to: caretUTF16)
+        let orderedScenes: [DocumentOutline.Scene] = if let caretUTF16 {
+            outline.scenes.sorted {
+                KnowledgeSnapshotAssembler.distance(from: $0, to: caretUTF16) < KnowledgeSnapshotAssembler.distance(
+                    from: $1,
+                    to: caretUTF16
+                )
             }
         } else {
-            orderedScenes = outline.scenes
+            outline.scenes
         }
         var sidecar = await persistence.load(scope: scope)
         guard sidecar.scope == scope else { return }
@@ -147,16 +150,19 @@ enum KnowledgeAnalysisPipeline {
                 text.substring(
                     with: NSRange(
                         location: scene.utf16Range.lowerBound,
-                        length: scene.utf16Range.count)
-                ).prefix(maxSceneCharacters))
+                        length: scene.utf16Range.count
+                    )
+                ).prefix(maxSceneCharacters)
+            )
             guard sceneText.trimmingCharacters(in: .whitespacesAndNewlines).count >= 40
-            else { continue }  // 요약할 내용이 없는 토막은 건너뛴다
+            else { continue } // 요약할 내용이 없는 토막은 건너뛴다
 
             let analysis = await analyzeScene(
-                sceneText, engine: engine, parameters: parameters)
+                sceneText, engine: engine, parameters: parameters
+            )
             callBudget -= 1
-            guard !Task.isCancelled else { return }  // 취소 뒤 체크포인트 금지 (#82)
-            guard let analysis else { continue }  // 실패는 다음 패스가 재시도
+            guard !Task.isCancelled else { return } // 취소 뒤 체크포인트 금지 (#82)
+            guard let analysis else { continue } // 실패는 다음 패스가 재시도
 
             sidecar.sceneSummaries[scene.contentHash] = .init(
                 contentHash: scene.contentHash,
@@ -166,7 +172,8 @@ enum KnowledgeAnalysisPipeline {
                 narrativeType: analysis.narrativeType,
                 pov: analysis.pov,
                 location: analysis.location,
-                updatedAt: .now)
+                updatedAt: .now
+            )
             sidecarDirty = true
             dirtyDone += 1
             reportProgress()
@@ -190,13 +197,16 @@ enum KnowledgeAnalysisPipeline {
                     text.substring(
                         with: NSRange(
                             location: scene.utf16Range.lowerBound,
-                            length: scene.utf16Range.count)
-                    ).prefix(maxSceneCharacters))
+                            length: scene.utf16Range.count
+                        )
+                    ).prefix(maxSceneCharacters)
+                )
                 let extracted = await extractEvents(
                     sceneText, sceneHash: scene.contentHash,
-                    characters: characters, engine: engine, parameters: parameters)
-                guard !Task.isCancelled else { return }  // 취소 뒤 체크포인트 금지 (#82)
-                guard let extracted else { continue }  // 실패·인물 미등록 — 재시도 여지
+                    characters: characters, engine: engine, parameters: parameters
+                )
+                guard !Task.isCancelled else { return } // 취소 뒤 체크포인트 금지 (#82)
+                guard let extracted else { continue } // 실패·인물 미등록 — 재시도 여지
                 sidecar.events[scene.contentHash] = extracted
                 sidecarDirty = true
                 dirtyDone += 1
@@ -219,13 +229,16 @@ enum KnowledgeAnalysisPipeline {
                     text.substring(
                         with: NSRange(
                             location: scene.utf16Range.lowerBound,
-                            length: scene.utf16Range.count)
-                    ).prefix(maxSceneCharacters))
+                            length: scene.utf16Range.count
+                        )
+                    ).prefix(maxSceneCharacters)
+                )
                 let insights = await extractInsights(
                     sceneText, sceneHash: scene.contentHash,
-                    characters: characters, engine: engine, parameters: parameters)
-                guard !Task.isCancelled else { return }  // 취소 뒤 체크포인트 금지 (#82)
-                guard let insights else { continue }  // 실패 — 다음 패스가 재시도
+                    characters: characters, engine: engine, parameters: parameters
+                )
+                guard !Task.isCancelled else { return } // 취소 뒤 체크포인트 금지 (#82)
+                guard let insights else { continue } // 실패 — 다음 패스가 재시도
                 sidecar.insights[scene.contentHash] = insights
                 sidecarDirty = true
                 dirtyDone += 1
@@ -249,15 +262,17 @@ enum KnowledgeAnalysisPipeline {
                     text.substring(
                         with: NSRange(
                             location: scene.utf16Range.lowerBound,
-                            length: scene.utf16Range.count)
-                    ).prefix(maxSceneCharacters))
+                            length: scene.utf16Range.count
+                        )
+                    ).prefix(maxSceneCharacters)
+                )
                 let storedType = sidecar.sceneSummaries[scene.contentHash]?.narrativeType
                     .map { SceneNarrativeType.normalize($0) }
                 let hasShiftHint =
                     (storedType ?? .present) != .present
-                    || TemporalShiftDetector.hasCandidate(in: sceneText)
+                        || TemporalShiftDetector.hasCandidate(in: sceneText)
                 guard hasShiftHint else {
-                    sidecar.segments[scene.contentHash] = SceneSegmentation()  // 메모: 단일 서사
+                    sidecar.segments[scene.contentHash] = SceneSegmentation() // 메모: 단일 서사
                     sidecarDirty = true
                     dirtyDone += 1
                     reportProgress()
@@ -265,9 +280,10 @@ enum KnowledgeAnalysisPipeline {
                 }
                 let segments = await analyzeSegments(
                     sceneText, sceneHash: scene.contentHash,
-                    engine: engine, parameters: parameters)
-                guard !Task.isCancelled else { return }  // 취소 뒤 체크포인트 금지 (#82)
-                guard let segments else { continue }  // 실패 — 다음 패스가 재시도
+                    engine: engine, parameters: parameters
+                )
+                guard !Task.isCancelled else { return } // 취소 뒤 체크포인트 금지 (#82)
+                guard let segments else { continue } // 실패 — 다음 패스가 재시도
                 sidecar.segments[scene.contentHash] = SceneSegmentation(segments: segments)
                 sidecarDirty = true
                 dirtyDone += 1
@@ -281,12 +297,14 @@ enum KnowledgeAnalysisPipeline {
             await propagate(
                 outline: outline, sidecar: &sidecar,
                 parameters: parameters, engine: engine,
-                gateAllows: { gateOrReport(true) })
-            guard !Task.isCancelled else { return }  // 취소 뒤 체크포인트 금지 (#82)
+                gateAllows: { gateOrReport(true) }
+            )
+            guard !Task.isCancelled else { return } // 취소 뒤 체크포인트 금지 (#82)
             // 어떤 저널도 참조하지 않는 사이드카 정리 (삭제된 작품의 파생물).
             if case .legacy = scope {
                 await persistence.pruneLegacyOrphans(
-                    keeping: Set(liveEntryIDs.map(WritingDocumentID.init(rawValue:))))
+                    keeping: Set(liveEntryIDs.map(WritingDocumentID.init(rawValue:)))
+                )
             }
         }
 
@@ -300,19 +318,22 @@ enum KnowledgeAnalysisPipeline {
             }
             let analysisEvents = uniqueEventsForAnalysis(orderedEvents)
             _ = clearAnalysesBelowThreshold(
-                sidecar: &sidecar, uniqueEventCount: analysisEvents.count)
+                sidecar: &sidecar, uniqueEventCount: analysisEvents.count
+            )
             let memoHash = KnowledgeSnapshotAssembler.combinedHash(analysisEvents.map(\.stableKey))
             if analysisEvents.count >= 2, sidecar.eventGraph?.memoHash != memoHash {
                 let analysis = await analyzeEventGraph(
                     events: analysisEvents, characters: characters,
-                    engine: engine, parameters: parameters)
-                guard !Task.isCancelled else { return }  // 취소 뒤 체크포인트 금지 (#82)
-                if let analysis = analysis {
+                    engine: engine, parameters: parameters
+                )
+                guard !Task.isCancelled else { return } // 취소 뒤 체크포인트 금지 (#82)
+                if let analysis {
                     sidecar.eventGraph = EventGraphAnalysis(
                         causalLinks: analysis.causalLinks,
                         identities: analysis.identities,
                         chronoEdges: analysis.chronoEdges,
-                        memoHash: memoHash)
+                        memoHash: memoHash
+                    )
                     sidecarDirty = true
                 }
             }
@@ -333,14 +354,17 @@ enum KnowledgeAnalysisPipeline {
                 let threads = await analyzePlotThreads(
                     events: analysisEvents, characters: characters,
                     causalLinks: sidecar.eventGraph?.causalLinks ?? [],
-                    engine: engine, parameters: parameters)
-                guard !Task.isCancelled else { return }  // 취소 뒤 체크포인트 금지 (#82)
-                if let threads = threads {
+                    engine: engine, parameters: parameters
+                )
+                guard !Task.isCancelled else { return } // 취소 뒤 체크포인트 금지 (#82)
+                if let threads {
                     sidecar.plotThreads = PlotThreadAnalysis(
                         threads: PlotThreadParser.reconcile(
                             new: threads,
-                            previous: sidecar.plotThreads?.threads ?? []),
-                        memoHash: memoHash)
+                            previous: sidecar.plotThreads?.threads ?? []
+                        ),
+                        memoHash: memoHash
+                    )
                     sidecarDirty = true
                 }
             }
@@ -364,11 +388,13 @@ enum KnowledgeAnalysisPipeline {
                 guard end > start else { continue }
                 let conversationText = String(
                     text.substring(with: NSRange(location: start, length: end - start))
-                        .prefix(maxSceneCharacters))
+                        .prefix(maxSceneCharacters)
+                )
                 let meta = await analyzeConversation(
                     conversationText, contentHash: record.contentHash,
-                    engine: engine, parameters: parameters)
-                guard !Task.isCancelled else { return }  // 취소 뒤 체크포인트 금지 (#82)
+                    engine: engine, parameters: parameters
+                )
+                guard !Task.isCancelled else { return } // 취소 뒤 체크포인트 금지 (#82)
                 guard let meta else { continue }
                 sidecar.conversationMeta[key] = meta
                 sidecarDirty = true
@@ -389,14 +415,17 @@ enum KnowledgeAnalysisPipeline {
             entryID: entryID, scope: scope, outline: outline, sidecar: sidecar,
             utterances: utterances, overrides: overrides, body: body,
             characters: characters,
-            recordedConversations: recordedConversations)
+            recordedConversations: recordedConversations
+        )
         let deriveMs = (CFAbsoluteTimeGetCurrent() - deriveStart) * 1000
         await publish(snapshot)
         // 성능 지표 (요구사항 §33) — 깊은 패스 끝에서 한 번 갱신.
         publishMetrics(
             KnowledgeSnapshotAssembler.measure(
                 sidecar: sidecar, sceneCount: outline.scenes.count,
-                loadMs: 0, deriveMs: deriveMs, saveMs: saveMs))
+                loadMs: 0, deriveMs: deriveMs, saveMs: saveMs
+            )
+        )
     }
 
     /// 장·작품 요약 상향 전파 — 하위 요약이 전부 준비된 노드만, 결합 해시가
@@ -420,23 +449,24 @@ enum KnowledgeAnalysisPipeline {
             }
             // 하위가 다 준비되지 않았거나, 씬 하나뿐이면(씬 요약으로 충분) 건너뛴다.
             guard childSummaries.count == chapter.scenes.count,
-                chapter.scenes.count >= 2
+                  chapter.scenes.count >= 2
             else { continue }
             if !changes.dirtyChapters.contains(chapter.nodeID),
-                let existing = sidecar.chapterSummaries.first(where: {
-                    $0.headingPath == chapter.path && $0.childrenHash == chapter.childrenHash
-                })
-            {
-                madeByPath[chapter.path] = existing  // 메모 적중 — 재요약 금지
+               let existing = sidecar.chapterSummaries.first(where: {
+                   $0.headingPath == chapter.path && $0.childrenHash == chapter.childrenHash
+               }) {
+                madeByPath[chapter.path] = existing // 메모 적중 — 재요약 금지
                 continue
             }
             let summary = await rollup(
-                childSummaries, level: .chapter, engine: engine, parameters: parameters)
+                childSummaries, level: .chapter, engine: engine, parameters: parameters
+            )
             guard let summary else { continue }
             madeByPath[chapter.path] =
                 .init(
                     headingPath: chapter.path, childrenHash: chapter.childrenHash,
-                    summary: summary, updatedAt: .now)
+                    summary: summary, updatedAt: .now
+                )
         }
         // 문서 순서 조립 — 갱신된 장은 새 값, 아니면 기존 롤업을 물려받는다.
         // 완전 교체하면 더티 윈도우(씬 재요약 중·롤업 실패)에 유효한 장 요약이
@@ -451,20 +481,21 @@ enum KnowledgeAnalysisPipeline {
         guard outline.scenes.count >= 3, !Task.isCancelled else { return }
         let sources =
             sidecar.chapterSummaries.count >= 2
-            ? sidecar.chapterSummaries.map(\.summary)
-            : outline.scenes.compactMap { sidecar.sceneSummaries[$0.contentHash]?.summary }
+                ? sidecar.chapterSummaries.map(\.summary)
+                : outline.scenes.compactMap { sidecar.sceneSummaries[$0.contentHash]?.summary }
         guard sources.count >= 2 else { return }
         guard changes.workIsDirty else { return }
         let childrenHash = HierarchicalMemory.workChildrenHash(for: outline)
         let summary = await rollup(
-            sources, level: .work, engine: engine, parameters: parameters)
+            sources, level: .work, engine: engine, parameters: parameters
+        )
         guard let summary else { return }
         sidecar.workSummary = .init(
-            childrenHash: childrenHash, summary: summary, updatedAt: .now)
+            childrenHash: childrenHash, summary: summary, updatedAt: .now
+        )
     }
 
     // MARK: - 씬 분석 호출 (공용 — 인덱서 본 경로 + PurloryBench 리플레이 측정)
-
 
     /// 씬 하나를 분석한다 (제목·요약·유형·시점·장소 — 한 번의 호출).
     /// 실패·빈 결과는 nil — 호출부가 무시한다 (PLAN §9).
@@ -486,7 +517,8 @@ enum KnowledgeAnalysisPipeline {
                 // 64토큰이 한국어 120자를 못 채워 요약이 중간에서 잘리던 원인.
                 maxTokens: 192,
                 parameters: parameters,
-                stopAtBlankLine: false)) ?? ""
+                stopAtBlankLine: false
+            )) ?? ""
         guard !output.isEmpty else { return nil }
         return parseSceneAnalysis(output)
     }
@@ -508,7 +540,8 @@ enum KnowledgeAnalysisPipeline {
         var location: String?
         for rawLine in output.split(separator: "\n") {
             let line = EventParser.stripListMarker(
-                rawLine.trimmingCharacters(in: .whitespaces))
+                rawLine.trimmingCharacters(in: .whitespaces)
+            )
             guard let colon = line.firstIndex(of: ":") else {
                 // 키 없는 첫 산문 줄 — 구형 응답(요약만 출력)의 폴백.
                 if summary == nil, line.count >= 10 { summary = line }
@@ -530,7 +563,8 @@ enum KnowledgeAnalysisPipeline {
         guard let summary, !summary.isEmpty else { return nil }
         return BackgroundIndexer.SceneAnalysis(
             title: title, summary: summary, narrativeType: type,
-            pov: pov, location: location)
+            pov: pov, location: location
+        )
     }
 
     /// 심화 추출 (v4, PLAN §6.5) — 앎·관계. 깊은 패스 전용.
@@ -541,7 +575,7 @@ enum KnowledgeAnalysisPipeline {
         engine: CompletionEngine, parameters: CompletionParameters
     ) async -> SceneInsights? {
         guard text.trimmingCharacters(in: .whitespacesAndNewlines).count >= 40 else {
-            return SceneInsights()  // 초미니 씬 — 뽑을 것이 없다 (환각 방지)
+            return SceneInsights() // 초미니 씬 — 뽑을 것이 없다 (환각 방지)
         }
         let nameIndex = EventParser.nameIndex(characters)
         let output =
@@ -550,10 +584,12 @@ enum KnowledgeAnalysisPipeline {
                 user: KnowledgePromptCatalog.insightUser(text, names: nameIndex.keys.sorted()),
                 maxTokens: 384,
                 parameters: parameters,
-                stopAtBlankLine: false)) ?? ""
-        guard !output.isEmpty else { return nil }  // 실패 — 다음 패스가 재시도
+                stopAtBlankLine: false
+            )) ?? ""
+        guard !output.isEmpty else { return nil } // 실패 — 다음 패스가 재시도
         return InsightParser.parse(
-            output, sceneHash: sceneHash, nameIndex: nameIndex, sceneText: text)
+            output, sceneHash: sceneHash, nameIndex: nameIndex, sceneText: text
+        )
     }
 
     /// 서사 구간 분석 (v5, 요구사항 §7–§10) — 씬 안의 시간·관점 전환 구간을
@@ -565,7 +601,7 @@ enum KnowledgeAnalysisPipeline {
         engine: CompletionEngine, parameters: CompletionParameters
     ) async -> [NarrativeSegment]? {
         guard text.trimmingCharacters(in: .whitespacesAndNewlines).count >= 40 else {
-            return []  // 초미니 씬 — 구간이 있을 수 없다 (환각 방지)
+            return [] // 초미니 씬 — 구간이 있을 수 없다 (환각 방지)
         }
         let output =
             (try? await engine.generateOneShot(
@@ -573,7 +609,8 @@ enum KnowledgeAnalysisPipeline {
                 user: KnowledgePromptCatalog.segmentUser(text),
                 maxTokens: 384,
                 parameters: parameters,
-                stopAtBlankLine: false)) ?? ""
+                stopAtBlankLine: false
+            )) ?? ""
         guard !output.isEmpty else { return nil }
         // "없음"만 출력 = 씬 전체가 단일 서사 (유효한 완료).
         if output.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("없음") {
@@ -606,7 +643,8 @@ enum KnowledgeAnalysisPipeline {
                 user: "사건 목록 (본문 등장 순서):\n\(listing)",
                 maxTokens: 384,
                 parameters: parameters,
-                stopAtBlankLine: false)) ?? ""
+                stopAtBlankLine: false
+            )) ?? ""
         guard !output.isEmpty else { return nil }
         return EventGraphParser.parse(output, keys: capped.map(\.stableKey))
     }
@@ -631,7 +669,8 @@ enum KnowledgeAnalysisPipeline {
             .joined(separator: "\n")
         // 인과 힌트 — 번호로 환산 가능한 것만 (같은 40개 상한 안).
         let numberByKey = Dictionary(
-            uniqueKeysWithValues: capped.enumerated().map { ($0.element.stableKey, $0.offset + 1) })
+            uniqueKeysWithValues: capped.enumerated().map { ($0.element.stableKey, $0.offset + 1) }
+        )
         let hints = causalLinks.compactMap { link -> String? in
             guard let from = numberByKey[link.fromKey], let to = numberByKey[link.toKey]
             else { return nil }
@@ -644,7 +683,8 @@ enum KnowledgeAnalysisPipeline {
                 user: "사건 목록 (본문 등장 순서):\n\(listing)\(hintBlock)",
                 maxTokens: 384,
                 parameters: parameters,
-                stopAtBlankLine: false)) ?? ""
+                stopAtBlankLine: false
+            )) ?? ""
         guard !output.isEmpty else { return nil }
         if output.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("없음") {
             return []
@@ -700,14 +740,16 @@ enum KnowledgeAnalysisPipeline {
                 user: "다음 대화를 분석하라.\n\n\(text)",
                 maxTokens: 128,
                 parameters: parameters,
-                stopAtBlankLine: false)) ?? ""
+                stopAtBlankLine: false
+            )) ?? ""
         guard !output.isEmpty else { return nil }
         var topic: String?
         var tone: String?
         var statements: [String] = []
         for rawLine in output.split(separator: "\n") {
             let line = EventParser.stripListMarker(
-                rawLine.trimmingCharacters(in: .whitespaces))
+                rawLine.trimmingCharacters(in: .whitespaces)
+            )
             guard let colon = line.firstIndex(of: ":") else { continue }
             let key = line[..<colon].trimmingCharacters(in: .whitespaces)
             let value = line[line.index(after: colon)...]
@@ -718,15 +760,15 @@ enum KnowledgeAnalysisPipeline {
             case "어조", "분위기": tone = String(value.prefix(20))
             case "핵심":
                 if statements.count < 2,
-                    let quote = EventParser.validatedQuote(value, in: text)
-                {
+                   let quote = EventParser.validatedQuote(value, in: text) {
                     statements.append(String(quote.prefix(40)))
                 }
             default: break
             }
         }
         return ConversationMeta(
-            contentHash: contentHash, topic: topic, tone: tone, keyStatements: statements)
+            contentHash: contentHash, topic: topic, tone: tone, keyStatements: statements
+        )
     }
 
     /// 등록 인물 ↔ 과거 사건 참여자 소급 연결 (결정적·LLM 없음, CLAUDE.md §2-5).
@@ -775,7 +817,7 @@ enum KnowledgeAnalysisPipeline {
         let nameIndex = EventParser.nameIndex(characters)
         guard !nameIndex.isEmpty else { return nil }
         guard text.trimmingCharacters(in: .whitespacesAndNewlines).count >= 40 else {
-            return []  // 요약과 같은 초미니 씬 가드 — 뽑을 사건이 없다(환각 방지)
+            return [] // 요약과 같은 초미니 씬 가드 — 뽑을 사건이 없다(환각 방지)
         }
         let output =
             (try? await engine.generateOneShot(
@@ -785,12 +827,13 @@ enum KnowledgeAnalysisPipeline {
                 // 마지막 줄이 중간에서 잘리면 그 사건·델타를 통째로 잃는다.
                 maxTokens: 384,
                 parameters: parameters,
-                stopAtBlankLine: false)) ?? ""
-        guard !output.isEmpty else { return nil }  // 실패 — 다음 패스가 재시도
+                stopAtBlankLine: false
+            )) ?? ""
+        guard !output.isEmpty else { return nil } // 실패 — 다음 패스가 재시도
         return EventParser.parse(
-            output, sceneHash: sceneHash, nameIndex: nameIndex, sceneText: text)
+            output, sceneHash: sceneHash, nameIndex: nameIndex, sceneText: text
+        )
     }
-
 
     static func rollup(
         _ summaries: [String], level: BackgroundIndexer.RollupLevel,
@@ -801,7 +844,8 @@ enum KnowledgeAnalysisPipeline {
                 system: level == .chapter ? KnowledgePromptCatalog.chapterSystem : KnowledgePromptCatalog.workSystem,
                 user: KnowledgePromptCatalog.rollupUser(summaries),
                 maxTokens: level == .chapter ? 128 : 160,
-                parameters: parameters)) ?? ""
+                parameters: parameters
+            )) ?? ""
         return summary.isEmpty ? nil : KnowledgeSnapshotAssembler.clamp(summary, to: level == .chapter ? 300 : 500)
     }
 }

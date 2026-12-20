@@ -4,8 +4,8 @@ import PurloryFoundation
 import PurloryInference
 import PurloryStorage
 
-// Scrivenings stacked auto-sizing host helpers and visual-line boundary navigation.
-// Kept isolated in this extension to preserve single-document BlockTextView behavior untouched.
+/// Scrivenings stacked auto-sizing host helpers and visual-line boundary navigation.
+/// Kept isolated in this extension to preserve single-document BlockTextView behavior untouched.
 extension BlockTextView {
     /// Creates an isolated TextKit 1 `BlockTextView` for a single scene inside a Scrivenings stream.
     /// Every materialized scene owns its own `NSTextStorage`, `PurloryLayoutManager`, and `UndoManager`.
@@ -37,7 +37,8 @@ extension BlockTextView {
         // Never steal focus when lazily materializing an off-screen/prefetch scene.
         textView.automaticallyFocusOnAttachment = false
         textView.writingDocumentIdentity = documentIdentity
-        textView.setAccessibilityIdentifier("purlory.scrivenings.editor.\(documentIdentity.documentID.rawValue.uuidString)")
+        textView
+            .setAccessibilityIdentifier("purlory.scrivenings.editor.\(documentIdentity.documentID.rawValue.uuidString)")
         storage.delegate = textView
 
         textView.minSize = NSSize(width: 0, height: 0)

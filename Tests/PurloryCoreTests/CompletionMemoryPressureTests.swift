@@ -1,14 +1,14 @@
+import Combine
+@testable import PurloryCore
 @testable import PurloryIntelligence
 @_spi(Benchmark) @testable import PurloryInference
-import Combine
-import XCTest
-@testable import PurloryCore
 @testable import PurloryWorkspaceUI
+import XCTest
 
 @MainActor
 final class CompletionMemoryPressureTests: XCTestCase {
     func testPressureClearsGhostCounterAndNamingWithoutChangingPreferences() async throws {
-        let suite = "purlory.pressure-preferences.\(UUID())", defaults = UserDefaults(suiteName: suite)!
+        let suite = "purlory.pressure-preferences.\(UUID())", defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = CompletionSettings(defaults: defaults)
         settings.modelID = "fixture/model"
@@ -83,17 +83,26 @@ final class CompletionMemoryPressureTests: XCTestCase {
         let root = try temporaryProjectRoot()
         defer { try? FileManager.default.removeItem(at: root) }
         let settings = CompletionSettings()
-        settings.modelID = ""; settings.setCompletionEnabled(true)
+        settings.modelID = ""
+        settings.setCompletionEnabled(true)
         let controller = CompletionController(settings: settings)
         controller.setMemoryPressurePaused(true)
         let pin = ModelInstallManifest(id: "fixture/model", revision: String(repeating: "a", count: 40), files:
-            ["config.json", "tokenizer.json", "model.safetensors"].map { .init(path: $0, size: 3,
-                digest: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", algorithm: .sha256) })
+            ["config.json", "tokenizer.json", "model.safetensors"].map { .init(
+                path: $0,
+                size: 3,
+                digest: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+                algorithm: .sha256
+            ) })
         do {
-            try await controller.replaceModel(manifest: pin, store: ModelInstallationStore(root: root), download: { _, _, _ in
-                XCTFail("Pressure must refuse before starting a transfer")
-                throw CancellationError()
-            })
+            try await controller.replaceModel(
+                manifest: pin,
+                store: ModelInstallationStore(root: root),
+                download: { _, _, _ in
+                    XCTFail("Pressure must refuse before starting a transfer")
+                    throw CancellationError()
+                }
+            )
             XCTFail("Replacement must remain blocked")
         } catch { XCTAssertEqual(error as? ModelInstallError, .busy) }
         XCTAssertEqual(settings.authorization, .enabled)
@@ -105,15 +114,20 @@ final class CompletionMemoryPressureTests: XCTestCase {
     func testOverBudgetRefusalReachesUIAndSurvivesTemporaryPressure() async throws {
         let pin = try XCTUnwrap(PinnedModelCatalog.manifest(for: ModelPresets.qwen2_5_1_5B))
         let policy = ModelMemoryPolicy(hardware: .init(physicalBytes: 8 << 30,
-            recommendedWorkingSetBytes: 8 << 30, hasUnifiedMemory: true), entries: [
-                .init(id: pin.id, revision: pin.revision, peakBytes: 6 << 30,
-                      tiers: [.gb8], defaultTiers: [], name: "Oversized fixture")])
+                                                       recommendedWorkingSetBytes: 8 << 30, hasUnifiedMemory: true),
+                                       entries: [
+                                           .init(id: pin.id, revision: pin.revision, peakBytes: 6 << 30,
+                                                 tiers: [.gb8], defaultTiers: [], name: "Oversized fixture")
+                                       ])
         let settings = CompletionSettings()
-        settings.setCompletionEnabled(true); settings.modelID = pin.id
+        settings.setCompletionEnabled(true)
+        settings.modelID = pin.id
         let controller = CompletionController(settings: settings, engine: CompletionEngine(memoryPolicy: policy))
         let refused = expectation(description: "Budget refusal reaches UI before model setup")
-        let state = controller.engineStateChanges.first { if case .failed = $0 { return true }; return false }
-            .sink { _ in refused.fulfill() }
+        let state = controller.engineStateChanges.first { if case .failed = $0 { return true }
+            return false
+        }
+        .sink { _ in refused.fulfill() }
         controller.preloadEngine()
         await fulfillment(of: [refused], timeout: 1)
         let failure = CompletionController.EngineState.failed(ModelMemoryError.budgetExceeded.localizedDescription)
@@ -127,6 +141,7 @@ final class CompletionMemoryPressureTests: XCTestCase {
 
     private func result() -> CompletionEngine.Completion {
         .init(text: " next", timeToFirstChunk: 0.1, totalTime: 0.2, promptTokensPerSecond: nil,
-              generationTokensPerSecond: nil, stoppedAtSentenceBoundary: false, promptTokenCount: 1, reusedPromptTokens: 0)
+              generationTokensPerSecond: nil, stoppedAtSentenceBoundary: false, promptTokenCount: 1,
+              reusedPromptTokens: 0)
     }
 }

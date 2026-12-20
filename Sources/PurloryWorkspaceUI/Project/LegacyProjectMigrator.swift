@@ -1,14 +1,14 @@
 import Foundation
 import PurloryFoundation
-import PurloryStorage
 import PurloryIntelligence
+import PurloryStorage
 
 public struct LegacyMigrationResult: Equatable, Sendable {
     public var projectID: WritingProjectID
     public var migratedDocumentCount: Int
     public var sourceFingerprint: String
     public var reusedExistingProject: Bool
-    public var selectedDocumentID: WritingDocumentID? = nil
+    public var selectedDocumentID: WritingDocumentID?
 }
 
 struct MigrationReceipt: Codable {
@@ -36,7 +36,8 @@ enum LegacyProjectMigrator {
 
     static func restoreNavigation(from data: Data, into project: inout WritingProject) throws {
         guard project.userData[ProjectNavigation.key] == nil else { return }
-        let decoder = JSONDecoder(); decoder.dateDecodingStrategy = .iso8601
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
         let archive = try decoder.decode(LegacyArchive.self, from: data)
         var navigation = ProjectNavigation()
         navigation.folders = orderedFolders(archive.folders ?? []).map {
@@ -62,14 +63,31 @@ enum LegacyProjectMigrator {
         let archiveData: Data
         let isJournal = sourceURL.pathExtension.lowercased() == "md"
         if isJournal {
-            guard let body = String(data: source, encoding: .utf8) else { throw ProjectStoreError.invalidLegacy }
+            guard let body = String(bytes: source, encoding: .utf8) else { throw ProjectStoreError.invalidLegacy }
             // Stable identity makes retries of the same old single-document archive idempotent.
             let hex = Array(ProjectDigest.hash(source).prefix(32))
-            let uuid = [String(hex[0..<8]), String(hex[8..<12]), String(hex[12..<16]), String(hex[16..<20]), String(hex[20..<32])].joined(separator: "-")
+            let uuid = [
+                String(hex[0 ..< 8]),
+                String(hex[8 ..< 12]),
+                String(hex[12 ..< 16]),
+                String(hex[16 ..< 20]),
+                String(hex[20 ..< 32])
+            ].joined(separator: "-")
             guard let id = UUID(uuidString: uuid) else { throw ProjectStoreError.invalidLegacy }
-            archive = LegacyArchive(entries: [JournalEntry(id: id, title: "Journal", createdAt: Date(timeIntervalSince1970: 0), body: body)],
-                activeID: id, folders: [], expandedFolderIDs: [])
-            let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .iso8601; encoder.outputFormatting = [.sortedKeys]
+            archive = LegacyArchive(
+                entries: [JournalEntry(
+                    id: id,
+                    title: "Journal",
+                    createdAt: Date(timeIntervalSince1970: 0),
+                    body: body
+                )],
+                activeID: id,
+                folders: [],
+                expandedFolderIDs: []
+            )
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            encoder.outputFormatting = [.sortedKeys]
             archiveData = try encoder.encode(archive)
         } else {
             archive = try decoder.decode(LegacyArchive.self, from: source)
@@ -85,7 +103,7 @@ enum LegacyProjectMigrator {
             try collectAssets(relative: "images", under: base, into: &assets)
         }
         return Snapshot(sourceData: source, archiveData: archiveData, entries: orderedEntries(archive.entries),
-            assets: assets, activeID: archive.activeID, journalSource: isJournal ? source : nil)
+                        assets: assets, activeID: archive.activeID, journalSource: isJournal ? source : nil)
     }
 
     /// Only the configured root is inspected. Recovery archives require explicit selection.
@@ -123,11 +141,16 @@ enum LegacyProjectMigrator {
         for group in Dictionary(grouping: entries.indices, by: { entries[$0].folderID }).values {
             if group.contains(where: { entries[$0].sortOrder == nil }) {
                 let ordered = group.sorted {
-                    entries[$0].createdAt == entries[$1].createdAt ? $0 < $1 : entries[$0].createdAt > entries[$1].createdAt
+                    entries[$0].createdAt == entries[$1].createdAt ? $0 < $1 : entries[$0].createdAt > entries[$1]
+                        .createdAt
                 }
-                for (rank, index) in ordered.enumerated() { ranks[index] = Double(rank) }
+                for (rank, index) in ordered.enumerated() {
+                    ranks[index] = Double(rank)
+                }
             } else {
-                for index in group { ranks[index] = entries[index].sortOrder }
+                for index in group {
+                    ranks[index] = entries[index].sortOrder
+                }
             }
         }
         return entries.indices.sorted {
@@ -138,7 +161,10 @@ enum LegacyProjectMigrator {
     private static func collectAssets(relative: String, under base: URL, into assets: inout [String: Data]) throws {
         try Task.checkCancellation()
         let folder = try ProjectPaths.checked(relative, under: base)
-        for child in try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.isDirectoryKey, .isRegularFileKey]) {
+        for child in try FileManager.default.contentsOfDirectory(
+            at: folder,
+            includingPropertiesForKeys: [.isDirectoryKey, .isRegularFileKey]
+        ) {
             try Task.checkCancellation()
             let path = relative + "/" + child.lastPathComponent
             let url = try ProjectPaths.checked(path, under: base)
@@ -162,12 +188,16 @@ enum LegacyProjectMigrator {
             var assets: [ProjectAssetRecord]
         }
         let assets = snapshot.assets.sorted(by: { $0.key < $1.key }).map {
-            ProjectAssetRecord(reference: $0.key, file: ProjectFileRecord(relativePath: "", contentHash: ProjectDigest.hash($0.value)))
+            ProjectAssetRecord(
+                reference: $0.key,
+                file: ProjectFileRecord(relativePath: "", contentHash: ProjectDigest.hash($0.value))
+            )
         }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         return ProjectDigest.hash(try encoder.encode(Request(
-            source: ProjectDigest.hash(snapshot.sourceData), mode: mode, title: title, assets: assets)))
+            source: ProjectDigest.hash(snapshot.sourceData), mode: mode, title: title, assets: assets
+        )))
     }
 }
 
@@ -178,9 +208,11 @@ extension ProjectStore {
         let mode: WritingMode = snapshot.entries.contains { $0.resolvedKind == .novel } ? .fiction : .general
         return try prepareLegacyMigration(from: source, mode: mode, title: "Legacy Library")
     }
+
     /// Recover metadata from our verified copy, never from the live legacy store.
     func prepareDocumentNavigation(_ project: WritingProject) throws -> WritingProject {
-        guard project.userData[ProjectNavigation.key] == nil, let source = try legacySource(id: project.id) else { return project }
+        guard project.userData[ProjectNavigation.key] == nil,
+              let source = try legacySource(id: project.id) else { return project }
         var prepared = project
         try LegacyProjectMigrator.restoreNavigation(from: source, into: &prepared)
         try save(prepared, replacing: project)
@@ -188,6 +220,7 @@ extension ProjectStore {
         guard verified == prepared else { throw ProjectStoreError.changedDuringSave }
         return verified
     }
+
     public func migrateLegacy(
         from sourceURL: URL,
         mode: WritingMode,
@@ -216,7 +249,7 @@ extension ProjectStore {
                     let manifest = try readManifest(id: receipt.projectID)
                     _ = try materialize(manifest)
                     if receipt.requestFingerprint == requestHash,
-                        manifest.legacySource?.contentHash == ProjectDigest.hash(snapshot.archiveData) {
+                       manifest.legacySource?.contentHash == ProjectDigest.hash(snapshot.archiveData) {
                         reusedID = receipt.projectID
                     }
                 } catch is CancellationError {
@@ -228,18 +261,23 @@ extension ProjectStore {
             let id = reusedID ?? WritingProjectID()
             if reusedID == nil {
                 var project = WritingProject(id: id, title: title, mode: mode,
-                    documents: snapshot.entries.map(LegacyEntryAdapter.document(from:)))
+                                             documents: snapshot.entries.map(LegacyEntryAdapter.document(from:)))
                 if project.documents.isEmpty {
-                    project.documents = [WritingDocument(id: WritingDocumentID(), title: "Untitled", body: "", kind: .manuscript)]
+                    project.documents = [WritingDocument(
+                        id: WritingDocumentID(),
+                        title: "Untitled",
+                        body: "",
+                        kind: .manuscript
+                    )]
                 }
                 try LegacyProjectMigrator.restoreNavigation(from: snapshot.archiveData, into: &project)
                 if let journal = snapshot.journalSource { project.userData["legacy-journal.md"] = journal }
                 try saveUnlocked(project, importedAssets: snapshot.assets, source: snapshot.archiveData)
                 let verifiedProject = try loadUnlocked(id: id)
                 guard verifiedProject == project,
-                    zip(verifiedProject.documents, project.documents).allSatisfy({
-                        Data($0.body.utf8) == Data($1.body.utf8) && Data($0.title.utf8) == Data($1.title.utf8)
-                    }) else { throw ProjectStoreError.damagedFile("project.json") }
+                      zip(verifiedProject.documents, project.documents).allSatisfy({
+                          Data($0.body.utf8) == Data($1.body.utf8) && Data($0.title.utf8) == Data($1.title.utf8)
+                      }) else { throw ProjectStoreError.damagedFile("project.json") }
             }
             // 이관 도중 기존 앱이 저장했으면 오래된 스냅샷으로 활성화하지 않는다.
             let latest = try LegacyProjectMigrator.read(from: sourceURL)
@@ -251,8 +289,8 @@ extension ProjectStore {
             try Task.checkCancellation()
             try files.writeAtomically(JSONEncoder().encode(receipt), to: receiptURL)
             return LegacyMigrationResult(projectID: id, migratedDocumentCount: snapshot.entries.count,
-                sourceFingerprint: sourceHash, reusedExistingProject: reusedID != nil,
-                selectedDocumentID: snapshot.activeID.map(WritingDocumentID.init(rawValue:)))
+                                         sourceFingerprint: sourceHash, reusedExistingProject: reusedID != nil,
+                                         selectedDocumentID: snapshot.activeID.map(WritingDocumentID.init(rawValue:)))
         }
     }
 }

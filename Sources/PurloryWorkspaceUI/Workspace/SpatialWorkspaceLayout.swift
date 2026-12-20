@@ -1,7 +1,7 @@
 import Foundation
 import PurloryFoundation
 
-enum WorkspaceTileID: Hashable, Codable, Sendable, Identifiable {
+enum WorkspaceTileID: Hashable, Codable, Identifiable {
     case document(WritingDocumentID)
     case scrivenings
     case navigator, characters, narrative, margin, context, outline, map, review, search, inspector
@@ -24,21 +24,33 @@ enum WorkspaceTileID: Hashable, Codable, Sendable, Identifiable {
         case .insertionPreview: "insertion-preview"
         }
     }
+
     var documentID: WritingDocumentID? {
         if case .document(let id) = self { id } else { nil }
     }
+
     var minimumWidth: Double {
-        switch self { case .navigator: 165; case .document, .scrivenings, .insertionPreview: 260; case .search, .inspector: 300; default: 210 }
+        switch self { case .navigator: 165
+        case .document, .scrivenings, .insertionPreview: 260
+        case .search, .inspector: 300
+        default: 210 }
     }
+
     var maximumWidth: Double {
-        switch self { case .navigator: 320; case .document, .scrivenings: 1600; default: 420 }
+        switch self { case .navigator: 320
+        case .document, .scrivenings: 1600
+        default: 420 }
     }
+
     var idealWidth: Double? {
-        switch self { case .navigator: 204; case .document, .scrivenings, .insertionPreview: nil; case .search, .inspector: 340; default: 256 }
+        switch self { case .navigator: 204
+        case .document, .scrivenings, .insertionPreview: nil
+        case .search, .inspector: 340
+        default: 256 }
     }
 }
 
-enum SpatialDropTarget: Equatable, Sendable {
+enum SpatialDropTarget: Equatable {
     case start, end
     case before(WorkspaceTileID), after(WorkspaceTileID)
     case above(WorkspaceTileID), below(WorkspaceTileID)
@@ -54,13 +66,14 @@ enum SpatialDropTarget: Equatable, Sendable {
     }
 }
 
-struct SpatialWorkspaceSlot: Equatable, Codable, Sendable {
+struct SpatialWorkspaceSlot: Equatable, Codable {
     var tile: WorkspaceTileID
     var weight: Double = 1
     var tabs: [WritingDocumentID]
 
     init(tile: WorkspaceTileID, weight: Double = 1, tabs: [WritingDocumentID]? = nil) {
-        self.tile = tile; self.weight = weight
+        self.tile = tile
+        self.weight = weight
         self.tabs = tile.documentID.map { tabs ?? [$0] } ?? []
     }
 
@@ -69,7 +82,7 @@ struct SpatialWorkspaceSlot: Equatable, Codable, Sendable {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         let tile = try values.decode(WorkspaceTileID.self, forKey: .tile)
         self.init(tile: tile, weight: try values.decodeIfPresent(Double.self, forKey: .weight) ?? 1,
-            tabs: try values.decodeIfPresent([WritingDocumentID].self, forKey: .tabs))
+                  tabs: try values.decodeIfPresent([WritingDocumentID].self, forKey: .tabs))
     }
 
     func contains(_ candidate: WorkspaceTileID) -> Bool {
@@ -78,7 +91,7 @@ struct SpatialWorkspaceSlot: Equatable, Codable, Sendable {
     }
 }
 
-struct SpatialWorkspaceColumn: Equatable, Codable, Sendable, Identifiable {
+struct SpatialWorkspaceColumn: Equatable, Codable, Identifiable {
     var id = UUID()
     var width: Double?
     var slots: [SpatialWorkspaceSlot]
@@ -90,20 +103,33 @@ struct SpatialWorkspaceColumn: Equatable, Codable, Sendable, Identifiable {
         }
         let scale = slots.map(\.weight).max() ?? 1
         let sum = slots.reduce(0) { $0 + $1.weight / scale }
-        for index in slots.indices { slots[index].weight = (slots[index].weight / scale) / sum }
+        for index in slots.indices {
+            slots[index].weight = (slots[index].weight / scale) / sum
+        }
         if let width, !width.isFinite { self.width = nil }
     }
 }
 
 /// Presentation only. Document IDs refer back to the sole ProjectSession owner.
-struct SpatialWorkspaceLayout: Equatable, Codable, Sendable {
+struct SpatialWorkspaceLayout: Equatable, Codable {
     var columns: [SpatialWorkspaceColumn]
-    var tiles: [WorkspaceTileID] { columns.flatMap { $0.slots.map(\.tile) } }
-    var openDocuments: [WritingDocumentID] { columns.flatMap { $0.slots.flatMap(\.tabs) } }
-    var allTiles: [WorkspaceTileID] { columns.flatMap { $0.slots.flatMap { slot in
-        slot.tile.documentID == nil ? [slot.tile] : slot.tabs.map(WorkspaceTileID.document)
-    } } }
-    var isSingleManuscript: Bool { tiles.count == 1 && (tiles.first?.documentID != nil || tiles.first == .scrivenings) }
+    var tiles: [WorkspaceTileID] {
+        columns.flatMap { $0.slots.map(\.tile) }
+    }
+
+    var openDocuments: [WritingDocumentID] {
+        columns.flatMap { $0.slots.flatMap(\.tabs) }
+    }
+
+    var allTiles: [WorkspaceTileID] {
+        columns.flatMap { $0.slots.flatMap { slot in
+            slot.tile.documentID == nil ? [slot.tile] : slot.tabs.map(WorkspaceTileID.document)
+        } }
+    }
+
+    var isSingleManuscript: Bool {
+        tiles.count == 1 && (tiles.first?.documentID != nil || tiles.first == .scrivenings)
+    }
 
     init(documents: [WritingDocumentID], selected: WritingDocumentID?, navigatorVisible: Bool = true) {
         columns = navigatorVisible ? [.init(width: 204, slots: [.init(tile: .navigator)])] : []
@@ -113,17 +139,22 @@ struct SpatialWorkspaceLayout: Equatable, Codable, Sendable {
         activate(first)
     }
 
-    func contains(_ tile: WorkspaceTileID) -> Bool { location(of: tile) != nil }
+    func contains(_ tile: WorkspaceTileID) -> Bool {
+        location(of: tile) != nil
+    }
+
     func slot(containing tile: WorkspaceTileID) -> SpatialWorkspaceSlot? {
         guard let (column, row) = location(of: tile) else { return nil }
         return columns[column].slots[row]
     }
+
     private func location(of tile: WorkspaceTileID) -> (Int, Int)? {
         for column in columns.indices {
             if let row = columns[column].slots.firstIndex(where: { $0.contains(tile) }) { return (column, row) }
         }
         return nil
     }
+
     @discardableResult mutating func activate(_ id: WritingDocumentID) -> Bool {
         guard let (column, row) = location(of: .document(id)) else { return false }
         columns[column].slots[row].tile = .document(id)
@@ -163,7 +194,8 @@ struct SpatialWorkspaceLayout: Equatable, Codable, Sendable {
             }
             columns.removeAll { $0.slots.isEmpty }
         } else {
-            let insertion = columns.firstIndex(where: { $0.slots.contains { $0.tile == .navigator } }).map { $0 + 1 } ?? 0
+            let insertion = columns.firstIndex(where: { $0.slots.contains { $0.tile == .navigator } })
+                .map { $0 + 1 } ?? 0
             columns.insert(.init(width: nil, slots: [.init(tile: .scrivenings)]), at: insertion)
         }
     }
@@ -182,14 +214,17 @@ struct SpatialWorkspaceLayout: Equatable, Codable, Sendable {
     }
 
     @discardableResult mutating func close(_ tile: WorkspaceTileID) -> Bool {
-        guard contains(tile), tile.documentID == nil || openDocuments.count > 1 || contains(.scrivenings) else { return false }
+        guard contains(tile),
+              tile.documentID == nil || openDocuments.count > 1 || contains(.scrivenings) else { return false }
         remove(tile)
         return true
     }
 
     mutating func toggle(_ tile: WorkspaceTileID) {
         guard tile.documentID == nil else { return }
-        if contains(tile) { remove(tile); return }
+        if contains(tile) { remove(tile)
+            return
+        }
         if tile == .navigator {
             columns.insert(.init(width: 204, slots: [.init(tile: tile)]), at: 0)
         } else if let last = columns.indices.last,
@@ -226,7 +261,8 @@ struct SpatialWorkspaceLayout: Equatable, Codable, Sendable {
             return
         }
         if case .tab(let anchor, let index) = target {
-            moveTab(tile, to: anchor, index: index); return
+            moveTab(tile, to: anchor, index: index)
+            return
         }
         guard target.tile != tile else { return }
         if swapSingleColumns, case .before = target, swapColumns(tile, target.tile) { return }
@@ -238,7 +274,8 @@ struct SpatialWorkspaceLayout: Equatable, Codable, Sendable {
         case .end: columns.append(newColumn)
         case .before(let anchor), .after(let anchor), .above(let anchor), .below(let anchor):
             guard let (column, row) = location(of: anchor) else {
-                columns.append(newColumn); return
+                columns.append(newColumn)
+                return
             }
             switch target {
             case .before: columns.insert(newColumn, at: column)
@@ -276,9 +313,12 @@ struct SpatialWorkspaceLayout: Equatable, Codable, Sendable {
 
     private mutating func swapColumns(_ tile: WorkspaceTileID, _ anchor: WorkspaceTileID?) -> Bool {
         guard let anchor,
-              let from = columns.firstIndex(where: { $0.slots.count == 1 && $0.slots[0].tile == tile && $0.slots[0].tabs.count <= 1 }),
-              let to = columns.firstIndex(where: { $0.slots.count == 1 && $0.slots[0].tile == anchor }), from != to else { return false }
-        columns.swapAt(from, to); return true
+              let from = columns
+              .firstIndex(where: { $0.slots.count == 1 && $0.slots[0].tile == tile && $0.slots[0].tabs.count <= 1 }),
+              let to = columns.firstIndex(where: { $0.slots.count == 1 && $0.slots[0].tile == anchor }),
+              from != to else { return false }
+        columns.swapAt(from, to)
+        return true
     }
 
     mutating func setColumnWidth(_ column: Int, width: Double) {
@@ -300,14 +340,16 @@ struct SpatialWorkspaceLayout: Equatable, Codable, Sendable {
         guard columns.indices.contains(column), columns[column].slots.indices.contains(row),
               columns[column].slots.indices.contains(row + 1) else { return }
         let half = (columns[column].slots[row].weight + columns[column].slots[row + 1].weight) / 2
-        columns[column].slots[row].weight = half; columns[column].slots[row + 1].weight = half
+        columns[column].slots[row].weight = half
+        columns[column].slots[row + 1].weight = half
     }
 
     func reorderedDocuments(_ original: [WritingDocumentID]) -> [WritingDocumentID] {
         let open = openDocuments.filter { original.contains($0) }
         var result = original, offset = 0
         for index in result.indices where open.contains(result[index]) {
-            result[index] = open[offset]; offset += 1
+            result[index] = open[offset]
+            offset += 1
         }
         return result
     }
@@ -335,6 +377,6 @@ struct SpatialWorkspaceLayout: Equatable, Codable, Sendable {
             if let width = columns[index].width { setColumnWidth(index, width: width) }
         }
         columns.removeAll { $0.slots.isEmpty }
-        if openDocuments.isEmpty && !contains(.scrivenings), let first = validDocuments.first { openDocument(first) }
+        if openDocuments.isEmpty, !contains(.scrivenings), let first = validDocuments.first { openDocument(first) }
     }
 }

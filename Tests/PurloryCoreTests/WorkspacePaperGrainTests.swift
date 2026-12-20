@@ -1,8 +1,8 @@
-@testable import PurloryIntelligence
 import AppKit
-import XCTest
 @testable import PurloryCore
+@testable import PurloryIntelligence
 @testable import PurloryWorkspaceUI
+import XCTest
 
 @MainActor final class WorkspacePaperGrainTests: XCTestCase {
     func testPouchIndexViewDoesNotInstallPaperGrainOverlay() {

@@ -13,12 +13,22 @@ struct InputBenchmarkDistribution: Codable {
         guard !values.isEmpty, values.allSatisfy({ $0.isFinite && $0 >= 0 }) else { return nil }
         let sorted = values.sorted()
         n = sorted.count
-        func rank(_ percentile: Double) -> Double { sorted[Int(ceil(percentile * Double(sorted.count))) - 1] }
-        p50 = rank(0.5); p95 = rank(0.95); p99 = rank(0.99); max = sorted.last!
+        func rank(_ percentile: Double) -> Double {
+            sorted[Int(ceil(percentile * Double(sorted.count))) - 1]
+        }
+        p50 = rank(0.5)
+        p95 = rank(0.95)
+        p99 = rank(0.99)
+        max = sorted.last!
     }
 }
+
 struct InputBenchmarkMetrics: Codable {
-    struct DrawObservation: Codable { let revision: Int; let drawID: Int; let delaySeconds: Double }
+    struct DrawObservation: Codable { let revision: Int
+        let drawID: Int
+        let delaySeconds: Double
+    }
+
     let drawObservations: [DrawObservation]
     let unmatchedRevisions: [Int]
     let distributionsSeconds: [String: InputBenchmarkDistribution]
@@ -63,10 +73,13 @@ struct InputBenchmarkMetrics: Codable {
         completedDrawCount = drawCount
     }
 }
+
 struct InputBenchmarkFixture {
     enum Shape: String, CaseIterable, Codable { case short, long }
     enum Format: String, CaseIterable, Codable { case plain, markdown }
-    enum Origin: String, Codable { case generated; case localDocument = "local-document" }
+    enum Origin: String, Codable { case generated
+        case localDocument = "local-document"
+    }
 
     struct Metadata: Codable {
         let version: Int
@@ -79,11 +92,12 @@ struct InputBenchmarkFixture {
         let paragraphCount: Int
         let sha256: String
     }
+
     let text: String
     let metadata: Metadata
     static func loadLocalDocument(from url: URL) throws -> Self {
         // Replace filesystem and decoding errors with a path-free diagnostic.
-        guard let bytes = try? Data(contentsOf: url), let text = String(data: bytes, encoding: .utf8), !text.isEmpty
+        guard let bytes = try? Data(contentsOf: url), let text = String(bytes: bytes, encoding: .utf8), !text.isEmpty
         else { throw InputBenchmarkError.invalidConfiguration("local document must be nonempty UTF-8 Markdown") }
         return Self(text: text, bytes: bytes, shape: nil, format: .markdown, origin: .localDocument)
     }
@@ -107,8 +121,8 @@ struct InputBenchmarkFixture {
             }
         }
         metadata = Metadata(version: 1, origin: origin, shape: shape, format: format, characterCount: text.count,
-            utf8Count: bytes.count, utf16Count: text.utf16.count, paragraphCount: paragraphCount,
-            sha256: SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined())
+                            utf8Count: bytes.count, utf16Count: text.utf16.count, paragraphCount: paragraphCount,
+                            sha256: SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined())
     }
 }
 
@@ -134,14 +148,17 @@ enum InputBenchmarkTrace: String, CaseIterable, Codable {
             }
         }
     }
+
     var actions: [Action] {
         switch self {
         case .latin: Array(repeating: .latin, count: 12)
         case .hangul: Array(repeating: [Action.markJamo, .markSyllable, .commit], count: 4).flatMap { $0 }
-        case .editing: Array(repeating: [Action.latin, .newline, .deleteBackward, .left, .right, .replace], count: 2).flatMap { $0 }
+        case .editing: Array(repeating: [Action.latin, .newline, .deleteBackward, .left, .right, .replace], count: 2)
+            .flatMap { $0 }
         case .paste: [.paste]
         }
     }
+
     func scheduledActions(moving: Bool) -> [Action] {
         let input = actions
         guard moving else { return input }
@@ -165,7 +182,8 @@ enum InputBenchmarkTrace: String, CaseIterable, Codable {
                 replace(action == .markJamo ? "ㅎ" : "한", range: range)
                 marked = NSRange(location: range.location, length: 1)
             case .commit:
-                replace("한", range: marked ?? NSRange(location: cursor, length: 0)); marked = nil
+                replace("한", range: marked ?? NSRange(location: cursor, length: 0))
+                marked = nil
             case .newline: replace("\n", range: NSRange(location: cursor, length: 0))
             case .deleteBackward: if cursor > 0 { replace("", range: NSRange(location: cursor - 1, length: 1)) }
             case .left: cursor = max(0, cursor - 1)
@@ -180,13 +198,14 @@ enum InputBenchmarkTrace: String, CaseIterable, Codable {
         }
         return expected as String
     }
+
     @MainActor
     static func perform(_ action: Action, in view: NSTextView, alignMidpoint: Bool = false) throws -> Int? {
         switch action {
         case .latin: view.insertText("a", replacementRange: view.selectedRange())
         case .markJamo, .markSyllable:
             view.setMarkedText(action == .markJamo ? "ㅎ" : "한", selectedRange: NSRange(location: 1, length: 0),
-                replacementRange: view.hasMarkedText() ? view.markedRange() : view.selectedRange())
+                               replacementRange: view.hasMarkedText() ? view.markedRange() : view.selectedRange())
         case .commit: view.insertText("한", replacementRange: view.markedRange())
         case .newline: view.insertNewline(nil)
         case .deleteBackward: view.deleteBackward(nil)
@@ -200,7 +219,9 @@ enum InputBenchmarkTrace: String, CaseIterable, Codable {
         case .moveToMiddle, .moveToEnd, .moveToStart:
             guard !view.hasMarkedText(), let storage = view.textStorage,
                   let rawLocation = action.caretMoveLocation(length: storage.length)
-            else { throw InputBenchmarkError.integrity("caret move with unfinished composition or missing text storage") }
+            else {
+                throw InputBenchmarkError.integrity("caret move with unfinished composition or missing text storage")
+            }
             let location = alignMidpoint && action == .moveToMiddle
                 ? midpointAtCharacterBoundary(in: storage.mutableString) : rawLocation
             let range = NSRange(location: location, length: 0)
@@ -217,7 +238,7 @@ func midpointAtCharacterBoundary(in text: NSString) -> Int {
     return text.rangeOfComposedCharacterSequence(at: text.length / 2).location
 }
 
-// Swift String equality treats composed and decomposed Unicode as equivalent.
+/// Swift String equality treats composed and decomposed Unicode as equivalent.
 func inputBenchmarkTextMatches(_ actual: String?, _ expected: String?) -> Bool {
     switch (actual, expected) {
     case let (actual?, expected?): actual.utf16.elementsEqual(expected.utf16)

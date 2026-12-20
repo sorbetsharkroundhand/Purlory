@@ -1,9 +1,9 @@
+import Foundation
+@testable import PurloryCore
 @testable import PurloryIntelligence
 @testable import PurloryStorage
-import Foundation
-import XCTest
-@testable import PurloryCore
 @testable import PurloryWorkspaceUI
+import XCTest
 
 @MainActor
 final class WorkspaceShellModeTests: XCTestCase {
@@ -32,13 +32,16 @@ final class WorkspaceShellModeTests: XCTestCase {
             id: WritingDocumentID(),
             title: "Chapter",
             body: "Before. The lantern was still lit. After.",
-            kind: .manuscript)
+            kind: .manuscript
+        )
         let project = WritingProject(
-            id: WritingProjectID(), title: "Novel", mode: .fiction, documents: [document])
+            id: WritingProjectID(), title: "Novel", mode: .fiction, documents: [document]
+        )
         try await session.saveAndActivate(project)
         let anchor = EvidenceAnchor(
             documentID: document.id,
-            quote: "The lantern was still lit.")
+            quote: "The lantern was still lit."
+        )
 
         let jump = LivingMarginWorkspaceBridge.jump(to: anchor, in: session, sequence: 7)
 
@@ -60,16 +63,20 @@ final class WorkspaceShellModeTests: XCTestCase {
             id: WritingDocumentID(),
             title: "Chapter",
             body: "Current manuscript text.",
-            kind: .manuscript)
+            kind: .manuscript
+        )
         let project = WritingProject(
-            id: WritingProjectID(), title: "Novel", mode: .fiction, documents: [document])
+            id: WritingProjectID(), title: "Novel", mode: .fiction, documents: [document]
+        )
         try await session.saveAndActivate(project)
         let unknown = EvidenceAnchor(
             documentID: WritingDocumentID(),
-            quote: "Current manuscript text.")
+            quote: "Current manuscript text."
+        )
         let stale = EvidenceAnchor(
             documentID: document.id,
-            quote: "A vanished lantern sentence.")
+            quote: "A vanished lantern sentence."
+        )
 
         XCTAssertNil(LivingMarginWorkspaceBridge.jump(to: unknown, in: session, sequence: 1))
         XCTAssertNil(LivingMarginWorkspaceBridge.jump(to: stale, in: session, sequence: 2))
@@ -81,14 +88,16 @@ final class WorkspaceShellModeTests: XCTestCase {
             WorkspaceModePresentation.options(for: .fiction),
             [
                 WorkspaceModeOption(mode: .write, label: "쓰기"),
-                WorkspaceModeOption(mode: .map, label: "지도"),
-            ])
+                WorkspaceModeOption(mode: .map, label: "지도")
+            ]
+        )
         XCTAssertEqual(
             WorkspaceModePresentation.options(for: .general),
             [
                 WorkspaceModeOption(mode: .write, label: "쓰기"),
-                WorkspaceModeOption(mode: .outline, label: "개요"),
-            ])
+                WorkspaceModeOption(mode: .outline, label: "개요")
+            ]
+        )
     }
 
     func testReleaseToolPresentationUsesPlainWriterFacingLabels() {
@@ -97,16 +106,21 @@ final class WorkspaceShellModeTests: XCTestCase {
             WorkspaceToolDescriptor(
                 title: "리빙 마진",
                 subtitle: "원고 옆에서 확인할 제안",
-                systemImage: "sparkles"))
+                systemImage: "sparkles"
+            )
+        )
         XCTAssertEqual(
             WorkspaceToolPresentation.descriptor(for: SidebarSection.bible.rawValue).title,
-            "인물과 작품 정보")
+            "인물과 작품 정보"
+        )
         XCTAssertEqual(
             WorkspaceToolPresentation.descriptor(for: SidebarSection.narrative.rawValue).title,
-            "작가 수정과 기록")
+            "작가 수정과 기록"
+        )
         XCTAssertEqual(
             WorkspaceToolPresentation.descriptor(for: SidebarSection.context.rawValue).title,
-            "제안에 쓰인 내용")
+            "제안에 쓰인 내용"
+        )
     }
 
     func testReleaseHidesStoredEmptyMarginButPreservesExistingDataTools() {
@@ -144,8 +158,10 @@ final class WorkspaceShellModeTests: XCTestCase {
                     id: WritingDocumentID(),
                     title: "Chapter 1",
                     body: "Draft",
-                    kind: .manuscript)
-            ])
+                    kind: .manuscript
+                )
+            ]
+        )
         try await session.saveAndActivate(project)
 
         var focusRequests = 0

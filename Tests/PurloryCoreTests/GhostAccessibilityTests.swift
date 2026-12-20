@@ -1,8 +1,7 @@
-@testable import PurloryIntelligence
-import XCTest
-
 @testable import PurloryCore
+@testable import PurloryIntelligence
 @testable import PurloryWorkspaceUI
+import XCTest
 
 /// 고스트 제안의 접근성 통합과 컨테이너 폭 줄바꿈 (이슈 #24 / #65 Phase 5).
 ///
@@ -12,7 +11,6 @@ import XCTest
 /// - 커서 오른쪽 폭이 부족하면 줄바꿈으로 전환한다(순수 판정).
 @MainActor
 final class GhostAccessibilityTests: XCTestCase {
-
     func test세대는새제안에서만오르고시각과AX가같은원천이다() {
         let editor = BlockTextView()
 
@@ -69,13 +67,16 @@ final class GhostAccessibilityTests: XCTestCase {
         // draw/accessibilityValue 양쪽에 동일하게 존재한다(실제 조합 상태는
         // 입력 컨텍스트 필요 — E2E 영역).
     }
+
     func testWrappedGhostOriginUsesNextTextKitVisualLine() {
         let storage = NSTextStorage(
             string: "alpha beta gamma delta epsilon",
-            attributes: [.font: NSFont.systemFont(ofSize: 16)])
+            attributes: [.font: NSFont.systemFont(ofSize: 16)]
+        )
         let layout = NSLayoutManager()
         let container = NSTextContainer(
-            containerSize: NSSize(width: 90, height: CGFloat.greatestFiniteMagnitude))
+            containerSize: NSSize(width: 90, height: CGFloat.greatestFiniteMagnitude)
+        )
         container.lineFragmentPadding = 0
         storage.addLayoutManager(layout)
         layout.addTextContainer(container)
@@ -91,12 +92,14 @@ final class GhostAccessibilityTests: XCTestCase {
             x: fragmentInView.maxX - 1,
             y: fragmentInView.minY,
             width: 1,
-            height: fragmentInView.height)
+            height: fragmentInView.height
+        )
 
         let wrappedY = BlockTextView.ghostWrappedOriginY(
             currentLineFragment: fragmentInView,
             caretRect: caret,
-            fallbackLineHeight: 20)
+            fallbackLineHeight: 20
+        )
 
         XCTAssertEqual(wrappedY, fragmentInView.maxY, accuracy: 0.001)
         XCTAssertGreaterThan(wrappedY, fragmentInView.minY)
@@ -108,18 +111,21 @@ final class GhostAccessibilityTests: XCTestCase {
             BlockTextView.ghostWrappedOriginY(
                 currentLineFragment: nil,
                 caretRect: caret,
-                fallbackLineHeight: 20),
+                fallbackLineHeight: 20
+            ),
             caret.maxY,
-            accuracy: 0.001)
+            accuracy: 0.001
+        )
 
         let zeroHeightCaret = NSRect(x: 300, y: 120, width: 1, height: 0)
         XCTAssertEqual(
             BlockTextView.ghostWrappedOriginY(
                 currentLineFragment: nil,
                 caretRect: zeroHeightCaret,
-                fallbackLineHeight: 20),
+                fallbackLineHeight: 20
+            ),
             140,
-            accuracy: 0.001)
+            accuracy: 0.001
+        )
     }
-
 }

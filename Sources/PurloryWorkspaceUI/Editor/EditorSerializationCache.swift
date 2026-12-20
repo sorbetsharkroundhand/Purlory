@@ -19,7 +19,9 @@ struct EditorSerializationCache {
     var pendingTracked = false
     var pendingRemovedNewlines = 0
 
-    var isClean: Bool { isValid && dirtyRange == nil && !isFastDirty }
+    var isClean: Bool {
+        isValid && dirtyRange == nil && !isFastDirty
+    }
 
     mutating func invalidate() {
         isValid = false

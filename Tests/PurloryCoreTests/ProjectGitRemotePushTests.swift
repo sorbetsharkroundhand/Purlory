@@ -1,10 +1,10 @@
 import AppKit
 import Foundation
-import XCTest
 @testable import PurloryCore
 @testable import PurloryFoundation
 @testable import PurloryStorage
 @testable import PurloryWorkspaceUI
+import XCTest
 
 final class ProjectGitRemotePushTests: XCTestCase {
     private actor InMemoryGitCredentialStore: ProjectGitCredentialStore {
@@ -24,7 +24,7 @@ final class ProjectGitRemotePushTests: XCTestCase {
     }
 
     private final class MockGitHTTPTransport: ProjectGitHTTPTransport, @unchecked Sendable {
-        struct RecordedRequest: Sendable {
+        struct RecordedRequest {
             let method: String
             let url: URL
             let headers: [String: String]
@@ -61,12 +61,19 @@ final class ProjectGitRemotePushTests: XCTestCase {
     }
 
     func testRemoteConfigValidationRejectsInsecureURLsEmbeddedCredentialsAndUnsafeBranches() {
-        XCTAssertThrowsError(try ProjectGitRemoteConfig(remoteURL: "http://github.com/a/b.git", branch: "main").validated())
+        XCTAssertThrowsError(try ProjectGitRemoteConfig(remoteURL: "http://github.com/a/b.git", branch: "main")
+            .validated())
         XCTAssertThrowsError(try ProjectGitRemoteConfig(remoteURL: "file:///tmp/repo.git", branch: "main").validated())
-        XCTAssertThrowsError(try ProjectGitRemoteConfig(remoteURL: "https://user:secret@github.com/a/b.git", branch: "main").validated())
-        XCTAssertThrowsError(try ProjectGitRemoteConfig(remoteURL: "https://github.com/a/b.git", branch: "../escape").validated())
-        XCTAssertThrowsError(try ProjectGitRemoteConfig(remoteURL: "https://github.com/a/b.git", branch: "main.lock").validated())
-        XCTAssertThrowsError(try ProjectGitRemoteConfig(remoteURL: "https://github.com/a/b.git", branch: "a..b").validated())
+        XCTAssertThrowsError(try ProjectGitRemoteConfig(
+            remoteURL: "https://user:secret@github.com/a/b.git",
+            branch: "main"
+        ).validated())
+        XCTAssertThrowsError(try ProjectGitRemoteConfig(remoteURL: "https://github.com/a/b.git", branch: "../escape")
+            .validated())
+        XCTAssertThrowsError(try ProjectGitRemoteConfig(remoteURL: "https://github.com/a/b.git", branch: "main.lock")
+            .validated())
+        XCTAssertThrowsError(try ProjectGitRemoteConfig(remoteURL: "https://github.com/a/b.git", branch: "a..b")
+            .validated())
 
         XCTAssertNoThrow(try ProjectGitRemoteConfig(
             remoteURL: "https://github.com/sorbetsharkroundhand/purlory-git-remote.git",
@@ -120,12 +127,14 @@ final class ProjectGitRemotePushTests: XCTestCase {
                 }
                 payload.append(Data("0000".utf8))
                 return (payload, HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1",
-                    headerFields: ["Content-Type": "application/x-git-receive-pack-advertisement"])!)
+                                                 headerFields: [
+                                                     "Content-Type": "application/x-git-receive-pack-advertisement"
+                                                 ])!)
             } else {
                 let body = request.httpBody ?? Data()
-                let lenHex = String(data: body[0..<4], encoding: .ascii)!
+                let lenHex = String(data: body[0 ..< 4], encoding: .ascii)!
                 let pktLen = Int(lenHex, radix: 16)!
-                let cmd = String(data: body[4..<pktLen], encoding: .utf8)!
+                let cmd = String(bytes: body[4 ..< pktLen], encoding: .utf8)!
                 let parts = cmd.split(separator: " ")
                 let newSHA = String(parts[1])
                 let targetRef = String(parts[2].split(separator: "\0")[0])
@@ -137,17 +146,29 @@ final class ProjectGitRemotePushTests: XCTestCase {
                 inner.append(Self.pktLine("unpack ok\n"))
                 inner.append(Self.pktLine("ok \(targetRef)\n"))
                 inner.append(Data("0000".utf8))
-                var band = Data([1]); band.append(inner)
-                var outer = Data(); outer.append(Self.pktLine(band)); outer.append(Data("0000".utf8))
+                var band = Data([1])
+                band.append(inner)
+                var outer = Data()
+                outer.append(Self.pktLine(band))
+                outer.append(Data("0000".utf8))
                 return (outer, HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1",
-                    headerFields: ["Content-Type": "application/x-git-receive-pack-result"])!)
+                                               headerFields: [
+                                                   "Content-Type": "application/x-git-receive-pack-result"
+                                               ])!)
             }
         }
 
-        let config = ProjectGitRemoteConfig(remoteURL: "https://github.com/sorbetsharkroundhand/purlory-git-remote.git", branch: "main")
+        let config = ProjectGitRemoteConfig(
+            remoteURL: "https://github.com/sorbetsharkroundhand/purlory-git-remote.git",
+            branch: "main"
+        )
         let credentials = ProjectGitRemoteCredentials(token: "ghp_test_conflict_token")
 
-        let probe = try await store.testGitRemoteConnection(config: config, credentials: credentials, transport: transport)
+        let probe = try await store.testGitRemoteConnection(
+            config: config,
+            credentials: credentials,
+            transport: transport
+        )
         XCTAssertEqual(probe.existingBranchSHA, foreignSHA)
 
         // 1. Safe backup branch leaves main intact and pushes to refs/heads/purlory-backup
@@ -178,7 +199,8 @@ final class ProjectGitRemotePushTests: XCTestCase {
             return XCTFail("Expected overwrite push, got \(overwriteResult)")
         }
         XCTAssertEqual(overwriteBranch, "main")
-        XCTAssertTrue(state.lock.withLock { state.lastCommand }.contains("\(foreignSHA) \(overwriteSHA) refs/heads/main"))
+        XCTAssertTrue(state.lock.withLock { state.lastCommand }
+            .contains("\(foreignSHA) \(overwriteSHA) refs/heads/main"))
     }
 
     func testSnapshotCommitExcludesNotesAndTrashResolvesTitleCollisionsAndPassesRealGitFsck() async throws {
@@ -186,12 +208,27 @@ final class ProjectGitRemotePushTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         let store = ProjectStore(root: root)
 
-        let doc1 = WritingDocument(id: WritingDocumentID(), title: "1장: 여명/시작", body: "첫 번째 원고 본문입니다.\n", kind: .manuscript)
-        let doc2 = WritingDocument(id: WritingDocumentID(), title: "1장: 여명/시작", body: "동일 제목 두 번째 원고입니다.\n", kind: .manuscript)
+        let doc1 = WritingDocument(
+            id: WritingDocumentID(),
+            title: "1장: 여명/시작",
+            body: "첫 번째 원고 본문입니다.\n",
+            kind: .manuscript
+        )
+        let doc2 = WritingDocument(
+            id: WritingDocumentID(),
+            title: "1장: 여명/시작",
+            body: "동일 제목 두 번째 원고입니다.\n",
+            kind: .manuscript
+        )
         let doc3 = WritingDocument(id: WritingDocumentID(), title: "에필로그", body: "결말 원고입니다.\n", kind: .manuscript)
         let trashed = WritingDocument(id: WritingDocumentID(), title: "삭제된 원고", body: "휴지통 원고\n", kind: .manuscript)
         let note = WritingDocument(id: WritingDocumentID(), title: "작가 메모", body: "비공개 메모\n", kind: .note)
-        var project = WritingProject(id: WritingProjectID(), title: "장편 소설", mode: .fiction, documents: [doc1, doc2, doc3, trashed, note])
+        var project = WritingProject(
+            id: WritingProjectID(),
+            title: "장편 소설",
+            mode: .fiction,
+            documents: [doc1, doc2, doc3, trashed, note]
+        )
         project.trashedDocumentIDs = [trashed.id]
         try await store.save(project)
 
@@ -248,16 +285,22 @@ final class ProjectGitRemotePushTests: XCTestCase {
                 if let sha = currentSHA {
                     payload.append(Self.pktLine("\(sha) refs/heads/main\0report-status side-band-64k\n"))
                 } else {
-                    payload.append(Self.pktLine("0000000000000000000000000000000000000000 capabilities^{}\0report-status side-band-64k\n"))
+                    payload
+                        .append(Self
+                            .pktLine(
+                                "0000000000000000000000000000000000000000 capabilities^{}\0report-status side-band-64k\n"
+                            ))
                 }
                 payload.append(Data("0000".utf8))
                 return (payload, HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1",
-                    headerFields: ["Content-Type": "application/x-git-receive-pack-advertisement"])!)
+                                                 headerFields: [
+                                                     "Content-Type": "application/x-git-receive-pack-advertisement"
+                                                 ])!)
             } else {
                 let body = request.httpBody ?? Data()
-                let lenHex = String(data: body[0..<4], encoding: .ascii)!
+                let lenHex = String(data: body[0 ..< 4], encoding: .ascii)!
                 let pktLen = Int(lenHex, radix: 16)!
-                let cmd = String(data: body[4..<pktLen], encoding: .utf8)!
+                let cmd = String(bytes: body[4 ..< pktLen], encoding: .utf8)!
                 let packStart = pktLen + 4
                 let packData = Data(body[packStart...])
                 _ = try Self.runGit(["--git-dir", bareRepo.path, "unpack-objects"], stdin: packData)
@@ -271,14 +314,22 @@ final class ProjectGitRemotePushTests: XCTestCase {
                 inner.append(Self.pktLine("unpack ok\n"))
                 inner.append(Self.pktLine("ok refs/heads/main\n"))
                 inner.append(Data("0000".utf8))
-                var band = Data([1]); band.append(inner)
-                var outer = Data(); outer.append(Self.pktLine(band)); outer.append(Data("0000".utf8))
+                var band = Data([1])
+                band.append(inner)
+                var outer = Data()
+                outer.append(Self.pktLine(band))
+                outer.append(Data("0000".utf8))
                 return (outer, HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1",
-                    headerFields: ["Content-Type": "application/x-git-receive-pack-result"])!)
+                                               headerFields: [
+                                                   "Content-Type": "application/x-git-receive-pack-result"
+                                               ])!)
             }
         }
 
-        let config = ProjectGitRemoteConfig(remoteURL: "https://github.com/sorbetsharkroundhand/purlory-git-remote.git", branch: "main")
+        let config = ProjectGitRemoteConfig(
+            remoteURL: "https://github.com/sorbetsharkroundhand/purlory-git-remote.git",
+            branch: "main"
+        )
         let credentials = ProjectGitRemoteCredentials(token: "ghp_mock_push_token")
 
         // 1. Initial push to empty remote
@@ -355,14 +406,22 @@ final class ProjectGitRemotePushTests: XCTestCase {
         try await store.save(project)
 
         let secretToken = "ghp_must_never_appear_in_errors_777"
-        let config = ProjectGitRemoteConfig(remoteURL: "https://github.com/sorbetsharkroundhand/purlory-git-remote.git", branch: "main")
+        let config = ProjectGitRemoteConfig(
+            remoteURL: "https://github.com/sorbetsharkroundhand/purlory-git-remote.git",
+            branch: "main"
+        )
         let credentials = ProjectGitRemoteCredentials(token: secretToken)
 
-        for (code, expected) in [(401, ProjectGitRemoteError.authenticationFailed),
-                                 (403, ProjectGitRemoteError.permissionDenied),
-                                 (404, ProjectGitRemoteError.repositoryNotFound)] {
+        for (code, expected) in [
+            (401, ProjectGitRemoteError.authenticationFailed),
+            (403, ProjectGitRemoteError.permissionDenied),
+            (404, ProjectGitRemoteError.repositoryNotFound)
+        ] {
             let transport = MockGitHTTPTransport { request in
-                (Data(), HTTPURLResponse(url: request.url!, statusCode: code, httpVersion: "HTTP/1.1", headerFields: nil)!)
+                (
+                    Data(),
+                    HTTPURLResponse(url: request.url!, statusCode: code, httpVersion: "HTTP/1.1", headerFields: nil)!
+                )
             }
             do {
                 _ = try await store.pushProjectManuscriptsToGitRemote(
@@ -384,19 +443,30 @@ final class ProjectGitRemotePushTests: XCTestCase {
                 var payload = Data()
                 payload.append(Self.pktLine("# service=git-receive-pack\n"))
                 payload.append(Data("0000".utf8))
-                payload.append(Self.pktLine("0000000000000000000000000000000000000000 capabilities^{}\0report-status side-band-64k\n"))
+                payload
+                    .append(Self
+                        .pktLine(
+                            "0000000000000000000000000000000000000000 capabilities^{}\0report-status side-band-64k\n"
+                        ))
                 payload.append(Data("0000".utf8))
                 return (payload, HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1",
-                    headerFields: ["Content-Type": "application/x-git-receive-pack-advertisement"])!)
+                                                 headerFields: [
+                                                     "Content-Type": "application/x-git-receive-pack-advertisement"
+                                                 ])!)
             } else {
                 var inner = Data()
                 inner.append(Self.pktLine("unpack ok\n"))
                 inner.append(Self.pktLine("ng refs/heads/main protected branch hook declined\n"))
                 inner.append(Data("0000".utf8))
-                var band = Data([1]); band.append(inner)
-                var outer = Data(); outer.append(Self.pktLine(band)); outer.append(Data("0000".utf8))
+                var band = Data([1])
+                band.append(inner)
+                var outer = Data()
+                outer.append(Self.pktLine(band))
+                outer.append(Data("0000".utf8))
                 return (outer, HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1",
-                    headerFields: ["Content-Type": "application/x-git-receive-pack-result"])!)
+                                               headerFields: [
+                                                   "Content-Type": "application/x-git-receive-pack-result"
+                                               ])!)
             }
         }
         do {
@@ -421,7 +491,7 @@ final class ProjectGitRemotePushTests: XCTestCase {
         let root = try makeTemporaryRoot()
         defer { try? FileManager.default.removeItem(at: root) }
         let store = ProjectStore(root: root)
-        let defaults = UserDefaults(suiteName: UUID().uuidString)!
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: UUID().uuidString))
         let session = ProjectSession(store: store, defaults: defaults, autosaveDelay: .seconds(3600))
         let doc = WritingDocument(id: WritingDocumentID(), title: "프롤로그", body: "초기 문장\n", kind: .manuscript)
         let project = WritingProject(id: WritingProjectID(), title: "연동 테스트", mode: .fiction, documents: [doc])
@@ -441,7 +511,7 @@ final class ProjectGitRemotePushTests: XCTestCase {
         )
 
         let userDataBytes = session.activeProject?.userData.values.reduce(into: Data()) { $0.append($1) } ?? Data()
-        XCTAssertFalse(String(decoding: userDataBytes, as: UTF8.self).contains(token))
+        XCTAssertFalse(try XCTUnwrap(String(bytes: userDataBytes, encoding: .utf8)).contains(token))
 
         session.updateSelectedDocumentBody("수정된 최신 원고입니다.\n")
         let requests = ProjectEditorRequests()
@@ -452,19 +522,30 @@ final class ProjectGitRemotePushTests: XCTestCase {
                 var payload = Data()
                 payload.append(Self.pktLine("# service=git-receive-pack\n"))
                 payload.append(Data("0000".utf8))
-                payload.append(Self.pktLine("0000000000000000000000000000000000000000 capabilities^{}\0report-status side-band-64k\n"))
+                payload
+                    .append(Self
+                        .pktLine(
+                            "0000000000000000000000000000000000000000 capabilities^{}\0report-status side-band-64k\n"
+                        ))
                 payload.append(Data("0000".utf8))
                 return (payload, HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1",
-                    headerFields: ["Content-Type": "application/x-git-receive-pack-advertisement"])!)
+                                                 headerFields: [
+                                                     "Content-Type": "application/x-git-receive-pack-advertisement"
+                                                 ])!)
             } else {
                 var inner = Data()
                 inner.append(Self.pktLine("unpack ok\n"))
                 inner.append(Self.pktLine("ok refs/heads/main\n"))
                 inner.append(Data("0000".utf8))
-                var band = Data([1]); band.append(inner)
-                var outer = Data(); outer.append(Self.pktLine(band)); outer.append(Data("0000".utf8))
+                var band = Data([1])
+                band.append(inner)
+                var outer = Data()
+                outer.append(Self.pktLine(band))
+                outer.append(Data("0000".utf8))
                 return (outer, HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1",
-                    headerFields: ["Content-Type": "application/x-git-receive-pack-result"])!)
+                                               headerFields: [
+                                                   "Content-Type": "application/x-git-receive-pack-result"
+                                               ])!)
             }
         }
 
@@ -499,7 +580,12 @@ final class ProjectGitRemotePushTests: XCTestCase {
         let vaultRoot = root.appendingPathComponent("NovelVault", isDirectory: true)
         let store = VaultV2Store(vaultRoot: vaultRoot)
 
-        let ch1 = WritingDocument(id: WritingDocumentID(), title: "Chapter 1", body: "# Chapter 1\n\nRain fell softly.\n", kind: .manuscript)
+        let ch1 = WritingDocument(
+            id: WritingDocumentID(),
+            title: "Chapter 1",
+            body: "# Chapter 1\n\nRain fell softly.\n",
+            kind: .manuscript
+        )
         let note = WritingDocument(id: WritingDocumentID(), title: "Plot Notes", body: "- Clue A\n", kind: .note)
         let project = WritingProject(
             id: WritingProjectID(),
@@ -538,7 +624,11 @@ final class ProjectGitRemotePushTests: XCTestCase {
                 payload.append(Self.pktLine("# service=git-receive-pack\n"))
                 payload.append(Data("0000".utf8))
                 if currentRefs.isEmpty {
-                    payload.append(Self.pktLine("0000000000000000000000000000000000000000 capabilities^{}\0report-status side-band-64k\n"))
+                    payload
+                        .append(Self
+                            .pktLine(
+                                "0000000000000000000000000000000000000000 capabilities^{}\0report-status side-band-64k\n"
+                            ))
                 } else {
                     var first = true
                     for (ref, sha) in currentRefs.sorted(by: { $0.key < $1.key }) {
@@ -552,12 +642,14 @@ final class ProjectGitRemotePushTests: XCTestCase {
                 }
                 payload.append(Data("0000".utf8))
                 return (payload, HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1",
-                    headerFields: ["Content-Type": "application/x-git-receive-pack-advertisement"])!)
+                                                 headerFields: [
+                                                     "Content-Type": "application/x-git-receive-pack-advertisement"
+                                                 ])!)
             } else {
                 let body = request.httpBody ?? Data()
-                let lenHex = String(data: body[0..<4], encoding: .ascii)!
+                let lenHex = String(data: body[0 ..< 4], encoding: .ascii)!
                 let pktLen = Int(lenHex, radix: 16)!
-                let cmd = String(data: body[4..<pktLen], encoding: .utf8)!
+                let cmd = String(bytes: body[4 ..< pktLen], encoding: .utf8)!
                 let parts = cmd.split(separator: " ")
                 let newSHA = String(parts[1])
                 let targetRef = String(parts[2].split(separator: "\0")[0])
@@ -568,14 +660,22 @@ final class ProjectGitRemotePushTests: XCTestCase {
                 inner.append(Self.pktLine("unpack ok\n"))
                 inner.append(Self.pktLine("ok \(targetRef)\n"))
                 inner.append(Data("0000".utf8))
-                var band = Data([1]); band.append(inner)
-                var outer = Data(); outer.append(Self.pktLine(band)); outer.append(Data("0000".utf8))
+                var band = Data([1])
+                band.append(inner)
+                var outer = Data()
+                outer.append(Self.pktLine(band))
+                outer.append(Data("0000".utf8))
                 return (outer, HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1",
-                    headerFields: ["Content-Type": "application/x-git-receive-pack-result"])!)
+                                               headerFields: [
+                                                   "Content-Type": "application/x-git-receive-pack-result"
+                                               ])!)
             }
         }
 
-        let config = ProjectGitRemoteConfig(remoteURL: "https://github.com/sorbetsharkroundhand/vault-v2-backup.git", branch: "main")
+        let config = ProjectGitRemoteConfig(
+            remoteURL: "https://github.com/sorbetsharkroundhand/vault-v2-backup.git",
+            branch: "main"
+        )
         let creds = ProjectGitRemoteCredentials(token: "ghp_vault_v2_test_token")
 
         let pushed = try await store.pushVaultToGitRemote(
@@ -681,11 +781,13 @@ final class ProjectGitRemotePushTests: XCTestCase {
             try process.run()
         }
         process.waitUntilExit()
-        let stdout = String(data: outPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-        let stderr = String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        let stdout = String(bytes: outPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        let stderr = String(bytes: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
         guard process.terminationStatus == 0 else {
             throw NSError(domain: "GitCLI", code: Int(process.terminationStatus),
-                          userInfo: [NSLocalizedDescriptionKey: "git \(arguments.joined(separator: " ")) failed: \(stderr)"])
+                          userInfo: [
+                              NSLocalizedDescriptionKey: "git \(arguments.joined(separator: " ")) failed: \(stderr)"
+                          ])
         }
         return stdout
     }

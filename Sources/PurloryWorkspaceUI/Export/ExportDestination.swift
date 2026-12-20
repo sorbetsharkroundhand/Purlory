@@ -15,8 +15,8 @@ enum ExportDestination {
             let alias = "/" + first
             let attributes = try FileManager.default.attributesOfItem(atPath: alias)
             if attributes[.type] as? FileAttributeType == .typeSymbolicLink,
-                (attributes[.ownerAccountID] as? NSNumber)?.intValue == 0,
-                try FileManager.default.destinationOfSymbolicLink(atPath: alias) == "private/\(first)" {
+               (attributes[.ownerAccountID] as? NSNumber)?.intValue == 0,
+               try FileManager.default.destinationOfSymbolicLink(atPath: alias) == "private/\(first)" {
                 components.insert("private", at: 0)
             }
         }
@@ -59,7 +59,8 @@ enum ExportDestination {
     static func commit(stagedFile: URL, to url: URL) throws {
         let destination = try validatedFile(url)
         let staged = try validatedFile(stagedFile)
-        guard staged.deletingLastPathComponent() == destination.deletingLastPathComponent(), staged != destination else {
+        guard staged.deletingLastPathComponent() == destination.deletingLastPathComponent(),
+              staged != destination else {
             throw ProjectStoreError.unsafePath(staged.path)
         }
         try Task.checkCancellation()

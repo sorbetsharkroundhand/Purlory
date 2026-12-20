@@ -1,29 +1,33 @@
 import Foundation
-import XCTest
 @testable import PurloryCore
 @testable import PurloryFoundation
 @testable import PurloryStorage
 @testable import PurloryWorkspaceUI
+import XCTest
 
 @MainActor
 final class ReviewPR4AuthTests: XCTestCase {
     private var tempDirs: [URL] = []
 
     override func tearDown() async throws {
-        for dir in tempDirs { try? FileManager.default.removeItem(at: dir) }
+        for dir in tempDirs {
+            try? FileManager.default.removeItem(at: dir)
+        }
         tempDirs.removeAll()
         try await super.tearDown()
     }
 
-    private func makeFixture(fileSystem: (any ProjectFileSystem)? = nil) async throws -> (
-        location: PurloryStorageLocation,
-        store: ProjectStore,
-        vault: VaultV2Store,
-        session: ProjectSession,
-        project: WritingProject,
-        defaults: UserDefaults,
-        suite: String
-    ) {
+    private struct Fixture {
+        let location: PurloryStorageLocation
+        let store: ProjectStore
+        let vault: VaultV2Store
+        let session: ProjectSession
+        let project: WritingProject
+        let defaults: UserDefaults
+        let suite: String
+    }
+
+    private func makeFixture(fileSystem: (any ProjectFileSystem)? = nil) async throws -> Fixture {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("purlory-pr4-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -44,7 +48,15 @@ final class ReviewPR4AuthTests: XCTestCase {
         let persistence = VaultV2ProjectPersistence(store: vault)
         await persistence.seedBaseline(project: project, manifest: manifest)
         try await session.adoptPersistence(persistence, project: project, catalog: vault.assetCatalog())
-        return (loc, store, vault, session, project, defaults, suite)
+        return Fixture(
+            location: loc,
+            store: store,
+            vault: vault,
+            session: session,
+            project: project,
+            defaults: defaults,
+            suite: suite
+        )
     }
 
     private func connectOAuth(
@@ -159,7 +171,11 @@ final class ReviewPR4AuthTests: XCTestCase {
 
         let docID = f.project.documents[0].id
         try f.session.applyDocumentEdits([
-            ProjectDocumentEdit(key: ProjectDocumentKey(projectID: f.project.id, documentID: docID), expectedBody: "v0", body: "later"),
+            ProjectDocumentEdit(
+                key: ProjectDocumentKey(projectID: f.project.id, documentID: docID),
+                expectedBody: "v0",
+                body: "later"
+            )
         ])
         try await f.session.flush()
         let reloaded = try await f.vault.load()
@@ -196,7 +212,8 @@ final class ReviewPR4AuthTests: XCTestCase {
         let emptyCreds = PR4FaultCreds(nil)
         await controller.updateAutoBackupPolicy(.onClose, session: f.session, credentialStore: emptyCreds)
 
-        let savedB = try XCTUnwrap(ManuscriptVersionActions.loadRemoteConfig(in: f.session.activeProject?.userData ?? [:]))
+        let savedB = try XCTUnwrap(ManuscriptVersionActions
+            .loadRemoteConfig(in: f.session.activeProject?.userData ?? [:]))
         XCTAssertEqual(savedB.remoteURL, second.remoteURL)
         XCTAssertEqual(savedB.autoBackupPolicy, .onClose)
         XCTAssertFalse(controller.hasStoredToken)
@@ -210,7 +227,9 @@ private actor PR4FaultCreds: ProjectGitCredentialStore {
     private var failAfterSave = false
     private var onAfterSave: (@Sendable () async throws -> Void)?
 
-    init(_ initial: String? = "old") { saved = initial }
+    init(_ initial: String? = "old") {
+        saved = initial
+    }
 
     func arm(
         failRead: Bool = false,
@@ -253,10 +272,23 @@ private final class PR4FaultFS: ProjectFileSystem, @unchecked Sendable {
         get { lock.withLock { _beforeWrite } }
         set { lock.withLock { _beforeWrite = newValue } }
     }
-    func createDirectory(at url: URL) throws { try local.createDirectory(at: url) }
-    func read(_ url: URL) throws -> Data { try local.read(url) }
-    func fileExists(at url: URL) -> Bool { local.fileExists(at: url) }
-    func version(of url: URL) throws -> ProjectFileVersion? { try local.version(of: url) }
+
+    func createDirectory(at url: URL) throws {
+        try local.createDirectory(at: url)
+    }
+
+    func read(_ url: URL) throws -> Data {
+        try local.read(url)
+    }
+
+    func fileExists(at url: URL) -> Bool {
+        local.fileExists(at: url)
+    }
+
+    func version(of url: URL) throws -> ProjectFileVersion? {
+        try local.version(of: url)
+    }
+
     func writeAtomically(_ data: Data, to url: URL) throws {
         if let hook = beforeWrite { try hook(url) }
         try local.writeAtomically(data, to: url)

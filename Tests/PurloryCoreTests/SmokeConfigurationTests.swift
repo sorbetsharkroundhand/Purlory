@@ -1,8 +1,8 @@
-@testable import PurloryIntelligence
 import CryptoKit
-import XCTest
 @testable import PurloryCore
+@testable import PurloryIntelligence
 @testable import PurloryWorkspaceUI
+import XCTest
 
 final class SmokeConfigurationTests: XCTestCase {
     func testProjectStateVerifierReadsBodyReferencedByActiveManifest() throws {
@@ -12,7 +12,8 @@ final class SmokeConfigurationTests: XCTestCase {
         try fixture.writeProject(body: body)
 
         let result = try fixture.runUISmoke(
-            arguments: ["--verify-project-state", fixture.library.path, body])
+            arguments: ["--verify-project-state", fixture.library.path, body]
+        )
 
         XCTAssertEqual(result.status, 0, result.output)
         XCTAssertTrue(result.output.contains("project state verified"), result.output)
@@ -26,12 +27,14 @@ final class SmokeConfigurationTests: XCTestCase {
             try fixture.writeProject(body: body, kind: kind)
 
             let result = try fixture.runUISmoke(
-                arguments: ["--verify-project-state", fixture.library.path, body])
+                arguments: ["--verify-project-state", fixture.library.path, body]
+            )
 
             XCTAssertEqual(result.status, 0, "\(kind): \(result.output)")
             XCTAssertTrue(
                 result.output.contains("project state verified"),
-                "\(kind): \(result.output)")
+                "\(kind): \(result.output)"
+            )
         }
     }
 
@@ -44,7 +47,8 @@ final class SmokeConfigurationTests: XCTestCase {
             .write(to: fixture.library.appendingPathComponent("entries.json"))
 
         let result = try fixture.runUISmoke(
-            arguments: ["--verify-project-state", fixture.library.path, body])
+            arguments: ["--verify-project-state", fixture.library.path, body]
+        )
 
         XCTAssertNotEqual(result.status, 0, result.output)
         XCTAssertTrue(result.output.contains("created entries.json"), result.output)
@@ -56,7 +60,8 @@ final class SmokeConfigurationTests: XCTestCase {
         try fixture.writeProject(body: "stale-project-body")
 
         let result = try fixture.runUISmoke(
-            arguments: ["--verify-project-state", fixture.library.path, "edited-body"])
+            arguments: ["--verify-project-state", fixture.library.path, "edited-body"]
+        )
 
         XCTAssertNotEqual(result.status, 0, result.output)
         XCTAssertTrue(result.output.contains("expected body absent"), result.output)
@@ -69,7 +74,8 @@ final class SmokeConfigurationTests: XCTestCase {
         try fixture.writeProject(body: "\(expectedBody)\n")
 
         let result = try fixture.runUISmoke(
-            arguments: ["--verify-project-state", fixture.library.path, expectedBody])
+            arguments: ["--verify-project-state", fixture.library.path, expectedBody]
+        )
 
         XCTAssertNotEqual(result.status, 0, result.output)
         XCTAssertTrue(result.output.contains("expected body absent"), result.output)
@@ -83,7 +89,8 @@ final class SmokeConfigurationTests: XCTestCase {
         try fixture.overwriteReferencedContent(originalBody: body, with: "tampered-body")
 
         let result = try fixture.runUISmoke(
-            arguments: ["--verify-project-state", fixture.library.path, "tampered-body"])
+            arguments: ["--verify-project-state", fixture.library.path, "tampered-body"]
+        )
 
         XCTAssertNotEqual(result.status, 0, result.output)
         XCTAssertTrue(result.output.contains("content hash mismatch"), result.output)
@@ -95,10 +102,12 @@ final class SmokeConfigurationTests: XCTestCase {
         let body = "hash-valid-body"
         try fixture.writeProject(
             body: body,
-            relativePath: "Documents/44444444-4444-4444-4444-444444444444/arbitrary.md")
+            relativePath: "Documents/44444444-4444-4444-4444-444444444444/arbitrary.md"
+        )
 
         let result = try fixture.runUISmoke(
-            arguments: ["--verify-project-state", fixture.library.path, body])
+            arguments: ["--verify-project-state", fixture.library.path, body]
+        )
 
         XCTAssertNotEqual(result.status, 0, result.output)
         XCTAssertTrue(result.output.contains("noncanonical document path"), result.output)
@@ -112,7 +121,8 @@ final class SmokeConfigurationTests: XCTestCase {
         try fixture.replaceProjectDirectoryWithSymlink()
 
         let result = try fixture.runUISmoke(
-            arguments: ["--verify-project-state", fixture.library.path, body])
+            arguments: ["--verify-project-state", fixture.library.path, body]
+        )
 
         XCTAssertNotEqual(result.status, 0, result.output)
         XCTAssertTrue(result.output.contains("unsafe project directory"), result.output)
@@ -125,10 +135,12 @@ final class SmokeConfigurationTests: XCTestCase {
             .deletingLastPathComponent()
             .deletingLastPathComponent()
         let data = try Data(contentsOf: root.appendingPathComponent(
-            "scripts/fixtures/smoke-preferences.plist"))
+            "scripts/fixtures/smoke-preferences.plist"
+        ))
         let values = try XCTUnwrap(
             PropertyListSerialization.propertyList(from: data, format: nil)
-                as? [String: Any])
+                as? [String: Any]
+        )
         let suiteName = "Purlory-smoke-settings-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
@@ -151,10 +163,12 @@ private struct SmokeScriptFixture {
         library = root.appendingPathComponent("library", isDirectory: true)
         try FileManager.default.createDirectory(
             at: root.appendingPathComponent("scripts", isDirectory: true),
-            withIntermediateDirectories: true)
+            withIntermediateDirectories: true
+        )
         try FileManager.default.createDirectory(
             at: root.appendingPathComponent("build/Purlory.app/Contents/MacOS", isDirectory: true),
-            withIntermediateDirectories: true)
+            withIntermediateDirectories: true
+        )
         try FileManager.default.createDirectory(at: library, withIntermediateDirectories: true)
 
         let repositoryRoot = URL(fileURLWithPath: #filePath)
@@ -163,11 +177,13 @@ private struct SmokeScriptFixture {
             .deletingLastPathComponent()
         try FileManager.default.copyItem(
             at: repositoryRoot.appendingPathComponent("scripts/ui-smoke-purlory-app.sh"),
-            to: root.appendingPathComponent("scripts/ui-smoke-purlory-app.sh"))
+            to: root.appendingPathComponent("scripts/ui-smoke-purlory-app.sh")
+        )
         let placeholder = root.appendingPathComponent("build/Purlory.app/Contents/MacOS/Purlory")
         try Data("#!/bin/sh\nexit 0\n".utf8).write(to: placeholder)
         try FileManager.default.setAttributes(
-            [.posixPermissions: 0o755], ofItemAtPath: placeholder.path)
+            [.posixPermissions: 0o755], ofItemAtPath: placeholder.path
+        )
     }
 
     func runUISmoke(arguments: [String]) throws -> (status: Int32, output: String) {
@@ -180,8 +196,10 @@ private struct SmokeScriptFixture {
         process.standardError = pipe
         try process.run()
         process.waitUntilExit()
-        let output = String(
-            decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        let output = try XCTUnwrap(String(
+            bytes: pipe.fileHandleForReading.readDataToEndOfFile(),
+            encoding: .utf8
+        ))
         return (process.terminationStatus, output)
     }
 
@@ -201,12 +219,19 @@ private struct SmokeScriptFixture {
             .appendingPathComponent("Projects/\(projectID)", isDirectory: true)
         try FileManager.default.createDirectory(
             at: projectDirectory.appendingPathComponent(relativePath).deletingLastPathComponent(),
-            withIntermediateDirectories: true)
+            withIntermediateDirectories: true
+        )
         try Data(body.utf8).write(to: projectDirectory.appendingPathComponent(relativePath))
         try Data(#"{"rawValue":"33333333-3333-3333-3333-333333333333"}"#.utf8)
             .write(to: library.appendingPathComponent("Projects/active-project.json"))
         let manifest = """
-        {"schemaVersion":1,"id":{"rawValue":"\(projectID)"},"title":"Smoke","mode":"fiction","documents":[{"id":{"rawValue":"\(documentID)"},"title":"Chapter 1","kind":"\(kind)","relativePath":"\(relativePath)","contentHash":"\(hash)"}],"trashedDocumentIDs":[],"assets":[]}
+        {"schemaVersion":1,"id":{"rawValue":"\(
+            projectID
+        )"},"title":"Smoke","mode":"fiction","documents":[{"id":{"rawValue":"\(
+            documentID
+        )"},"title":"Chapter 1","kind":"\(kind)","relativePath":"\(relativePath)","contentHash":"\(
+            hash
+        )"}],"trashedDocumentIDs":[],"assets":[]}
         """
         try Data(manifest.utf8).write(to: projectDirectory.appendingPathComponent("project.json"))
     }
@@ -217,19 +242,22 @@ private struct SmokeScriptFixture {
             .map { String(format: "%02x", $0) }
             .joined()
         try Data(newBody.utf8).write(
-            to: projectDirectory.appendingPathComponent("Documents/\(documentID)/\(hash).md"))
+            to: projectDirectory.appendingPathComponent("Documents/\(documentID)/\(hash).md")
+        )
     }
 
     func replaceProjectDirectoryWithSymlink() throws {
         let escapedProject = root.appendingPathComponent("escaped-project", isDirectory: true)
         try FileManager.default.moveItem(at: projectDirectory, to: escapedProject)
         try FileManager.default.createSymbolicLink(
-            at: projectDirectory, withDestinationURL: escapedProject)
+            at: projectDirectory, withDestinationURL: escapedProject
+        )
     }
 
     private var projectDirectory: URL {
         library.appendingPathComponent(
-            "Projects/33333333-3333-3333-3333-333333333333", isDirectory: true)
+            "Projects/33333333-3333-3333-3333-333333333333", isDirectory: true
+        )
     }
 
     func remove() {

@@ -1,36 +1,43 @@
 import AppKit
 import Combine
 import CryptoKit
-import PurloryFoundation
 import PurloryDocumentEngine
+import PurloryFoundation
 
 /// A literal original reference has no authority to edit or to select an editor runtime.
-struct OriginalSourceReference: Equatable, Sendable {
-    enum Selection: Equatable, Sendable { case caret, passage }
+struct OriginalSourceReference: Equatable {
+    enum Selection: Equatable { case caret, passage }
     let key: ProjectDocumentKey
     let revision: String
     let evidence: EvidenceAnchor
     let selection: Selection
     static func exact(_ evidence: EvidenceAnchor, in project: WritingProject) -> Self? {
         guard !project.trashedDocumentIDs.contains(evidence.documentID),
-            let document = project.documents.first(where: { $0.id == evidence.documentID }),
-            let range = SourceAnchor.uniqueOriginalRange(for: evidence.quote, in: document.body,
-                within: NSRange(location: 0, length: document.body.utf16.count)), range.length <= 2048 else { return nil }
-        var anchor = evidence; anchor.utf16Hint = range.location
+              let document = project.documents.first(where: { $0.id == evidence.documentID }),
+              let range = SourceAnchor.uniqueOriginalRange(
+                  for: evidence.quote,
+                  in: document.body,
+                  within: NSRange(location: 0, length: document.body.utf16.count)
+              ), range.length <= 2048 else { return nil }
+        var anchor = evidence
+        anchor.utf16Hint = range.location
         return .init(key: .init(projectID: project.id, documentID: document.id),
-            revision: SHA256.hash(data: Data(document.body.utf8)).map { String(format: "%02x", $0) }.joined(),
-            evidence: anchor, selection: .passage)
+                     revision: SHA256.hash(data: Data(document.body.utf8)).map { String(format: "%02x", $0) }.joined(),
+                     evidence: anchor, selection: .passage)
     }
+
     func matchesSource(_ source: String) -> Bool {
         let text = source as NSString, quote = Array(evidence.quote.utf16)
-        guard evidence.documentID == key.documentID, (1...2048).contains(quote.count),
+        guard evidence.documentID == key.documentID, (1 ... 2048).contains(quote.count),
               let start = evidence.utf16Hint, start >= 0, start <= text.length, quote.count <= text.length - start,
-              SHA256.hash(data: Data(source.utf8)).map({ String(format: "%02x", $0) }).joined() == revision else { return false }
+              SHA256.hash(data: Data(source.utf8)).map({ String(format: "%02x", $0) }).joined() == revision
+        else { return false }
         // NSString.substring repairs surrogate halves; compare the actual original units instead.
         return quote.enumerated().allSatisfy { text.character(at: start + $0.offset) == $0.element }
     }
 }
-struct OriginalSourceTarget: Equatable, Sendable {
+
+struct OriginalSourceTarget: Equatable {
     let identity: ProjectRuntimeIdentity
     let reference: OriginalSourceReference
     func matchesSource(_ source: String) -> Bool {
@@ -41,11 +48,12 @@ struct OriginalSourceTarget: Equatable, Sendable {
 /// Navigation preserves inspection; any project mutation retires it, including source ABA.
 @MainActor
 final class ProjectSourceInspection {
-    struct Token: Equatable, Sendable {
+    struct Token: Equatable {
         let projectID: WritingProjectID
         fileprivate let owner: UUID
         fileprivate let epoch: UInt64
     }
+
     private weak var session: ProjectSession?
     private let owner = UUID()
     private var epoch: UInt64 = 0
@@ -53,18 +61,25 @@ final class ProjectSourceInspection {
     init(session: ProjectSession) {
         self.session = session
         session.activeProjectChanges.dropFirst().sink { [weak self] _ in self?.retire() }.store(in: &subscriptions)
-        session.isTransitioningChanges.dropFirst().sink { [weak self] value in if value { self?.retire() } }.store(in: &subscriptions)
-        session.phaseChanges.dropFirst().sink { [weak self] value in if value != .ready { self?.retire() } }.store(in: &subscriptions)
+        session.isTransitioningChanges.dropFirst().sink { [weak self] value in if value { self?.retire() } }
+            .store(in: &subscriptions)
+        session.phaseChanges.dropFirst().sink { [weak self] value in if value != .ready { self?.retire() } }
+            .store(in: &subscriptions)
     }
+
     func capture() -> Token? {
         guard let session, session.isEditorEditable, let project = session.activeProject else { return nil }
         return .init(projectID: project.id, owner: owner, epoch: epoch)
     }
+
     func isCurrent(_ token: Token, in session: ProjectSession) -> Bool {
         self.session === session && session.isEditorEditable && token.owner == owner && token.epoch == epoch
             && token.projectID == session.activeProject?.id
     }
-    func retire() { epoch &+= 1 }
+
+    func retire() {
+        epoch &+= 1
+    }
 }
 
 @MainActor
@@ -102,10 +117,12 @@ extension BlockTextView {
             && writingProjectionCapture.mappedIdentity == identity
             && writingProjectionCapture.mappedRevision == writingNativeRevision
     }
+
     func originalSourcePosition(identity: ProjectRuntimeIdentity) -> Int? {
         guard ownsOriginalSource(identity) else { return nil }
         return writingProjectionCapture.nativeRows.sourceOffset(forNative: selectedRange().location)
     }
+
     func applyOriginalSource(_ target: OriginalSourceTarget) -> Bool {
         guard ownsOriginalSource(target.identity), target.matchesSource(serialize()),
               let source = target.reference.evidence.utf16Hint else { return false }
@@ -119,7 +136,8 @@ extension BlockTextView {
         guard let native = writingProjectionCapture.nativeRows.inspectionRange(forSource: range),
               native.location >= 0, native.upperBound <= string.utf16.count,
               (string as NSString).rangeOfComposedCharacterSequences(for: native) == native else { return false }
-        restoreSelection(to: target.reference.selection == .caret ? NSRange(location: native.location, length: 0) : native)
+        restoreSelection(to: target.reference
+            .selection == .caret ? NSRange(location: native.location, length: 0) : native)
         return true
     }
 }
@@ -127,7 +145,7 @@ extension BlockTextView {
 extension WritingNativeRowIndex {
     /// Read-only inspection may span Markdown markers and lines. Correction mapping stays strict.
     func inspectionRange(forSource range: NSRange) -> NSRange? {
-        guard (1...2048).contains(range.length), range.location >= 0, range.location <= sourceLength,
+        guard (1 ... 2048).contains(range.length), range.location >= 0, range.location <= sourceLength,
               range.length <= sourceLength - range.location else { return nil }
         var cursor = range.location, result: NSRange?
         func append(_ native: NSRange) -> Bool {
@@ -145,21 +163,31 @@ extension WritingNativeRowIndex {
                 let original = NSRange(location: located.textStart + span.source.location, length: span.source.length)
                 guard NSIntersectionRange(original, range).length > 0 else { continue }
                 guard let body = span.body, body.length == span.native.length else { return nil }
-                let clipped = NSIntersectionRange(NSRange(location: located.textStart + body.location, length: body.length), range)
+                let clipped = NSIntersectionRange(
+                    NSRange(location: located.textStart + body.location, length: body.length),
+                    range
+                )
                 if clipped.length > 0 {
-                    let native = NSRange(location: located.nativeRange.location + span.native.location + clipped.location - located.textStart - body.location,
-                        length: clipped.length)
+                    let native = NSRange(
+                        location: located.nativeRange.location + span.native.location + clipped.location - located
+                            .textStart - body.location,
+                        length: clipped.length
+                    )
                     guard append(native) else { return nil }
                 }
             }
             if located.row.hasLineFeed {
                 let newline = located.textStart + located.row.textLength
-                if range.location <= newline && newline < range.upperBound {
-                    guard append(NSRange(location: located.nativeRange.location + located.row.nativeContentLength, length: 1)) else { return nil }
+                if range.location <= newline, newline < range.upperBound {
+                    guard append(NSRange(
+                        location: located.nativeRange.location + located.row.nativeContentLength,
+                        length: 1
+                    )) else { return nil }
                 }
             }
             let next = located.textStart + located.row.baseSourceLength
-            guard next > cursor else { return nil }; cursor = next
+            guard next > cursor else { return nil }
+            cursor = next
         }
         return result
     }

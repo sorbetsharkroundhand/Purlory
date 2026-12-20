@@ -1,8 +1,8 @@
+@testable import PurloryCore
 @testable import PurloryIntelligence
 @testable import PurloryStorage
-import XCTest
-@testable import PurloryCore
 @testable import PurloryWorkspaceUI
+import XCTest
 
 @MainActor
 final class ProjectFaultRecoveryTests: XCTestCase {
@@ -49,7 +49,11 @@ final class ProjectFaultRecoveryTests: XCTestCase {
                 try await store.addAsset(Data([1, 2, 3]), reference: "images/a.png", to: project.id)
                 let files = ProjectFaultFiles(phase: phase, target: target)
                 let failing = ProjectStore(root: root, fileSystem: files)
-                await expectInterruption { try await failing.addAsset(Data([4, 5, 6]), reference: "images/a.png", to: project.id) }
+                await expectInterruption { try await failing.addAsset(
+                    Data([4, 5, 6]),
+                    reference: "images/a.png",
+                    to: project.id
+                ) }
                 XCTAssertEqual(files.hits.count, 1)
                 let oldBytes = try await store.assetData(reference: "images/a.png", in: project.id)
                 let oldProject = try await store.load(id: project.id)
@@ -67,7 +71,8 @@ final class ProjectFaultRecoveryTests: XCTestCase {
             let root = try temporaryProjectRoot()
             defer { try? FileManager.default.removeItem(at: root) }
             let store = ProjectStore(root: root), original = projectFixture(), candidate = projectFixture()
-            try await store.save(original); try await store.activate(id: original.id)
+            try await store.save(original)
+            try await store.activate(id: original.id)
             let files = ProjectFaultFiles(phase: phase, target: "active-project.json")
             let defaults = isolatedDefaults()
             let session = ProjectSession(store: ProjectStore(root: root, fileSystem: files), defaults: defaults)
@@ -93,25 +98,27 @@ final class ProjectFaultRecoveryTests: XCTestCase {
             let store = ProjectStore(root: root), original = projectFixture()
             var candidate = projectFixture()
             candidate.userData["decision"] = Data("Durable decision".utf8)
-            try await store.save(original); try await store.activate(id: original.id)
+            try await store.save(original)
+            try await store.activate(id: original.id)
             try await store.save(candidate)
             try await store.addAsset(Data([1, 2]), reference: "images/a.png", to: candidate.id)
             let folder = root.appendingPathComponent(candidate.id.rawValue.uuidString)
             let manifestURL = folder.appendingPathComponent("project.json")
             let manifest = try JSONDecoder().decode(ProjectManifest.self, from: Data(contentsOf: manifestURL))
-            let path: String
-            switch damage {
-            case "manifest": path = "project.json"
-            case "manuscript": path = try XCTUnwrap(manifest.documents.first).relativePath
-            case "decision": path = try XCTUnwrap(manifest.userData["decision"]).relativePath
-            default: path = try XCTUnwrap(manifest.assets.first).file.relativePath
+            let path: String = switch damage {
+            case "manifest": "project.json"
+            case "manuscript": try XCTUnwrap(manifest.documents.first).relativePath
+            case "decision": try XCTUnwrap(manifest.userData["decision"]).relativePath
+            default: try XCTUnwrap(manifest.assets.first).file.relativePath
             }
             let damaged = folder.appendingPathComponent(path), corrupt = Data("Corrupt fixture bytes".utf8)
             try corrupt.write(to: damaged)
             let session = ProjectSession(store: store, defaults: isolatedDefaults())
             try await session.bootstrap()
             let identity = session.runtimeIdentity
-            do { try await session.activateProject(id: candidate.id); XCTFail("Unverified \(damage) activated") } catch {}
+            do { try await session.activateProject(id: candidate.id)
+                XCTFail("Unverified \(damage) activated")
+            } catch {}
             XCTAssertEqual(session.activeProject, original)
             XCTAssertEqual(session.runtimeIdentity, identity)
             XCTAssertEqual(try Data(contentsOf: damaged), corrupt, "Preserve diagnostic source")
@@ -126,28 +133,45 @@ final class ProjectFaultRecoveryTests: XCTestCase {
 
     func testMigrationInterruptionPreservesLegacyAndPreviousOwnerThenRetryVerifies() async throws {
         for phase in ProjectFaultFiles.Phase.allCases {
-            for target in ["Documents/", "UserData/legacy-", "Assets/", "project.json", "Migrations/", "active-project.json"] {
+            for target in [
+                "Documents/",
+                "UserData/legacy-",
+                "Assets/",
+                "project.json",
+                "Migrations/",
+                "active-project.json"
+            ] {
                 let root = try temporaryProjectRoot()
                 defer { try? FileManager.default.removeItem(at: root) }
                 let source = root.appendingPathComponent("entries.json")
-                let archive = Data(#"{"entries":[{"id":"00000000-0000-0000-0000-000000000101","title":"초안","createdAt":"2026-09-01T00:00:00Z","body":"합성 원고\n![그림](images/a.png)","kind":"novel"}]}"#.utf8)
+                let archive = Data(#"{"entries":[{"id":"00000000-0000-0000-0000-000000000101","title":"초안","createdAt":"2026-09-01T00:00:00Z","body":"합성 원고\n![그림](images/a.png)","kind":"novel"}]}"#
+                    .utf8)
                 try archive.write(to: source)
-                try FileManager.default.createDirectory(at: root.appendingPathComponent("images"), withIntermediateDirectories: true)
+                try FileManager.default.createDirectory(
+                    at: root.appendingPathComponent("images"),
+                    withIntermediateDirectories: true
+                )
                 let asset = root.appendingPathComponent("images/a.png")
                 try Data([7, 8]).write(to: asset)
                 let projects = root.appendingPathComponent("Projects")
                 let store = ProjectStore(root: projects), original = projectFixture()
-                try await store.save(original); try await store.activate(id: original.id)
+                try await store.save(original)
+                try await store.activate(id: original.id)
                 let files = ProjectFaultFiles(phase: phase, target: target)
                 let failing = ProjectStore(root: projects, fileSystem: files)
-                await expectInterruption { _ = try await failing.migrateLegacy(from: source, mode: .general, title: "Synthetic import") }
+                await expectInterruption { _ = try await failing.migrateLegacy(
+                    from: source,
+                    mode: .general,
+                    title: "Synthetic import"
+                ) }
                 XCTAssertEqual(files.hits.count, 1)
                 let active = try await store.activeProject()
                 XCTAssertEqual(active, original)
                 XCTAssertEqual(try Data(contentsOf: source), archive)
                 XCTAssertEqual(try Data(contentsOf: asset), Data([7, 8]))
                 let result = try await store.migrateLegacy(from: source, mode: .general, title: "Synthetic import")
-                let recovered = try await store.activeProject(), retainedArchive = try await store.legacySource(id: result.projectID)
+                let recovered = try await store.activeProject(),
+                    retainedArchive = try await store.legacySource(id: result.projectID)
                 XCTAssertEqual(recovered?.id, result.projectID)
                 XCTAssertEqual(retainedArchive, archive)
             }
@@ -158,13 +182,22 @@ final class ProjectFaultRecoveryTests: XCTestCase {
         let root = try temporaryProjectRoot()
         defer { try? FileManager.default.removeItem(at: root) }
         let store = ProjectStore(root: root)
-        var project = projectFixture(); project.userData["decision"] = Data("Keep this decision".utf8)
-        try await store.save(project); try await store.activate(id: project.id)
+        var project = projectFixture()
+        project.userData["decision"] = Data("Keep this decision".utf8)
+        try await store.save(project)
+        try await store.activate(id: project.id)
         let manifestURL = root.appendingPathComponent("\(project.id.rawValue.uuidString)/project.json")
         let manifestBytes = try Data(contentsOf: manifestURL)
         let documentID = project.documents[0].id
-        try await store.writeIntelligence(Data("broken derived JSON".utf8), projectID: project.id, documentID: documentID)
-        let repository = KnowledgeSidecarRepository(projectStore: store, legacyDirectory: root.appendingPathComponent("legacy"))
+        try await store.writeIntelligence(
+            Data("broken derived JSON".utf8),
+            projectID: project.id,
+            documentID: documentID
+        )
+        let repository = KnowledgeSidecarRepository(
+            projectStore: store,
+            legacyDirectory: root.appendingPathComponent("legacy")
+        )
         let scope = StoryMemoryScope.project(projectID: project.id, documentID: documentID)
         let fresh = await repository.load(scope: scope)
         XCTAssertEqual(fresh.generation, 1)
@@ -180,10 +213,12 @@ final class ProjectFaultRecoveryTests: XCTestCase {
     }
 
     private func expectInterruption(_ operation: () async throws -> Void) async {
-        do { try await operation(); XCTFail("Interrupted operation reported success") }
-        catch let error as ProjectFaultFiles.Failure { XCTAssertEqual(error, .interrupted) }
+        do { try await operation()
+            XCTFail("Interrupted operation reported success")
+        } catch let error as ProjectFaultFiles.Failure { XCTAssertEqual(error, .interrupted) }
         catch { XCTFail("Unexpected failure: \(error)") }
     }
+
     private func isolatedDefaults() -> UserDefaults {
         // Each test session uses an empty domain; tests never persist arbitrary real settings.
         let suite = "ProjectFault-\(UUID())"

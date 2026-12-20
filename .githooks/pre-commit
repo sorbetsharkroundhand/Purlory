@@ -1,0 +1,5 @@
+#!/bin/sh
+# Repository pre-commit hook: keep staged Swift files formatted, lint-clean, and boundary-safe.
+set -eu
+ROOT=$(git rev-parse --show-toplevel)
+exec "$ROOT/scripts/lint.sh" --staged

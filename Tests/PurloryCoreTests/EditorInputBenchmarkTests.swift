@@ -1,13 +1,15 @@
 import AppKit
-import XCTest
 @testable import PurloryWorkspaceUI
+import XCTest
 
 @MainActor
 final class EditorInputBenchmarkTests: XCTestCase {
-    // Losing parent restoration would attribute the final storage edit to the nested commit.
+    /// Losing parent restoration would attribute the final storage edit to the nested commit.
     func testNestedOperationsRestoreParentAndNeverLeakAfterExit() {
         var time = 10.0
-        let recorder = EditorInputTraceRecorder(clock: { defer { time += 1 }; return time })
+        let recorder = EditorInputTraceRecorder(clock: { defer { time += 1 }
+            return time
+        })
         let parent = recorder.beginOperation(kind: .setMarkedText)
         let child = recorder.beginOperation(kind: .insertText)
         recorder.storageProcessed(range: NSRange(location: 0, length: 1), delta: 1, editedCharacters: true)
@@ -23,11 +25,11 @@ final class EditorInputBenchmarkTests: XCTestCase {
         XCTAssertEqual(recorder.finish().samples.first { $0.id == child.id }?.parentID, parent.id)
     }
 
-    // Using end-of-draw revision incorrectly reports an edit made during drawing as observed.
+    /// Using end-of-draw revision incorrectly reports an edit made during drawing as observed.
     func testDrawCapturesStartRevisionAndCoalescesWithoutInventingObservations() {
-        var times = Array(0...30).map(Double.init).makeIterator()
+        var times = Array(0 ... 30).map(Double.init).makeIterator()
         let recorder = EditorInputTraceRecorder(clock: { times.next()! })
-        for _ in 0..<2 {
+        for _ in 0 ..< 2 {
             let operation = recorder.beginOperation(kind: .insertText)
             recorder.storageProcessed(range: NSRange(location: 0, length: 1), delta: 1, editedCharacters: true)
             recorder.endOperation(operation)
@@ -42,7 +44,7 @@ final class EditorInputBenchmarkTests: XCTestCase {
         XCTAssertEqual(recorder.finish().samples.last?.revision, 2)
     }
 
-    // A recorder exceeding its bound must account for loss and freeze its returned snapshot.
+    /// A recorder exceeding its bound must account for loss and freeze its returned snapshot.
     func testCapacityAndFinishAreBoundedAndImmutable() {
         let recorder = EditorInputTraceRecorder(capacity: 2, clock: { 1 })
         let token = recorder.beginOperation(kind: .insertText)
@@ -56,7 +58,7 @@ final class EditorInputBenchmarkTests: XCTestCase {
         XCTAssertEqual(recorder.finish().droppedSamples, 1)
     }
 
-    // Invalid clock mapping must remain visible without erasing a finite native timestamp.
+    /// Invalid clock mapping must remain visible without erasing a finite native timestamp.
     func testEventTimestampsPreserveRawValuesAndRejectInvalidMapping() throws {
         let recorder = EditorInputTraceRecorder(clock: { 10 })
         for timestamp in [9.0, 11.0, -1.0, .infinity] {
@@ -65,20 +67,31 @@ final class EditorInputBenchmarkTests: XCTestCase {
         }
         let data = try JSONEncoder().encode(recorder.finish())
         let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
-        let rows = try XCTUnwrap(object["samples"] as? [[String: Any]]).filter { $0["kind"] as? String == "operation.begin.keyDown" }
+        let rows = try XCTUnwrap(object["samples"] as? [[String: Any]])
+            .filter { $0["kind"] as? String == "operation.begin.keyDown" }
         XCTAssertEqual(rows.compactMap { $0["eventTimestamp"] as? Double }, [9, 11, -1])
         XCTAssertEqual(rows.compactMap { $0["eventTimestampComparable"] as? Bool }, [true, false, false, false])
     }
 
-    // Duplicate matrix values would silently produce indistinguishable repeated run IDs.
+    /// Duplicate matrix values would silently produce indistinguishable repeated run IDs.
     func testConfigurationRejectsDuplicateMatrixCells() {
-        for (key, value) in [("SIZES", "1000,1000"), ("SHAPES", "short,short"),
-                             ("FORMATS", "plain,plain"), ("POSITIONS", "middle,middle"),
-                             ("TRACES", "latin,latin"), ("TIMINGS", "idle,idle")] {
-            XCTAssertThrowsError(try InputBenchmarkConfiguration(environment: ["PURLORY_INPUT_BENCHMARK_" + key: value]), key)
+        for (key, value) in [
+            ("SIZES", "1000,1000"),
+            ("SHAPES", "short,short"),
+            ("FORMATS", "plain,plain"),
+            ("POSITIONS", "middle,middle"),
+            ("TRACES", "latin,latin"),
+            ("TIMINGS", "idle,idle")
+        ] {
+            XCTAssertThrowsError(
+                try InputBenchmarkConfiguration(environment: ["PURLORY_INPUT_BENCHMARK_" + key: value]),
+                key
+            )
         }
         for value in ["nan", "inf", "0", "1001"] {
-            XCTAssertThrowsError(try InputBenchmarkConfiguration(environment: ["PURLORY_INPUT_BENCHMARK_CADENCE_MS": value]))
+            XCTAssertThrowsError(
+                try InputBenchmarkConfiguration(environment: ["PURLORY_INPUT_BENCHMARK_CADENCE_MS": value])
+            )
         }
     }
 
@@ -120,7 +133,7 @@ final class EditorInputBenchmarkTests: XCTestCase {
         XCTAssertTrue(configuration.formats.isEmpty)
         let conflict = environment.merging(["PURLORY_INPUT_BENCHMARK_SIZES": "1000"]) { _, value in value }
         XCTAssertThrowsError(try InputBenchmarkConfiguration(environment: conflict))
-        let json = String(decoding: try JSONEncoder().encode(configuration), as: UTF8.self)
+        let json = try XCTUnwrap(String(bytes: JSONEncoder().encode(configuration), encoding: .utf8))
         XCTAssertFalse(json.contains("private-fixture.md"))
     }
 
@@ -143,7 +156,7 @@ final class EditorInputBenchmarkTests: XCTestCase {
     }
 
     func testFixturesHaveExactBMPSizeAndDistinctShapeAndFormat() {
-        for size in [1_000, 10_000, 100_000, 230_544, 500_000, 1_000_000] {
+        for size in [1000, 10000, 100_000, 230_544, 500_000, 1_000_000] {
             for shape in InputBenchmarkFixture.Shape.allCases {
                 for format in InputBenchmarkFixture.Format.allCases {
                     let fixture = InputBenchmarkFixture(size: size, shape: shape, format: format)
@@ -157,7 +170,8 @@ final class EditorInputBenchmarkTests: XCTestCase {
             }
         }
     }
-    // Missing hooks would hide storage/coordinator work; attaching them must preserve accepted text.
+
+    /// Missing hooks would hide storage/coordinator work; attaching them must preserve accepted text.
     func testWorkspaceHooksPreserveEditingAndDefaultToDisabled() async throws {
         let harness = try await FramedWorkspaceHarness()
         defer { harness.close() }
@@ -175,8 +189,16 @@ final class EditorInputBenchmarkTests: XCTestCase {
         let recorder = EditorInputTraceRecorder()
         editor.inputTraceRecorder = recorder
         undo.beginUndoGrouping()
-        editor.setMarkedText("ㅎ", selectedRange: NSRange(location: 1, length: 0), replacementRange: editor.selectedRange())
-        editor.setMarkedText("한", selectedRange: NSRange(location: 1, length: 0), replacementRange: editor.markedRange())
+        editor.setMarkedText(
+            "ㅎ",
+            selectedRange: NSRange(location: 1, length: 0),
+            replacementRange: editor.selectedRange()
+        )
+        editor.setMarkedText(
+            "한",
+            selectedRange: NSRange(location: 1, length: 0),
+            replacementRange: editor.markedRange()
+        )
         editor.insertText("한", replacementRange: editor.markedRange())
         undo.endUndoGrouping()
         editor.inputTraceRecorder = nil
@@ -199,16 +221,18 @@ final class EditorInputBenchmarkTests: XCTestCase {
         let fixture = "0123456789012345678901234567890123456789"
         let latin = String(repeating: "a", count: 12)
         XCTAssertEqual(InputBenchmarkTrace.latin.expectedText(fixture, location: 0, moving: true),
-            latin + latin + "01234567890123" + latin + "45678901234567890123456789" + latin)
+                       latin + latin + "01234567890123" + latin + "45678901234567890123456789" + latin)
         XCTAssertEqual(InputBenchmarkTrace.hangul.expectedText(fixture, location: 0, moving: true),
-            "한한한한한한한한012345678901234567한한한한8901234567890123456789한한한한")
+                       "한한한한한한한한012345678901234567한한한한8901234567890123456789한한한한")
     }
 
     func testTraceReferenceModelHasIndependentExpectedContent() {
         XCTAssertEqual(InputBenchmarkTrace.latin.expectedText("abcd", location: 2), "abaaaaaaaaaaaacd")
         XCTAssertEqual(InputBenchmarkTrace.hangul.expectedText("abcd", location: 2), "ab한한한한cd")
         XCTAssertEqual(InputBenchmarkTrace.editing.expectedText("abcd", location: 2), "abZZcd")
-        XCTAssertEqual(InputBenchmarkTrace.paste.expectedText("abcd", location: 2), "ab" + String(repeating: "Synthetic paste. ", count: 8) + "cd")
+        XCTAssertEqual(
+            InputBenchmarkTrace.paste.expectedText("abcd", location: 2),
+            "ab" + String(repeating: "Synthetic paste. ", count: 8) + "cd"
+        )
     }
-
 }

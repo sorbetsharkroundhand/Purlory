@@ -1,16 +1,14 @@
-@testable import PurloryIntelligence
-@testable import PurloryDocumentEngine
-@testable import PurloryStorage
-import XCTest
-
 @testable import PurloryCore
+@testable import PurloryDocumentEngine
+@testable import PurloryIntelligence
+@testable import PurloryStorage
 @testable import PurloryWorkspaceUI
+import XCTest
 
 /// 문서 아웃라인 파서 회귀 테스트 (PLAN §5·docs/m6-scene-split.md).
 /// 아웃라인은 타임라인 골격(§8)과 증분 키(§9)의 원천이라 — 헤딩 경로·범위
 /// 타일링·시점 차단 질의가 어긋나면 지식 전체가 잘못된 자리에 묶인다.
 final class DocumentOutlineTests: XCTestCase {
-
     // MARK: - 헤딩 트리
 
     func test헤딩_트리를_장절씬으로_읽는다() {
@@ -46,7 +44,7 @@ final class DocumentOutlineTests: XCTestCase {
         let outline = DocumentOutline.parse(body)
 
         XCTAssertEqual(outline.scenes.count, 1)
-        XCTAssertEqual(outline.scenes[0].utf16Range, 0..<body.utf16.count)
+        XCTAssertEqual(outline.scenes[0].utf16Range, 0 ..< body.utf16.count)
     }
 
     // MARK: - 서두
@@ -75,8 +73,8 @@ final class DocumentOutlineTests: XCTestCase {
     func test커서가_속한_씬부터_이전만_조회한다() {
         let (outline, total) = threeScenes()
 
-        XCTAssertEqual(outline.sceneIndex(at: 10), 1)          // B 안
-        XCTAssertEqual(outline.scenes(upTo: 10).count, 2)      // A·B — C(미래) 제외
+        XCTAssertEqual(outline.sceneIndex(at: 10), 1) // B 안
+        XCTAssertEqual(outline.scenes(upTo: 10).count, 2) // A·B — C(미래) 제외
         XCTAssertEqual(outline.scenes(upTo: 0).count, 1)
         XCTAssertEqual(outline.scenes(upTo: total + 100).count, 3)
         XCTAssertNil(DocumentOutline.parse("").sceneIndex(at: 0))
@@ -164,16 +162,16 @@ final class DocumentOutlineTests: XCTestCase {
         XCTAssertFalse(DocumentOutline.isSceneBreakLine(""))
         XCTAssertFalse(DocumentOutline.isSceneBreakLine("안녕하세요"))
         XCTAssertFalse(DocumentOutline.isSceneBreakLine("* * * * * * * * *")) // 8자 초과
-        XCTAssertFalse(DocumentOutline.isSceneBreakLine("***별"))             // 산문 섞임
+        XCTAssertFalse(DocumentOutline.isSceneBreakLine("***별")) // 산문 섞임
     }
 
     // MARK: - 해시 안정성 (CLAUDE.md §4 콘텐츠 해시 메모이제이션의 전제)
 
     func testfnv1a는_공개_테스트_벡터와_일치한다() {
         // Swift Hasher는 실행마다 시드가 달라 못 쓴다 — FNV-1a 표준 벡터로 고정.
-        XCTAssertEqual(DocumentOutline.fnv1a(""), 0xcbf2_9ce4_8422_2325)
-        XCTAssertEqual(DocumentOutline.fnv1a("a"), 0xaf63_dc4c_8601_ec8c)
-        XCTAssertEqual(DocumentOutline.fnv1a("foobar"), 0x8594_4171_f739_67e8)
+        XCTAssertEqual(DocumentOutline.fnv1a(""), 0xCBF2_9CE4_8422_2325)
+        XCTAssertEqual(DocumentOutline.fnv1a("a"), 0xAF63_DC4C_8601_EC8C)
+        XCTAssertEqual(DocumentOutline.fnv1a("foobar"), 0x8594_4171_F739_67E8)
     }
 
     func test안정해시는_16자_16진수다() {
@@ -191,7 +189,7 @@ final class DocumentOutlineTests: XCTestCase {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("purlory-outline-move-\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }
         let store = ProjectStore(root: root)
-        let defaults = UserDefaults(suiteName: "purlory.outline-move.\(UUID())")!
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "purlory.outline-move.\(UUID())"))
         let session = ProjectSession(store: store, defaults: defaults)
         let originalBody = """
         # 1장

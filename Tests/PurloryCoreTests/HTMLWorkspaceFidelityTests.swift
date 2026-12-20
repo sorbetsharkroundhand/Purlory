@@ -1,8 +1,8 @@
-@testable import PurloryIntelligence
 import AppKit
-import XCTest
 @testable import PurloryCore
+@testable import PurloryIntelligence
 @testable import PurloryWorkspaceUI
+import XCTest
 
 @MainActor final class HTMLWorkspaceFidelityTests: XCTestCase {
     func testSpatialSelectionRestoresFormattingToolbarAndPreservesEditorFocus() async throws {
@@ -10,14 +10,20 @@ import XCTest
         defer { h.close() }
         h.window.makeKeyAndOrderFront(nil)
         h.fixture.session.updateSelectedDocumentBody("서식을 적용할 문장.")
-        let editor = try await h.editor(); h.window.makeFirstResponder(editor)
-        editor.setSelectedRange(NSRange(location: 0, length: 3)); editor.updateSelectionToolbar()
+        let editor = try await h.editor()
+        h.window.makeFirstResponder(editor)
+        editor.setSelectedRange(NSRange(location: 0, length: 3))
+        editor.updateSelectionToolbar()
         try await Task.sleep(for: .milliseconds(300))
         XCTAssertNotNil(editor.workspaceSelectionPanel)
         XCTAssertEqual(editor.workspaceSelectionPanel?.canBecomeKey, true)
         XCTAssertEqual(editor.workspaceSelectionPanel?.becomesKeyOnlyIfNeeded, true)
         XCTAssertTrue(h.window.firstResponder === editor)
-        XCTAssertEqual(editor.selectedRange(), NSRange(location: 0, length: 3), "Presenting selection toolbar must not trigger selectAll on BlockTextView")
+        XCTAssertEqual(
+            editor.selectedRange(),
+            NSRange(location: 0, length: 3),
+            "Presenting selection toolbar must not trigger selectAll on BlockTextView"
+        )
         let toolbar = try XCTUnwrap(editor.workspaceSelectionPanel?.contentView)
         let controls = h.elements(in: toolbar)
         for identifier in ["strikethrough", "highlight", "link", "quote", "polish"] {
@@ -39,8 +45,10 @@ import XCTest
         XCTAssertEqual(editor.serialize(), "**==서식을==** 적용할 문장.")
         XCTAssertNotNil(editor.workspaceSelectionPanel)
     }
+
     func testSecondaryMenuKeepsModesAndAIStateAccessible() async throws {
-        let h = try await FramedWorkspaceHarness(mode: .fiction); defer { h.close() }
+        let h = try await FramedWorkspaceHarness(mode: .fiction)
+        defer { h.close() }
         h.window.makeKeyAndOrderFront(nil)
         let pouch = try XCTUnwrap(h.requests.pouch)
         let menu = pouch.moreMenu()
@@ -50,12 +58,15 @@ import XCTest
         let ai = try XCTUnwrap(menu.items.first { $0.accessibilityIdentifier() == "purlory.workspace.autocomplete" })
         XCTAssertEqual(ai.title, "자동완성 꺼짐")
         XCTAssertEqual(ai.state, .off)
-        let details = try XCTUnwrap(menu.items.firstIndex { $0.accessibilityIdentifier() == "purlory.workspace.more.characters" })
-        menu.performActionForItem(at: details); await h.layout()
+        let details = try XCTUnwrap(menu.items
+            .firstIndex { $0.accessibilityIdentifier() == "purlory.workspace.more.characters" })
+        menu.performActionForItem(at: details)
+        await h.layout()
         XCTAssertEqual(h.requests.spatialWorkspace?.selectedTile, .characters)
         XCTAssertNil(h.requests.spatialWorkspace?.pouchSection)
         XCTAssertNotNil(h.window.attachedSheet)
     }
+
     func testFixedPouchKeepsControlsSeparateFromDocumentFormatting() async throws {
         let h = try await FramedWorkspaceHarness(width: 1440, reduceMotion: true)
         defer { h.close() }
@@ -69,7 +80,8 @@ import XCTest
         let canvas = try XCTUnwrap(spatial.canvas)
         let frames = canvas.geometry.tiles
         let extent = canvas.geometry.contentSize
-        spatial.openPouchTools(); await h.layout()
+        spatial.openPouchTools()
+        await h.layout()
         let trigger = try XCTUnwrap(spatial.pouchAnchor)
         let triggerButton = try XCTUnwrap(trigger as? NSButton)
         XCTAssertEqual(triggerButton.title, "")
@@ -77,10 +89,15 @@ import XCTest
         XCTAssertFalse(trigger.superview is SpatialTileHeaderView)
         XCTAssertFalse(trigger.isHidden)
         let triggerFrame = trigger.convert(trigger.bounds, to: nil)
-        spatial.selectTile(.navigator); await h.layout()
+        spatial.selectTile(.navigator)
+        await h.layout()
         XCTAssertEqual(trigger.convert(trigger.bounds, to: nil), triggerFrame)
         XCTAssertEqual(spatial.layout, before)
-        XCTAssertEqual(canvas.geometry.tiles, frames, "The pouch must overlay existing objects without moving or resizing them")
+        XCTAssertEqual(
+            canvas.geometry.tiles,
+            frames,
+            "The pouch must overlay existing objects without moving or resizing them"
+        )
         XCTAssertEqual(canvas.geometry.contentSize, extent, "An overlay must not reserve scroll space")
         XCTAssertEqual(spatial.pouchSection, .overview)
         XCTAssertFalse(spatial.layout.contains(.inspector))
@@ -106,14 +123,23 @@ import XCTest
     func testPaletteShowsCategoryTitleAndDetailWithoutNativeWindowChrome() async throws {
         let h = try await FramedWorkspaceHarness(width: 1440, reduceMotion: true)
         defer { h.close() }
-        let editor = try await h.editor(); h.window.makeFirstResponder(editor)
-        let panel = try XCTUnwrap(WorkspaceQuickCommandPanel.present(session: h.fixture.session, requests: h.requests, theme: .light, toggleTheme: {}))
+        let editor = try await h.editor()
+        h.window.makeFirstResponder(editor)
+        let panel = try XCTUnwrap(WorkspaceQuickCommandPanel.present(
+            session: h.fixture.session,
+            requests: h.requests,
+            theme: .light,
+            toggleTheme: {}
+        ))
         defer { panel.close() }
         await h.layout()
         let window = try XCTUnwrap(panel.window)
         XCTAssertFalse(window.styleMask.contains(.titled))
         let labels = descendants(try XCTUnwrap(window.contentView)).compactMap { ($0 as? NSTextField)?.stringValue }
-        XCTAssertTrue(labels.contains("현재 문단을 화면 눈높이 중앙에 유지"), "Result descriptions must be visible, not only searchable")
+        XCTAssertTrue(
+            labels.contains("현재 문단을 화면 눈높이 중앙에 유지"),
+            "Result descriptions must be visible, not only searchable"
+        )
         XCTAssertTrue(labels.contains("명령"))
         XCTAssertTrue(labels.contains("ESC"))
     }
@@ -129,25 +155,39 @@ import XCTest
         XCTAssertEqual(attrs[.foregroundColor] as? NSColor, editor.palette.workspaceMuted)
     }
 
-    private func descendants(_ root: NSView) -> [NSView] { [root] + root.subviews.flatMap(descendants) }
+    private func descendants(_ root: NSView) -> [NSView] {
+        [root] + root.subviews.flatMap(descendants)
+    }
 
     func testCharacterCardsRemainVisibleWhenAnotherDocumentIsActive() async throws {
         let h = try await FramedWorkspaceHarness(width: 1440, reduceMotion: true, mode: .fiction)
         defer { h.close() }
         h.window.makeKeyAndOrderFront(nil)
         let card = CharacterCard(name: "도경", aliases: "등대지기", note: "면장갑을 낀다.")
-        try ProjectWriterEditing.perform(.character(card), in: h.fixture.session, identity: XCTUnwrap(h.fixture.session.runtimeIdentity))
+        try ProjectWriterEditing.perform(
+            .character(card),
+            in: h.fixture.session,
+            identity: XCTUnwrap(h.fixture.session.runtimeIdentity)
+        )
         _ = h.fixture.session.createDocument(title: "다른 문서")
         await h.layout()
-        h.requests.spatialWorkspace?.toggle(.characters); await h.layout()
-        try await Task.sleep(for: .milliseconds(400)); h.host.displayIfNeeded(); await h.layout()
-        XCTAssertNotNil(h.element("purlory.card.\(card.id.uuidString)"), "Visible elements: \(h.elements().map { ($0.accessibilityIdentifier() ?? "") + ":" + ($0.accessibilityLabel() ?? "") }.joined(separator: " | "))")
+        h.requests.spatialWorkspace?.toggle(.characters)
+        await h.layout()
+        try await Task.sleep(for: .milliseconds(400))
+        h.host.displayIfNeeded()
+        await h.layout()
+        XCTAssertNotNil(
+            h.element("purlory.card.\(card.id.uuidString)"),
+            "Visible elements: \(h.elements().map { ($0.accessibilityIdentifier() ?? "") + ":" + ($0.accessibilityLabel() ?? "") }.joined(separator: " | "))"
+        )
     }
 
     func testOldCharacterDataDecodesWithoutNewEditorialFields() throws {
         let json = #"{"id":"00000000-0000-0000-0000-000000000001","name":"도경","aliases":"","note":"원래 기록"}"#
         let card = try JSONDecoder().decode(CharacterCard.self, from: Data(json.utf8))
-        XCTAssertEqual(card.note, "원래 기록"); XCTAssertNil(card.role); XCTAssertNil(card.traits)
+        XCTAssertEqual(card.note, "원래 기록")
+        XCTAssertNil(card.role)
+        XCTAssertNil(card.traits)
     }
 
     func testOpeningAToolProportionsNeighborFramesOverTime() async throws {
@@ -162,16 +202,22 @@ import XCTest
         var animationTime = 0.0
         canvas.frameAnimationTime = { animationTime }
         let originalEditor = try await h.editor()
-        model.toggle(.characters); await h.layout()
+        model.toggle(.characters)
+        await h.layout()
         let destination = try XCTUnwrap(canvas.geometry.tiles[.document(id)])
         XCTAssertLessThan(destination.width, original.width)
-        XCTAssertGreaterThan(host.frame.width, destination.width + 1, "Opening must animate the neighboring document instead of teleporting")
+        XCTAssertGreaterThan(
+            host.frame.width,
+            destination.width + 1,
+            "Opening must animate the neighboring document instead of teleporting"
+        )
         animationTime = 0.05
         canvas.stepFrames()
         XCTAssertGreaterThan(host.frame.width, destination.width)
         XCTAssertLessThan(host.frame.width, original.width)
         animationTime = 1
-        canvas.stepFrames(); await h.layout()
+        canvas.stepFrames()
+        await h.layout()
         XCTAssertEqual(host.frame.width, destination.width, accuracy: 1)
         let retained = try await h.editor()
         XCTAssertTrue(retained === originalEditor)

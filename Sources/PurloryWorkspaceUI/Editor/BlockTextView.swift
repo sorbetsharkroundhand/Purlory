@@ -1,11 +1,11 @@
 import AppKit
+import PurloryDocumentEngine
+import PurloryFoundation
+import PurloryIntelligence
+import PurloryStorage
 import SwiftMath
 import SwiftUI
 import UniformTypeIdentifiers
-import PurloryFoundation
-import PurloryStorage
-import PurloryDocumentEngine
-import PurloryIntelligence
 
 /// Native editor state shared by the codec, decoration, attachment, overlay and input roles.
 /// Keep all accepted text, IME and undo ownership on this single NSTextView instance.
@@ -15,7 +15,10 @@ final class BlockTextView: NSTextView {
     var workspaceInteraction: (any EditorWorkspaceInteraction)?
     var workspaceTrackingArea: NSTrackingArea?
     var documentUndoManager: UndoManager?
-    override var undoManager: UndoManager? { documentUndoManager ?? super.undoManager }
+    override var undoManager: UndoManager? {
+        documentUndoManager ?? super.undoManager
+    }
+
     var automaticallyFocusOnAttachment = true
     var editorDidActivate: (() -> Void)?
     let writingProjectionCapture = WritingEditorProjectionCapture()
@@ -25,6 +28,7 @@ final class BlockTextView: NSTextView {
             if oldValue != writingDocumentIdentity { writingProjectionCapture.sourceDidLoad?() }
         }
     }
+
     let writingDecorations = WritingDiagnosticsDecorationLayer()
     var usesProjectAssets = false
     var projectAssetCatalog: ProjectAssetCatalog? {
@@ -33,6 +37,7 @@ final class BlockTextView: NSTextView {
             if oldValue != projectAssetCatalog { projectImageCache.removeAll() }
         }
     }
+
     var projectAssetImporter: (@MainActor (Data, String) async throws -> ProjectAssetCatalog)?
     var projectImageCache = ImageLRU(budgetBytes: 128 * 1024 * 1024)
 
@@ -62,19 +67,25 @@ final class BlockTextView: NSTextView {
         didSet {
             guard baseFontSize != oldValue else { return }
             bodyFont = PurloryFonts.serif(baseFontSize)
-            if window != nil && !isRestylingPresentation { rerenderInlineAtoms() }
+            if window != nil, !isRestylingPresentation { rerenderInlineAtoms() }
         }
     }
 
     var bodyFont = PurloryFonts.serif(20)
-    var fontScale: CGFloat { baseFontSize / 20 }
+    var fontScale: CGFloat {
+        baseFontSize / 20
+    }
+
     var editorialWorkspaceStyle = false
 
     var lineSpacing: CGFloat = CGFloat(CompletionSettings.defaultLineSpacing)
     var proseLayout: EditorProseLayout = .spaced
     var increaseContrast = false
     var systemIncreaseContrast: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast }
-    var resolvedIncreaseContrast: Bool { increaseContrast || systemIncreaseContrast() }
+    var resolvedIncreaseContrast: Bool {
+        increaseContrast || systemIncreaseContrast()
+    }
+
     var lastAppliedIncreaseContrast = false
 
     func refreshContrastPresentationIfNeeded() {
@@ -107,7 +118,10 @@ final class BlockTextView: NSTextView {
     /// Pure presentation restyle guard so theme/font updates do not dirty serialization or projection caches.
     var isRestylingPresentation = false
 
-    var mathFontSize: CGFloat { baseFontSize }
+    var mathFontSize: CGFloat {
+        baseFontSize
+    }
+
     nonisolated static let mathBoxMargin: CGFloat = 10
 
     var nativeTextUpdateDepth = 0
@@ -127,7 +141,10 @@ final class BlockTextView: NSTextView {
     var storageEditGeneration: UInt64 = 0
     final class PostUndoObserverToken {
         let token: NSObjectProtocol
-        init(_ token: NSObjectProtocol) { self.token = token }
+        init(_ token: NSObjectProtocol) {
+            self.token = token
+        }
+
         deinit { NotificationCenter.default.removeObserver(token) }
     }
 
@@ -152,8 +169,13 @@ final class BlockTextView: NSTextView {
     var editorWindowDidChange: ((NSTextView) -> Void)?
 
     /// `<p align="center|right">...</p>` wrapper used for aligned prose paragraphs.
-    static let alignWrapper = try! NSRegularExpression(
-        pattern: #"^<p align="(center|right)">([^\n]*)</p>$"#)
+    static let alignWrapper: NSRegularExpression = {
+        do {
+            return try NSRegularExpression(pattern: #"^<p align="(center|right)">([^\n]*)</p>$"#)
+        } catch {
+            preconditionFailure("Invalid static regex: \(error)")
+        }
+    }()
 
     /// Key actions handled when an image block is selected as an atomic object.
     enum ImageObjectKeyAction: Equatable {
@@ -182,7 +204,9 @@ final class BlockTextView: NSTextView {
 
     /// Hit-test transparent decoration view for the active paragraph highlight band.
     final class PassthroughView: NSView {
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            nil
+        }
     }
 
     /// One translucent background for the active paragraph, below other overlays.
@@ -227,26 +251,61 @@ final class BlockTextView: NSTextView {
 
     // MARK: - Sub-state inspection facades (diagnostics, benchmarks & tests)
 
-    var serialCacheRebuildCount: Int { serializationCache.rebuildCount }
-    var serialDirtyRange: NSRange? { serializationCache.dirtyRange }
+    var serialCacheRebuildCount: Int {
+        serializationCache.rebuildCount
+    }
 
-    var mediaParagraphIndex: ParagraphRenderIndex? { mediaState.paragraphIndex }
-    var mediaIndexBuildCount: Int { mediaState.indexBuildCount }
-    var lastMediaIndexUpdateParagraphs: Int { mediaState.lastIndexUpdateParagraphs }
-    var lastMediaRenderParagraphCount: Int { mediaState.lastRenderParagraphCount }
-    var mathRenders: [(range: NSRange, image: NSImage)] { mediaState.mathRenders }
-    var mathRenderErrors: [Int: String] { mediaState.mathRenderErrors }
-    var imageRenders: [ImageRender] { mediaState.imageRenders }
+    var serialDirtyRange: NSRange? {
+        serializationCache.dirtyRange
+    }
+
+    var mediaParagraphIndex: ParagraphRenderIndex? {
+        mediaState.paragraphIndex
+    }
+
+    var mediaIndexBuildCount: Int {
+        mediaState.indexBuildCount
+    }
+
+    var lastMediaIndexUpdateParagraphs: Int {
+        mediaState.lastIndexUpdateParagraphs
+    }
+
+    var lastMediaRenderParagraphCount: Int {
+        mediaState.lastRenderParagraphCount
+    }
+
+    var mathRenders: [(range: NSRange, image: NSImage)] {
+        mediaState.mathRenders
+    }
+
+    var mathRenderErrors: [Int: String] {
+        mediaState.mathRenderErrors
+    }
+
+    var imageRenders: [ImageRender] {
+        mediaState.imageRenders
+    }
+
     var selectedImageLocation: Int? {
         get { mediaState.selectedImageLocation }
         set { mediaState.selectedImageLocation = newValue }
     }
+
     var mayHaveInlineMathForTesting: Bool {
         get { mediaState.mayHaveInlineMath }
         set { mediaState.mayHaveInlineMath = newValue }
     }
 
-    var ghostGeneration: Int { overlayState.ghostGeneration }
-    var caretBlinkTimer: Timer? { overlayState.caretBlinkTimer }
-    var workspaceSelectionPanel: NSPanel? { overlayState.workspaceSelectionPanel }
+    var ghostGeneration: Int {
+        overlayState.ghostGeneration
+    }
+
+    var caretBlinkTimer: Timer? {
+        overlayState.caretBlinkTimer
+    }
+
+    var workspaceSelectionPanel: NSPanel? {
+        overlayState.workspaceSelectionPanel
+    }
 }

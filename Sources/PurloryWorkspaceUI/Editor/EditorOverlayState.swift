@@ -1,7 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// Caret blink, active-line selection rect, ghost fade, floating toolbar, and conversation prompt state owned by `BlockTextView`.
+/// Caret blink, active-line selection rect, ghost fade, floating toolbar, and conversation prompt state owned by
+/// `BlockTextView`.
 @MainActor
 struct EditorOverlayState {
     var ghostOpacity: CGFloat = 1

@@ -1,8 +1,8 @@
-import XCTest
 @testable import PurloryCore
 @testable import PurloryFoundation
 @testable import PurloryStorage
 @testable import PurloryWorkspaceUI
+import XCTest
 
 final class VaultV2StorageTests: XCTestCase {
     // MARK: - 1. Vault v2 CRUD, Folder Hierarchy & Pure CommonMark Round-Trip
@@ -56,7 +56,7 @@ final class VaultV2StorageTests: XCTestCase {
             project,
             folderPaths: [
                 doc1.id: "Part 1",
-                doc2.id: "Part 1",
+                doc2.id: "Part 1"
             ],
             importedAssets: ["images/cover.png": Data([0x89, 0x50, 0x4E, 0x47])]
         )
@@ -76,7 +76,7 @@ final class VaultV2StorageTests: XCTestCase {
         // Pure CommonMark invariant: bytes on disk match body byte-for-byte with zero injected frontmatter
         let diskBytes1 = try Data(contentsOf: root.appendingPathComponent(entry1.relativePath))
         XCTAssertEqual(diskBytes1, Data(doc1.body.utf8))
-        XCTAssertFalse(String(decoding: diskBytes1, as: UTF8.self).contains(doc1.id.rawValue.uuidString))
+        XCTAssertFalse(try XCTUnwrap(String(bytes: diskBytes1, encoding: .utf8)).contains(doc1.id.rawValue.uuidString))
 
         // Sidecar manifest exists under .purlory/
         XCTAssertTrue(FileManager.default.fileExists(atPath: root.appendingPathComponent(".purlory/project.json").path))
@@ -88,30 +88,53 @@ final class VaultV2StorageTests: XCTestCase {
         XCTAssertEqual(coverAsset, Data([0x89, 0x50, 0x4E, 0x47]))
 
         // Create, Update, Move, Delete CRUD operations
-        let createdDoc = WritingDocument(id: WritingDocumentID(), title: "Epilogue", body: "The end.\n", kind: .manuscript)
+        let createdDoc = WritingDocument(
+            id: WritingDocumentID(),
+            title: "Epilogue",
+            body: "The end.\n",
+            kind: .manuscript
+        )
         let createdEntry = try await store.createDocument(createdDoc, inFolder: "Part 2")
         XCTAssertEqual(createdEntry.relativePath, "Part 2/Epilogue.md")
         XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent("Part 2/Epilogue.md")), Data("The end.\n".utf8))
 
-        let updatedEntry = try await store.updateDocument(id: createdDoc.id, title: "Final Epilogue", body: "Revised ending.\n", folderPath: "Part 2")
+        let updatedEntry = try await store.updateDocument(
+            id: createdDoc.id,
+            title: "Final Epilogue",
+            body: "Revised ending.\n",
+            folderPath: "Part 2"
+        )
         XCTAssertEqual(updatedEntry.relativePath, "Part 2/Final Epilogue.md")
         XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("Part 2/Epilogue.md").path))
-        XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent("Part 2/Final Epilogue.md")), Data("Revised ending.\n".utf8))
+        XCTAssertEqual(
+            try Data(contentsOf: root.appendingPathComponent("Part 2/Final Epilogue.md")),
+            Data("Revised ending.\n".utf8)
+        )
 
         let movedEntry = try await store.moveDocument(id: createdDoc.id, toFolder: "Part 3/Closing", newTitle: nil)
         XCTAssertEqual(movedEntry.id, createdDoc.id)
         XCTAssertEqual(movedEntry.relativePath, "Part 3/Closing/Final Epilogue.md")
-        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("Part 2/Final Epilogue.md").path))
+        XCTAssertFalse(FileManager.default
+            .fileExists(atPath: root.appendingPathComponent("Part 2/Final Epilogue.md").path))
 
         try await store.deleteDocument(id: createdDoc.id, moveToTrash: false)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("Part 3/Closing/Final Epilogue.md").path))
+        XCTAssertFalse(FileManager.default
+            .fileExists(atPath: root.appendingPathComponent("Part 3/Closing/Final Epilogue.md").path))
         let afterDelete = try await store.loadStrict()
         XCTAssertEqual(afterDelete.documents.map(\.id), project.documents.map(\.id))
 
         // Case-insensitive collision handling
-        let docLower = WritingDocument(id: WritingDocumentID(), title: "chapter 1: rain", body: "Lowercase collision", kind: .manuscript)
+        let docLower = WritingDocument(
+            id: WritingDocumentID(),
+            title: "chapter 1: rain",
+            body: "Lowercase collision",
+            kind: .manuscript
+        )
         project.documents.append(docLower)
-        let updatedManifest = try await store.save(project, folderPaths: [doc1.id: "Part 1", doc2.id: "Part 1", docLower.id: "Part 1"])
+        let updatedManifest = try await store.save(
+            project,
+            folderPaths: [doc1.id: "Part 1", doc2.id: "Part 1", docLower.id: "Part 1"]
+        )
         let lowerEntry = try XCTUnwrap(updatedManifest.documents.first { $0.id == docLower.id })
         XCTAssertEqual(lowerEntry.relativePath.lowercased(), "part 1/chapter 1- rain (3).md")
     }
@@ -173,7 +196,10 @@ final class VaultV2StorageTests: XCTestCase {
 
         // Also test atomic rewrite + move (new inode, same content hash fallback)
         let fallbackURL = root.appendingPathComponent("Act 3/Copied Move.md")
-        try FileManager.default.createDirectory(at: fallbackURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(
+            at: fallbackURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
         try Data(editedBody.utf8).write(to: fallbackURL, options: .atomic)
         try FileManager.default.removeItem(at: newURL)
 
@@ -256,7 +282,7 @@ final class VaultV2StorageTests: XCTestCase {
 
         let unsavedLocal = "Unsaved writer edits in editor buffer\n"
         let bufferBox = LockedBufferState([
-            docID: .dirty(unsavedBody: unsavedLocal, baseContentHash: baseHash),
+            docID: .dirty(unsavedBody: unsavedLocal, baseContentHash: baseHash)
         ])
         let watcher = try VaultV2ExternalWatcher(
             store: store,
@@ -433,8 +459,7 @@ final class VaultV2StorageTests: XCTestCase {
             _ = try await store.loadStrict()
             XCTFail("Traversal path in manifest should have been rejected")
         } catch ProjectStoreError.unsafePath {
-        } catch ProjectStoreError.invalidManifest {
-        }
+        } catch ProjectStoreError.invalidManifest {}
 
         // Restore valid manifest, then replace .md file with symlink outside vault -> MUST reject
         try goodManifestData.write(to: manifestURL)
@@ -447,10 +472,10 @@ final class VaultV2StorageTests: XCTestCase {
         do {
             _ = try await store.loadStrict()
             XCTFail("Symlink document should have been rejected")
-        } catch ProjectStoreError.unsafePath {
-        }
+        } catch ProjectStoreError.unsafePath {}
 
-        // Replace .purlory/cache with a symlink pointing outside -> cleanDerivedCaches MUST refuse without touching outside
+        // Replace .purlory/cache with a symlink pointing outside -> cleanDerivedCaches MUST refuse without touching
+        // outside
         let outsideCacheVictim = outside.appendingPathComponent("keep-me.txt")
         try Data("important".utf8).write(to: outsideCacheVictim)
         let cacheDir = root.appendingPathComponent(".purlory/cache")
@@ -459,8 +484,7 @@ final class VaultV2StorageTests: XCTestCase {
         do {
             _ = try await store.cleanDerivedCaches()
             XCTFail("Symlink cache directory should have been rejected")
-        } catch ProjectStoreError.unsafePath {
-        }
+        } catch ProjectStoreError.unsafePath {}
         XCTAssertTrue(FileManager.default.fileExists(atPath: outsideCacheVictim.path))
     }
 
@@ -477,10 +501,25 @@ final class VaultV2StorageTests: XCTestCase {
 
         let v1Store = ProjectStore(root: v1Root)
         let folderID = UUID()
-        let doc1 = WritingDocument(id: WritingDocumentID(), title: "Prologue", body: "# Prologue\nFirst lines.\n", kind: .manuscript)
-        let doc2 = WritingDocument(id: WritingDocumentID(), title: "Chapter 1", body: "# Chapter 1\nMain story.\n", kind: .manuscript)
+        let doc1 = WritingDocument(
+            id: WritingDocumentID(),
+            title: "Prologue",
+            body: "# Prologue\nFirst lines.\n",
+            kind: .manuscript
+        )
+        let doc2 = WritingDocument(
+            id: WritingDocumentID(),
+            title: "Chapter 1",
+            body: "# Chapter 1\nMain story.\n",
+            kind: .manuscript
+        )
         let note = WritingDocument(id: WritingDocumentID(), title: "World Note", body: "Magic rules.\n", kind: .note)
-        let trashDoc = WritingDocument(id: WritingDocumentID(), title: "Old Draft", body: "Archived.\n", kind: .manuscript)
+        let trashDoc = WritingDocument(
+            id: WritingDocumentID(),
+            title: "Old Draft",
+            body: "Archived.\n",
+            kind: .manuscript
+        )
 
         var project = WritingProject(
             id: WritingProjectID(),
@@ -526,12 +565,18 @@ final class VaultV2StorageTests: XCTestCase {
         XCTAssertEqual(migratedAsset, Data([0xAA, 0xBB, 0xCC]))
 
         // Verify human-readable folder hierarchy came from document-navigation.json
-        XCTAssertTrue(FileManager.default.fileExists(atPath: vaultDestination.appendingPathComponent("Prologue.md").path))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: vaultDestination.appendingPathComponent("Act 1/Chapter 1.md").path))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: vaultDestination.appendingPathComponent("Notes/World Note.md").path))
+        XCTAssertTrue(FileManager.default
+            .fileExists(atPath: vaultDestination.appendingPathComponent("Prologue.md").path))
+        XCTAssertTrue(FileManager.default
+            .fileExists(atPath: vaultDestination.appendingPathComponent("Act 1/Chapter 1.md").path))
+        XCTAssertTrue(FileManager.default
+            .fileExists(atPath: vaultDestination.appendingPathComponent("Notes/World Note.md").path))
 
         // Verify activation registry written
-        let activation = try JSONDecoder().decode(VaultV2ActivationRecord.self, from: Data(contentsOf: activationRegistry))
+        let activation = try JSONDecoder().decode(
+            VaultV2ActivationRecord.self,
+            from: Data(contentsOf: activationRegistry)
+        )
         XCTAssertEqual(activation.projectID, project.id)
         XCTAssertEqual(activation.manifestFingerprint, report.manifestFingerprint)
 
@@ -555,7 +600,7 @@ final class VaultV2StorageTests: XCTestCase {
             mode: .fiction,
             documents: [
                 WritingDocument(id: WritingDocumentID(), title: "Ch 1", body: "Content A\n", kind: .manuscript),
-                WritingDocument(id: WritingDocumentID(), title: "Ch 2", body: "Content B\n", kind: .manuscript),
+                WritingDocument(id: WritingDocumentID(), title: "Ch 2", body: "Content B\n", kind: .manuscript)
             ]
         )
         try await v1Store.save(project)
@@ -581,8 +626,7 @@ final class VaultV2StorageTests: XCTestCase {
                 fileSystem: FailingProjectFiles(fragment: "Ch 2.md")
             )
             XCTFail("Expected write failure to abort migration")
-        } catch {
-        }
+        } catch {}
 
         XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
         let leftoversAfterWriteFail = try FileManager.default.contentsOfDirectory(atPath: vaultsParent.path)
@@ -606,12 +650,14 @@ final class VaultV2StorageTests: XCTestCase {
             )
             XCTFail("Expected verification mismatch to abort migration")
         } catch ProjectStoreError.migrationVerificationFailed {
-        } catch ProjectStoreError.damagedFile {
-        }
+        } catch ProjectStoreError.damagedFile {}
 
         XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
         let leftoversAfterVerifyFail = try FileManager.default.contentsOfDirectory(atPath: vaultsParent.path)
-        XCTAssertTrue(leftoversAfterVerifyFail.isEmpty, "Staging artifacts leaked after verification failure: \(leftoversAfterVerifyFail)")
+        XCTAssertTrue(
+            leftoversAfterVerifyFail.isEmpty,
+            "Staging artifacts leaked after verification failure: \(leftoversAfterVerifyFail)"
+        )
         XCTAssertEqual(try Data(contentsOf: activationRegistry), priorActivationBytes)
         XCTAssertEqual(try snapshotDirectoryBytes(v1ProjectDir), v1Before)
         let v1Active = try await v1Store.activeProject()
@@ -627,8 +673,7 @@ final class VaultV2StorageTests: XCTestCase {
                 fileSystem: FailingProjectFiles(fragment: "active-vault.json")
             )
             XCTFail("Expected activation commit failure to roll back migration")
-        } catch {
-        }
+        } catch {}
         XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
         XCTAssertEqual(try Data(contentsOf: activationRegistry), priorActivationBytes)
         XCTAssertEqual(try snapshotDirectoryBytes(v1ProjectDir), v1Before)
@@ -654,7 +699,7 @@ final class VaultV2StorageTests: XCTestCase {
         let manifest = try await v2Store.save(project)
         let baseHash = try XCTUnwrap(manifest.documents.first?.contentHash)
 
-        let session = ProjectSession(store: v1Store, defaults: UserDefaults(suiteName: "test-\(UUID())")!)
+        let session = ProjectSession(store: v1Store, defaults: try XCTUnwrap(UserDefaults(suiteName: "test-\(UUID())")))
         try await session.activateProject(id: project.id)
         let currentGeneration = try XCTUnwrap(session.runtimeIdentity?.generation)
 
@@ -805,8 +850,7 @@ final class VaultV2StorageTests: XCTestCase {
         do {
             _ = try await store.save(project)
             XCTFail("Symlinked vaultRoot should have been rejected on save")
-        } catch ProjectStoreError.unsafePath {
-        }
+        } catch ProjectStoreError.unsafePath {}
         XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: realOutside.path).isEmpty)
 
         XCTAssertThrowsError(try VaultV2ExternalWatcher(store: store, projectID: project.id, generation: 1)) { error in
@@ -832,7 +876,7 @@ final class VaultV2StorageTests: XCTestCase {
             mode: .general,
             documents: [
                 WritingDocument(id: docAID, title: "Doc A", body: "Synced A\n", kind: .manuscript),
-                WritingDocument(id: docBID, title: "Doc B", body: "Synced B\n", kind: .manuscript),
+                WritingDocument(id: docBID, title: "Doc B", body: "Synced B\n", kind: .manuscript)
             ]
         )
         try await v1Store.save(project)
@@ -841,7 +885,7 @@ final class VaultV2StorageTests: XCTestCase {
 
         let session = ProjectSession(
             store: v1Store,
-            defaults: UserDefaults(suiteName: "test-\(UUID())")!,
+            defaults: try XCTUnwrap(UserDefaults(suiteName: "test-\(UUID())")),
             autosaveDelay: .seconds(60)
         )
         try await session.activateProject(id: project.id)
@@ -864,7 +908,9 @@ final class VaultV2StorageTests: XCTestCase {
 
         let bufferStates = coordinator.captureBufferStates(for: session)
         guard case .dirty(let unsavedBody, let baseHash) = bufferStates[docAID] else {
-            XCTFail("Expected non-selected Doc A to be reported as .dirty, got: \(String(describing: bufferStates[docAID]))")
+            XCTFail(
+                "Expected non-selected Doc A to be reported as .dirty, got: \(String(describing: bufferStates[docAID]))"
+            )
             return
         }
         XCTAssertEqual(unsavedBody, "Unsaved edits to Doc A\n")
@@ -961,7 +1007,7 @@ final class VaultV2StorageTests: XCTestCase {
 
         let session = ProjectSession(
             store: v1Store,
-            defaults: UserDefaults(suiteName: "test-\(UUID())")!,
+            defaults: try XCTUnwrap(UserDefaults(suiteName: "test-\(UUID())")),
             autosaveDelay: .seconds(60)
         )
         try await session.activateProject(id: project.id)
@@ -1021,7 +1067,7 @@ final class VaultV2StorageTests: XCTestCase {
         )
         _ = try await store.save(project)
 
-        for iteration in 0..<8 {
+        for iteration in 0 ..< 8 {
             let watcher = try VaultV2ExternalWatcher(
                 store: store,
                 projectID: project.id,
@@ -1042,7 +1088,10 @@ final class VaultV2StorageTests: XCTestCase {
     // MARK: - Helpers
 
     private func makeTemporaryDirectory(prefix: String) throws -> URL {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent(prefix + UUID().uuidString, isDirectory: true)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(
+            prefix + UUID().uuidString,
+            isDirectory: true
+        )
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url.standardizedFileURL.resolvingSymlinksInPath()
     }

@@ -37,25 +37,25 @@ public enum VaultSyncPolicyError: Error, LocalizedError, Equatable, Sendable {
     public var errorDescription: String? {
         switch self {
         case .cloudKitForbiddenForExternalFolder:
-            return "외부 폴더(iCloud Drive·Dropbox 등) 보관함에서는 이중 동기화 충돌을 막기 위해 CloudKit 동기화를 사용할 수 없습니다."
+            "외부 폴더(iCloud Drive·Dropbox 등) 보관함에서는 이중 동기화 충돌을 막기 위해 CloudKit 동기화를 사용할 수 없습니다."
         case .externalFolderModeRequiresExternalVault:
-            return "외부 폴더 동기화 모드는 외부 폴더로 연 보관함에서만 사용할 수 있습니다."
+            "외부 폴더 동기화 모드는 외부 폴더로 연 보관함에서만 사용할 수 있습니다."
         case .cloudKitDisabledInLocalOnlyMode:
-            return "로컬 전용 모드에서는 CloudKit 동기화가 비활성화되어 있습니다."
+            "로컬 전용 모드에서는 CloudKit 동기화가 비활성화되어 있습니다."
         case .excludedSyncPath(let path):
-            return "동기화 및 Git 기록에서 제외된 내부/파생 경로입니다: \(path)"
+            "동기화 및 Git 기록에서 제외된 내부/파생 경로입니다: \(path)"
         case .unsafeSyncPath(let path):
-            return "보관함 밖 경로나 심볼릭 링크는 동기화할 수 없습니다: \(path)"
+            "보관함 밖 경로나 심볼릭 링크는 동기화할 수 없습니다: \(path)"
         case .missingVaultManifest:
-            return "보관함 메타데이터(.purlory/project.json)를 찾을 수 없습니다."
+            "보관함 메타데이터(.purlory/project.json)를 찾을 수 없습니다."
         case .invalidSyncState(let reason):
-            return "동기화 상태를 해석할 수 없습니다: \(reason)"
+            "동기화 상태를 해석할 수 없습니다: \(reason)"
         case .transportError(let message):
-            return "동기화 네트워크 오류: \(message)"
+            "동기화 네트워크 오류: \(message)"
         case .unresolvedConflict:
-            return "해결되지 않은 다기기 동기화 충돌이 남아 있습니다."
+            "해결되지 않은 다기기 동기화 충돌이 남아 있습니다."
         case .cloudKitEntitlementMissing(let containerIdentifier):
-            return "이 빌드에는 iCloud(CloudKit) 권한(\(containerIdentifier))이 서명되어 있지 않아 iCloud 동기화를 시작할 수 없습니다. 로컬 저장과 일반 폴더 감시는 계속 정상 동작합니다."
+            "이 빌드에는 iCloud(CloudKit) 권한(\(containerIdentifier))이 서명되어 있지 않아 iCloud 동기화를 시작할 수 없습니다. 로컬 저장과 일반 폴더 감시는 계속 정상 동작합니다."
         }
     }
 }
@@ -144,13 +144,13 @@ public enum VaultSyncExclusionRules {
         ".purlory/knowledge.sqlite3",
         ".purlory/knowledge.sqlite3-wal",
         ".purlory/knowledge.sqlite3-shm",
-        ".purlory/knowledge.sqlite3-journal",
+        ".purlory/knowledge.sqlite3-journal"
     ]
 
     private static let excludedSidecarPrefixes: [String] = [
         ".purlory/cache/",
         ".purlory/sync/",
-        ".purlory/knowledge.sqlite3",
+        ".purlory/knowledge.sqlite3"
     ]
 
     /// Returns `true` when `relativePath` must NEVER be committed to Git v2 trees or pushed to remotes.
@@ -235,7 +235,7 @@ public enum VaultSyncExclusionRules {
             }
             // Reject hidden dotfiles/dotfolders outside `.purlory` itself
             if component.hasPrefix(".") {
-                if index == 0 && compLower == ".purlory" {
+                if index == 0, compLower == ".purlory" {
                     continue
                 }
                 return true

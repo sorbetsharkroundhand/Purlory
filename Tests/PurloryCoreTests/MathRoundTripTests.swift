@@ -1,11 +1,10 @@
-@testable import PurloryIntelligence
-@testable import PurloryDocumentEngine
-@testable import PurloryStorage
 import AppKit
-import XCTest
-
 @testable import PurloryCore
+@testable import PurloryDocumentEngine
+@testable import PurloryIntelligence
+@testable import PurloryStorage
 @testable import PurloryWorkspaceUI
+import XCTest
 
 /// 수식 왕복 무결성 (이슈 #20) — load→edit→serialize→reload에서 source가
 /// 한 글자도 변하지 않는다는 것을 golden으로 고정한다. 직렬화는 저장 경로다.
@@ -25,7 +24,10 @@ final class MathRoundTripTests: XCTestCase {
         XCTAssertEqual(view.serialize(), "![그림](images/a.png){width=60}\n\n$x^2$\n\n$$\ny=2x\n$$\n")
         let destination = root.appendingPathComponent("math.md")
         try MarkdownExporter.export(project.documents[0], assets: catalog, to: destination)
-        XCTAssertEqual(try String(contentsOf: destination, encoding: .utf8), "![그림](images/a.png){width=60}\n\n$x^2$\n\n$$\ny=2x\n$$\n")
+        XCTAssertEqual(
+            try String(contentsOf: destination, encoding: .utf8),
+            "![그림](images/a.png){width=60}\n\n$x^2$\n\n$$\ny=2x\n$$\n"
+        )
     }
 
     private var windows: [NSWindow] = []
@@ -41,18 +43,21 @@ final class MathRoundTripTests: XCTestCase {
         let layoutManager = PurloryLayoutManager()
         storage.addLayoutManager(layoutManager)
         let container = NSTextContainer(
-            containerSize: NSSize(width: 700, height: CGFloat.greatestFiniteMagnitude))
+            containerSize: NSSize(width: 700, height: CGFloat.greatestFiniteMagnitude)
+        )
         container.widthTracksTextView = true
         layoutManager.addTextContainer(container)
         let view = BlockTextView(
-            frame: NSRect(x: 0, y: 0, width: 700, height: 900), textContainer: container)
+            frame: NSRect(x: 0, y: 0, width: 700, height: 900), textContainer: container
+        )
         storage.delegate = view
         view.allowsUndo = true
 
         // 창에 넣어야 undoManager가 생긴다 (앱과 같은 조건).
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 760, height: 900),
-            styleMask: [.titled], backing: .buffered, defer: false)
+            styleMask: [.titled], backing: .buffered, defer: false
+        )
         window.contentView = NSView(frame: NSRect(x: 0, y: 0, width: 760, height: 900))
         window.contentView?.addSubview(view)
         window.makeFirstResponder(view)
@@ -75,7 +80,7 @@ final class MathRoundTripTests: XCTestCase {
 
     // MARK: 다중 행 display 그룹
 
-    @MainActor func testComplexPastedMathRendersWithoutChangingSavedSource() throws {
+    @MainActor func testComplexPastedMathRendersWithoutChangingSavedSource() {
         let markdown = "# Formula\n\n$$\n" + ComplexMathFixture.pasted + "\n$$\n\nBody"
         let view = makeEditor()
         view.load(markdown: markdown)
@@ -97,12 +102,16 @@ final class MathRoundTripTests: XCTestCase {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         var images: [String] = [], missing: [String] = []
         let chapters = EpubExporter.makeChapters(from: entry, copyingImagesInto: directory,
-            collected: &images, missing: &missing, assetURLs: [:])
+                                                 collected: &images, missing: &missing, assetURLs: [:])
         let html = chapters.map(\.html).joined(separator: "\n")
-        XCTAssertTrue(html.contains(#"<p class="math"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block""#))
+        XCTAssertTrue(html
+            .contains(#"<p class="math"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block""#))
         XCTAssertTrue(html.contains("<mtable>"))
         XCTAssertTrue(html.contains("<mfrac>"))
-        XCTAssertTrue(html.contains(latex.replacingOccurrences(of: "&", with: "&amp;")), "The fallback must preserve every original backslash")
+        XCTAssertTrue(
+            html.contains(latex.replacingOccurrences(of: "&", with: "&amp;")),
+            "The fallback must preserve every original backslash"
+        )
         XCTAssertTrue(images.isEmpty)
         XCTAssertTrue(missing.isEmpty)
     }
@@ -120,7 +129,8 @@ final class MathRoundTripTests: XCTestCase {
             $$
 
             본문이 이어진다.
-            """)
+            """
+        )
     }
 
     @MainActor func test다중행_cases_왕복() {
@@ -133,7 +143,8 @@ final class MathRoundTripTests: XCTestCase {
             -x & x < 0
             \\end{cases}
             $$
-            """)
+            """
+        )
     }
 
     @MainActor func test다중행_여는줄에_내용이_붙은_형태() {
@@ -148,7 +159,7 @@ final class MathRoundTripTests: XCTestCase {
         assertRoundTrip("$$\n$$")
     }
 
-    @MainActor func test다중행_그룹속성_위치() throws {
+    @MainActor func test다중행_그룹속성_위치() {
         let view = makeEditor()
         view.load(markdown: "$$\na\nb\nc\n$$")
         let ns = view.string as NSString
@@ -174,7 +185,8 @@ final class MathRoundTripTests: XCTestCase {
         let serialized = view.serialize()
         XCTAssertEqual(
             serialized, "머리말\n$$\na\nb",
-            "미종결 그룹도 원문이 그대로 보존된다 — 정규화로 글자를 만들지 않는다")
+            "미종결 그룹도 원문이 그대로 보존된다 — 정규화로 글자를 만들지 않는다"
+        )
         // 재왕복 안정.
         view.load(markdown: serialized)
         XCTAssertEqual(view.serialize(), serialized)
@@ -182,7 +194,7 @@ final class MathRoundTripTests: XCTestCase {
 
     // MARK: 단독 완결 수식 — 기존 동작 유지 + 그룹 미병합
 
-    @MainActor func test단독수식_두줄은_서로_독립이다() throws {
+    @MainActor func test단독수식_두줄은_서로_독립이다() {
         let markdown = "$$a$$\n$$b$$"
         assertRoundTrip(markdown)
         let view = makeEditor()
@@ -261,13 +273,15 @@ final class MathRoundTripTests: XCTestCase {
         let ns = view.string as NSString
         view.setSelectedRange(NSRange(location: 0, length: 0))
         view.textStorage?.replaceCharacters(
-            in: NSRange(location: ns.length, length: 0), with: "값 $y^2$임")
+            in: NSRange(location: ns.length, length: 0), with: "값 $y^2$임"
+        )
         view.mayHaveInlineMathForTesting = true
         view.refreshRenderedBlocks()
         XCTAssertEqual(
             view.serialize(),
             "첫 문단\n둘째 문단값 $y^2$임",
-            "원자로 접혀도 저장 텍스트는 동일하다")
+            "원자로 접혀도 저장 텍스트는 동일하다"
+        )
         let count = view.string.reduce(0) { $0 + ($1 == "\u{FFFC}" ? 1 : 0) }
         XCTAssertEqual(count, 1)
     }
@@ -279,7 +293,7 @@ final class MathRoundTripTests: XCTestCase {
         let q = NSRange(location: 4, length: 3)
         let groups = BlockTextView.mathGroupRanges([
             (p, .math, false, false),
-            (q, .math, false, false),
+            (q, .math, false, false)
         ])
         XCTAssertEqual(groups, [])
     }
@@ -291,7 +305,7 @@ final class MathRoundTripTests: XCTestCase {
         let groups = BlockTextView.mathGroupRanges([
             (a, .math, true, false),
             (b, .math, false, false),
-            (c, .p, false, false),
+            (c, .p, false, false)
         ])
         XCTAssertEqual(groups, [NSRange(location: 0, length: 7)])
     }
@@ -305,17 +319,19 @@ final class MathRoundTripTests: XCTestCase {
         let tokens = [
             "본문", "한글문장", " ", "\n", "\n\n", "$", "$$", "$x$", "$E=mc^2$",
             #"\$"#, "$5와", "$10", "$$\na\n$$", "```\n$x$\n```\n", "# 장\n",
-            "- 목록 $v$\n", "> 인용 $q$\n", "---\n", "값 $a_1$과 $b_2$다\n",
+            "- 목록 $v$\n", "> 인용 $q$\n", "---\n", "값 $a_1$과 $b_2$다\n"
         ]
-        var state: UInt64 = 0x9E3779B97F4A7C15
+        var state: UInt64 = 0x9E37_79B9_7F4A_7C15
         func next(_ bound: Int) -> Int {
-            state = state &* 6364136223846793005 &+ 1442695040888963407
+            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
             return Int((state >> 33) % UInt64(bound))
         }
         let view = makeEditor()
-        for iteration in 0..<300 {
+        for iteration in 0 ..< 300 {
             var doc = ""
-            for _ in 0..<(1 + next(14)) { doc += tokens[next(tokens.count)] }
+            for _ in 0 ..< (1 + next(14)) {
+                doc += tokens[next(tokens.count)]
+            }
             // 펜스가 홀수 개면 직렬화가 닫는 펜스를 보태 **정규화**한다 — 기존
             // 코드블록 관습(SerializationTests 후행 개행 비대칭)과 같은 계열이라
             // 이 경우엔 한 번 정규화된 뒤의 안정성만 요구한다.
@@ -330,23 +346,26 @@ final class MathRoundTripTests: XCTestCase {
             if balanced {
                 XCTAssertEqual(
                     second, first,
-                    "iteration \(iteration): 재왕복이 흔들린다\n원문: \(doc.debugDescription)\n1차: \(first.debugDescription)\n2차: \(second.debugDescription)")
+                    "iteration \(iteration): 재왕복이 흔들린다\n원문: \(doc.debugDescription)\n1차: \(first.debugDescription)\n2차: \(second.debugDescription)"
+                )
             } else {
                 view.load(markdown: second)
                 let third = view.serialize()
                 XCTAssertEqual(
                     third, second,
-                    "iteration \(iteration): 정규화 1회 뒤 고정점이 아니다\n원문: \(doc.debugDescription)\n2차: \(second.debugDescription)\n3차: \(third.debugDescription)")
+                    "iteration \(iteration): 정규화 1회 뒤 고정점이 아니다\n원문: \(doc.debugDescription)\n2차: \(second.debugDescription)\n3차: \(third.debugDescription)"
+                )
             }
-            // `$` 외 글자의 순서 보존 — 원자 전환·그룹 구분자 처리가 내용을
-            // 지우거나 재배열하지 않는다는 약한 불변식.
+            /// `$` 외 글자의 순서 보존 — 원자 전환·그룹 구분자 처리가 내용을
+            /// 지우거나 재배열하지 않는다는 약한 불변식.
             func letters(_ s: String) -> String {
                 s.filter { !$0.isWhitespace && $0 != "$" && !"\\`#->-[](){}!".contains($0) }
                     .map(String.init).joined()
             }
             XCTAssertEqual(
                 letters(second), letters(doc),
-                "iteration \(iteration): 글자 손실·재배열\n원문: \(doc.debugDescription)\n결과: \(second.debugDescription)")
+                "iteration \(iteration): 글자 손실·재배열\n원문: \(doc.debugDescription)\n결과: \(second.debugDescription)"
+            )
         }
     }
 
@@ -356,7 +375,8 @@ final class MathRoundTripTests: XCTestCase {
     @MainActor func testEPUB_다중행수식_PNG와altfallback() throws {
         let entry = JournalEntry(
             title: "소설",
-            body: "# 1장\n$$\n\\begin{aligned}\na &= b\n\\end{aligned}\n$$\n본문")
+            body: "# 1장\n$$\n\\begin{aligned}\na &= b\n\\end{aligned}\n$$\n본문"
+        )
         let oebps = FileManager.default.temporaryDirectory
             .appendingPathComponent("purlory-math-epub-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: oebps) }
@@ -366,11 +386,15 @@ final class MathRoundTripTests: XCTestCase {
         var missing: [String] = []
         let chapters = EpubExporter.makeChapters(
             from: entry, copyingImagesInto: oebps,
-            collected: &images, missing: &missing, assetURLs: EpubExporter.resolveAssetURLs(in: entry.body))
+            collected: &images, missing: &missing, assetURLs: EpubExporter.resolveAssetURLs(in: entry.body)
+        )
         let html = chapters.map(\.html).joined(separator: "\n")
 
         // 네이티브 MathML + LaTeX alttext fallback
-        XCTAssertTrue(html.contains(#"<p class="math"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block""#), html)
+        XCTAssertTrue(
+            html.contains(#"<p class="math"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block""#),
+            html
+        )
         XCTAssertTrue(html.contains("<mtable>"), html)
         XCTAssertTrue(html.contains("LaTeX: "), html)
         XCTAssertTrue(html.contains("\\begin{aligned}"), html)
@@ -392,7 +416,8 @@ final class MathRoundTripTests: XCTestCase {
         var missing: [String] = []
         let chapters = EpubExporter.makeChapters(
             from: entry, copyingImagesInto: oebps,
-            collected: &images, missing: &missing, assetURLs: EpubExporter.resolveAssetURLs(in: entry.body))
+            collected: &images, missing: &missing, assetURLs: EpubExporter.resolveAssetURLs(in: entry.body)
+        )
         let html = chapters.map(\.html).joined(separator: "\n")
 
         XCTAssertTrue(html.contains(#"alttext="LaTeX: E=mc^2""#), html)
@@ -414,7 +439,8 @@ final class MathRoundTripTests: XCTestCase {
         var missing: [String] = []
         let chapters = EpubExporter.makeChapters(
             from: entry, copyingImagesInto: oebps,
-            collected: &images, missing: &missing, assetURLs: EpubExporter.resolveAssetURLs(in: entry.body))
+            collected: &images, missing: &missing, assetURLs: EpubExporter.resolveAssetURLs(in: entry.body)
+        )
         let html = chapters.map(\.html).joined(separator: "\n")
 
         XCTAssertTrue(html.contains("<p class=\"math\"><code>"), html)

@@ -1,8 +1,8 @@
 import Foundation
-import PurloryFoundation
-import PurloryStorage
 import PurloryDocumentEngine
+import PurloryFoundation
 import PurloryIntelligence
+import PurloryStorage
 
 /// 저널을 임의 목적지의 일반 Markdown(.md)으로 내보낸다 (이슈 #13).
 ///
@@ -18,7 +18,6 @@ import PurloryIntelligence
 /// 더럽히지 않는다. 본문 텍스트는 destination 스플라이스 외에 한 글자도
 /// 바꾸지 않는다 (Gate 3 무손실 왕복).
 public enum MarkdownExporter {
-
     /// 내보내기 결과 — 성공 알림과 정책 경고의 재료.
     public struct Report: Equatable, Sendable {
         /// 이번 내보내기에서 실제로 새로 쓴 asset 파일 수.
@@ -86,7 +85,8 @@ public enum MarkdownExporter {
                 case .managedRelative, .externalFile:
                     _ = try planCopy(
                         ref.destinationRaw, into: imagesDir, created: &newPaths,
-                        report: &report, resolve: resolve)
+                        report: &report, resolve: resolve
+                    )
                 }
             } else if isDefinitionLine(line), let oldRaw = definitionDestination(line) {
                 // 참조 형태 이미지의 경로는 정의 줄에 있다 — 정의 줄도 같은 정책으로.
@@ -94,7 +94,7 @@ public enum MarkdownExporter {
                 case .managedRelative, .externalFile:
                     _ = try planCopy(oldRaw, into: imagesDir, created: &newPaths, report: &report, resolve: resolve)
                 default:
-                    break  // 원격·차단 정의는 건드리지 않는다
+                    break // 원격·차단 정의는 건드리지 않는다
                 }
             }
         }
@@ -132,7 +132,7 @@ public enum MarkdownExporter {
         let sourceURL = URL(fileURLWithPath: sourceRaw)
         guard let bytes = resolve(sourceRaw) else {
             report.missingSources.append(sourceRaw)
-            newPaths[sourceRaw] = ""  // 누락도 메모이즈 — 줄마다 경고를 늘리지 않는다
+            newPaths[sourceRaw] = "" // 누락도 메모이즈 — 줄마다 경고를 늘리지 않는다
             return nil
         }
         try ProjectPaths.rejectSymlink(imagesDir)
@@ -173,10 +173,9 @@ public enum MarkdownExporter {
         let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
 
         if let ref = ImageReferenceParser.parse(trimmed, definitions: definitions),
-            let range = ref.destinationRange,
-            let newPath = newPaths[ref.destinationRaw], !newPath.isEmpty,
-            newPath != ref.destinationRaw
-        {
+           let range = ref.destinationRange,
+           let newPath = newPaths[ref.destinationRaw], !newPath.isEmpty,
+           newPath != ref.destinationRaw {
             // angle 괄호 안이었으면 괄호가 범위 밖에 걸려 있다 — 새 이름은 항상
             // 안전한 문자(uuid·stem-N.ext)라 괄호 유지가 무해하다. 맨글링 이름에
             // 공백 등이 남으면(외부 파일 유래) 괄호를 새로 두른다.
@@ -189,9 +188,8 @@ public enum MarkdownExporter {
         }
 
         if isDefinitionLine(trimmed), let oldRaw = definitionDestination(trimmed),
-            let newPath = newPaths[oldRaw], !newPath.isEmpty,
-            let range = definitionDestinationRange(trimmed), newPath != oldRaw
-        {
+           let newPath = newPaths[oldRaw], !newPath.isEmpty,
+           let range = definitionDestinationRange(trimmed), newPath != oldRaw {
             var replacement = newPath
             if needsAngleWrapping(newPath), !isAngleWrapped(trimmed, at: range) {
                 replacement = "<\(newPath)>"
@@ -239,8 +237,8 @@ public enum MarkdownExporter {
 
     private static func isDefinitionLine(_ line: String) -> Bool {
         guard line.hasPrefix("["), let close = line.firstIndex(of: "]"),
-            line.index(after: close) < line.endIndex,
-            line[line.index(after: close)] == ":"
+              line.index(after: close) < line.endIndex,
+              line[line.index(after: close)] == ":"
         else { return false }
         return true
     }
@@ -261,11 +259,11 @@ public enum MarkdownExporter {
         }
         guard i < line.endIndex else { return nil }
         if line[i] == "<",
-            let end = ImageReferenceParser.scanUntilUnescaped(
-                Substring(line), from: line.index(after: i), stoppingAt: ">")
-        {
-            return line.index(after: i)..<end
+           let end = ImageReferenceParser.scanUntilUnescaped(
+               Substring(line), from: line.index(after: i), stoppingAt: ">"
+           ) {
+            return line.index(after: i) ..< end
         }
-        return ImageReferenceParser.scanPlainDestination(Substring(line), from: i).map { i..<$0 }
+        return ImageReferenceParser.scanPlainDestination(Substring(line), from: i).map { i ..< $0 }
     }
 }

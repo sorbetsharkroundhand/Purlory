@@ -1,7 +1,7 @@
-import SwiftUI
 import PurloryDocumentEngine
 import PurloryInference
 import PurloryIntelligence
+import SwiftUI
 
 /// Editable character card row with read-only derived understanding, chronicle, and source jump links.
 struct CharacterCardRow: View {
@@ -28,6 +28,7 @@ struct CharacterCardRow: View {
             .accessibilityIdentifier("purlory.writer.character.name.\(card.id)")
             .textFieldStyle(.roundedBorder).purloryUIFont(12)
     }
+
     private var aliasesField: some View {
         TextField("별칭·호칭 (쉼표 구분)", text: $card.aliases)
             .textFieldStyle(.roundedBorder).purloryUIFont(12)
@@ -42,7 +43,9 @@ struct CharacterCardRow: View {
                         nameField.frame(width: 110)
                         aliasesField.frame(minWidth: 100)
                     }
-                    VStack(spacing: 6) { nameField; aliasesField }
+                    VStack(spacing: 6) { nameField
+                        aliasesField
+                    }
                 }.frame(maxWidth: .infinity)
                 if card.autoRegistered == true {
                     Image(systemName: "sparkles")
@@ -63,7 +66,8 @@ struct CharacterCardRow: View {
                 .help(
                     card.locked == true
                         ? "잠김 — 자동 이해가 이 카드를 고치지 않아요"
-                        : "열림 — 소개가 비어 있으면 자동 이해가 채울 수 있어요")
+                        : "열림 — 소개가 비어 있으면 자동 이해가 채울 수 있어요"
+                )
                 .accessibilityLabel(Text(card.locked == true ? "카드 잠금 해제" : "카드 잠금"))
                 Button(action: onDelete) {
                     Image(systemName: "trash")
@@ -78,11 +82,11 @@ struct CharacterCardRow: View {
                 .accessibilityLabel(Text("인물 삭제"))
             }
             TextField("성격·말투·관계 — 짧게 (예: 신중하고 직설적. 반말, \"…거든\" 버릇)",
-                text: $card.note, axis: .vertical)
+                      text: $card.note, axis: .vertical)
                 .accessibilityIdentifier("purlory.writer.character.note.\(card.id)")
                 .textFieldStyle(.roundedBorder)
                 .purloryUIFont(12)
-                .lineLimit(2...4)
+                .lineLimit(2 ... 4)
             HStack(spacing: 6) {
                 TextField("역할", text: Binding(get: { card.role ?? "" }, set: { card.role = $0 }))
                     .accessibilityIdentifier("purlory.writer.character.role.\(card.id)")
@@ -90,7 +94,8 @@ struct CharacterCardRow: View {
                     .focused($traitsFocused)
                     .onAppear { traitsDraft = (card.traits ?? []).joined(separator: ", ") }
                     .onChange(of: traitsDraft) { _, value in
-                        card.traits = value.components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+                        card.traits = value.components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+                            .filter { !$0.isEmpty }
                     }
                     .onChange(of: card.traits) { _, value in
                         if !traitsFocused { traitsDraft = (value ?? []).joined(separator: ", ") }
@@ -201,13 +206,16 @@ struct CharacterCardRow: View {
             }
             jumpSection(
                 title: "앎", count: knowledge.count,
-                expanded: $knowledgeExpanded, entries: knowledge)
+                expanded: $knowledgeExpanded, entries: knowledge
+            )
             jumpSection(
                 title: "관계", count: relations.count,
-                expanded: $relationsExpanded, entries: relations)
+                expanded: $relationsExpanded, entries: relations
+            )
             jumpSection(
                 title: "대화", count: conversations.count,
-                expanded: $conversationsExpanded, entries: conversations)
+                expanded: $conversationsExpanded, entries: conversations
+            )
         }
         .padding(8)
         .background(

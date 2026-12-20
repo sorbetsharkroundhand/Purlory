@@ -1,10 +1,10 @@
 import Foundation
 import os
-import XCTest
 @testable import PurloryCore
 @testable import PurloryFoundation
 @testable import PurloryStorage
 @testable import PurloryWorkspaceUI
+import XCTest
 
 private final class PR399FaultFS: ProjectFileSystem, @unchecked Sendable {
     private let local = LocalProjectFileSystem()
@@ -16,10 +16,22 @@ private final class PR399FaultFS: ProjectFileSystem, @unchecked Sendable {
         set { lock.withLock { _beforeWrite = newValue } }
     }
 
-    func createDirectory(at url: URL) throws { try local.createDirectory(at: url) }
-    func read(_ url: URL) throws -> Data { try local.read(url) }
-    func fileExists(at url: URL) -> Bool { local.fileExists(at: url) }
-    func version(of url: URL) throws -> ProjectFileVersion? { try local.version(of: url) }
+    func createDirectory(at url: URL) throws {
+        try local.createDirectory(at: url)
+    }
+
+    func read(_ url: URL) throws -> Data {
+        try local.read(url)
+    }
+
+    func fileExists(at url: URL) -> Bool {
+        local.fileExists(at: url)
+    }
+
+    func version(of url: URL) throws -> ProjectFileVersion? {
+        try local.version(of: url)
+    }
+
     func writeAtomically(_ data: Data, to url: URL) throws {
         if let hook = beforeWrite { try hook(url) }
         try local.writeAtomically(data, to: url)
@@ -27,9 +39,17 @@ private final class PR399FaultFS: ProjectFileSystem, @unchecked Sendable {
 }
 
 private actor PR399CKServer: VaultCloudKitSyncTransport {
-    func sendChanges(_ pending: [VaultCloudKitPendingChange], stateData: Data?) async throws -> VaultCloudKitSendBatchResult {
-        VaultCloudKitSendBatchResult(savedRecords: [], deletedRecordIDs: [], conflicts: [], failedRetryable: [], updatedStateData: Data("tok".utf8))
+    func sendChanges(_ pending: [VaultCloudKitPendingChange],
+                     stateData: Data?) async throws -> VaultCloudKitSendBatchResult {
+        VaultCloudKitSendBatchResult(
+            savedRecords: [],
+            deletedRecordIDs: [],
+            conflicts: [],
+            failedRetryable: [],
+            updatedStateData: Data("tok".utf8)
+        )
     }
+
     func fetchChanges(stateData: Data?) async throws -> VaultCloudKitFetchChangesResult {
         VaultCloudKitFetchChangesResult(fetchedRecords: [], deletedRecordIDs: [], updatedStateData: Data("tok".utf8))
     }
@@ -41,9 +61,13 @@ private actor PR399CredentialStore: ProjectGitCredentialStore {
     var supersedingOnDelete: ProjectGitRemoteCredentials?
     var deleteHit = false
 
-    init(initial: ProjectGitRemoteCredentials?) { self.stored = initial }
+    init(initial: ProjectGitRemoteCredentials?) {
+        stored = initial
+    }
 
-    func current() -> ProjectGitRemoteCredentials? { stored }
+    func current() -> ProjectGitRemoteCredentials? {
+        stored
+    }
 
     func setThrowOnDeleteAfterDeleting(_ value: Bool, superseding: ProjectGitRemoteCredentials? = nil) {
         throwOnDeleteAfterDeleting = value
@@ -72,22 +96,26 @@ final class Reaudit395PR4Tests: XCTestCase {
     private var tempDirs: [URL] = []
 
     override func tearDown() async throws {
-        for dir in tempDirs { try? FileManager.default.removeItem(at: dir) }
+        for dir in tempDirs {
+            try? FileManager.default.removeItem(at: dir)
+        }
         tempDirs.removeAll()
         try await super.tearDown()
     }
 
-    private func makeFixture() async throws -> (
-        root: URL,
-        fs: PR399FaultFS,
-        vault: VaultV2Store,
-        session: ProjectSession,
-        runtime: VaultWorkspaceRuntime,
-        engine: VaultCloudKitSyncEngine,
-        project: WritingProject,
-        suite: String,
-        defaults: UserDefaults
-    ) {
+    private struct Fixture {
+        let root: URL
+        let fs: PR399FaultFS
+        let vault: VaultV2Store
+        let session: ProjectSession
+        let runtime: VaultWorkspaceRuntime
+        let engine: VaultCloudKitSyncEngine
+        let project: WritingProject
+        let suite: String
+        let defaults: UserDefaults
+    }
+
+    private func makeFixture() async throws -> Fixture {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("purlory-pr399-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -103,23 +131,45 @@ final class Reaudit395PR4Tests: XCTestCase {
         let defaults = UserDefaults(suiteName: suite)!
         let session = ProjectSession(store: store, defaults: defaults, autosaveDelay: .seconds(3600))
         let doc = WritingDocument(id: WritingDocumentID(), title: "S0", body: "v0", kind: .manuscript)
-        let project = WritingProject(id: WritingProjectID(), title: "PR399", mode: .fiction, documents: [doc], userData: ["first": Data("local".utf8)])
+        let project = WritingProject(
+            id: WritingProjectID(),
+            title: "PR399",
+            mode: .fiction,
+            documents: [doc],
+            userData: ["first": Data("local".utf8)]
+        )
         let manifest = try await vault.save(project)
         let persistence = VaultV2ProjectPersistence(store: vault)
         await persistence.seedBaseline(project: project, manifest: manifest)
         try await session.adoptPersistence(persistence, project: project, catalog: vault.assetCatalog())
-        try session.vaultRegistry.recordActiveVault(projectID: project.id, vaultURL: vault.vaultRoot, ownership: .purloryManaged)
+        try session.vaultRegistry.recordActiveVault(
+            projectID: project.id,
+            vaultURL: vault.vaultRoot,
+            ownership: .purloryManaged
+        )
         let server = PR399CKServer()
         let runtime = VaultWorkspaceRuntime(storageLocation: loc, cloudKitTransportFactory: { server })
         await runtime.attachIfAdopted(session: session)
         let engine = VaultCloudKitSyncEngine(store: vault, policy: .managedCloudKit(), transportFactory: { server })
-        return (root, fs, vault, session, runtime, engine, project, suite, defaults)
+        return Fixture(
+            root: root,
+            fs: fs,
+            vault: vault,
+            session: session,
+            runtime: runtime,
+            engine: engine,
+            project: project,
+            suite: suite,
+            defaults: defaults
+        )
     }
 
     func testP1_5_UserDataAndAssetCopyIntentPersistedBeforeCreationPreventsDuplicates() async throws {
         // userData
         let f1 = try await makeFixture()
-        defer { f1.runtime.detach(); f1.defaults.removePersistentDomain(forName: f1.suite) }
+        defer { f1.runtime.detach()
+            f1.defaults.removePersistentDomain(forName: f1.suite)
+        }
         let userConflictID = UUID()
         let baseKey = "first.conflict-\(String(userConflictID.uuidString.prefix(8)).lowercased())"
         var p1 = try await f1.vault.load()
@@ -130,7 +180,11 @@ final class Reaudit395PR4Tests: XCTestCase {
             diskState.unresolvedConflicts = [
                 VaultCloudKitConflict(
                     id: userConflictID,
-                    recordID: VaultCloudKitRecordID(zoneName: "PurloryVault", recordName: "userdata-first", recordType: .userData),
+                    recordID: VaultCloudKitRecordID(
+                        zoneName: "PurloryVault",
+                        recordName: "userdata-first",
+                        recordType: .userData
+                    ),
                     relativePath: ".purlory/user-data/first",
                     title: "first",
                     userDataKey: "first",
@@ -143,7 +197,7 @@ final class Reaudit395PR4Tests: XCTestCase {
                     remoteDeviceID: "peer",
                     isRemoteDeletion: false,
                     diskBaselineHash: ProjectDigest.hash(Data("local".utf8))
-                ),
+                )
             ]
         }
         let hookHit1 = OSAllocatedUnfairLock(initialState: false)
@@ -161,7 +215,10 @@ final class Reaudit395PR4Tests: XCTestCase {
         }
         XCTAssertTrue(hookHit1.withLock { $0 })
         let afterFail1 = try await f1.vault.load()
-        XCTAssertNil(afterFail1.userData["\(baseKey)-3"], "No duplicate userData copy may be created when intent write fails")
+        XCTAssertNil(
+            afterFail1.userData["\(baseKey)-3"],
+            "No duplicate userData copy may be created when intent write fails"
+        )
         f1.fs.beforeWrite = nil
         try await f1.engine.resolveConflict(id: userConflictID, resolution: .saveBothAsCopy(copyTitle: nil))
         let resolved1 = try await f1.vault.load()
@@ -170,14 +227,20 @@ final class Reaudit395PR4Tests: XCTestCase {
 
         // asset
         let f2 = try await makeFixture()
-        defer { f2.runtime.detach(); f2.defaults.removePersistentDomain(forName: f2.suite) }
+        defer { f2.runtime.detach()
+            f2.defaults.removePersistentDomain(forName: f2.suite)
+        }
         try await f2.vault.addAsset(Data("peer edit".utf8), reference: "shared.bin")
         let assetConflictID = UUID()
         try await f2.vault.updateCloudKitStateAtomically { diskState in
             diskState.unresolvedConflicts = [
                 VaultCloudKitConflict(
                     id: assetConflictID,
-                    recordID: VaultCloudKitRecordID(zoneName: "PurloryVault", recordName: "asset-shared", recordType: .asset),
+                    recordID: VaultCloudKitRecordID(
+                        zoneName: "PurloryVault",
+                        recordName: "asset-shared",
+                        recordType: .asset
+                    ),
                     relativePath: ".purlory/assets/shared.bin",
                     title: "shared.bin",
                     assetReference: "shared.bin",
@@ -190,7 +253,7 @@ final class Reaudit395PR4Tests: XCTestCase {
                     remoteDeviceID: "peer",
                     isRemoteDeletion: false,
                     diskBaselineHash: ProjectDigest.hash(Data("local bin".utf8))
-                ),
+                )
             ]
         }
         let hookHit2 = OSAllocatedUnfairLock(initialState: false)
@@ -217,7 +280,9 @@ final class Reaudit395PR4Tests: XCTestCase {
 
     func testP1_6_ExternalLateJournalFailureRollsBackOriginalAndCopy() async throws {
         let f = try await makeFixture()
-        defer { f.runtime.detach(); f.defaults.removePersistentDomain(forName: f.suite) }
+        defer { f.runtime.detach()
+            f.defaults.removePersistentDomain(forName: f.suite)
+        }
         let docID = f.project.documents[0].id
         let s0 = f.vault.vaultRoot.appendingPathComponent("S0.md")
         let fork = f.vault.vaultRoot.appendingPathComponent("fork.md")
@@ -246,7 +311,9 @@ final class Reaudit395PR4Tests: XCTestCase {
                 chmod(syncDir.path, 0o555)
             }
         }
-        defer { chmod(syncDir.path, 0o755); f.fs.beforeWrite = nil }
+        defer { chmod(syncDir.path, 0o755)
+            f.fs.beforeWrite = nil
+        }
 
         let coordinator = VaultExternalChangeCoordinator()
         coordinator.bind(projectID: f.project.id, generation: f.session.activationEpoch)
@@ -276,7 +343,9 @@ final class Reaudit395PR4Tests: XCTestCase {
 
     func testP1_7_DisconnectRemoteLateDeleteErrorRestoresOnlyIfEmpty() async throws {
         let f = try await makeFixture()
-        defer { f.runtime.detach(); f.defaults.removePersistentDomain(forName: f.suite) }
+        defer { f.runtime.detach()
+            f.defaults.removePersistentDomain(forName: f.suite)
+        }
         let config = ProjectGitRemoteConfig(
             remoteURL: "https://github.com/example/repo.git",
             branch: "main",
@@ -285,7 +354,12 @@ final class Reaudit395PR4Tests: XCTestCase {
         )
         let oldCreds = ProjectGitRemoteCredentials(username: "writer", token: "old-token")
         let store1 = PR399CredentialStore(initial: oldCreds)
-        _ = try await ManuscriptVersionActions.saveRemoteConfig(config, token: "old-token", session: f.session, credentialStore: store1)
+        _ = try await ManuscriptVersionActions.saveRemoteConfig(
+            config,
+            token: "old-token",
+            session: f.session,
+            credentialStore: store1
+        )
 
         await store1.setThrowOnDeleteAfterDeleting(true)
         do {

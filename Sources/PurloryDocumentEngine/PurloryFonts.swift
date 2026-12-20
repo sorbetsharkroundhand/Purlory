@@ -3,7 +3,7 @@ import CoreText
 import SwiftUI
 
 public enum PurloryFonts {
-    // Core Text descriptors are immutable; this wrapper only shares the cached descriptor.
+    /// Core Text descriptors are immutable; this wrapper only shares the cached descriptor.
     private struct BundledFont: @unchecked Sendable {
         let descriptor: CTFontDescriptor
     }
@@ -32,6 +32,7 @@ public enum PurloryFonts {
               FileManager.default.fileExists(atPath: url.path) else { return nil }
         return url
     }
+
     // Resolve once, before selecting the family. No font file reads occur during typing.
     // Process registration leaves the user's system fonts untouched. The file descriptor
     // also makes AppKit use our audited copy when another Noto version is installed.
@@ -51,7 +52,7 @@ public enum PurloryFonts {
     package static let serifFamily: String? = bundledBodyFont.flatMap {
         CTFontDescriptorCopyAttribute($0.descriptor, kCTFontFamilyNameAttribute) as? String
     } ?? [
-        "Nanum Myeongjo", "AppleMyungjo",
+        "Nanum Myeongjo", "AppleMyungjo"
     ].first { NSFontManager.shared.availableFontFamilies.contains($0) }
 
     /// Prefer the audited UI font; retain Korean coverage for damaged developer bundles.
@@ -74,14 +75,15 @@ public enum PurloryFonts {
             default: 400
             }
             let descriptor = CTFontDescriptorCreateCopyWithVariation(
-                base.descriptor, NSNumber(value: 0x77676874), value)
+                base.descriptor, NSNumber(value: 0x7767_6874), value
+            )
             return CTFontCreateWithFontDescriptor(descriptor, size, nil) as NSFont
         }
         if let family = serifFamily,
-            let font = NSFontManager.shared.font(
-                withFamily: family, traits: [], weight: Self.fontManagerWeight(weight),
-                size: size)
-        {
+           let font = NSFontManager.shared.font(
+               withFamily: family, traits: [], weight: Self.fontManagerWeight(weight),
+               size: size
+           ) {
             return font
         }
         let base = NSFont.systemFont(ofSize: size, weight: weight)
@@ -105,14 +107,15 @@ public enum PurloryFonts {
             default: 400
             }
             let descriptor = CTFontDescriptorCreateCopyWithVariation(
-                base.descriptor, NSNumber(value: 0x77676874), value)
+                base.descriptor, NSNumber(value: 0x7767_6874), value
+            )
             return CTFontCreateWithFontDescriptor(descriptor, size, nil) as NSFont
         }
         if let family = uiFamily,
-            let font = NSFontManager.shared.font(
-                withFamily: family, traits: [], weight: Self.fontManagerWeight(weight),
-                size: size)
-        {
+           let font = NSFontManager.shared.font(
+               withFamily: family, traits: [], weight: Self.fontManagerWeight(weight),
+               size: size
+           ) {
             return font
         }
         return NSFont.systemFont(ofSize: size, weight: weight)
@@ -150,7 +153,7 @@ public enum PurloryFonts {
     public static func mono(_ size: CGFloat, weight: NSFont.Weight = .regular) -> NSFont {
         guard let base = bundledMonoFont else { return .monospacedSystemFont(ofSize: size, weight: weight) }
         let value: CGFloat = weight == .bold ? 700 : (weight == .semibold ? 600 : (weight == .medium ? 500 : 400))
-        let descriptor = CTFontDescriptorCreateCopyWithVariation(base.descriptor, NSNumber(value: 0x77676874), value)
+        let descriptor = CTFontDescriptorCreateCopyWithVariation(base.descriptor, NSNumber(value: 0x7767_6874), value)
         return CTFontCreateWithFontDescriptor(descriptor, size, nil) as NSFont
     }
 

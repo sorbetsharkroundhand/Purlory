@@ -1,8 +1,7 @@
-@testable import PurloryIntelligence
-import XCTest
-
 @testable import PurloryCore
+@testable import PurloryIntelligence
 @testable import PurloryWorkspaceUI
+import XCTest
 
 final class LivingMarginAccessibilityTests: XCTestCase {
     func testEveryKindHasAReadableCategoryAndSymbol() {
@@ -28,11 +27,13 @@ final class LivingMarginAccessibilityTests: XCTestCase {
             message: "앞 장면에서는 해가 지고 있었어요.",
             evidence: [
                 EvidenceAnchor(documentID: WritingDocumentID(), quote: "해가 지고 있었다")
-            ])
+            ]
+        )
 
         XCTAssertEqual(
             LivingMarginRenderer.accessibilitySummary(for: insight),
-            "이어짐 확인. 시간 흐름이 달라질 수 있어요. 앞 장면에서는 해가 지고 있었어요. 원문 1곳")
+            "이어짐 확인. 시간 흐름이 달라질 수 있어요. 앞 장면에서는 해가 지고 있었어요. 원문 1곳"
+        )
     }
 
     func testVisibleActionLabelsIncludeEvidenceCustomActionsAndDismissal() {
@@ -43,17 +44,20 @@ final class LivingMarginAccessibilityTests: XCTestCase {
             message: "리듬을 확인해 보세요.",
             evidence: [
                 EvidenceAnchor(documentID: WritingDocumentID(), quote: "문장 하나"),
-                EvidenceAnchor(documentID: WritingDocumentID(), quote: "문장 둘"),
+                EvidenceAnchor(documentID: WritingDocumentID(), quote: "문장 둘")
             ],
             actions: [
                 MarginAction(
                     id: "intentional",
                     kind: .markIntentional,
-                    title: "의도한 표현")
-            ])
+                    title: "의도한 표현"
+                )
+            ]
+        )
 
         XCTAssertEqual(
             LivingMarginRenderer.actionLabels(for: insight),
-            ["첫 번째 원문 보기", "두 번째 원문 보기", "의도한 표현", "제안 닫기"])
+            ["첫 번째 원문 보기", "두 번째 원문 보기", "의도한 표현", "제안 닫기"]
+        )
     }
 }

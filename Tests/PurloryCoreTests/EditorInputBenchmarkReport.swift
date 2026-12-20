@@ -1,7 +1,7 @@
 import AppKit
 import CryptoKit
-import XCTest
 @testable import PurloryWorkspaceUI
+import XCTest
 
 struct InputBenchmarkRun: Codable {
     struct DispatchSample: Codable {
@@ -23,9 +23,15 @@ struct InputBenchmarkRun: Codable {
         let firstInputAfterMove: Bool?
         let caretMove: CaretMove?
 
-        var duration: Double { ended - started }
-        var schedulingDelay: Double { max(0, started - requested) }
+        var duration: Double {
+            ended - started
+        }
+
+        var schedulingDelay: Double {
+            max(0, started - requested)
+        }
     }
+
     let scenarioID: String
     let runID: Int
     let burstID: Int
@@ -71,8 +77,10 @@ struct InputBenchmarkReport: Codable {
     let runs: [InputBenchmarkRun]
 
     func write(to directory: URL) throws {
-        let urls = ["report.json", "trace.csv", "schedule.csv", "probes.csv"].map { directory.appendingPathComponent($0) }
-        guard urls.allSatisfy({ !FileManager.default.fileExists(atPath: $0.path) }) else { throw InputBenchmarkError.existingReport }
+        let urls = ["report.json", "trace.csv", "schedule.csv", "probes.csv"]
+            .map { directory.appendingPathComponent($0) }
+        guard urls.allSatisfy({ !FileManager.default.fileExists(atPath: $0.path) })
+        else { throw InputBenchmarkError.existingReport }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         let json = try encoder.encode(self)
@@ -80,22 +88,50 @@ struct InputBenchmarkReport: Codable {
         var trace = "schema_version,scenario_id,run_id,burst_id,target,sequence,kind,timestamp_seconds,id,operation_id,parent_id,revision,event_timestamp_seconds,event_timestamp_comparable,location,length,delta,edited_characters,main_thread,composing,rect_x,rect_y,rect_width,rect_height\n"
         var schedule = "schema_version,scenario_id,run_id,burst_id,target,sequence,action,requested_seconds,started_seconds,ended_seconds,segment_id,selection_before_utf16,first_input_after_move,move_requested_utf16,move_selected_utf16,scroll_origin_y_before,scroll_origin_y_after,move_operation_id\n"
         var probes = "schema_version,scenario_id,run_id,burst_id,target,sequence,posted_seconds,executed_seconds\n"
-        func cell<T>(_ value: T?) -> String { value.map { String(describing: $0) } ?? "" }
+        func cell<T>(_ value: T?) -> String {
+            value.map { String(describing: $0) } ?? ""
+        }
         for run in runs {
             let prefix = "\(schemaVersion),\(run.scenarioID),\(run.runID),\(run.burstID),\(run.target),"
             for row in run.trace?.samples ?? [] {
-                trace += prefix + [String(row.sequence), row.kind, String(row.timestamp), String(row.id),
-                    cell(row.operationID), cell(row.parentID), String(row.revision), cell(row.eventTimestamp), cell(row.eventTimestampComparable),
-                    cell(row.location), cell(row.length), cell(row.delta), cell(row.editedCharacters),
-                    String(row.mainThread), String(row.composing), cell(row.rect?[0]), cell(row.rect?[1]),
-                    cell(row.rect?[2]), cell(row.rect?[3])].joined(separator: ",") + "\n"
+                trace += prefix + [
+                    String(row.sequence),
+                    row.kind,
+                    String(row.timestamp),
+                    String(row.id),
+                    cell(row.operationID),
+                    cell(row.parentID),
+                    String(row.revision),
+                    cell(row.eventTimestamp),
+                    cell(row.eventTimestampComparable),
+                    cell(row.location),
+                    cell(row.length),
+                    cell(row.delta),
+                    cell(row.editedCharacters),
+                    String(row.mainThread),
+                    String(row.composing),
+                    cell(row.rect?[0]),
+                    cell(row.rect?[1]),
+                    cell(row.rect?[2]),
+                    cell(row.rect?[3])
+                ].joined(separator: ",") + "\n"
             }
             for row in run.schedule {
-                schedule += prefix + [String(row.sequence), row.action.rawValue, String(row.requested), String(row.started),
-                    String(row.ended), cell(row.segmentID), cell(row.selectionBeforeUTF16), cell(row.firstInputAfterMove),
-                    cell(row.caretMove?.requestedUTF16Location), cell(row.caretMove?.selectedUTF16Location),
-                    cell(row.caretMove?.scrollOriginYBefore), cell(row.caretMove?.scrollOriginYAfter),
-                    cell(row.caretMove?.operationID)].joined(separator: ",") + "\n"
+                schedule += prefix + [
+                    String(row.sequence),
+                    row.action.rawValue,
+                    String(row.requested),
+                    String(row.started),
+                    String(row.ended),
+                    cell(row.segmentID),
+                    cell(row.selectionBeforeUTF16),
+                    cell(row.firstInputAfterMove),
+                    cell(row.caretMove?.requestedUTF16Location),
+                    cell(row.caretMove?.selectedUTF16Location),
+                    cell(row.caretMove?.scrollOriginYBefore),
+                    cell(row.caretMove?.scrollOriginYAfter),
+                    cell(row.caretMove?.operationID)
+                ].joined(separator: ",") + "\n"
             }
             for (index, row) in run.probes.enumerated() {
                 probes += prefix + "\(index),\(row.posted),\(row.executed)\n"
@@ -115,18 +151,21 @@ extension EditorInputBenchmarkTests {
             throw XCTSkip("Opt-in experiment: use scripts/benchmark-editor-input.sh with a new output directory")
         }
         guard let isolatedHome = environment["CFFIXED_USER_HOME"], !isolatedHome.isEmpty,
-              isolatedHome != FileManager.default.homeDirectoryForCurrentUser.path || environment["PURLORY_INPUT_BENCHMARK_ISOLATED"] == "1"
+              isolatedHome != FileManager.default.homeDirectoryForCurrentUser
+              .path || environment["PURLORY_INPUT_BENCHMARK_ISOLATED"] == "1"
         else { throw InputBenchmarkError.missingIsolation }
         let directory = URL(fileURLWithPath: output, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        guard !FileManager.default.fileExists(atPath: directory.appendingPathComponent("report.json").path) else { throw InputBenchmarkError.existingReport }
+        guard !FileManager.default.fileExists(atPath: directory.appendingPathComponent("report.json").path)
+        else { throw InputBenchmarkError.existingReport }
         let configuration = try InputBenchmarkConfiguration(environment: environment)
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         var runs: [InputBenchmarkRun] = []
         if let path = environment[InputBenchmarkConfiguration.localDocumentEnvironmentKey] {
-            guard environment["PURLORY_INPUT_BENCHMARK_ISOLATED"] == "1" else { throw InputBenchmarkError.missingIsolation }
+            guard environment["PURLORY_INPUT_BENCHMARK_ISOLATED"] == "1"
+            else { throw InputBenchmarkError.missingIsolation }
             let fixture = try InputBenchmarkFixture.loadLocalDocument(from: URL(fileURLWithPath: path))
             try await recordRuns(fixture: fixture, configuration: configuration, into: &runs)
         } else {
@@ -144,7 +183,10 @@ extension EditorInputBenchmarkTests {
             provenance = try JSONDecoder().decode([String: String].self, from: data)
         }
         let binary = try XCTUnwrap(Bundle(for: Self.self).executableURL)
-        provenance["observedExecutableSHA256"] = SHA256.hash(data: try Data(contentsOf: binary)).map { String(format: "%02x", $0) }.joined()
+        provenance["observedExecutableSHA256"] = SHA256.hash(data: try Data(contentsOf: binary)).map { String(
+            format: "%02x",
+            $0
+        ) }.joined()
         if let expected = provenance["executableSHA256"], expected != provenance["observedExecutableSHA256"] {
             throw InputBenchmarkError.integrity("executable changed after recorded build")
         }
@@ -158,7 +200,8 @@ extension EditorInputBenchmarkTests {
             "backingScale": screen.map { String(describing: $0.backingScaleFactor) } ?? "unknown",
             "inputSource": "unknown", "inputDelivery": "synthetic-text-input-client-calls", "gpu": "unknown",
             "maximumFramesPerSecond": screen.map { String($0.maximumFramesPerSecond) } ?? "unknown",
-            "configuredRefreshHz": "unknown", "physicalPresentation": "unmeasured", "realKoreanIME": "unmeasured"]
+            "configuredRefreshHz": "unknown", "physicalPresentation": "unmeasured", "realKoreanIME": "unmeasured"
+        ]
         if let display = screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber {
             runtime["displayID"] = display.stringValue
             if let mode = CGDisplayCopyDisplayMode(CGDirectDisplayID(display.uint32Value)), mode.refreshRate > 0 {
@@ -166,18 +209,19 @@ extension EditorInputBenchmarkTests {
             }
         }
         let report = InputBenchmarkReport(schemaVersion: 3, clock: "ProcessInfo.systemUptime", timestampUnit: "seconds",
-            configuration: configuration, provenance: provenance, environment: runtime, limitations: [
-                "Synthetic calls have no native event ID or OS event-queue delay; schedule delay belongs to the harness.",
-                "A completed draw observes the revision captured at draw start, not a specific glyph or physical presentation.",
-                "Revisions can share one draw; unmatched revisions and dropped samples cannot be counted as zero latency.",
-                "The low-rate main-queue sentinel is neither frame measurement nor a physical freeze detector.",
-                "Visibility flags cannot prove that the target pixels were unobscured or presented.",
-                "Synthetic marked text does not validate the macOS Korean input method.",
-                "Native comparator uses the workspace rendered attributed content; source Markdown sizes differ from rendered sizes.",
-                "Paste is a separately labeled direct synthetic insertion; clipboard services are not exercised.",
-                "No-model workspace is not the all-features production app; background job start/cancel attribution is not captured.",
-                "Save/reopen and undo/redo are checked outside timing; EPUB/media/math export is not measured by this experiment."
-            ], runs: runs)
+                                          configuration: configuration, provenance: provenance, environment: runtime,
+                                          limitations: [
+                                              "Synthetic calls have no native event ID or OS event-queue delay; schedule delay belongs to the harness.",
+                                              "A completed draw observes the revision captured at draw start, not a specific glyph or physical presentation.",
+                                              "Revisions can share one draw; unmatched revisions and dropped samples cannot be counted as zero latency.",
+                                              "The low-rate main-queue sentinel is neither frame measurement nor a physical freeze detector.",
+                                              "Visibility flags cannot prove that the target pixels were unobscured or presented.",
+                                              "Synthetic marked text does not validate the macOS Korean input method.",
+                                              "Native comparator uses the workspace rendered attributed content; source Markdown sizes differ from rendered sizes.",
+                                              "Paste is a separately labeled direct synthetic insertion; clipboard services are not exercised.",
+                                              "No-model workspace is not the all-features production app; background job start/cancel attribution is not captured.",
+                                              "Save/reopen and undo/redo are checked outside timing; EPUB/media/math export is not measured by this experiment."
+                                          ], runs: runs)
         try report.write(to: directory)
     }
 
@@ -188,7 +232,8 @@ extension EditorInputBenchmarkTests {
             { text in
                 let digest = SHA256.hash(data: Data(text.utf8))
                 if let initialRenderedDigest, initialRenderedDigest != digest {
-                    throw InputBenchmarkError.integrity("local document rendered content differs across hosts or repetitions")
+                    throw InputBenchmarkError
+                        .integrity("local document rendered content differs across hosts or repetitions")
                 }
                 initialRenderedDigest = digest
             }
@@ -196,12 +241,13 @@ extension EditorInputBenchmarkTests {
         for position in configuration.positions {
             for trace in configuration.traces {
                 for timing in configuration.timings {
-                    for repetition in 0..<configuration.repetitions {
+                    for repetition in 0 ..< configuration.repetitions {
                         // Alternate host order and preserve it in the output for paired analysis.
                         for target in repetition.isMultiple(of: 2) ? ["native", "workspace"] : ["workspace", "native"] {
                             runs.append(try await recordRun(fixture: fixture, position: position, trace: trace,
-                                timing: timing, target: target, repetition: repetition, configuration: configuration,
-                                verifyInitialRender: verifyInitialRender))
+                                                            timing: timing, target: target, repetition: repetition,
+                                                            configuration: configuration,
+                                                            verifyInitialRender: verifyInitialRender))
                         }
                     }
                 }
@@ -209,7 +255,7 @@ extension EditorInputBenchmarkTests {
         }
     }
 
-    // Freezing settings during host construction misses caret-dependent Markdown font runs.
+    /// Freezing settings during host construction misses caret-dependent Markdown font runs.
     func testMarkdownRunsExportPreparedPositionSettings() async throws {
         let fixture = InputBenchmarkFixture(size: 1000, shape: .short, format: .markdown)
         var expectedFonts: [String: String] = [:]
@@ -237,14 +283,24 @@ extension EditorInputBenchmarkTests {
             }
             try await reference.workspace?.fixture.session.flush()
         }
-        XCTAssertNotEqual(expectedFonts["start"], expectedFonts["end"], "The fixture must exercise distinct inline font runs")
-        let configuration = try InputBenchmarkConfiguration(environment: ["PURLORY_INPUT_BENCHMARK_INSTRUMENTATION": "off"])
+        XCTAssertNotEqual(
+            expectedFonts["start"],
+            expectedFonts["end"],
+            "The fixture must exercise distinct inline font runs"
+        )
+        let configuration =
+            try InputBenchmarkConfiguration(environment: ["PURLORY_INPUT_BENCHMARK_INSTRUMENTATION": "off"])
         for position in ["start", "middle", "end"] {
             for target in ["native", "workspace"] {
                 let run = try await recordRun(fixture: fixture, position: position, trace: .latin,
-                    timing: "immediate", target: target, repetition: 0, configuration: configuration)
+                                              timing: "immediate", target: target, repetition: 0,
+                                              configuration: configuration)
                 XCTAssertEqual(run.settings["font"], expectedFonts[position], "\(target) \(position) actual")
-                XCTAssertEqual(run.referenceSettings["font"], expectedFonts[position], "\(target) \(position) reference")
+                XCTAssertEqual(
+                    run.referenceSettings["font"],
+                    expectedFonts[position],
+                    "\(target) \(position) reference"
+                )
                 XCTAssertFalse(run.settingsDifferences.contains("font"), "\(target) \(position) matched font")
             }
         }
@@ -260,7 +316,8 @@ extension EditorInputBenchmarkTests {
             let fixture = InputBenchmarkFixture(size: 1000, shape: shape, format: .plain)
             for target in ["native", "workspace"] {
                 let run = try await recordRun(fixture: fixture, position: "moving", trace: trace,
-                    timing: "immediate", target: target, repetition: 0, configuration: configuration)
+                                              timing: "immediate", target: target, repetition: 0,
+                                              configuration: configuration)
                 let moves = run.schedule.filter { $0.caretMove != nil }
                 let firstInputs = run.schedule.filter { $0.firstInputAfterMove == true }
                 XCTAssertEqual(run.schedule.count, 51)
@@ -278,7 +335,10 @@ extension EditorInputBenchmarkTests {
                 XCTAssertEqual(firstInputs.compactMap(\.segmentID), [1, 2, 3])
                 XCTAssertEqual(firstInputs.map(\.sequence), [13, 26, 39])
                 XCTAssertEqual(firstInputs.compactMap(\.selectionBeforeUTF16), locations)
-                XCTAssertEqual(firstInputs.map(\.action), Array(repeating: trace == .latin ? .latin : .markJamo, count: 3))
+                XCTAssertEqual(
+                    firstInputs.map(\.action),
+                    Array(repeating: trace == .latin ? .latin : .markJamo, count: 3)
+                )
                 XCTAssertEqual(run.dispatchDurationSeconds?.n, 48)
                 XCTAssertEqual(run.caretMoveDurationSeconds?.n, 3)
                 XCTAssertEqual(run.firstPostMoveDispatchDurationSeconds?.n, 3)
@@ -302,8 +362,14 @@ extension EditorInputBenchmarkTests {
         let workspaceLayout = try XCTUnwrap(workspace.view.layoutManager)
         let nativeLayout = try XCTUnwrap(native.view.layoutManager)
         XCTAssertEqual(nativeLayout.allowsNonContiguousLayout, workspaceLayout.allowsNonContiguousLayout)
-        XCTAssertEqual(native.effectiveSettings["allowsNonContiguousLayout"], String(workspaceLayout.allowsNonContiguousLayout))
-        XCTAssertEqual(workspace.effectiveSettings["allowsNonContiguousLayout"], String(workspaceLayout.allowsNonContiguousLayout))
+        XCTAssertEqual(
+            native.effectiveSettings["allowsNonContiguousLayout"],
+            String(workspaceLayout.allowsNonContiguousLayout)
+        )
+        XCTAssertEqual(
+            workspace.effectiveSettings["allowsNonContiguousLayout"],
+            String(workspaceLayout.allowsNonContiguousLayout)
+        )
         try await workspace.workspace?.fixture.session.flush()
     }
 
@@ -322,7 +388,8 @@ extension EditorInputBenchmarkTests {
         view.deleteBackward(nil)
         undo.endUndoGrouping()
         try await Task.sleep(for: .milliseconds(100))
-        guard inputBenchmarkTextMatches(view.string, initial) else { throw InputBenchmarkError.integrity("warmup final text") }
+        guard inputBenchmarkTextMatches(view.string, initial)
+        else { throw InputBenchmarkError.integrity("warmup final text") }
         view.breakUndoCoalescing()
         undo.removeAllActions()
         let idleStart = ProcessInfo.processInfo.systemUptime
@@ -332,11 +399,16 @@ extension EditorInputBenchmarkTests {
     }
 
     private func nativeComparator(fixture: InputBenchmarkFixture, position: String,
-                                  timing: String) async throws -> (host: InputBenchmarkHost, referenceSettings: [String: String]) {
+                                  timing: String) async throws
+        -> (host: InputBenchmarkHost, referenceSettings: [String: String]) {
         let reference = try await InputBenchmarkHost.makeWorkspace(fixture: fixture)
         defer { reference.close() }
         let initial = reference.view.string
-        let location = caretLocation(position, text: initial as NSString, alignMidpoint: fixture.metadata.origin == .localDocument)
+        let location = caretLocation(
+            position,
+            text: initial as NSString,
+            alignMidpoint: fixture.metadata.origin == .localDocument
+        )
         _ = try await prepare(reference, initial: initial, location: location, timing: timing)
         let settings = reference.effectiveSettings
         let native = InputBenchmarkHost.makeNative(matching: reference.view)
@@ -364,7 +436,11 @@ extension EditorInputBenchmarkTests {
         let host: InputBenchmarkHost
         let workspaceReference: [String: String]?
         if target == "native" {
-            (host, workspaceReference) = try await nativeComparator(fixture: fixture, position: position, timing: timing)
+            (host, workspaceReference) = try await nativeComparator(
+                fixture: fixture,
+                position: position,
+                timing: timing
+            )
         } else {
             host = try await InputBenchmarkHost.makeWorkspace(fixture: fixture)
             workspaceReference = nil
@@ -386,7 +462,8 @@ extension EditorInputBenchmarkTests {
         let visibilityBefore = host.visibility
         let settings = host.effectiveSettings
         let referenceSettings = workspaceReference ?? settings
-        let recorder = configuration.instrumentation ? EditorInputTraceRecorder(signposts: configuration.signposts) : nil
+        let recorder = configuration
+            .instrumentation ? EditorInputTraceRecorder(signposts: configuration.signposts) : nil
         host.attach(recorder)
         let probe = InputBenchmarkProbe()
         var schedule: [InputBenchmarkRun.DispatchSample] = []
@@ -402,14 +479,13 @@ extension EditorInputBenchmarkTests {
             let actual = ProcessInfo.processInfo.systemUptime
             // Input overrides cover insert/marked calls. These outer tokens identify other
             // synthetic operations and preserve nested insertText attribution.
-            let kind: EditorInputTraceRecorder.OperationKind?
-            switch action {
-            case .newline: kind = .newline
-            case .deleteBackward: kind = .deleteBackward
-            case .left, .right, .moveToMiddle, .moveToEnd, .moveToStart: kind = .cursor
-            case .replace: kind = .selectionReplacement
-            case .paste: kind = .paste
-            default: kind = nil
+            let kind: EditorInputTraceRecorder.OperationKind? = switch action {
+            case .newline: .newline
+            case .deleteBackward: .deleteBackward
+            case .left, .right, .moveToMiddle, .moveToEnd, .moveToStart: .cursor
+            case .replace: .selectionReplacement
+            case .paste: .paste
+            default: nil
             }
             let token = kind.flatMap { recorder?.beginOperation(kind: $0, composing: view.hasMarkedText()) }
             let moveLocation = try InputBenchmarkTrace.perform(action, in: view, alignMidpoint: alignMidpoint)
@@ -417,14 +493,24 @@ extension EditorInputBenchmarkTests {
             let completed = ProcessInfo.processInfo.systemUptime
             let caretMove = moveLocation.map { location in
                 InputBenchmarkRun.DispatchSample.CaretMove(requestedUTF16Location: location,
-                    selectedUTF16Location: view.selectedRange().location, scrollOriginYBefore: scrollBefore,
-                    scrollOriginYAfter: clipView?.bounds.origin.y, operationID: token?.id)
+                                                           selectedUTF16Location: view.selectedRange().location,
+                                                           scrollOriginYBefore: scrollBefore,
+                                                           scrollOriginYAfter: clipView?.bounds.origin.y,
+                                                           operationID: token?.id)
             }
             let firstAfterMove = moving && caretMove == nil && schedule.last?.caretMove != nil
             if caretMove != nil { segmentID += 1 }
-            schedule.append(.init(sequence: sequence, action: action, requested: requested, started: actual, ended: completed,
-                segmentID: moving ? segmentID : nil, selectionBeforeUTF16: selectionBefore,
-                firstInputAfterMove: moving && caretMove == nil ? firstAfterMove : nil, caretMove: caretMove))
+            schedule.append(.init(
+                sequence: sequence,
+                action: action,
+                requested: requested,
+                started: actual,
+                ended: completed,
+                segmentID: moving ? segmentID : nil,
+                selectionBeforeUTF16: selectionBefore,
+                firstInputAfterMove: moving && caretMove == nil ? firstAfterMove : nil,
+                caretMove: caretMove
+            ))
         }
         let ended = ProcessInfo.processInfo.systemUptime
         undo.endUndoGrouping()
@@ -437,7 +523,8 @@ extension EditorInputBenchmarkTests {
         let visibilityAfter = host.visibility
         // Build the full-document integrity reference after trace capture.
         let expected = trace.expectedText(initial, location: location, moving: moving, alignMidpoint: alignMidpoint)
-        guard inputBenchmarkTextMatches(view.string, expected), !view.hasMarkedText() else { throw InputBenchmarkError.integrity("measured final text/composition") }
+        guard inputBenchmarkTextMatches(view.string, expected),
+              !view.hasMarkedText() else { throw InputBenchmarkError.integrity("measured final text/composition") }
         let moves = schedule.filter { $0.caretMove != nil }
         let inputs = schedule.filter { $0.caretMove == nil }
         let firstPostMove = inputs.filter { $0.firstInputAfterMove == true }
@@ -450,25 +537,42 @@ extension EditorInputBenchmarkTests {
         view.breakUndoCoalescing()
         guard undo.canUndo else { throw InputBenchmarkError.integrity("missing undo") }
         undo.undo()
-        guard inputBenchmarkTextMatches(view.string, initial), inputBenchmarkTextMatches((view as? BlockTextView)?.serialize(), sourceBefore) else { throw InputBenchmarkError.integrity("undo") }
+        guard inputBenchmarkTextMatches(view.string, initial), inputBenchmarkTextMatches(
+            (view as? BlockTextView)?.serialize(),
+            sourceBefore
+        ) else { throw InputBenchmarkError.integrity("undo") }
         guard undo.canRedo else { throw InputBenchmarkError.integrity("missing redo") }
         undo.redo()
-        guard inputBenchmarkTextMatches(view.string, expected), inputBenchmarkTextMatches((view as? BlockTextView)?.serialize(), sourceAfter) else { throw InputBenchmarkError.integrity("redo") }
+        guard inputBenchmarkTextMatches(view.string, expected), inputBenchmarkTextMatches(
+            (view as? BlockTextView)?.serialize(),
+            sourceAfter
+        ) else { throw InputBenchmarkError.integrity("redo") }
         if let workspace = host.workspace {
             let session = workspace.fixture.session
-            guard inputBenchmarkTextMatches(session.selectedDocument?.source.string, sourceAfter) else { throw InputBenchmarkError.integrity("binding") }
+            guard inputBenchmarkTextMatches(session.selectedDocument?.source.string, sourceAfter)
+            else { throw InputBenchmarkError.integrity("binding") }
             try await session.flush()
             let project = try await workspace.fixture.store.load(id: workspace.fixture.project.id)
-            guard inputBenchmarkTextMatches(project.documents.first(where: { $0.id == session.selectedDocumentID })?.source.string, sourceAfter)
+            guard inputBenchmarkTextMatches(
+                project.documents.first(where: { $0.id == session.selectedDocumentID })?.source.string,
+                sourceAfter
+            )
             else { throw InputBenchmarkError.integrity("workspace flush/reopen") }
         } else {
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("input-benchmark-\(UUID()).txt")
             defer { try? FileManager.default.removeItem(at: url) }
             try Data(view.string.utf8).write(to: url, options: .withoutOverwriting)
-            guard try inputBenchmarkTextMatches(String(contentsOf: url, encoding: .utf8), expected) else { throw InputBenchmarkError.integrity("native scratch reopen") }
+            guard try inputBenchmarkTextMatches(String(contentsOf: url, encoding: .utf8), expected)
+            else { throw InputBenchmarkError.integrity("native scratch reopen") }
         }
-        var integrity = ["finalText": "passed", "compositionEnded": "passed", "undo": "passed", "redo": "passed",
-            "saveReopen": target == "workspace" ? "projectSession-flush-projectStore-reload-passed" : "utf8-scratch-file-passed"]
+        var integrity = [
+            "finalText": "passed",
+            "compositionEnded": "passed",
+            "undo": "passed",
+            "redo": "passed",
+            "saveReopen": target == "workspace" ? "projectSession-flush-projectStore-reload-passed" :
+                "utf8-scratch-file-passed"
+        ]
         if verifyInitialRender != nil {
             integrity["initialSourceBinding"] = "passed"
             integrity["initialRenderedMatch"] = "passed"
@@ -476,23 +580,45 @@ extension EditorInputBenchmarkTests {
         let corpus = fixture.metadata.shape?.rawValue ?? fixture.metadata.origin.rawValue
         let scenario = "\(fixture.metadata.utf16Count)-\(corpus)-\(fixture.metadata.format.rawValue)-\(position)-\(trace.rawValue)-\(timing)"
         return InputBenchmarkRun(scenarioID: scenario, runID: repetition, burstID: 0, target: target,
-            fixture: fixture.metadata, position: position, activeParagraphUTF16Count: paragraph.length,
-            initialRenderedUTF16Count: length, traceKind: trace, timing: timing, elapsedIdleSeconds: idleDuration,
-            started: started, ended: ended, settings: settings, referenceSettings: referenceSettings,
-            settingsDifferences: settings.keys.filter { settings[$0] != referenceSettings[$0] }.sorted(),
-            scope: target == "workspace" ? ["host": "FramedWorkspaceHarness-ContentView", "writingMode": "general",
-                "completion": "disabled-no-model", "diagnostics": "nil", "indexer": "instantiated-no-model",
-                "outline": "workspace-default", "positionStore": "enabled", "autosaveDelayMilliseconds": "800",
-                "livingMargin": "default-no-model", "chrome": "workspace-default", "instrumentation": String(configuration.instrumentation)]
-                : ["host": "native-TextKit1-NSScrollView", "workspaceOwners": "none", "instrumentation": String(configuration.instrumentation)],
-            visibilityBefore: visibilityBefore, visibilityAfter: visibilityAfter, countersBefore: before, countersAfter: after,
-            integrity: integrity,
-            schedule: schedule, probes: probes, trace: captured, metrics: captured.map(InputBenchmarkMetrics.init),
-            dispatchDurationSeconds: InputBenchmarkDistribution(inputs.map(\.duration)),
-            syntheticSchedulingDelaySeconds: InputBenchmarkDistribution(inputs.map(\.schedulingDelay)),
-            caretMoveDurationSeconds: InputBenchmarkDistribution(moves.map(\.duration)),
-            firstPostMoveDispatchDurationSeconds: InputBenchmarkDistribution(firstPostMove.map(\.duration)),
-            firstPostMoveSchedulingDelaySeconds: InputBenchmarkDistribution(firstPostMove.map(\.schedulingDelay)),
-            probeDelaySeconds: InputBenchmarkDistribution(probes.map { $0.executed - $0.posted }))
+                                 fixture: fixture.metadata, position: position,
+                                 activeParagraphUTF16Count: paragraph.length,
+                                 initialRenderedUTF16Count: length, traceKind: trace, timing: timing,
+                                 elapsedIdleSeconds: idleDuration,
+                                 started: started, ended: ended, settings: settings,
+                                 referenceSettings: referenceSettings,
+                                 settingsDifferences: settings.keys.filter { settings[$0] != referenceSettings[$0] }
+                                     .sorted(),
+                                 scope: target == "workspace" ? [
+                                     "host": "FramedWorkspaceHarness-ContentView",
+                                     "writingMode": "general",
+                                     "completion": "disabled-no-model",
+                                     "diagnostics": "nil",
+                                     "indexer": "instantiated-no-model",
+                                     "outline": "workspace-default",
+                                     "positionStore": "enabled",
+                                     "autosaveDelayMilliseconds": "800",
+                                     "livingMargin": "default-no-model",
+                                     "chrome": "workspace-default",
+                                     "instrumentation": String(configuration.instrumentation)
+                                 ]
+                                     : [
+                                         "host": "native-TextKit1-NSScrollView",
+                                         "workspaceOwners": "none",
+                                         "instrumentation": String(configuration.instrumentation)
+                                     ],
+                                 visibilityBefore: visibilityBefore, visibilityAfter: visibilityAfter,
+                                 countersBefore: before, countersAfter: after,
+                                 integrity: integrity,
+                                 schedule: schedule, probes: probes, trace: captured,
+                                 metrics: captured.map(InputBenchmarkMetrics.init),
+                                 dispatchDurationSeconds: InputBenchmarkDistribution(inputs.map(\.duration)),
+                                 syntheticSchedulingDelaySeconds: InputBenchmarkDistribution(inputs
+                                     .map(\.schedulingDelay)),
+                                 caretMoveDurationSeconds: InputBenchmarkDistribution(moves.map(\.duration)),
+                                 firstPostMoveDispatchDurationSeconds: InputBenchmarkDistribution(firstPostMove
+                                     .map(\.duration)),
+                                 firstPostMoveSchedulingDelaySeconds: InputBenchmarkDistribution(firstPostMove
+                                     .map(\.schedulingDelay)),
+                                 probeDelaySeconds: InputBenchmarkDistribution(probes.map { $0.executed - $0.posted }))
     }
 }

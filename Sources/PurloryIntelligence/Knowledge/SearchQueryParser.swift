@@ -74,7 +74,7 @@ public enum SearchQueryParser {
         "제목": .title,
         "kind": .kind,
         "doc": .kind,
-        "종류": .kind,
+        "종류": .kind
     ]
 
     public static func parse(_ raw: String) -> ParsedSearchQuery {
@@ -118,7 +118,7 @@ public enum SearchQueryParser {
                     while end < trimmed.endIndex, !trimmed[end].isWhitespace {
                         end = trimmed.index(after: end)
                     }
-                    let literal = String(trimmed[index..<end])
+                    let literal = String(trimmed[index ..< end])
                     warnings.append("잘못된 제외 연산자 '\(literal)'를 무시했어요.")
                     index = end
                     continue
@@ -156,7 +156,7 @@ public enum SearchQueryParser {
             while index < trimmed.endIndex, !trimmed[index].isWhitespace {
                 if trimmed[index] == ":", colonIndex == nil {
                     colonIndex = index
-                    let prefix = String(trimmed[tokenStart..<index]).lowercased()
+                    let prefix = String(trimmed[tokenStart ..< index]).lowercased()
                     if fieldAliases[prefix] != nil {
                         index = trimmed.index(after: index)
                         break
@@ -166,7 +166,7 @@ public enum SearchQueryParser {
             }
 
             if let colon = colonIndex {
-                let prefix = String(trimmed[tokenStart..<colon]).lowercased()
+                let prefix = String(trimmed[tokenStart ..< colon]).lowercased()
                 if let field = fieldAliases[prefix] {
                     hasStructuredSyntax = true
                     guard index < trimmed.endIndex, !trimmed[index].isWhitespace else {
@@ -186,7 +186,7 @@ public enum SearchQueryParser {
                         while index < trimmed.endIndex, !trimmed[index].isWhitespace {
                             index = trimmed.index(after: index)
                         }
-                        value = String(trimmed[valueStart..<index]).trimmingCharacters(in: .whitespacesAndNewlines)
+                        value = String(trimmed[valueStart ..< index]).trimmingCharacters(in: .whitespacesAndNewlines)
                     }
 
                     let normalizedValue = field == .tag && value.hasPrefix("#")
@@ -201,7 +201,7 @@ public enum SearchQueryParser {
                 }
             }
 
-            let word = String(trimmed[tokenStart..<index]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let word = String(trimmed[tokenStart ..< index]).trimmingCharacters(in: .whitespacesAndNewlines)
             guard !word.isEmpty else { continue }
             let term = ParsedSearchQuery.Term(text: word, isPhrase: false, isNegated: isNegated)
             if isNegated {
@@ -211,7 +211,7 @@ public enum SearchQueryParser {
             }
         }
 
-        if positiveTerms.isEmpty && filters.isEmpty && !negatedTerms.isEmpty {
+        if positiveTerms.isEmpty, filters.isEmpty, !negatedTerms.isEmpty {
             warnings.append("제외할 단어만 입력했어요. 찾을 단어나 필터를 함께 입력해 주세요.")
         }
 

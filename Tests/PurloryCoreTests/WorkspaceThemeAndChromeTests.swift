@@ -1,9 +1,9 @@
 import AppKit
-import SwiftUI
-import XCTest
 @testable import PurloryDocumentEngine
 @testable import PurloryFoundation
 @testable import PurloryWorkspaceUI
+import SwiftUI
+import XCTest
 
 @MainActor
 final class WorkspaceThemeAndChromeTests: XCTestCase {
@@ -76,9 +76,9 @@ final class WorkspaceThemeAndChromeTests: XCTestCase {
         XCTAssertEqual(PurloryThemePreset.sage.shortLabel, "서재")
     }
 
-    func testPaletteSettingsPresetPersistenceRoundTripAndThemeSwitching() {
+    func testPaletteSettingsPresetPersistenceRoundTripAndThemeSwitching() throws {
         let suite = "Purlory.WorkspaceThemeAndChromeTests.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
 
         let settings = PaletteSettings(defaults: defaults)
@@ -111,7 +111,17 @@ final class WorkspaceThemeAndChromeTests: XCTestCase {
     }
 
     func testFourTierSurfaceLuminanceHierarchyAcrossAllPresets() {
-        for theme in [PurloryTheme.claudeLight, .claudeDark, .dark, .sepiaLight, .sepiaDark, .sageLight, .sageDark] {
+        // DESIGN.md §2 intentionally sets Obsidian dark paper (#111416) recessed below Aluminum frame (#191C1E) and
+        // tool well (#1D2022).
+        XCTAssertEqual(PurloryTheme.dark.workspaceSurface.hexValue, 0x0C0F11)
+        XCTAssertEqual(PurloryTheme.dark.cardSurface.hexValue, 0x191C1E)
+        XCTAssertEqual(PurloryTheme.dark.editorSurface.hexValue, 0x111416)
+        XCTAssertEqual(PurloryTheme.dark.activeToolSurface.hexValue, 0x1D2022)
+        XCTAssertEqual(PurloryTheme.dark.blue.hexValue, 0xA6CFFF)
+        XCTAssertEqual(PurloryTheme.dark.activeBg.hexValue, 0x223B50)
+        XCTAssertEqual(PurloryTheme.dark.selectedRowInk.hexValue, 0xD5EAFF)
+
+        for theme in [PurloryTheme.light, .claudeLight, .claudeDark, .sepiaLight, .sepiaDark, .sageLight, .sageDark] {
             let windowLum = theme.workspaceSurface.relativeLuminance
             let sidebarLum = theme.cardSurface.relativeLuminance
             let inactiveCanvasLum = theme.inactiveEditorSurface.relativeLuminance
@@ -122,20 +132,18 @@ final class WorkspaceThemeAndChromeTests: XCTestCase {
             XCTAssertLessThan(inactiveCanvasLum, activeCanvasLum)
         }
 
-        // Default light preserves existing toolbar/sidebarTint contract while separating all 4 tiers.
-        let light = PurloryTheme.light
-        let lightSidebarLum = light.cardSurface.relativeLuminance
-        let lightWindowLum = light.workspaceSurface.relativeLuminance
-        let lightInactiveLum = light.inactiveEditorSurface.relativeLuminance
-        let lightActiveLum = light.editorSurface.relativeLuminance
-        XCTAssertLessThan(lightSidebarLum, lightWindowLum)
-        XCTAssertLessThan(lightWindowLum, lightInactiveLum)
-        XCTAssertLessThan(lightInactiveLum, lightActiveLum)
-
-        let allThemes = PurloryThemePreset.allCases.flatMap { [PurloryTheme.of(.light, preset: $0), PurloryTheme.of(.dark, preset: $0)] }
+        let allThemes = PurloryThemePreset.allCases.flatMap { [
+            PurloryTheme.of(.light, preset: $0),
+            PurloryTheme.of(.dark, preset: $0)
+        ] }
         for theme in allThemes {
-            XCTAssertLessThan(theme.inactiveToolSurface.relativeLuminance, theme.activeToolSurface.relativeLuminance)
-            XCTAssertLessThan(theme.activeToolSurface.relativeLuminance, theme.editorSurface.relativeLuminance)
+            if theme != .dark {
+                XCTAssertLessThan(
+                    theme.inactiveToolSurface.relativeLuminance,
+                    theme.activeToolSurface.relativeLuminance
+                )
+                XCTAssertLessThan(theme.activeToolSurface.relativeLuminance, theme.editorSurface.relativeLuminance)
+            }
             XCTAssertGreaterThanOrEqual(theme.footerInk.contrastRatio(against: theme.editorSurface), 4.5)
             XCTAssertGreaterThanOrEqual(theme.footerInk.contrastRatio(against: theme.inactiveEditorSurface), 4.5)
             XCTAssertGreaterThanOrEqual(theme.footerInk.contrastRatio(against: theme.cardSurface), 4.5)
@@ -181,7 +189,8 @@ final class WorkspaceThemeAndChromeTests: XCTestCase {
         // Single-tab header draws flush on the tile canvas without a recessed card strip.
         let singleBitmap = try XCTUnwrap(bar.bitmapImageRepForCachingDisplay(in: bar.bounds))
         bar.cacheDisplay(in: bar.bounds, to: singleBitmap)
-        let edgeColor = try XCTUnwrap(singleBitmap.colorAt(x: Int(bar.bounds.width - 10), y: Int(bar.bounds.height - 2))?.usingColorSpace(.sRGB))
+        let edgeColor = try XCTUnwrap(singleBitmap
+            .colorAt(x: Int(bar.bounds.width - 10), y: Int(bar.bounds.height - 2))?.usingColorSpace(.sRGB))
         XCTAssertEqual(edgeColor.hexValue, PurloryTheme.claudeLight.editorSurface.hexValue)
 
         // Switching to multi-tab + inactive tile updates configuration and switches to the recessed strip.
@@ -211,7 +220,8 @@ final class WorkspaceThemeAndChromeTests: XCTestCase {
 
         let multiBitmap = try XCTUnwrap(bar.bitmapImageRepForCachingDisplay(in: bar.bounds))
         bar.cacheDisplay(in: bar.bounds, to: multiBitmap)
-        let multiStripColor = try XCTUnwrap(multiBitmap.colorAt(x: Int(bar.bounds.width - 10), y: 4)?.usingColorSpace(.sRGB))
+        let multiStripColor = try XCTUnwrap(multiBitmap.colorAt(x: Int(bar.bounds.width - 10), y: 4)?
+            .usingColorSpace(.sRGB))
         XCTAssertEqual(multiStripColor.hexValue, PurloryTheme.claudeLight.cardSurface.hexValue)
 
         // Updating only isActiveTile from false -> true must propagate through RenderedConfiguration.
@@ -259,10 +269,12 @@ final class WorkspaceThemeAndChromeTests: XCTestCase {
         )
         window.isReleasedWhenClosed = false
         window.contentView = host
-        defer { window.contentView = nil; window.close() }
+        defer { window.contentView = nil
+            window.close()
+        }
 
         func layout() async {
-            for _ in 0..<10 {
+            for _ in 0 ..< 10 {
                 host.layoutSubtreeIfNeeded()
                 await Task.yield()
             }

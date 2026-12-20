@@ -1,29 +1,48 @@
-@testable import PurloryIntelligence
 import Foundation
-import XCTest
 @testable import PurloryCore
+@testable import PurloryIntelligence
 @testable import PurloryWorkspaceUI
+import XCTest
 
 final class StoryKnowledgeQueryTests: XCTestCase {
-    private let document = WritingDocumentID(), character = UUID(), other = UUID(), object = UUID(), rule = UUID(), timeline = UUID()
+    private let document = WritingDocumentID(), character = UUID(), other = UUID(), object = UUID(), rule = UUID(),
+                timeline = UUID()
     private let source = String(repeating: "evidence ", count: 20)
-    private var scope: StoryMemoryScope { .legacy(documentID: document) }
-    private func at(_ tick: Int64) -> StoryInstant { .init(timelineID: timeline, tick: tick) }
-    private func state(_ value: String) -> StoryFact.Content { .characterState(.init(characterID: character, field: .location, value: value)) }
+    private var scope: StoryMemoryScope {
+        .legacy(documentID: document)
+    }
+
+    private func at(_ tick: Int64) -> StoryInstant {
+        .init(timelineID: timeline, tick: tick)
+    }
+
+    private func state(_ value: String) -> StoryFact.Content {
+        .characterState(.init(
+            characterID: character,
+            field: .location,
+            value: value
+        ))
+    }
+
     private func fact(_ id: String, _ content: StoryFact.Content, tick: Int64 = 1, end: Int = 9,
                       interval: StoryInterval? = nil, confidence: Double? = 0.9,
                       origin: StoryFactOrigin = .model(providerID: "fixture"),
                       quote: String = "evidence", hint: Int? = 0, owner: StoryMemoryScope? = nil) -> StoryFact {
         .init(derivedID: id, scope: owner ?? scope, content: content,
-              evidence: .init(documentID: document, quote: quote, utf16Hint: hint), discourseRange: 0..<end,
+              evidence: .init(documentID: document, quote: quote, utf16Hint: hint), discourseRange: 0 ..< end,
               storyInterval: interval ?? .point(at(tick)), confidence: confidence, origin: origin)
     }
-    private func snapshot(_ facts: [StoryFact], source: String? = nil, decisions: [WriterDecision] = []) -> StoryKnowledgeSnapshot {
+
+    private func snapshot(_ facts: [StoryFact], source: String? = nil,
+                          decisions: [WriterDecision] = []) -> StoryKnowledgeSnapshot {
         .init(scope: scope, source: source ?? self.source, facts: facts,
               entities: .init(characters: [.init(id: character, name: "A"), .init(id: other, name: "B")],
-                              objects: [.init(id: object, name: "Key")], rules: [.init(id: rule, name: "Rule")]), decisions: decisions)
+                              objects: [.init(id: object, name: "Key")], rules: [.init(id: rule, name: "Rule")]),
+              decisions: decisions)
     }
-    private func location(_ snapshot: StoryKnowledgeSnapshot, tick: Int64 = 10, before: Int = 100) -> StoryFactResolution {
+
+    private func location(_ snapshot: StoryKnowledgeSnapshot, tick: Int64 = 10,
+                          before: Int = 100) -> StoryFactResolution {
         snapshot.characterState(of: character, field: .location, at: at(tick), before: before)
     }
 
@@ -43,28 +62,48 @@ final class StoryKnowledgeQueryTests: XCTestCase {
     }
 
     func testKnowledgeAcquisitionUnknownResetAndAllNonKnowingStancesRefuse() {
-        let known = fact("known", .characterKnowledge(.init(characterID: character, fact: "secret", stance: .knows)), tick: 4, end: 20)
-        let reset = fact("reset", .characterKnowledge(.init(characterID: character, fact: "secret", stance: .unknown)), tick: 7, end: 80)
+        let known = fact(
+            "known",
+            .characterKnowledge(.init(characterID: character, fact: "secret", stance: .knows)),
+            tick: 4,
+            end: 20
+        )
+        let reset = fact(
+            "reset",
+            .characterKnowledge(.init(characterID: character, fact: "secret", stance: .unknown)),
+            tick: 7,
+            end: 80
+        )
         let view = snapshot([known, reset])
         XCTAssertEqual(view.knows(character, fact: "secret", at: at(3), before: 100), .unknown)
         XCTAssertEqual(view.knows(character, fact: "secret", at: at(6), before: 19), .unknown)
         XCTAssertEqual(view.knows(character, fact: "secret", at: at(6), before: 20), .resolved(known))
         XCTAssertEqual(view.characterKnowledge(of: character, fact: "secret", at: at(8), before: 100), .unknown)
         for stance in [CharacterKnowledge.Stance.suspects, .hides, .misbelieves] {
-            let value = fact("stance", .characterKnowledge(.init(characterID: character, fact: "secret", stance: stance)))
+            let value = fact(
+                "stance",
+                .characterKnowledge(.init(characterID: character, fact: "secret", stance: stance))
+            )
             XCTAssertEqual(snapshot([value]).knows(character, fact: "secret", at: at(5), before: 100), .unknown)
-            XCTAssertEqual(snapshot([value]).characterKnowledge(of: character, fact: "secret", at: at(5), before: 100), .resolved(value))
+            XCTAssertEqual(
+                snapshot([value]).characterKnowledge(of: character, fact: "secret", at: at(5), before: 100),
+                .resolved(value)
+            )
         }
     }
 
     func testUnknownUnrelatedTimeConfidenceAndSameTimeConflictsNeverChooseAnAssertion() {
         let established = fact("old", state("home"))
-        let uncertain = [fact("unknown", state("away"), interval: .unknown),
-                         fact("other-time", state("away"), interval: .point(.init(timelineID: UUID(), tick: 1))),
-                         fact("low", state("away"), tick: 4, confidence: 0.79),
-                         fact("nil", state("away"), tick: 4, confidence: nil),
-                         fact("conflict", state("away"))]
-        for value in uncertain { XCTAssertEqual(location(snapshot([established, value])), .unknown, value.derivedID) }
+        let uncertain = [
+            fact("unknown", state("away"), interval: .unknown),
+            fact("other-time", state("away"), interval: .point(.init(timelineID: UUID(), tick: 1))),
+            fact("low", state("away"), tick: 4, confidence: 0.79),
+            fact("nil", state("away"), tick: 4, confidence: nil),
+            fact("conflict", state("away"))
+        ]
+        for value in uncertain {
+            XCTAssertEqual(location(snapshot([established, value])), .unknown, value.derivedID)
+        }
         let future = fact("future", state("away"), tick: 11, confidence: nil)
         XCTAssertEqual(location(snapshot([established, future])), .resolved(established))
         let threshold = fact("threshold", state("away"), tick: 4, confidence: 0.8)
@@ -85,8 +124,16 @@ final class StoryKnowledgeQueryTests: XCTestCase {
     }
 
     func testObjectRestorationDirectedRelationshipAndWorldRuleUseIndependentTypedSlots() {
-        let destroyed = fact("destroyed", .objectState(.init(objectID: object, field: .condition, value: "destroyed")), tick: 2)
-        let restored = fact("restored", .objectState(.init(objectID: object, field: .condition, value: "restored")), tick: 6)
+        let destroyed = fact(
+            "destroyed",
+            .objectState(.init(objectID: object, field: .condition, value: "destroyed")),
+            tick: 2
+        )
+        let restored = fact(
+            "restored",
+            .objectState(.init(objectID: object, field: .condition, value: "restored")),
+            tick: 6
+        )
         let relation = fact("relation", .relationship(.init(fromID: character, toID: other, value: "trusts")))
         let world = fact("world", .worldRule(.init(ruleID: rule, statement: "Moonlight is required")))
         let view = snapshot([restored, destroyed, relation, world])
@@ -101,9 +148,17 @@ final class StoryKnowledgeQueryTests: XCTestCase {
     func testPreparationVerifiesRawOriginalScopeRegistrationAndDuplicateIDs() {
         let valid = fact("valid", state("home"))
         let wrongScope = fact("wrong-scope", state("away"), owner: .project(projectID: .init(), documentID: document))
-        let unknown = fact("unknown-character", .characterState(.init(characterID: UUID(), field: .location, value: "away")))
-        let invalid = [wrongScope, unknown, fact("no-hint", state("away"), hint: nil),
-                       fact("wrong-hint", state("away"), hint: 1), fact("out-of-source", state("away"), end: 200)]
+        let unknown = fact(
+            "unknown-character",
+            .characterState(.init(characterID: UUID(), field: .location, value: "away"))
+        )
+        let invalid = [
+            wrongScope,
+            unknown,
+            fact("no-hint", state("away"), hint: nil),
+            fact("wrong-hint", state("away"), hint: 1),
+            fact("out-of-source", state("away"), end: 200)
+        ]
         XCTAssertEqual(snapshot([valid] + invalid).observations(before: 100), [valid])
         XCTAssertEqual(snapshot([valid, valid]).observations(before: 100), [valid])
         let duplicate = fact("valid", state("away"))
@@ -122,13 +177,38 @@ final class StoryKnowledgeQueryTests: XCTestCase {
     func testWriterOriginRequiresGenuineMatchingConfirmedDecisionAndExactOriginalEvidence() {
         let id = UUID()
         let value = fact("confirmed", state("home"), confidence: nil, origin: .writerDecision(id))
-        let decision = WriterDecision(id: id, kind: .confirmed, targetID: value.derivedID, statement: "Confirmed", evidence: [value.evidence])
+        let decision = WriterDecision(
+            id: id,
+            kind: .confirmed,
+            targetID: value.derivedID,
+            statement: "Confirmed",
+            evidence: [value.evidence]
+        )
         XCTAssertEqual(location(snapshot([value], decisions: [decision])), .resolved(value))
         XCTAssertEqual(location(snapshot([value])), .unknown)
-        for wrong in [WriterDecision(kind: .confirmed, targetID: value.derivedID, statement: "Wrong ID", evidence: [value.evidence]),
-                      WriterDecision(id: id, kind: .dismissed, targetID: value.derivedID, statement: "Dismissed", evidence: [value.evidence]),
-                      WriterDecision(id: id, kind: .confirmed, targetID: "other", statement: "Wrong target", evidence: [value.evidence]),
-                      WriterDecision(id: id, kind: .confirmed, targetID: value.derivedID, statement: "Missing evidence")] {
+        for wrong in [
+            WriterDecision(
+                kind: .confirmed,
+                targetID: value.derivedID,
+                statement: "Wrong ID",
+                evidence: [value.evidence]
+            ),
+            WriterDecision(
+                id: id,
+                kind: .dismissed,
+                targetID: value.derivedID,
+                statement: "Dismissed",
+                evidence: [value.evidence]
+            ),
+            WriterDecision(
+                id: id,
+                kind: .confirmed,
+                targetID: "other",
+                statement: "Wrong target",
+                evidence: [value.evidence]
+            ),
+            WriterDecision(id: id, kind: .confirmed, targetID: value.derivedID, statement: "Missing evidence")
+        ] {
             XCTAssertEqual(location(snapshot([value], decisions: [wrong])), .unknown)
         }
         XCTAssertNil(value.confidence)
@@ -138,13 +218,29 @@ final class StoryKnowledgeQueryTests: XCTestCase {
         let original = "한🙂 text", id = UUID()
         let value = fact("confirmed", state("home"), end: original.utf16.count, confidence: nil,
                          origin: .writerDecision(id), quote: "한🙂")
-        let decision = WriterDecision(id: id, kind: .confirmed, targetID: value.id, statement: "Confirmed", evidence: [value.evidence])
+        let decision = WriterDecision(
+            id: id,
+            kind: .confirmed,
+            targetID: value.id,
+            statement: "Confirmed",
+            evidence: [value.evidence]
+        )
         var other = decision
         other.evidence[0].quote = "한🙂"
         XCTAssertEqual(decision, other) // Swift's semantic equality does not prove original identity.
-        XCTAssertEqual(location(snapshot([value], source: original, decisions: [other]), before: original.utf16.count), .unknown)
-        XCTAssertEqual(location(snapshot([value], source: original, decisions: [decision, other]), before: original.utf16.count), .unknown)
-        XCTAssertEqual(location(snapshot([value], source: original, decisions: [decision, decision]), before: original.utf16.count), .unknown)
+        XCTAssertEqual(
+            location(snapshot([value], source: original, decisions: [other]), before: original.utf16.count),
+            .unknown
+        )
+        XCTAssertEqual(
+            location(snapshot([value], source: original, decisions: [decision, other]), before: original.utf16.count),
+            .unknown
+        )
+        XCTAssertEqual(
+            location(snapshot([value], source: original, decisions: [decision, decision]),
+                     before: original.utf16.count),
+            .unknown
+        )
     }
 
     func testEveryTypedSubjectAndBothProjectScopesRequireRegistrationAndExactOwnership() {
@@ -154,12 +250,19 @@ final class StoryKnowledgeQueryTests: XCTestCase {
             .characterKnowledge(.init(characterID: unregistered, fact: "secret", stance: .knows)),
             .relationship(.init(fromID: character, toID: unregistered, value: "trusts")),
             .objectState(.init(objectID: unregistered, field: .condition, value: "whole")),
-            .worldRule(.init(ruleID: unregistered, statement: "Magic"))]
-        XCTAssertTrue(snapshot(invalid.enumerated().map { fact("invalid-\($0.offset)", $0.element) }).observations(before: 100).isEmpty)
+            .worldRule(.init(ruleID: unregistered, statement: "Magic"))
+        ]
+        XCTAssertTrue(snapshot(invalid.enumerated().map { fact("invalid-\($0.offset)", $0.element) })
+            .observations(before: 100).isEmpty)
         let a = StoryMemoryScope.project(projectID: .init(), documentID: document)
         let b = StoryMemoryScope.project(projectID: .init(), documentID: document)
         let value = fact("same-id", state("home"), owner: a)
-        let view = StoryKnowledgeSnapshot(scope: b, source: source, facts: [value], entities: .init(characters: [.init(id: character, name: "A")]))
+        let view = StoryKnowledgeSnapshot(
+            scope: b,
+            source: source,
+            facts: [value],
+            entities: .init(characters: [.init(id: character, name: "A")])
+        )
         XCTAssertTrue(view.observations(before: 100).isEmpty)
     }
 }

@@ -1,12 +1,12 @@
-@testable import PurloryIntelligence
-@testable import PurloryDocumentEngine
 import AppKit
-import XCTest
 @testable import PurloryCore
+@testable import PurloryDocumentEngine
+@testable import PurloryIntelligence
 @testable import PurloryWorkspaceUI
+import XCTest
 
 enum ComplexMathFixture {
-    // Exact pasted source, including the line-end control spaces and repeated row breaks.
+    /// Exact pasted source, including the line-end control spaces and repeated row breaks.
     static let pasted = #"""
     \begin{aligned}\
     \nabla \times \mathbf{B} - \frac{1}{c} \frac{\partial \mathbf{E}}{\partial t} &= \frac{4\pi}{c}\mathbf{J} \\\\\
@@ -42,18 +42,19 @@ enum ComplexMathFixture {
 
     func testEscapedPhysicalNewlinesBehaveAsControlSpacesWithoutConsumingRowBreaks() throws {
         for newline in ["\n", "\r\n", "\r"] {
-            for slashCount in 1...5 {
+            for slashCount in 1 ... 5 {
                 let prefix = #"\begin{aligned}a &= b"# + String(repeating: "\\", count: slashCount)
                 let suffix = slashCount > 1 ? #"c &= d\end{aligned}"# : #"c\end{aligned}"#
                 let result = MathRenderer.render(latex: prefix + newline + suffix, color: .black, fontSize: 18)
                 let explicitSpace = MathRenderer.render(
-                    latex: prefix + (slashCount % 2 == 1 ? " " : "") + "\n" + suffix, color: .black, fontSize: 18)
+                    latex: prefix + (slashCount % 2 == 1 ? " " : "") + "\n" + suffix, color: .black, fontSize: 18
+                )
                 XCTAssertNil(result.error)
                 XCTAssertEqual(try XCTUnwrap(result.image).size, try XCTUnwrap(explicitSpace.image).size)
             }
         }
         XCTAssertNotNil(MathRenderer.render(latex: "\\frac{1{\\\n", color: .black, fontSize: 18).error,
-            "Line-ending adaptation must not hide malformed braces")
+                        "Line-ending adaptation must not hide malformed braces")
         XCTAssertNotNil(MathRenderer.render(latex: #"\unknowncommand"#, color: .black, fontSize: 18).error)
     }
 
@@ -65,16 +66,17 @@ enum ComplexMathFixture {
             XCTAssertGreaterThan(image.size.height, 100, "The four matrix rows must be visible")
             XCTAssertGreaterThan(image.size.width, 200)
             let raster = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(image.tiffRepresentation)))
-            for x in 0..<raster.pixelsWide {
+            for x in 0 ..< raster.pixelsWide {
                 XCTAssertEqual(raster.colorAt(x: x, y: 0)?.alphaComponent ?? 1, 0, accuracy: 0.01,
-                    "The top of a fraction must not touch the crop boundary")
+                               "The top of a fraction must not touch the crop boundary")
                 XCTAssertEqual(raster.colorAt(x: x, y: raster.pixelsHigh - 1)?.alphaComponent ?? 1, 0, accuracy: 0.01,
-                    "The last matrix subscripts must not touch the crop boundary")
+                               "The last matrix subscripts must not touch the crop boundary")
             }
             if let directory = ProcessInfo.processInfo.environment["PURLORY_MATH_CAPTURE_DIR"] {
                 let plate = NSImage(size: image.size)
                 plate.lockFocus()
-                NSColor.white.setFill(); NSRect(origin: .zero, size: image.size).fill()
+                NSColor.white.setFill()
+                NSRect(origin: .zero, size: image.size).fill()
                 image.draw(at: .zero, from: .zero, operation: .sourceOver, fraction: 1)
                 plate.unlockFocus()
                 let bitmap = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(plate.tiffRepresentation)))

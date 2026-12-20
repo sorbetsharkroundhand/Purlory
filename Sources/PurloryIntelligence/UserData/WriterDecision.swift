@@ -1,6 +1,6 @@
 import Foundation
-import PurloryFoundation
 import PurloryDocumentEngine
+import PurloryFoundation
 
 /// Explicit writer actions are durable even when their original evidence becomes stale.
 public struct WriterDecision: Codable, Equatable, Sendable, Identifiable {
@@ -14,7 +14,11 @@ public struct WriterDecision: Codable, Equatable, Sendable, Identifiable {
 
     public init(id: UUID = UUID(), kind: Kind, targetID: String, statement: String,
                 evidence: [EvidenceAnchor] = [], createdAt: Date = .now) {
-        self.id = id; self.kind = kind; self.targetID = targetID; self.statement = statement
-        self.evidence = evidence; self.createdAt = createdAt
+        self.id = id
+        self.kind = kind
+        self.targetID = targetID
+        self.statement = statement
+        self.evidence = evidence
+        self.createdAt = createdAt
     }
 }

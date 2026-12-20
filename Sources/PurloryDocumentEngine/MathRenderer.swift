@@ -8,11 +8,11 @@ import SwiftMath
 package enum MathRenderer {
     /// Byte-bounded LRU eviction avoids clearing the entire cache during math-heavy typing (#53).
     private static var cache = ImageLRU(budgetBytes: mathCacheBudgetBytes)
-    nonisolated private static let mathCacheBudgetBytes = 64 * 1024 * 1024
+    private nonisolated static let mathCacheBudgetBytes = 64 * 1024 * 1024
 
     /// Tests can exercise eviction with a smaller byte budget (#53).
     package static func _testResetCache(budgetBytes: Int? = nil) {
-        cache = ImageLRU(budgetBytes: budgetBytes ?? Self.mathCacheBudgetBytes)
+        cache = ImageLRU(budgetBytes: budgetBytes ?? mathCacheBudgetBytes)
     }
 
     /// Returns nil for invalid LaTeX so the editor can retain its source text.
@@ -72,8 +72,8 @@ package enum MathRenderer {
         guard !adapted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         var error: NSError?
         guard let list = MTMathListBuilder.build(fromString: adapted, error: &error),
-            error == nil,
-            uncachedImage(latex: latex, color: .black, fontSize: 16, labelMode: labelMode).1 != nil
+              error == nil,
+              uncachedImage(latex: latex, color: .black, fontSize: 16, labelMode: labelMode).1 != nil
         else {
             return nil
         }
@@ -99,13 +99,15 @@ package enum MathRenderer {
         return normalizePlainMultilineDisplaySource(escapedNewlinesAdapted)
     }
 
-    nonisolated private static func adaptEscapedPhysicalNewlines(_ latex: String) -> String {
+    private nonisolated static func adaptEscapedPhysicalNewlines(_ latex: String) -> String {
         var result = "", backslashes = 0
         for character in latex {
-            if character == "\\" { backslashes += 1; continue }
+            if character == "\\" { backslashes += 1
+                continue
+            }
             if backslashes > 0 {
                 result += String(repeating: "\\", count: backslashes)
-                if character.isNewline && backslashes % 2 == 1 { result += " " }
+                if character.isNewline, backslashes % 2 == 1 { result += " " }
                 backslashes = 0
             }
             result.append(character)
@@ -114,7 +116,7 @@ package enum MathRenderer {
         return result
     }
 
-    nonisolated private static func normalizePlainMultilineDisplaySource(_ latex: String) -> String {
+    private nonisolated static func normalizePlainMultilineDisplaySource(_ latex: String) -> String {
         let lines = latex
             .replacingOccurrences(of: "\r\n", with: "\n")
             .replacingOccurrences(of: "\r", with: "\n")
@@ -152,7 +154,7 @@ package enum MathRenderer {
         return "\\begin{gather}\(joined)\\end{gather}"
     }
 
-    nonisolated private static func containsExplicitRowBreak(_ latex: String) -> Bool {
+    private nonisolated static func containsExplicitRowBreak(_ latex: String) -> Bool {
         let chars = Array(latex)
         var i = 0
         while i < chars.count {
@@ -167,11 +169,11 @@ package enum MathRenderer {
                 }
                 // Check for `\cr` or `\newline` command token.
                 let cmdStart = i
-                while i < chars.count, chars[i].isASCII && chars[i].isLetter {
+                while i < chars.count, chars[i].isASCII, chars[i].isLetter {
                     i += 1
                 }
                 if i > cmdStart {
-                    let cmd = String(chars[cmdStart..<i])
+                    let cmd = String(chars[cmdStart ..< i])
                     if cmd == "cr" || cmd == "newline" {
                         return true
                     }
@@ -183,7 +185,7 @@ package enum MathRenderer {
         return false
     }
 
-    nonisolated private static func hasBalancedBracesPerLine(_ line: String) -> Bool {
+    private nonisolated static func hasBalancedBracesPerLine(_ line: String) -> Bool {
         var depth = 0
         var escaped = false
         for ch in line {
@@ -205,7 +207,7 @@ package enum MathRenderer {
         return depth == 0
     }
 
-    nonisolated private static func containsUnescapedAmpersand(_ line: String) -> Bool {
+    private nonisolated static func containsUnescapedAmpersand(_ line: String) -> Bool {
         var escaped = false
         for ch in line {
             if escaped {
@@ -244,24 +246,26 @@ package enum MathRenderer {
         let text = NSMutableAttributedString()
         text.append(NSAttributedString(string: "⚠︎  수식을 해석하지 못했어요", attributes: [
             .font: PurloryFonts.ui(12, weight: .semibold),
-            .foregroundColor: color,
+            .foregroundColor: color
         ]))
         text.append(NSAttributedString(string: "\n\(message)", attributes: [
             .font: PurloryFonts.ui(10.5),
-            .foregroundColor: NSColor.systemRed.withAlphaComponent(0.9),
+            .foregroundColor: NSColor.systemRed.withAlphaComponent(0.9)
         ]))
         let trimmedLatex = latex.replacingOccurrences(of: "\n", with: " ⏎ ")
         text.append(NSAttributedString(string: "\n\(trimmedLatex)", attributes: [
             .font: NSFont.monospacedSystemFont(ofSize: 10, weight: .regular),
-            .foregroundColor: color.withAlphaComponent(0.75),
+            .foregroundColor: color.withAlphaComponent(0.75)
         ]))
         let bounds = text.boundingRect(
             with: NSSize(width: width - 24, height: .greatestFiniteMagnitude),
-            options: [.usesLineFragmentOrigin])
+            options: [.usesLineFragmentOrigin]
+        )
         text.draw(with: NSRect(
             x: 12, y: (height - bounds.height) / 2,
-            width: width - 24, height: bounds.height),
-            options: [.usesLineFragmentOrigin])
+            width: width - 24, height: bounds.height
+        ),
+        options: [.usesLineFragmentOrigin])
         return image
     }
 
@@ -270,7 +274,7 @@ package enum MathRenderer {
         var box = CGRect(origin: .zero, size: image.size)
         let data = NSMutableData()
         guard let consumer = CGDataConsumer(data: data as CFMutableData),
-            let context = CGContext(consumer: consumer, mediaBox: &box, nil)
+              let context = CGContext(consumer: consumer, mediaBox: &box, nil)
         else { return nil }
         let nsContext = NSGraphicsContext(cgContext: context, flipped: false)
         NSGraphicsContext.saveGraphicsState()

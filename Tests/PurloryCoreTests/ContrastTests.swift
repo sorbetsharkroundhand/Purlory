@@ -1,10 +1,9 @@
-@testable import PurloryIntelligence
 import AppKit
+@testable import PurloryCore
+@testable import PurloryIntelligence
+@testable import PurloryWorkspaceUI
 import SwiftUI
 import XCTest
-
-@testable import PurloryCore
-@testable import PurloryWorkspaceUI
 
 /// 의미 텍스트 토큰의 WCAG 대비 검증 (이슈 #29 / #65 Phase 5).
 ///
@@ -14,7 +13,6 @@ import XCTest
 ///   쓰지 않는다는 것이 토큰 계약(Theme.swift 주석).
 @MainActor
 final class ContrastTests: XCTestCase {
-
     /// sRGB 상대 휘도 (WCAG 정의).
     private func luminance(_ hex: UInt32) -> Double {
         func channel(_ v: UInt32) -> Double {
@@ -53,8 +51,9 @@ final class ContrastTests: XCTestCase {
             surfaces: [
                 theme.inactiveEditorSurface,
                 theme.activeToolSurface,
-                theme.inactiveToolSurface,
-            ])
+                theme.inactiveToolSurface
+            ]
+        )
     }
 
     func test클로드다크테마_의미텍스트는45대1이상이다() {
@@ -65,8 +64,9 @@ final class ContrastTests: XCTestCase {
             surfaces: [
                 theme.inactiveEditorSurface,
                 theme.activeToolSurface,
-                theme.inactiveToolSurface,
-            ])
+                theme.inactiveToolSurface
+            ]
+        )
     }
 
     func test모든큐레이션테마_의미텍스트는45대1이상이다() {
@@ -79,8 +79,9 @@ final class ContrastTests: XCTestCase {
                     surfaces: [
                         theme.inactiveEditorSurface,
                         theme.activeToolSurface,
-                        theme.inactiveToolSurface,
-                    ])
+                        theme.inactiveToolSurface
+                    ]
+                )
             }
         }
     }
@@ -106,7 +107,10 @@ final class ContrastTests: XCTestCase {
     }
 
     func test링크레이블과구문색은모든프리셋에서합성대비를충족한다() {
-        let themes = PurloryThemePreset.allCases.flatMap { [PurloryTheme.of(.light, preset: $0), PurloryTheme.of(.dark, preset: $0)] }
+        let themes = PurloryThemePreset.allCases.flatMap { [
+            PurloryTheme.of(.light, preset: $0),
+            PurloryTheme.of(.dark, preset: $0)
+        ] }
         for theme in themes {
             let normalLabel = PurloryTheme.composited(
                 theme.linkLabelColor(increaseContrast: false),

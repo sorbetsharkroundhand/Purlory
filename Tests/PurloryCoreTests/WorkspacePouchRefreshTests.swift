@@ -1,11 +1,11 @@
 import AppKit
 import Combine
-import QuartzCore
-import SwiftUI
-import XCTest
 @testable import PurloryCore
 @testable import PurloryInference
 @testable import PurloryWorkspaceUI
+import QuartzCore
+import SwiftUI
+import XCTest
 
 @MainActor final class WorkspacePouchRefreshTests: XCTestCase {
     func testReattachingToTheSameWindowDoesNotBuildAnUnopenedMenu() throws {
@@ -16,12 +16,16 @@ import XCTest
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let pouch = WorkspacePouchController(model: SpatialWorkspaceController(defaults: defaults), defaults: defaults)
-        defer { pouch.detach(); window.close() }
+        defer { pouch.detach()
+            window.close()
+        }
         pouch.attach(to: window)
         var queries = 0
         var selected = false
         pouch.extraActions = [WorkspacePouchAction(id: "extra", label: "Extra", symbol: "plus",
-            selected: { queries += 1; return selected }, perform: {})]
+                                                   selected: { queries += 1
+                                                       return selected
+                                                   }, perform: {})]
         pouch.attach(to: window)
         pouch.syncAttachment()
         XCTAssertEqual(queries, 0, "A repeated attachment should leave an unopened contextual menu alone")
@@ -39,7 +43,7 @@ import XCTest
         var selected = false
         func action(_ version: Int) -> WorkspacePouchAction {
             WorkspacePouchAction(id: "action", label: "Action", symbol: "plus",
-                selected: { selected }, enabled: { enabled }, perform: { performed.append(version) })
+                                 selected: { selected }, enabled: { enabled }, perform: { performed.append(version) })
         }
         view.configure(theme: .light, actions: [action(1)])
         let scroll = try XCTUnwrap(view.subviews.compactMap { $0 as? NSScrollView }.first)
@@ -61,7 +65,8 @@ import XCTest
     func testUnchangedIndexGeometryKeepsTheInstalledShape() throws {
         let view = WorkspacePouchIndexView(frame: NSRect(x: 0, y: 0, width: 84, height: 400))
         let geometry = WorkspacePouchIndexGeometry(window: NSRect(x: 25, y: 20, width: 800, height: 600),
-            screen: NSRect(x: 0, y: 0, width: 1600, height: 1000), progress: 1, hover: 0)
+                                                   screen: NSRect(x: 0, y: 0, width: 1600, height: 1000), progress: 1,
+                                                   hover: 0)
         view.update(geometry: geometry, progress: 1, expanded: true)
         let silhouette = try XCTUnwrap(view.layer?.mask as? CAShapeLayer)
         let installed = try XCTUnwrap(silhouette.path)
@@ -69,7 +74,7 @@ import XCTest
         XCTAssertTrue(silhouette.path === installed, "Repeated geometry must not reconstruct the rail silhouette")
     }
 
-    func testDocumentOutlineControllerSuppressesDuplicateUnchangedPublications() async throws {
+    func testDocumentOutlineControllerSuppressesDuplicateUnchangedPublications() {
         let controller = DocumentOutlineController(observeEnergy: false, sleep: {
             try await Task.sleep(for: .seconds(10))
         })
@@ -106,7 +111,11 @@ import XCTest
         controller.update(snapshot2)
         XCTAssertEqual(controller.status, .checking)
         XCTAssertNil(controller.prepared)
-        XCTAssertEqual(publicationCount, 0, "Repeated updates while already .checking with nil prepared/currentHeadingID must not republish")
+        XCTAssertEqual(
+            publicationCount,
+            0,
+            "Repeated updates while already .checking with nil prepared/currentHeadingID must not republish"
+        )
     }
 
     func testDocumentOutlineHolderDoesNotForwardControllerPublicationsAndInitializesLazily() async throws {
@@ -152,7 +161,11 @@ import XCTest
         holder.controller.update(snapshot1)
         XCTAssertEqual(holder.controller.status, .checking)
         XCTAssertEqual(controllerPublications, 1)
-        XCTAssertEqual(holderPublications, 0, "DocumentOutlineHolder must not forward controller objectWillChange publications")
+        XCTAssertEqual(
+            holderPublications,
+            0,
+            "DocumentOutlineHolder must not forward controller objectWillChange publications"
+        )
 
         let driver = OutlineProbeDriver()
         var makeControllerCount = 0
@@ -178,22 +191,40 @@ import XCTest
             }
         ))
         window.contentView = host
-        defer { window.contentView = nil; window.close() }
+        defer { window.contentView = nil
+            window.close()
+        }
 
-        for _ in 0..<5 { host.layoutSubtreeIfNeeded(); await Task.yield() }
+        for _ in 0 ..< 5 {
+            host.layoutSubtreeIfNeeded()
+            await Task.yield()
+        }
         XCTAssertEqual(makeControllerCount, 1)
         XCTAssertEqual(observedRevisions.last, 0)
 
         driver.revision = 1
-        for _ in 0..<5 { host.layoutSubtreeIfNeeded(); await Task.yield() }
+        for _ in 0 ..< 5 {
+            host.layoutSubtreeIfNeeded()
+            await Task.yield()
+        }
         driver.revision = 2
-        for _ in 0..<5 { host.layoutSubtreeIfNeeded(); await Task.yield() }
+        for _ in 0 ..< 5 {
+            host.layoutSubtreeIfNeeded()
+            await Task.yield()
+        }
 
-        XCTAssertEqual(makeControllerCount, 1, "StateObject holder must lazily create DocumentOutlineController only once across parent re-evaluations")
+        XCTAssertEqual(
+            makeControllerCount,
+            1,
+            "StateObject holder must lazily create DocumentOutlineController only once across parent re-evaluations"
+        )
         XCTAssertTrue(observedRevisions.contains(1))
         XCTAssertEqual(observedRevisions.last, 2)
         let firstID = try XCTUnwrap(observedControllerIDs.first)
-        XCTAssertTrue(observedControllerIDs.allSatisfy { $0 == firstID }, "Controller instance must stay alive across parent re-evaluations")
+        XCTAssertTrue(
+            observedControllerIDs.allSatisfy { $0 == firstID },
+            "Controller instance must stay alive across parent re-evaluations"
+        )
     }
 
     func testCollapsedPouchToolsDefersRootViewUpdatesUntilExpanded() async throws {
@@ -214,19 +245,27 @@ import XCTest
         view.frame = placement.frame
         view.configure(orb: false, horizontal: false, actions: [], theme: .light, attached: true)
         window.contentView = view
-        defer { window.contentView = nil; window.close() }
+        defer { window.contentView = nil
+            window.close()
+        }
 
         var appliedVersions: [Int] = []
         view.setTools(AnyView(ToolsVersionProbe(version: 1) { appliedVersions.append($0) }))
         view.setTools(AnyView(ToolsVersionProbe(version: 2) { appliedVersions.append($0) }))
-        for _ in 0..<5 { view.layoutSubtreeIfNeeded(); await Task.yield() }
+        for _ in 0 ..< 5 {
+            view.layoutSubtreeIfNeeded()
+            await Task.yield()
+        }
 
         XCTAssertFalse(view.hasMountedToolsHost, "Collapsed pouch must defer mounting toolsHost until expanded")
         XCTAssertEqual(view.toolsHostUpdateCount, 0, "Collapsed pouch must not mount or update toolsHost")
         XCTAssertTrue(appliedVersions.isEmpty)
 
         view.toolsExpanded = true
-        for _ in 0..<5 { view.layoutSubtreeIfNeeded(); await Task.yield() }
+        for _ in 0 ..< 5 {
+            view.layoutSubtreeIfNeeded()
+            await Task.yield()
+        }
 
         XCTAssertTrue(view.hasMountedToolsHost)
         XCTAssertEqual(view.toolsHostUpdateCount, 1)
@@ -236,14 +275,20 @@ import XCTest
         view.toolsExpanded = false
         view.setTools(AnyView(ToolsVersionProbe(version: 3) { appliedVersions.append($0) }))
         view.setTools(AnyView(ToolsVersionProbe(version: 4) { appliedVersions.append($0) }))
-        for _ in 0..<5 { view.layoutSubtreeIfNeeded(); await Task.yield() }
+        for _ in 0 ..< 5 {
+            view.layoutSubtreeIfNeeded()
+            await Task.yield()
+        }
 
         XCTAssertEqual(view.toolsHostUpdateCount, 1, "Updating tools while re-collapsed must defer rootView assignment")
         XCTAssertFalse(appliedVersions.contains(3))
         XCTAssertFalse(appliedVersions.contains(4))
 
         view.toolsExpanded = true
-        for _ in 0..<5 { view.layoutSubtreeIfNeeded(); await Task.yield() }
+        for _ in 0 ..< 5 {
+            view.layoutSubtreeIfNeeded()
+            await Task.yield()
+        }
 
         XCTAssertEqual(view.toolsHostUpdateCount, 2)
         XCTAssertFalse(appliedVersions.contains(3))
@@ -274,15 +319,31 @@ import XCTest
             h.window.testUndo.endUndoGrouping()
             await h.layout()
         }
-        XCTAssertEqual(pouch.refreshCount, initialRefreshCount, "Consecutive typing commits before outline settles must not refresh pouch")
-        XCTAssertEqual(canvas.layoutTilesCount, initialLayoutTilesCount, "Consecutive typing commits before outline settles must not relayout canvas")
+        XCTAssertEqual(
+            pouch.refreshCount,
+            initialRefreshCount,
+            "Consecutive typing commits before outline settles must not refresh pouch"
+        )
+        XCTAssertEqual(
+            canvas.layoutTilesCount,
+            initialLayoutTilesCount,
+            "Consecutive typing commits before outline settles must not relayout canvas"
+        )
 
         // Poll well past the 350ms outline debounce so slow runners cannot produce a vacuous pass.
-        for _ in 0..<10 {
+        for _ in 0 ..< 10 {
             try await Task.sleep(for: .milliseconds(100))
             await h.layout()
-            XCTAssertEqual(pouch.refreshCount, initialRefreshCount, "Outline preparation completion must not refresh pouch")
-            XCTAssertEqual(canvas.layoutTilesCount, initialLayoutTilesCount, "Outline preparation completion must not relayout canvas")
+            XCTAssertEqual(
+                pouch.refreshCount,
+                initialRefreshCount,
+                "Outline preparation completion must not refresh pouch"
+            )
+            XCTAssertEqual(
+                canvas.layoutTilesCount,
+                initialLayoutTilesCount,
+                "Outline preparation completion must not relayout canvas"
+            )
         }
 
         for character in ["f", "g", "h", "i", "j"] {
@@ -291,8 +352,16 @@ import XCTest
             h.window.testUndo.endUndoGrouping()
             await h.layout()
         }
-        XCTAssertEqual(pouch.refreshCount, initialRefreshCount, "Consecutive typing commits after outline preparation must not refresh pouch")
-        XCTAssertEqual(canvas.layoutTilesCount, initialLayoutTilesCount, "Consecutive typing commits after outline preparation must not relayout canvas")
+        XCTAssertEqual(
+            pouch.refreshCount,
+            initialRefreshCount,
+            "Consecutive typing commits after outline preparation must not refresh pouch"
+        )
+        XCTAssertEqual(
+            canvas.layoutTilesCount,
+            initialLayoutTilesCount,
+            "Consecutive typing commits after outline preparation must not relayout canvas"
+        )
 
         XCTAssertEqual(editor.string, "Heading\nStart abcdefghij")
         XCTAssertEqual(h.fixture.session.selectedDocument?.body, "# Heading\nStart abcdefghij")
@@ -309,12 +378,18 @@ import XCTest
         )
         parent.isReleasedWhenClosed = false
         let index = WorkspacePouchIndexController(parent: parent)
-        defer { index.detach(); parent.close() }
+        defer { index.detach()
+            parent.close()
+        }
 
         let requested = NSRect(x: parent.frame.maxX - 18, y: visible.maxY + 10, width: 38, height: 94)
         XCTAssertGreaterThan(requested.maxY, visible.maxY)
         let constrained = index.panel.constrainFrameRect(requested, to: screen)
-        XCTAssertEqual(constrained, requested, "IndexPanel must preserve top alignment even when parent exceeds visibleFrame.maxY")
+        XCTAssertEqual(
+            constrained,
+            requested,
+            "IndexPanel must preserve top alignment even when parent exceeds visibleFrame.maxY"
+        )
     }
 
     func testPouchToolsSyncsMarkedTextAcrossSameSectionReopenAndDocumentSwitch() async throws {
@@ -329,8 +404,16 @@ import XCTest
         firstEditor.load(markdown: "First")
         let secondEditor = BlockTextView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
         secondEditor.load(markdown: "Second")
-        requests.register(firstEditor, for: .init(projectID: fixture.project.id, documentID: firstDocID), session: fixture.session)
-        requests.register(secondEditor, for: .init(projectID: fixture.project.id, documentID: secondDocID), session: fixture.session)
+        requests.register(
+            firstEditor,
+            for: .init(projectID: fixture.project.id, documentID: firstDocID),
+            session: fixture.session
+        )
+        requests.register(
+            secondEditor,
+            for: .init(projectID: fixture.project.id, documentID: secondDocID),
+            session: fixture.session
+        )
 
         let model = SpatialWorkspaceController(defaults: fixture.defaults)
         model.pouchSection = .overview
@@ -359,10 +442,12 @@ import XCTest
         ).defaultAppStorage(fixture.defaults))
         window.contentView = host
         window.orderFront(nil)
-        defer { window.contentView = nil; window.close() }
+        defer { window.contentView = nil
+            window.close()
+        }
 
         func layoutTools() async {
-            for _ in 0..<15 {
+            for _ in 0 ..< 15 {
                 host.layoutSubtreeIfNeeded()
                 await Task.yield()
             }
@@ -373,7 +458,11 @@ import XCTest
 
         // Simulate hidden NSHostingView coalescing .overview -> nil -> .overview while Hangul composition begins.
         model.pouchSection = nil
-        firstEditor.setMarkedText("한", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: 0, length: 0))
+        firstEditor.setMarkedText(
+            "한",
+            selectedRange: NSRange(location: 1, length: 0),
+            replacementRange: NSRange(location: 0, length: 0)
+        )
         model.pouchSection = .overview
         await layoutTools()
 
@@ -408,7 +497,9 @@ import XCTest
         defer { defaults.removePersistentDomain(forName: suite) }
         let pouch = WorkspacePouchController(model: SpatialWorkspaceController(defaults: defaults), defaults: defaults)
         pouch.reduceMotion = true
-        defer { pouch.detach(); window.close() }
+        defer { pouch.detach()
+            window.close()
+        }
 
         var selectedQueries = 0
         var enabledQueries = 0
@@ -419,8 +510,12 @@ import XCTest
                 id: "extra.context",
                 label: "Context Action",
                 symbol: "sparkles",
-                selected: { selectedQueries += 1; return selected },
-                enabled: { enabledQueries += 1; return enabled },
+                selected: { selectedQueries += 1
+                    return selected
+                },
+                enabled: { enabledQueries += 1
+                    return enabled
+                },
                 perform: {}
             )
         ]
@@ -433,10 +528,21 @@ import XCTest
         let grip = try XCTUnwrap(content.subviews.compactMap { $0 as? WorkspacePouchButton }.first {
             $0.accessibilityIdentifier() == "purlory.workspace.pouch.restore"
         })
-        XCTAssertEqual(selectedQueries, 0, "Attaching and collapsing to the orb must not evaluate unopened menu selected closures")
-        XCTAssertEqual(enabledQueries, 0, "Attaching and collapsing to the orb must not evaluate unopened menu enabled closures")
+        XCTAssertEqual(
+            selectedQueries,
+            0,
+            "Attaching and collapsing to the orb must not evaluate unopened menu selected closures"
+        )
+        XCTAssertEqual(
+            enabledQueries,
+            0,
+            "Attaching and collapsing to the orb must not evaluate unopened menu enabled closures"
+        )
 
-        let menu = try XCTUnwrap(grip.menu, "Collapsed orb must install an NSMenu so VoiceOver AXShowMenu remains available")
+        let menu = try XCTUnwrap(
+            grip.menu,
+            "Collapsed orb must install an NSMenu so VoiceOver AXShowMenu remains available"
+        )
         XCTAssertTrue(menu.items.isEmpty, "Installed context menu must stay empty until opened")
         XCTAssertEqual(selectedQueries, 0)
         XCTAssertEqual(enabledQueries, 0)
@@ -485,7 +591,9 @@ import XCTest
         let model = SpatialWorkspaceController(defaults: defaults)
         let pouch = WorkspacePouchController(model: model, defaults: defaults)
         pouch.reduceMotion = true
-        defer { pouch.detach(); window.close() }
+        defer { pouch.detach()
+            window.close()
+        }
 
         let probe = NSView(frame: .zero)
         let requests = ProjectEditorRequests()
@@ -521,7 +629,7 @@ import XCTest
         XCTAssertEqual(panel.appearance?.name, .darkAqua)
     }
 
-    func testHiddenIndexUpdateBeforeParentIsVisibleDetachesChildPanel() throws {
+    func testHiddenIndexUpdateBeforeParentIsVisibleDetachesChildPanel() {
         let window = NSWindow(
             contentRect: NSRect(x: 100, y: 100, width: 500, height: 600),
             styleMask: [.borderless],
@@ -532,7 +640,9 @@ import XCTest
         XCTAssertFalse(window.isVisible)
 
         let index = WorkspacePouchIndexController(parent: window)
-        defer { index.detach(); window.close() }
+        defer { index.detach()
+            window.close()
+        }
         XCTAssertTrue(index.panel.parent === window)
 
         let changed = index.update(theme: .light, actions: [], visible: false)
@@ -568,7 +678,11 @@ import XCTest
         XCTAssertEqual(model.pouchOpenSequence, 2, "Reopening the same section must increment pouchOpenSequence")
 
         model.pouchSection = .note
-        XCTAssertEqual(model.pouchOpenSequence, 3, "Switching directly to another section must increment pouchOpenSequence")
+        XCTAssertEqual(
+            model.pouchOpenSequence,
+            3,
+            "Switching directly to another section must increment pouchOpenSequence"
+        )
     }
 
     func testActionSnapshotEqualityAndIncreaseContrastRestylesPouchViews() throws {
@@ -594,34 +708,89 @@ import XCTest
         selected = true
         XCTAssertNotEqual(
             actionA.snapshot,
-            WorkspacePouchAction.Snapshot(id: "tool.a", label: "Tool A", symbol: "sparkles", enabled: true, selected: false)
+            WorkspacePouchAction.Snapshot(
+                id: "tool.a",
+                label: "Tool A",
+                symbol: "sparkles",
+                enabled: true,
+                selected: false
+            )
         )
         enabled = false
         XCTAssertNotEqual(
             actionA.snapshot,
-            WorkspacePouchAction.Snapshot(id: "tool.a", label: "Tool A", symbol: "sparkles", enabled: true, selected: true)
+            WorkspacePouchAction.Snapshot(
+                id: "tool.a",
+                label: "Tool A",
+                symbol: "sparkles",
+                enabled: true,
+                selected: true
+            )
         )
 
         let pouchView = WorkspacePouchView(frame: NSRect(x: 0, y: 0, width: 304, height: 200))
-        XCTAssertTrue(pouchView.configure(orb: false, horizontal: false, actions: [actionA], theme: .light, attached: false, increaseContrast: false))
-        XCTAssertFalse(pouchView.configure(orb: false, horizontal: false, actions: [actionA], theme: .light, attached: false, increaseContrast: false))
+        XCTAssertTrue(pouchView.configure(
+            orb: false,
+            horizontal: false,
+            actions: [actionA],
+            theme: .light,
+            attached: false,
+            increaseContrast: false
+        ))
+        XCTAssertFalse(pouchView.configure(
+            orb: false,
+            horizontal: false,
+            actions: [actionA],
+            theme: .light,
+            attached: false,
+            increaseContrast: false
+        ))
         XCTAssertTrue(
-            pouchView.configure(orb: false, horizontal: false, actions: [actionA], theme: .light, attached: false, increaseContrast: true),
+            pouchView.configure(
+                orb: false,
+                horizontal: false,
+                actions: [actionA],
+                theme: .light,
+                attached: false,
+                increaseContrast: true
+            ),
             "Toggling increaseContrast must invalidate WorkspacePouchView rendered configuration"
         )
-        XCTAssertFalse(pouchView.configure(orb: false, horizontal: false, actions: [actionA], theme: .light, attached: false, increaseContrast: true))
+        XCTAssertFalse(pouchView.configure(
+            orb: false,
+            horizontal: false,
+            actions: [actionA],
+            theme: .light,
+            attached: false,
+            increaseContrast: true
+        ))
 
         let indexView = WorkspacePouchIndexView(frame: NSRect(x: 0, y: 0, width: 84, height: 400))
-        XCTAssertTrue(indexView.configure(theme: .light, actions: [actionA], reduceTransparency: false, increaseContrast: false))
+        XCTAssertTrue(indexView.configure(
+            theme: .light,
+            actions: [actionA],
+            reduceTransparency: false,
+            increaseContrast: false
+        ))
         let contour = try XCTUnwrap(indexView.layer?.sublayers?.compactMap { $0 as? CAShapeLayer }.first)
         XCTAssertEqual(contour.strokeColor, WorkspacePouchStyle.border(.light, increaseContrast: false).cgColor)
-        XCTAssertFalse(indexView.configure(theme: .light, actions: [actionA], reduceTransparency: false, increaseContrast: false))
+        XCTAssertFalse(indexView.configure(
+            theme: .light,
+            actions: [actionA],
+            reduceTransparency: false,
+            increaseContrast: false
+        ))
         XCTAssertTrue(
             indexView.configure(theme: .light, actions: [actionA], reduceTransparency: false, increaseContrast: true),
             "Toggling increaseContrast must restyle WorkspacePouchIndexView contour and controls"
         )
         XCTAssertEqual(contour.strokeColor, WorkspacePouchStyle.border(.light, increaseContrast: true).cgColor)
-        XCTAssertFalse(indexView.configure(theme: .light, actions: [actionA], reduceTransparency: false, increaseContrast: true))
+        XCTAssertFalse(indexView.configure(
+            theme: .light,
+            actions: [actionA],
+            reduceTransparency: false,
+            increaseContrast: true
+        ))
     }
 
     func testAccessibilityDisplayOptionsNotificationRefreshesPouchAndIndex() throws {
@@ -629,7 +798,10 @@ import XCTest
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         var simulatedContrast = false
-        let controller = WorkspacePouchController(model: SpatialWorkspaceController(defaults: defaults), defaults: defaults)
+        let controller = WorkspacePouchController(
+            model: SpatialWorkspaceController(defaults: defaults),
+            defaults: defaults
+        )
         controller.systemIncreaseContrast = { simulatedContrast }
         let window = NSWindow(
             contentRect: NSRect(x: 120, y: 120, width: 960, height: 640),
@@ -739,7 +911,7 @@ private struct OutlineHolderChildProbe: View {
         onEvaluate: @escaping (Int, DocumentOutlineController) -> Void
     ) {
         self.revision = revision
-        self._holder = StateObject(wrappedValue: makeHolder())
+        _holder = StateObject(wrappedValue: makeHolder())
         self.onEvaluate = onEvaluate
     }
 

@@ -1,9 +1,9 @@
+import Foundation
+@testable import PurloryCore
 @testable import PurloryIntelligence
 @testable import PurloryStorage
-import Foundation
-import XCTest
-@testable import PurloryCore
 @testable import PurloryWorkspaceUI
+import XCTest
 
 @MainActor
 final class FirstRunStateTests: XCTestCase {
@@ -87,7 +87,8 @@ final class FirstRunStateTests: XCTestCase {
         let flow = FirstRunFlow(
             session: session,
             store: store,
-            editorRequests: ProjectEditorRequests())
+            editorRequests: ProjectEditorRequests()
+        )
         try await flow.createProject(mode: .fiction)
 
         XCTAssertEqual(session.phase, .ready)
@@ -105,7 +106,8 @@ final class FirstRunStateTests: XCTestCase {
         let flow = FirstRunFlow(
             session: session,
             store: store,
-            editorRequests: ProjectEditorRequests())
+            editorRequests: ProjectEditorRequests()
+        )
 
         try await flow.importFolder(selection: nil)
 

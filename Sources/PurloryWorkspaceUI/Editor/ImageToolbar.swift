@@ -1,7 +1,7 @@
 import AppKit
-import SwiftUI
 import PurloryDocumentEngine
 import PurloryInference
+import SwiftUI
 
 /// 이미지 객체 선택 시 뜨는 툴바 액션 — `BlockTextView.performImage(_:)`이 처리한다.
 enum ImageObjectAction {
@@ -80,7 +80,8 @@ struct ImageObjectToolbarView: View {
                 .fill(theme.pillC)
                 .background(
                     .ultraThinMaterial,
-                    in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    in: RoundedRectangle(cornerRadius: 11, style: .continuous)
+                )
         )
         .overlay(
             RoundedRectangle(cornerRadius: 11, style: .continuous)
@@ -152,7 +153,8 @@ struct ImageAltEditorView: View {
                 .fill(theme.pillC)
                 .background(
                     .ultraThinMaterial,
-                    in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    in: RoundedRectangle(cornerRadius: 11, style: .continuous)
+                )
         )
         .overlay(
             RoundedRectangle(cornerRadius: 11, style: .continuous)
@@ -171,7 +173,8 @@ struct ImageAltEditorView: View {
         let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         onApply(
             alt.trimmingCharacters(in: .whitespacesAndNewlines),
-            trimmedTitle.isEmpty ? nil : trimmedTitle)
+            trimmedTitle.isEmpty ? nil : trimmedTitle
+        )
     }
 }
 
@@ -192,7 +195,7 @@ private struct ImageToolbarButton<Label: View>: View {
         Button(action: action) {
             label()
                 .foregroundStyle(active ? theme.blueC : theme.inkC)
-                .frame(width: 28, height: 24)  // 히트 타깃 — 아이콘보다 넓게
+                .frame(width: 28, height: 24) // 히트 타깃 — 아이콘보다 넓게
                 .padding(.horizontal, 2)
                 .background(
                     RoundedRectangle(cornerRadius: 6, style: .continuous)

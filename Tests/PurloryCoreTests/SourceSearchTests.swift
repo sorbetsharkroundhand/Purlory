@@ -1,20 +1,25 @@
-@testable import PurloryIntelligence
-@testable import PurloryDocumentEngine
-import XCTest
 @testable import PurloryCore
+@testable import PurloryDocumentEngine
+@testable import PurloryIntelligence
 @testable import PurloryWorkspaceUI
+import XCTest
 
 final class SourceSearchTests: XCTestCase {
     private func fixture() -> WritingProject {
         WritingProject(id: WritingProjectID(), title: "Draft", mode: .general, documents: [
             WritingDocument(id: WritingDocumentID(), title: "Earlier", body: "needle before", kind: .note),
-            WritingDocument(id: WritingDocumentID(), title: "Current", body:
-                "# Part\n## One\n### Here\n😀 needle here.\n### Nearby\nneedle nearby.\n## Two\nneedle future.\n## One\nneedle repeated heading.", kind: .manuscript),
-            WritingDocument(id: WritingDocumentID(), title: "Later", body: "needle later", kind: .manuscript)])
+            WritingDocument(id: WritingDocumentID(),
+                            title: "Current",
+                            body:
+                            "# Part\n## One\n### Here\n😀 needle here.\n### Nearby\nneedle nearby.\n## Two\nneedle future.\n## One\nneedle repeated heading.",
+                            kind: .manuscript),
+            WritingDocument(id: WritingDocumentID(), title: "Later", body: "needle later", kind: .manuscript)
+        ])
     }
 
     func testScopesRankingAndTrashAreDeterministic() throws {
-        var p = fixture(); let origin = p.documents[1].id
+        var p = fixture()
+        let origin = p.documents[1].id
         let cursor = (p.documents[1].body as NSString).range(of: "here.").location
         func hits(_ scope: SourceSearchScope) throws -> [SourceSearchHit] {
             try SourceSearch.results(query: "needle", in: p, origin: origin, cursor: cursor, scope: scope)
@@ -35,24 +40,28 @@ final class SourceSearchTests: XCTestCase {
     }
 
     func testBeforeCursorExcludesFutureDocumentsAndQuoteContextIncludingSplitMatch() throws {
-        let p = fixture(); let d = p.documents[1]
+        let p = fixture()
+        let d = p.documents[1]
         let cursor = NSMaxRange((d.body as NSString).range(of: "needle here"))
         let hits = try SourceSearch.results(query: "needle", in: p, origin: d.id,
-            cursor: cursor, scope: .project, purpose: .beforeCursor)
+                                            cursor: cursor, scope: .project, purpose: .beforeCursor)
         XCTAssertEqual(hits.count, 2)
-        XCTAssertTrue(hits.allSatisfy { !$0.evidence.quote.contains("nearby") && !$0.evidence.quote.contains("future") })
+        XCTAssertTrue(hits
+            .allSatisfy { !$0.evidence.quote.contains("nearby") && !$0.evidence.quote.contains("future") })
         XCTAssertEqual(hits.last?.evidence.quote.hasSuffix("here"), true)
         let split = (d.body as NSString).range(of: "needle").location + 3
         XCTAssertEqual(try SourceSearch.results(query: "needle", in: p, origin: d.id,
-            cursor: split, scope: .here, purpose: .beforeCursor).count, 0)
+                                                cursor: split, scope: .here, purpose: .beforeCursor).count, 0)
     }
 
     func testOnlyExplicitUnambiguousAliasesExpandAndLiteralRanksFirst() throws {
-        var p = fixture(); let d = p.documents[1]
+        var p = fixture()
+        let d = p.documents[1]
         p.documents[1].body = "미나는 돌아왔다.\n민아가 떠났다.\n추정은 기다렸다."
         var data = WriterDocumentData(documentID: d.id, characters: [
             CharacterCard(name: "미나", aliases: "민아"),
-            CharacterCard(name: "미나", aliases: "추정", autoRegistered: true)])
+            CharacterCard(name: "미나", aliases: "추정", autoRegistered: true)
+        ])
         p.userData[WriterDocumentData.key(for: d.id)] = try data.encoded()
         let hits = try SourceSearch.results(query: "미나", in: p, origin: d.id, cursor: 0, scope: .project)
         XCTAssertEqual(hits.map(\.matchedText), ["미나", "민아"])
@@ -65,10 +74,20 @@ final class SourceSearchTests: XCTestCase {
     }
 
     func testInvalidScopeEmptyQueryAndOutputLimit() throws {
-        let p = fixture(); let d = p.documents[1]
-        XCTAssertTrue(try SourceSearch.results(query: "needle", in: p, origin: WritingDocumentID(), cursor: 0, scope: .project).isEmpty)
+        let p = fixture()
+        let d = p.documents[1]
+        XCTAssertTrue(try SourceSearch.results(
+            query: "needle",
+            in: p,
+            origin: WritingDocumentID(),
+            cursor: 0,
+            scope: .project
+        ).isEmpty)
         XCTAssertTrue(try SourceSearch.results(query: " \n ", in: p, origin: d.id, cursor: 0, scope: .project).isEmpty)
-        XCTAssertEqual(try SourceSearch.results(query: "needle", in: p, origin: d.id, cursor: 0, scope: .project, limit: 2).count, 2)
+        XCTAssertEqual(
+            try SourceSearch.results(query: "needle", in: p, origin: d.id, cursor: 0, scope: .project, limit: 2).count,
+            2
+        )
     }
 
     func testExactAnchorsUseRevisionBoundHintOrUniqueQuoteAndOtherwiseStayStale() {
@@ -83,7 +102,8 @@ final class SourceSearchTests: XCTestCase {
     }
 
     func testNearbyOccurrencesKeepDistinctIdentityAndOverlappingQuotesBecomeStale() throws {
-        var p = fixture(); let id = p.documents[1].id
+        var p = fixture()
+        let id = p.documents[1].id
         p.documents[1].body = "needle needle"
         let hits = try SourceSearch.results(query: "needle", in: p, origin: id, cursor: 0, scope: .project)
         XCTAssertEqual(Set(hits.filter { $0.documentID == id }.map(\.id)).count, 2)
@@ -92,19 +112,27 @@ final class SourceSearchTests: XCTestCase {
     }
 
     func testChapterSearchFindsLiteralAcrossDerivedSegmentBoundary() throws {
-        var p = fixture(); let id = p.documents[1].id
+        var p = fixture()
+        let id = p.documents[1].id
         p.documents[1].body = String(repeating: "a", count: 1500) + "b"
         XCTAssertEqual(try SourceSearch.results(query: "ab", in: p, origin: id,
-            cursor: 0, scope: .chapter).count, 1)
+                                                cursor: 0, scope: .chapter).count, 1)
     }
 
     func testCancellationStopsExplicitSearch() async {
         let p = fixture()
         let task = Task {
             withUnsafeCurrentTask { $0?.cancel() }
-            return try SourceSearch.results(query: "needle", in: p, origin: p.documents[0].id, cursor: 0, scope: .project)
+            return try SourceSearch.results(
+                query: "needle",
+                in: p,
+                origin: p.documents[0].id,
+                cursor: 0,
+                scope: .project
+            )
         }
-        do { _ = try await task.value; XCTFail("Cancellation must be observed") }
-        catch { XCTAssertTrue(error is CancellationError) }
+        do { _ = try await task.value
+            XCTFail("Cancellation must be observed")
+        } catch { XCTAssertTrue(error is CancellationError) }
     }
 }

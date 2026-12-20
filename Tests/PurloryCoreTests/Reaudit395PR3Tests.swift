@@ -1,10 +1,10 @@
 import Foundation
 import os
-import XCTest
 @testable import PurloryCore
 @testable import PurloryFoundation
 @testable import PurloryStorage
 @testable import PurloryWorkspaceUI
+import XCTest
 
 private final class PR398FaultFS: ProjectFileSystem, @unchecked Sendable {
     private let local = LocalProjectFileSystem()
@@ -22,13 +22,23 @@ private final class PR398FaultFS: ProjectFileSystem, @unchecked Sendable {
         set { lock.withLock { _beforeWrite = newValue } }
     }
 
-    func createDirectory(at url: URL) throws { try local.createDirectory(at: url) }
+    func createDirectory(at url: URL) throws {
+        try local.createDirectory(at: url)
+    }
+
     func read(_ url: URL) throws -> Data {
         if let hook = beforeRead { hook(url) }
         return try local.read(url)
     }
-    func fileExists(at url: URL) -> Bool { local.fileExists(at: url) }
-    func version(of url: URL) throws -> ProjectFileVersion? { try local.version(of: url) }
+
+    func fileExists(at url: URL) -> Bool {
+        local.fileExists(at: url)
+    }
+
+    func version(of url: URL) throws -> ProjectFileVersion? {
+        try local.version(of: url)
+    }
+
     func writeAtomically(_ data: Data, to url: URL) throws {
         if let hook = beforeWrite { try hook(url) }
         try local.writeAtomically(data, to: url)
@@ -41,7 +51,9 @@ private actor PR398CKServer: VaultCloudKitSyncTransport {
     private var seq = 0
     private var onFetch: (@Sendable () async throws -> Void)?
 
-    func scheduleOnFetch(_ hook: (@Sendable () async throws -> Void)?) { onFetch = hook }
+    func scheduleOnFetch(_ hook: (@Sendable () async throws -> Void)?) {
+        onFetch = hook
+    }
 
     func record(documentID: WritingDocumentID) -> VaultCloudKitRecord? {
         rows["doc-\(documentID.rawValue.uuidString.lowercased())"]
@@ -70,7 +82,8 @@ private actor PR398CKServer: VaultCloudKitSyncTransport {
         )
     }
 
-    func sendChanges(_ pending: [VaultCloudKitPendingChange], stateData: Data?) async throws -> VaultCloudKitSendBatchResult {
+    func sendChanges(_ pending: [VaultCloudKitPendingChange],
+                     stateData: Data?) async throws -> VaultCloudKitSendBatchResult {
         var saved: [VaultCloudKitRecord] = []
         var deleted: [VaultCloudKitRecordID] = []
         for item in pending {
@@ -129,23 +142,27 @@ final class Reaudit395PR3Tests: XCTestCase {
     private var tempDirs: [URL] = []
 
     override func tearDown() async throws {
-        for dir in tempDirs { try? FileManager.default.removeItem(at: dir) }
+        for dir in tempDirs {
+            try? FileManager.default.removeItem(at: dir)
+        }
         tempDirs.removeAll()
         try await super.tearDown()
     }
 
-    private func makeFixture() async throws -> (
-        root: URL,
-        fs: PR398FaultFS,
-        vault: VaultV2Store,
-        session: ProjectSession,
-        runtime: VaultWorkspaceRuntime,
-        server: PR398CKServer,
-        engine: VaultCloudKitSyncEngine,
-        project: WritingProject,
-        suite: String,
-        defaults: UserDefaults
-    ) {
+    private struct Fixture {
+        let root: URL
+        let fs: PR398FaultFS
+        let vault: VaultV2Store
+        let session: ProjectSession
+        let runtime: VaultWorkspaceRuntime
+        let server: PR398CKServer
+        let engine: VaultCloudKitSyncEngine
+        let project: WritingProject
+        let suite: String
+        let defaults: UserDefaults
+    }
+
+    private func makeFixture() async throws -> Fixture {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("purlory-pr398-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -163,25 +180,42 @@ final class Reaudit395PR3Tests: XCTestCase {
         let docs = [
             WritingDocument(id: WritingDocumentID(), title: "S0", body: "v0", kind: .manuscript),
             WritingDocument(id: WritingDocumentID(), title: "S1", body: "v1", kind: .manuscript),
-            WritingDocument(id: WritingDocumentID(), title: "S2", body: "v2", kind: .manuscript),
+            WritingDocument(id: WritingDocumentID(), title: "S2", body: "v2", kind: .manuscript)
         ]
         let project = WritingProject(id: WritingProjectID(), title: "PR398", mode: .fiction, documents: docs)
         let manifest = try await vault.save(project)
         let persistence = VaultV2ProjectPersistence(store: vault)
         await persistence.seedBaseline(project: project, manifest: manifest)
         try await session.adoptPersistence(persistence, project: project, catalog: vault.assetCatalog())
-        try session.vaultRegistry.recordActiveVault(projectID: project.id, vaultURL: vault.vaultRoot, ownership: .purloryManaged)
+        try session.vaultRegistry.recordActiveVault(
+            projectID: project.id,
+            vaultURL: vault.vaultRoot,
+            ownership: .purloryManaged
+        )
         let server = PR398CKServer()
         let runtime = VaultWorkspaceRuntime(storageLocation: loc, cloudKitTransportFactory: { server })
         await runtime.attachIfAdopted(session: session)
         try runtime.updateSyncPolicy(.managedCloudKit(), session: session)
         let engine = VaultCloudKitSyncEngine(store: vault, policy: .managedCloudKit(), transportFactory: { server })
-        return (root, fs, vault, session, runtime, server, engine, project, suite, defaults)
+        return Fixture(
+            root: root,
+            fs: fs,
+            vault: vault,
+            session: session,
+            runtime: runtime,
+            server: server,
+            engine: engine,
+            project: project,
+            suite: suite,
+            defaults: defaults
+        )
     }
 
     func testP0_4_WriteAheadIntentBlocksPreQueuedDeleteWhenRecordWriteFails() async throws {
         let f = try await makeFixture()
-        defer { f.runtime.detach(); f.defaults.removePersistentDomain(forName: f.suite) }
+        defer { f.runtime.detach()
+            f.defaults.removePersistentDomain(forName: f.suite)
+        }
         _ = try await f.engine.syncNow()
         let docC = f.project.documents[2].id
         let fetchedRow = await f.server.record(documentID: docC)
@@ -224,7 +258,9 @@ final class Reaudit395PR3Tests: XCTestCase {
 
     func testP0_4_CorruptOrOpaqueSlotBlocksRemoteDocumentDeletion() async throws {
         let f = try await makeFixture()
-        defer { f.runtime.detach(); f.defaults.removePersistentDomain(forName: f.suite) }
+        defer { f.runtime.detach()
+            f.defaults.removePersistentDomain(forName: f.suite)
+        }
         _ = try await f.engine.syncNow()
         let docC = f.project.documents[2].id
         let fetchedRow = await f.server.record(documentID: docC)
@@ -232,7 +268,10 @@ final class Reaudit395PR3Tests: XCTestCase {
         try await f.vault.deleteDocument(id: docC)
 
         // Create an opaque slot containing only a staged file (no record.json or intent.json).
-        let opaqueSlot = f.vault.vaultRoot.appendingPathComponent(".purlory/sync/purge-recovery/\(UUID().uuidString)", isDirectory: true)
+        let opaqueSlot = f.vault.vaultRoot.appendingPathComponent(
+            ".purlory/sync/purge-recovery/\(UUID().uuidString)",
+            isDirectory: true
+        )
         try FileManager.default.createDirectory(at: opaqueSlot, withIntermediateDirectories: true)
         try Data("orphan".utf8).write(to: opaqueSlot.appendingPathComponent("S2.md"), options: .atomic)
 
@@ -250,15 +289,21 @@ final class Reaudit395PR3Tests: XCTestCase {
 
     func testP0_4_ReplacementAppearingAfterRenameTriggersConflictAndBlocksRemoteDelete() async throws {
         let f = try await makeFixture()
-        defer { f.runtime.detach(); f.defaults.removePersistentDomain(forName: f.suite) }
+        defer { f.runtime.detach()
+            f.defaults.removePersistentDomain(forName: f.suite)
+        }
         _ = try await f.engine.syncNow()
         let docC = f.project.documents[2].id
         let s2 = f.vault.vaultRoot.appendingPathComponent("S2.md")
         let hookHit = OSAllocatedUnfairLock(initialState: false)
         f.fs.beforeRead = { url in
-            if url.path.contains("/purge-recovery/") && url.lastPathComponent == "S2.md" {
-                try! Data("after move".utf8).write(to: s2, options: .atomic)
-                hookHit.withLock { $0 = true }
+            if url.path.contains("/purge-recovery/"), url.lastPathComponent == "S2.md" {
+                do {
+                    try Data("after move".utf8).write(to: s2, options: .atomic)
+                    hookHit.withLock { $0 = true }
+                } catch {
+                    XCTFail("Failed to inject replacement edit: \(error)")
+                }
             }
         }
         defer { f.fs.beforeRead = nil }
@@ -280,7 +325,9 @@ final class Reaudit395PR3Tests: XCTestCase {
 
     func testP0_5_PreQueuedDeleteDeferredForExternalConflict() async throws {
         let f = try await makeFixture()
-        defer { f.runtime.detach(); f.defaults.removePersistentDomain(forName: f.suite) }
+        defer { f.runtime.detach()
+            f.defaults.removePersistentDomain(forName: f.suite)
+        }
         _ = try await f.engine.syncNow()
         let docA = f.project.documents[0].id
         let fetchedRow = await f.server.record(documentID: docA)
@@ -310,7 +357,9 @@ final class Reaudit395PR3Tests: XCTestCase {
 
     func testP0_5_ConcurrentRuntimeSyncCoalescesAndProtectsPurgedRemoteEdit() async throws {
         let f = try await makeFixture()
-        defer { f.runtime.detach(); f.defaults.removePersistentDomain(forName: f.suite) }
+        defer { f.runtime.detach()
+            f.defaults.removePersistentDomain(forName: f.suite)
+        }
         await f.runtime.syncCloudKitNow(session: f.session)
         let docC = f.project.documents[2].id
         await f.server.revise(documentID: docC, body: "remote changed")
@@ -332,7 +381,7 @@ final class Reaudit395PR3Tests: XCTestCase {
         }
 
         let t1 = Task { @MainActor in await f.runtime.syncCloudKitNow(session: f.session) }
-        for _ in 0..<200 {
+        for _ in 0 ..< 200 {
             if firstReached.withLock({ $0 }) { break }
             try await Task.sleep(for: .milliseconds(5))
         }

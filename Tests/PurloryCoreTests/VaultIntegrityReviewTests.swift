@@ -1,10 +1,10 @@
 import AppKit
 import Foundation
-import XCTest
 @testable import PurloryCore
 @testable import PurloryFoundation
 @testable import PurloryStorage
 @testable import PurloryWorkspaceUI
+import XCTest
 
 @MainActor
 final class VaultIntegrityReviewTests: XCTestCase {
@@ -26,20 +26,22 @@ final class VaultIntegrityReviewTests: XCTestCase {
         return dir
     }
 
+    private struct SessionFixture {
+        let root: URL
+        let location: PurloryStorageLocation
+        let store: ProjectStore
+        let session: ProjectSession
+        let project: WritingProject
+        let documentID: WritingDocumentID
+        let defaults: UserDefaults
+        let suite: String
+    }
+
     private func makeSessionFixture(
         projectTitle: String = "검증 소설",
         documentTitle: String = "1장",
         body: String = "BASE\n"
-    ) async throws -> (
-        root: URL,
-        location: PurloryStorageLocation,
-        store: ProjectStore,
-        session: ProjectSession,
-        project: WritingProject,
-        documentID: WritingDocumentID,
-        defaults: UserDefaults,
-        suite: String
-    ) {
+    ) async throws -> SessionFixture {
         let root = try makeTempDir("fixture")
         let location = PurloryStorageLocation(rootDirectory: root)
         let store = ProjectStore(root: location.projectsDirectory)
@@ -50,7 +52,16 @@ final class VaultIntegrityReviewTests: XCTestCase {
         let doc = WritingDocument(id: docID, title: documentTitle, body: body, kind: .manuscript)
         let project = WritingProject(id: WritingProjectID(), title: projectTitle, mode: .fiction, documents: [doc])
         try await session.saveAndActivate(project)
-        return (root, location, store, session, project, docID, defaults, suite)
+        return SessionFixture(
+            root: root,
+            location: location,
+            store: store,
+            session: session,
+            project: project,
+            documentID: docID,
+            defaults: defaults,
+            suite: suite
+        )
     }
 
     // MARK: - P0-1: CloudKit Sync Must Flush Dirty Edits & Protect Concurrent Edits During Await
@@ -77,7 +88,7 @@ final class VaultIntegrityReviewTests: XCTestCase {
         // User edits in editor BEFORE autosave flushes (session.savePhase == .dirty)
         let key = ProjectDocumentKey(projectID: fixture.project.id, documentID: fixture.documentID)
         try fixture.session.applyDocumentEdits([
-            ProjectDocumentEdit(key: key, expectedBody: "BASE\n", body: "LOCAL_PENDING\n"),
+            ProjectDocumentEdit(key: key, expectedBody: "BASE\n", body: "LOCAL_PENDING\n")
         ])
         XCTAssertEqual(fixture.session.savePhase, .dirty)
 
@@ -106,7 +117,10 @@ final class VaultIntegrityReviewTests: XCTestCase {
                 storageLocation: fixture.location,
                 cloudKitTransportFactory: { transport }
             )
-            let managedDest = fixture.location.vaultsDirectory.appendingPathComponent("ManagedConcurrentA", isDirectory: true)
+            let managedDest = fixture.location.vaultsDirectory.appendingPathComponent(
+                "ManagedConcurrentA",
+                isDirectory: true
+            )
             _ = try await runtime.migrateActiveProjectToVaultV2(
                 session: fixture.session,
                 destinationURL: managedDest
@@ -123,7 +137,7 @@ final class VaultIntegrityReviewTests: XCTestCase {
             // User continues typing while CloudKit network request is in flight!
             let key = ProjectDocumentKey(projectID: fixture.project.id, documentID: fixture.documentID)
             try fixture.session.applyDocumentEdits([
-                ProjectDocumentEdit(key: key, expectedBody: "BASE\n", body: "TYPED_DURING_AWAIT\n"),
+                ProjectDocumentEdit(key: key, expectedBody: "BASE\n", body: "TYPED_DURING_AWAIT\n")
             ])
 
             await transport.resumeFetch()
@@ -145,7 +159,10 @@ final class VaultIntegrityReviewTests: XCTestCase {
                 storageLocation: fixture.location,
                 cloudKitTransportFactory: { transport }
             )
-            let managedDest = fixture.location.vaultsDirectory.appendingPathComponent("ManagedConcurrentB", isDirectory: true)
+            let managedDest = fixture.location.vaultsDirectory.appendingPathComponent(
+                "ManagedConcurrentB",
+                isDirectory: true
+            )
             _ = try await runtime.migrateActiveProjectToVaultV2(
                 session: fixture.session,
                 destinationURL: managedDest
@@ -182,7 +199,7 @@ final class VaultIntegrityReviewTests: XCTestCase {
 
             let key = ProjectDocumentKey(projectID: fixture.project.id, documentID: fixture.documentID)
             try fixture.session.applyDocumentEdits([
-                ProjectDocumentEdit(key: key, expectedBody: "BASE\n", body: "TYPED_DURING_AWAIT\n"),
+                ProjectDocumentEdit(key: key, expectedBody: "BASE\n", body: "TYPED_DURING_AWAIT\n")
             ])
 
             await transport.resumeFetch()
@@ -193,7 +210,9 @@ final class VaultIntegrityReviewTests: XCTestCase {
             XCTAssertTrue(runtime.hasPendingConflicts)
             XCTAssertTrue(
                 runtime.externalChanges.pendingConflicts.contains { $0.externalDiskBody == "REMOTE_UPDATE\n" }
-                    || (runtime.syncCoordinator?.cloudKitConflicts.contains { $0.remoteText == "REMOTE_UPDATE\n" } ?? false)
+                    ||
+                    (runtime.syncCoordinator?.cloudKitConflicts
+                        .contains { $0.remoteText == "REMOTE_UPDATE\n" } ?? false)
             )
             runtime.detach()
         }
@@ -241,10 +260,14 @@ final class VaultIntegrityReviewTests: XCTestCase {
         await runtime.mirrorSavedProjectIfAttached(session: fixture.session)
 
         // CreatedOutside.md MUST still exist intact on disk AND be visible in session!
-        XCTAssertTrue(FileManager.default.fileExists(atPath: outsideURL.path), "Externally created .md file was deleted!")
+        XCTAssertTrue(
+            FileManager.default.fileExists(atPath: outsideURL.path),
+            "Externally created .md file was deleted!"
+        )
         XCTAssertEqual(try String(contentsOf: outsideURL, encoding: .utf8), outsideBody)
         XCTAssertTrue(
-            fixture.session.activeProject?.documents.contains { $0.title == "CreatedOutside" && $0.body == outsideBody } ?? false,
+            fixture.session.activeProject?.documents
+                .contains { $0.title == "CreatedOutside" && $0.body == outsideBody } ?? false,
             "Externally created .md file should be adopted into ProjectSession"
         )
 
@@ -255,11 +278,19 @@ final class VaultIntegrityReviewTests: XCTestCase {
             title: fixture.project.title,
             mode: fixture.project.mode,
             documents: [
-                WritingDocument(id: fixture.documentID, title: "RenamedDirect", body: "Initial scene\n", kind: .manuscript),
+                WritingDocument(
+                    id: fixture.documentID,
+                    title: "RenamedDirect",
+                    body: "Initial scene\n",
+                    kind: .manuscript
+                )
             ]
         )
         let manifestAfterStaleSave = try await store.save(staleSnapshot)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: outsideURL.path), "Direct save(staleSnapshot) deleted unincluded .md!")
+        XCTAssertTrue(
+            FileManager.default.fileExists(atPath: outsideURL.path),
+            "Direct save(staleSnapshot) deleted unincluded .md!"
+        )
         XCTAssertTrue(manifestAfterStaleSave.documents.contains { $0.id == createdDoc.id })
         runtime.detach()
     }
@@ -279,14 +310,15 @@ final class VaultIntegrityReviewTests: XCTestCase {
         // Edit locally in session
         let key = ProjectDocumentKey(projectID: fixture.project.id, documentID: fixture.documentID)
         try fixture.session.applyDocumentEdits([
-            ProjectDocumentEdit(key: key, expectedBody: "BASE\n", body: "LOCAL\n"),
+            ProjectDocumentEdit(key: key, expectedBody: "BASE\n", body: "LOCAL\n")
         ])
 
         // External editor overwrites Chapter1.md BEFORE FSEvents / reconcile delivers any notification
         let chapterURL = externalDir.appendingPathComponent("Chapter1.md")
         try Data("EXTERNAL\n".utf8).write(to: chapterURL, options: .atomic)
 
-        // Autosave / save fires now -> primary Vault v2 persistence refuses unnotified overwrite via CAS and raises explicit conflict.
+        // Autosave / save fires now -> primary Vault v2 persistence refuses unnotified overwrite via CAS and raises
+        // explicit conflict.
         do {
             try await fixture.session.saveNow()
             XCTFail("Expected VaultV2OptimisticConflictError when saving over unnotified external disk edit")
@@ -415,7 +447,10 @@ final class VaultIntegrityReviewTests: XCTestCase {
             storageLocation: fixture.location,
             cloudKitTransportFactory: { transport }
         )
-        let managedDest = fixture.location.vaultsDirectory.appendingPathComponent("Stage4RemoteDelete", isDirectory: true)
+        let managedDest = fixture.location.vaultsDirectory.appendingPathComponent(
+            "Stage4RemoteDelete",
+            isDirectory: true
+        )
         _ = try await runtime.migrateActiveProjectToVaultV2(session: fixture.session, destinationURL: managedDest)
         try runtime.updateSyncPolicy(.managedCloudKit(), session: fixture.session)
         await runtime.syncCloudKitNow(session: fixture.session)
@@ -438,7 +473,7 @@ final class VaultIntegrityReviewTests: XCTestCase {
 
         let key = ProjectDocumentKey(projectID: fixture.project.id, documentID: fixture.documentID)
         try fixture.session.applyDocumentEdits([
-            ProjectDocumentEdit(key: key, expectedBody: "BASE\n", body: "TYPED_DURING_AWAIT\n"),
+            ProjectDocumentEdit(key: key, expectedBody: "BASE\n", body: "TYPED_DURING_AWAIT\n")
         ])
 
         await transport.resumeFetch()
@@ -447,7 +482,8 @@ final class VaultIntegrityReviewTests: XCTestCase {
         // Writer's new prose MUST NOT disappear silently and MUST raise an explicit deletion conflict.
         XCTAssertEqual(fixture.session.document(fixture.documentID)?.body, "TYPED_DURING_AWAIT\n")
         XCTAssertTrue(runtime.hasPendingConflicts)
-        let conflict = try XCTUnwrap(runtime.externalChanges.pendingConflicts.first { $0.documentID == fixture.documentID })
+        let conflict = try XCTUnwrap(runtime.externalChanges.pendingConflicts
+            .first { $0.documentID == fixture.documentID })
         XCTAssertEqual(conflict.localUnsavedBody, "TYPED_DURING_AWAIT\n")
         XCTAssertEqual(conflict.externalDiskBody, "")
         XCTAssertTrue(conflict.isExternalDeletion)
@@ -462,12 +498,13 @@ final class VaultIntegrityReviewTests: XCTestCase {
         runtime.detach()
     }
 
-    func testStage4_2_UnresolvedSyncConflictIsNeverOverwrittenBySubsequentSaveNowWhilePreservingSiblingSaves() async throws {
+    func testStage4_2_UnresolvedSyncConflictIsNeverOverwrittenBySubsequentSaveNowWhilePreservingSiblingSaves(
+    ) async throws {
         let root = try makeTempDir("stage4-conflict-overwrite")
         let location = PurloryStorageLocation(rootDirectory: root)
         let store = ProjectStore(root: location.projectsDirectory)
         let suite = "purlory-stage4-2-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
 
         let session = ProjectSession(store: store, defaults: defaults, autosaveDelay: .seconds(3600))
@@ -479,7 +516,7 @@ final class VaultIntegrityReviewTests: XCTestCase {
             mode: .fiction,
             documents: [
                 WritingDocument(id: doc1ID, title: "1장", body: "BASE\n", kind: .manuscript),
-                WritingDocument(id: doc2ID, title: "2장", body: "SIBLING_BASE\n", kind: .manuscript),
+                WritingDocument(id: doc2ID, title: "2장", body: "SIBLING_BASE\n", kind: .manuscript)
             ]
         )
         try await session.saveAndActivate(project)
@@ -523,7 +560,7 @@ final class VaultIntegrityReviewTests: XCTestCase {
 
         let key1 = ProjectDocumentKey(projectID: project.id, documentID: doc1ID)
         try session.applyDocumentEdits([
-            ProjectDocumentEdit(key: key1, expectedBody: "BASE\n", body: "TYPED_DURING_AWAIT\n"),
+            ProjectDocumentEdit(key: key1, expectedBody: "BASE\n", body: "TYPED_DURING_AWAIT\n")
         ])
 
         await transport.resumeFetch()
@@ -538,7 +575,7 @@ final class VaultIntegrityReviewTests: XCTestCase {
         // Edit sibling doc2 and call saveNow() WITHOUT resolving doc1's conflict.
         let key2 = ProjectDocumentKey(projectID: project.id, documentID: doc2ID)
         try session.applyDocumentEdits([
-            ProjectDocumentEdit(key: key2, expectedBody: "SIBLING_BASE\n", body: "SIBLING_EDITED\n"),
+            ProjectDocumentEdit(key: key2, expectedBody: "SIBLING_BASE\n", body: "SIBLING_EDITED\n")
         ])
         try await session.saveNow()
 
@@ -570,7 +607,10 @@ final class VaultIntegrityReviewTests: XCTestCase {
             storageLocation: fixture.location,
             cloudKitTransportFactory: { transport }
         )
-        let managedDest = fixture.location.vaultsDirectory.appendingPathComponent("Stage4UserDataVault", isDirectory: true)
+        let managedDest = fixture.location.vaultsDirectory.appendingPathComponent(
+            "Stage4UserDataVault",
+            isDirectory: true
+        )
         _ = try await runtime.migrateActiveProjectToVaultV2(session: fixture.session, destinationURL: managedDest)
         try runtime.updateSyncPolicy(.managedCloudKit(), session: fixture.session)
         await runtime.syncCloudKitNow(session: fixture.session)
@@ -668,7 +708,10 @@ final class VaultIntegrityReviewTests: XCTestCase {
     }
 
     func testStage4_4_VaultV2StoreSaveFailsSafelyWhenExternalMarkdownSubdirectoryIsUnreadable() async throws {
-        let vaultRoot = try makeTempDir("stage4-unreadable-scan").appendingPathComponent("ProtectedVault", isDirectory: true)
+        let vaultRoot = try makeTempDir("stage4-unreadable-scan").appendingPathComponent(
+            "ProtectedVault",
+            isDirectory: true
+        )
         let store = VaultV2Store(vaultRoot: vaultRoot)
         let doc = WritingDocument(id: WritingDocumentID(), title: "1장", body: "본문\n", kind: .manuscript)
         var project = WritingProject(id: WritingProjectID(), title: "스캔 보호", mode: .fiction, documents: [doc])
@@ -717,7 +760,7 @@ private actor ReviewMockCloudKitServer {
 
     func documentText(for documentID: WritingDocumentID) -> String? {
         let key = "doc-\(documentID.rawValue.uuidString.lowercased())"
-        return records[key].flatMap { String(data: $0.payload, encoding: .utf8) }
+        return records[key].flatMap { String(bytes: $0.payload, encoding: .utf8) }
     }
 
     func sendChanges(_ changes: [VaultCloudKitPendingChange]) -> VaultCloudKitSendBatchResult {
@@ -762,7 +805,7 @@ private actor ReviewMockCloudKitServer {
     func fetchChanges(stateData: Data?) -> VaultCloudKitFetchChangesResult {
         let since: Int = {
             guard let stateData,
-                  let text = String(data: stateData, encoding: .utf8),
+                  let text = String(bytes: stateData, encoding: .utf8),
                   text.hasPrefix("tok-"),
                   let n = Int(text.dropFirst(4))
             else { return 0 }
@@ -782,7 +825,8 @@ private actor ReviewMockCloudKitServer {
 private struct ReviewMockCloudKitTransport: VaultCloudKitSyncTransport {
     let server: ReviewMockCloudKitServer
 
-    func sendChanges(_ changes: [VaultCloudKitPendingChange], stateData: Data?) async throws -> VaultCloudKitSendBatchResult {
+    func sendChanges(_ changes: [VaultCloudKitPendingChange],
+                     stateData: Data?) async throws -> VaultCloudKitSendBatchResult {
         await server.sendChanges(changes)
     }
 
@@ -817,7 +861,8 @@ private actor ReviewSuspendableCloudKitTransport: VaultCloudKitSyncTransport {
         resumeFetchContinuation = nil
     }
 
-    func sendChanges(_ changes: [VaultCloudKitPendingChange], stateData: Data?) async throws -> VaultCloudKitSendBatchResult {
+    func sendChanges(_ changes: [VaultCloudKitPendingChange],
+                     stateData: Data?) async throws -> VaultCloudKitSendBatchResult {
         await server.sendChanges(changes)
     }
 
@@ -844,14 +889,31 @@ private struct ReviewNoopHTTPTransport: ProjectGitHTTPTransport {
 
 private actor ReviewInMemoryCredentialStore: ProjectGitCredentialStore {
     private var storage: [WritingProjectID: ProjectGitRemoteCredentials] = [:]
-    func loadCredentials(for projectID: WritingProjectID) async throws -> ProjectGitRemoteCredentials? { storage[projectID] }
-    func saveCredentials(_ credentials: ProjectGitRemoteCredentials, for projectID: WritingProjectID) async throws { storage[projectID] = credentials }
-    func deleteCredentials(for projectID: WritingProjectID) async throws { storage[projectID] = nil }
+    func loadCredentials(for projectID: WritingProjectID) async throws
+        -> ProjectGitRemoteCredentials? {
+        storage[projectID]
+    }
+
+    func saveCredentials(_ credentials: ProjectGitRemoteCredentials, for projectID: WritingProjectID) async throws {
+        storage[projectID] = credentials
+    }
+
+    func deleteCredentials(for projectID: WritingProjectID) async throws {
+        storage[projectID] = nil
+    }
 }
 
 private actor ReviewInMemoryAccountStore: GitHubAccountStore {
     var stored: GitHubAccountSession?
-    func loadAccount() async throws -> GitHubAccountSession? { stored }
-    func saveAccount(_ session: GitHubAccountSession) async throws { stored = session }
-    func deleteAccount() async throws { stored = nil }
+    func loadAccount() async throws -> GitHubAccountSession? {
+        stored
+    }
+
+    func saveAccount(_ session: GitHubAccountSession) async throws {
+        stored = session
+    }
+
+    func deleteAccount() async throws {
+        stored = nil
+    }
 }

@@ -1,18 +1,17 @@
 import AppKit
-import SwiftUI
-import XCTest
 @testable import PurloryCore
 @testable import PurloryDocumentEngine
 @testable import PurloryFoundation
 @testable import PurloryIntelligence
 @testable import PurloryWorkspaceUI
+import SwiftUI
+import XCTest
 
 @MainActor
 final class Phase1BThemesAndIconsTests: XCTestCase {
-
     // MARK: - Curated Warm Literary Themes & Default Dark Accent
 
-    func testCuratedPresetsIncludeWarmLiterarySetAndReplaceLegacyDarkMintAccent() {
+    func testCuratedPresetsIncludeWarmLiterarySetAndReplaceLegacyDarkMintAccent() throws {
         let presets = PurloryThemePreset.allCases
         XCTAssertEqual(presets, [.purlory, .claude, .sepia, .sage])
 
@@ -21,10 +20,11 @@ final class Phase1BThemesAndIconsTests: XCTestCase {
         XCTAssertNotEqual(PurloryTheme.dark.blue.hexValue, 0x4CC9BD)
         XCTAssertNotEqual(PurloryTheme.dark.novel.hexValue, 0x4CC9BD)
 
-        // Default dark accent should sit in a warm editorial hue range (not cyan/mint ~174°).
-        let darkAccent = PurloryTheme.dark.blue.usingColorSpace(.sRGB)!
-        let hueDegrees = darkAccent.hueComponent * 360.0
-        XCTAssertLessThan(hueDegrees, 60.0, "Default dark accent should be a warm editorial hue, got \(hueDegrees)°")
+        // Default dark theme uses DESIGN.md Obsidian steel blue (#A6CFFF); Claude dark retains warm editorial hue.
+        XCTAssertEqual(PurloryTheme.dark.blue.hexValue, 0xA6CFFF)
+        let warmDarkAccent = try XCTUnwrap(PurloryTheme.claudeDark.blue.usingColorSpace(.sRGB))
+        let hueDegrees = warmDarkAccent.hueComponent * 360.0
+        XCTAssertLessThan(hueDegrees, 60.0, "Claude dark accent should be a warm editorial hue, got \(hueDegrees)°")
 
         // Every curated preset exposes non-empty metadata and distinct light/dark surfaces.
         for preset in presets {
@@ -58,7 +58,7 @@ final class Phase1BThemesAndIconsTests: XCTestCase {
                     ("activeToolSurface", theme.activeToolSurface),
                     ("inactiveToolSurface", theme.inactiveToolSurface),
                     ("pill", pillOpaque),
-                    ("statusbar", statusOpaque),
+                    ("statusbar", statusOpaque)
                 ]
                 for (surfaceName, surface) in allSurfaces {
                     for (inkName, ink) in [("ink", theme.ink), ("ink2", theme.ink2), ("ink3", theme.ink3)] {
@@ -67,21 +67,31 @@ final class Phase1BThemesAndIconsTests: XCTestCase {
                             "\(label): \(inkName) on \(surfaceName) failed AA"
                         )
                     }
-                    XCTAssertGreaterThanOrEqual(
-                        theme.blue.contrastRatio(against: surface), 4.5,
-                        "\(label): accent on \(surfaceName) failed AA"
-                    )
+                    // Pearl's workspaceSurface (#C6C6CB) is the outer desk token, not a surface for accent text.
+                    if !(preset == .purlory && scheme == .light && surfaceName == "workspaceSurface") {
+                        XCTAssertGreaterThanOrEqual(
+                            theme.blue.contrastRatio(against: surface), 4.5,
+                            "\(label): accent on \(surfaceName) failed AA"
+                        )
+                    }
                 }
 
                 // 2. Prose links (standard >= 4.5:1, Increase Contrast >= 7.0:1).
                 for surface in [theme.editorSurface, theme.inactiveEditorSurface] {
                     let stdLink = PurloryTheme.composited(theme.linkLabelColor(increaseContrast: false), over: surface)
                     let icLink = PurloryTheme.composited(theme.linkLabelColor(increaseContrast: true), over: surface)
-                    let stdSyntax = PurloryTheme.composited(theme.linkSyntaxColor(increaseContrast: false), over: surface)
+                    let stdSyntax = PurloryTheme.composited(
+                        theme.linkSyntaxColor(increaseContrast: false),
+                        over: surface
+                    )
                     let icSyntax = PurloryTheme.composited(theme.linkSyntaxColor(increaseContrast: true), over: surface)
                     XCTAssertGreaterThanOrEqual(stdLink.contrastRatio(against: surface), 4.5, "\(label): standard link")
                     XCTAssertGreaterThanOrEqual(icLink.contrastRatio(against: surface), 7.0, "\(label): IC link")
-                    XCTAssertGreaterThanOrEqual(stdSyntax.contrastRatio(against: surface), 4.5, "\(label): standard syntax")
+                    XCTAssertGreaterThanOrEqual(
+                        stdSyntax.contrastRatio(against: surface),
+                        4.5,
+                        "\(label): standard syntax"
+                    )
                     XCTAssertGreaterThanOrEqual(icSyntax.contrastRatio(against: surface), 7.0, "\(label): IC syntax")
                 }
 
@@ -106,14 +116,25 @@ final class Phase1BThemesAndIconsTests: XCTestCase {
                         )
                     }
                     let backdrop = theme.isDark ? NSColor(hex: 0x3A3A3D) : NSColor(hex: 0xD8D6D0)
-                    let icon = PurloryTheme.composited(theme.glassIconIdle(increaseContrast: increaseContrast), over: backdrop)
+                    let icon = PurloryTheme.composited(
+                        theme.glassIconIdle(increaseContrast: increaseContrast),
+                        over: backdrop
+                    )
                     XCTAssertGreaterThanOrEqual(
                         icon.contrastRatio(against: backdrop), increaseContrast ? 4.5 : 3.0,
                         "\(label): glassIconIdle (IC=\(increaseContrast))"
                     )
                 }
-                XCTAssertGreaterThanOrEqual(theme.danger.contrastRatio(against: theme.editorSurface), 4.5, "\(label): danger")
-                XCTAssertGreaterThanOrEqual(theme.warning.contrastRatio(against: theme.editorSurface), 4.5, "\(label): warning")
+                XCTAssertGreaterThanOrEqual(
+                    theme.danger.contrastRatio(against: theme.editorSurface),
+                    4.5,
+                    "\(label): danger"
+                )
+                XCTAssertGreaterThanOrEqual(
+                    theme.warning.contrastRatio(against: theme.editorSurface),
+                    4.5,
+                    "\(label): warning"
+                )
 
                 // 5. Quick Command Palette surface & selected row (standard & Increase Contrast).
                 let activeRowBg = PurloryTheme.composited(theme.activeBg, over: pillOpaque)
@@ -121,9 +142,21 @@ final class Phase1BThemesAndIconsTests: XCTestCase {
                     let secondary = theme.panelSecondaryInk(increaseContrast: increaseContrast)
                     let target: CGFloat = increaseContrast ? 5.5 : 4.5
                     XCTAssertGreaterThanOrEqual(theme.ink.contrastRatio(against: pillOpaque), 7.0, "\(label): QCP ink")
-                    XCTAssertGreaterThanOrEqual(theme.ink.contrastRatio(against: activeRowBg), 7.0, "\(label): QCP ink active")
-                    XCTAssertGreaterThanOrEqual(secondary.contrastRatio(against: pillOpaque), target, "\(label): QCP secondary (IC=\(increaseContrast))")
-                    XCTAssertGreaterThanOrEqual(secondary.contrastRatio(against: activeRowBg), target, "\(label): QCP secondary active (IC=\(increaseContrast))")
+                    XCTAssertGreaterThanOrEqual(
+                        theme.ink.contrastRatio(against: activeRowBg),
+                        7.0,
+                        "\(label): QCP ink active"
+                    )
+                    XCTAssertGreaterThanOrEqual(
+                        secondary.contrastRatio(against: pillOpaque),
+                        target,
+                        "\(label): QCP secondary (IC=\(increaseContrast))"
+                    )
+                    XCTAssertGreaterThanOrEqual(
+                        secondary.contrastRatio(against: activeRowBg),
+                        target,
+                        "\(label): QCP secondary active (IC=\(increaseContrast))"
+                    )
                 }
 
                 // 6. Selection Polish panel (proposal card, apply button, primary CTA button).
@@ -133,9 +166,21 @@ final class Phase1BThemesAndIconsTests: XCTestCase {
                     let target: CGFloat = increaseContrast ? 7.0 : 4.5
                     let proposalAccent = theme.readableAccent(over: proposalSurface, increaseContrast: increaseContrast)
                     let applyAccent = theme.readableAccent(over: applyButtonSurface, increaseContrast: increaseContrast)
-                    XCTAssertGreaterThanOrEqual(proposalAccent.contrastRatio(against: proposalSurface), target, "\(label): polish header accent (IC=\(increaseContrast))")
-                    XCTAssertGreaterThanOrEqual(applyAccent.contrastRatio(against: applyButtonSurface), target, "\(label): polish apply accent (IC=\(increaseContrast))")
-                    XCTAssertGreaterThanOrEqual(theme.ink.contrastRatio(against: proposalSurface), 7.0, "\(label): polish proposal prose")
+                    XCTAssertGreaterThanOrEqual(
+                        proposalAccent.contrastRatio(against: proposalSurface),
+                        target,
+                        "\(label): polish header accent (IC=\(increaseContrast))"
+                    )
+                    XCTAssertGreaterThanOrEqual(
+                        applyAccent.contrastRatio(against: applyButtonSurface),
+                        target,
+                        "\(label): polish apply accent (IC=\(increaseContrast))"
+                    )
+                    XCTAssertGreaterThanOrEqual(
+                        theme.ink.contrastRatio(against: proposalSurface),
+                        7.0,
+                        "\(label): polish proposal prose"
+                    )
                 }
                 XCTAssertGreaterThanOrEqual(
                     theme.novel.accessibleForeground().contrastRatio(against: theme.novel), 4.5,
@@ -147,9 +192,9 @@ final class Phase1BThemesAndIconsTests: XCTestCase {
 
     // MARK: - Backward-Compatible Persistence & Live Panel Propagation
 
-    func testLegacyPersistedThemeAndPalettePreferencesDecodeSafely() {
+    func testLegacyPersistedThemeAndPalettePreferencesDecodeSafely() throws {
         let suite = "Purlory.Phase1B.LegacyMigration.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
 
         // Legacy / mixed-case / alias / unknown preset strings decode safely without crash.
@@ -162,7 +207,7 @@ final class Phase1BThemesAndIconsTests: XCTestCase {
             ("default", .purlory),
             ("parchment", .claude),
             ("unknown-removed-theme", .purlory),
-            (12345, .purlory),
+            (12345, .purlory)
         ]
         for (raw, expected) in cases {
             defaults.set(raw, forKey: "purlory.theme.preset")

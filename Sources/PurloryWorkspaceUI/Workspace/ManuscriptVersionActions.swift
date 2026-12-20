@@ -1,9 +1,9 @@
 import AppKit
 import Foundation
-import PurloryFoundation
-import PurloryStorage
 import PurloryDocumentEngine
+import PurloryFoundation
 import PurloryIntelligence
+import PurloryStorage
 
 @MainActor enum ManuscriptVersionActions {
     private static var inFlightDocuments: Set<ProjectDocumentKey> = []
@@ -63,17 +63,25 @@ import PurloryIntelligence
         additionalParentID: UUID? = nil
     ) async throws -> ManuscriptVersion {
         guard session.isEditorEditable, let source = session.selectedDocumentSnapshot,
-              requests.editor(for: source.identity.key)?.hasMarkedText() != true else { throw ProjectSessionError.staleRuntime }
+              requests.editor(for: source.identity.key)?.hasMarkedText() != true
+        else { throw ProjectSessionError.staleRuntime }
         guard source.kind == .manuscript else { throw ManuscriptVersionError.unsupportedDocumentKind }
         if let editor = requests.editor(for: source.identity.key),
            !editor.serialize().utf16.elementsEqual(source.body.utf16) { throw ProjectSessionError.staleRuntime }
 
         let expectedIdentity = source.identity
         let expectedEpoch = session.activationEpoch
-        var branchState = try ManuscriptBranchState.loadValid(in: source.userData, documentID: source.identity.key.documentID)
-        let targetBranch = (branchName?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
+        var branchState = try ManuscriptBranchState.loadValid(
+            in: source.userData,
+            documentID: source.identity.key.documentID
+        )
+        let targetBranch = (branchName?.trimmingCharacters(in: .whitespacesAndNewlines))
+            .flatMap { $0.isEmpty ? nil : $0 }
             ?? branchState.activeBranch
-        let existingVersions = try ManuscriptVersion.list(in: source.userData, documentID: source.identity.key.documentID)
+        let existingVersions = try ManuscriptVersion.list(
+            in: source.userData,
+            documentID: source.identity.key.documentID
+        )
         var parentIDs: [UUID] = []
         if let head = branchState.resolveDocumentHead(for: targetBranch, in: existingVersions) {
             parentIDs.append(head.id)
@@ -156,11 +164,18 @@ import PurloryIntelligence
         guard !trimmed.isEmpty else { throw ManuscriptVersionError.duplicateBranchName }
         guard session.isEditorEditable, let source = session.selectedDocumentSnapshot,
               source.kind == .manuscript,
-              requests.editor(for: source.identity.key)?.hasMarkedText() != true else { throw ProjectSessionError.staleRuntime }
+              requests.editor(for: source.identity.key)?.hasMarkedText() != true
+        else { throw ProjectSessionError.staleRuntime }
 
         return try await withDocumentLock(source.identity.key) {
-            let branchState = try ManuscriptBranchState.loadValid(in: source.userData, documentID: source.identity.key.documentID)
-            let existingVersions = try ManuscriptVersion.list(in: source.userData, documentID: source.identity.key.documentID)
+            let branchState = try ManuscriptBranchState.loadValid(
+                in: source.userData,
+                documentID: source.identity.key.documentID
+            )
+            let existingVersions = try ManuscriptVersion.list(
+                in: source.userData,
+                documentID: source.identity.key.documentID
+            )
             let allBranchNames = Set(branchState.branches.map(\.name)).union(existingVersions.map(\.branchName))
             guard !allBranchNames.contains(trimmed) else { throw ManuscriptVersionError.duplicateBranchName }
 
@@ -169,7 +184,7 @@ import PurloryIntelligence
             var resolvedBase: ManuscriptVersion? = explicitBase
 
             if let explicitBase {
-                if currentHead == nil || !currentHead!.text.utf8.elementsEqual(source.body.utf8) {
+                if currentHead?.text.utf8.elementsEqual(source.body.utf8) != true {
                     _ = try await captureUnlocked(
                         session: session,
                         requests: requests,
@@ -231,15 +246,21 @@ import PurloryIntelligence
 
         try await withDocumentLock(source.identity.key) {
             let expectedEpoch = session.activationEpoch
-            let branchState = try ManuscriptBranchState.loadValid(in: source.userData, documentID: source.identity.key.documentID)
-            let existingVersions = try ManuscriptVersion.list(in: source.userData, documentID: source.identity.key.documentID)
+            let branchState = try ManuscriptBranchState.loadValid(
+                in: source.userData,
+                documentID: source.identity.key.documentID
+            )
+            let existingVersions = try ManuscriptVersion.list(
+                in: source.userData,
+                documentID: source.identity.key.documentID
+            )
             guard var targetVersion = branchState.resolveDocumentHead(for: targetBranch, in: existingVersions) else {
                 throw ManuscriptVersionError.unknownBranch
             }
 
             let currentHead = branchState.resolveDocumentHead(for: branchState.activeBranch, in: existingVersions)
             if branchState.activeBranch != targetBranch {
-                if currentHead == nil || !currentHead!.text.utf8.elementsEqual(source.body.utf8) {
+                if currentHead?.text.utf8.elementsEqual(source.body.utf8) != true {
                     _ = try await captureUnlocked(
                         session: session,
                         requests: requests,
@@ -290,13 +311,20 @@ import PurloryIntelligence
         from sourceBranch: String,
         in source: ProjectDocumentSnapshot
     ) throws -> (merge: ManuscriptThreeWayMerge, sourceHead: ManuscriptVersion, base: ManuscriptVersion?) {
-        let branchState = try ManuscriptBranchState.loadValid(in: source.userData, documentID: source.identity.key.documentID)
+        let branchState = try ManuscriptBranchState.loadValid(
+            in: source.userData,
+            documentID: source.identity.key.documentID
+        )
         let versions = try ManuscriptVersion.list(in: source.userData, documentID: source.identity.key.documentID)
         guard let sourceHead = branchState.resolveDocumentHead(for: sourceBranch, in: versions) else {
             throw ManuscriptVersionError.unknownBranch
         }
         let currentHead = branchState.resolveDocumentHead(for: branchState.activeBranch, in: versions)
-        let base = currentHead.flatMap { ManuscriptVersion.lowestCommonAncestor(of: $0.id, and: sourceHead.id, in: versions) }
+        let base = currentHead.flatMap { ManuscriptVersion.lowestCommonAncestor(
+            of: $0.id,
+            and: sourceHead.id,
+            in: versions
+        ) }
         let merge = ManuscriptThreeWayMerge.merge(base: base?.text, ours: source.body, theirs: sourceHead.text)
         return (merge, sourceHead, base)
     }
@@ -325,7 +353,10 @@ import PurloryIntelligence
                 throw ProjectSessionError.staleRuntime
             }
             let mergedBody = merge.resolvedText(using: resolutions)
-            let branchState = try ManuscriptBranchState.loadValid(in: source.userData, documentID: source.identity.key.documentID)
+            let branchState = try ManuscriptBranchState.loadValid(
+                in: source.userData,
+                documentID: source.identity.key.documentID
+            )
             if !source.body.utf8.elementsEqual(mergedBody.utf8) {
                 try WorkspaceDocumentTransaction.perform([.init(
                     key: source.identity.key,
@@ -343,7 +374,8 @@ import PurloryIntelligence
         }
     }
 
-    /// Captures a quick note into a project `.note` document without switching the active manuscript tab or losing editor focus.
+    /// Captures a quick note into a project `.note` document without switching the active manuscript tab or losing
+    /// editor focus.
     @discardableResult static func appendQuickNote(
         _ noteText: String,
         session: ProjectSession,
@@ -357,7 +389,8 @@ import PurloryIntelligence
         let contextPrefix = session.selectedDocument.map { "[\($0.title)] " } ?? ""
         let entryLine = "- \(contextPrefix)\(trimmed)"
 
-        if let existingNote = project.documents.first(where: { $0.kind == .note && !project.trashedDocumentIDs.contains($0.id) }) {
+        if let existingNote = project.documents
+            .first(where: { $0.kind == .note && !project.trashedDocumentIDs.contains($0.id) }) {
             let separator = existingNote.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : "\n"
             let updatedBody = existingNote.body + separator + entryLine + "\n"
             try session.applyDocumentEdits([ProjectDocumentEdit(
@@ -501,9 +534,11 @@ import PurloryIntelligence
                 branch: validated.branch,
                 username: validated.username,
                 autoBackupPolicy: config.autoBackupPolicy,
-                lastPushedCommitSHA: existing?.remoteURL == validated.normalizedURLString && existing?.branch == validated.branch
+                lastPushedCommitSHA: existing?.remoteURL == validated.normalizedURLString && existing?
+                    .branch == validated.branch
                     ? existing?.lastPushedCommitSHA : nil,
-                lastPushedAt: existing?.remoteURL == validated.normalizedURLString && existing?.branch == validated.branch
+                lastPushedAt: existing?.remoteURL == validated.normalizedURLString && existing?.branch == validated
+                    .branch
                     ? existing?.lastPushedAt : nil,
                 authMethod: config.authMethod
             )
@@ -734,7 +769,8 @@ import PurloryIntelligence
         )
     }
 
-    /// Flushes active manuscript edits and pushes all non-trashed project manuscripts to the configured HTTPS Git remote.
+    /// Flushes active manuscript edits and pushes all non-trashed project manuscripts to the configured HTTPS Git
+    /// remote.
     @discardableResult static func pushToRemote(
         message: String = "",
         conflictPolicy: ProjectGitPushConflictPolicy = .failIfDiverged,
@@ -825,10 +861,16 @@ import PurloryIntelligence
     private var applied = true
     private final class ManagerReference {
         weak var value: UndoManager?
-        init(_ value: UndoManager) { self.value = value }
+        init(_ value: UndoManager) {
+            self.value = value
+        }
     }
+
     private var managers: [ManagerReference] = []
-    private struct Position { let selection: NSRange; let scroll: CGPoint }
+    private struct Position { let selection: NSRange
+        let scroll: CGPoint
+    }
+
     private var beforePosition: Position?
     private var afterPosition: Position?
 
@@ -886,9 +928,9 @@ import PurloryIntelligence
         }
         self.session = session
         self.requests = requests
-        self.epoch = session.activationEpoch
+        epoch = session.activationEpoch
         self.key = key
-        self.beforeBody = document.body
+        beforeBody = document.body
         self.afterBody = afterBody
         self.beforeBranchState = beforeBranchState
         self.afterBranchState = afterBranchState
@@ -974,8 +1016,10 @@ import PurloryIntelligence
         if enabled { manager?.enableUndoRegistration() }
         if let position {
             editor.restoreSelection(to: position.selection)
-            editor.enclosingScrollView?.contentView.scroll(to: position.scroll)
-            editor.enclosingScrollView?.reflectScrolledClipView(editor.enclosingScrollView!.contentView)
+            if let scrollView = editor.enclosingScrollView {
+                scrollView.contentView.scroll(to: position.scroll)
+                scrollView.reflectScrolledClipView(scrollView.contentView)
+            }
         }
     }
 }

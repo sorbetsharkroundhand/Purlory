@@ -13,7 +13,9 @@ package struct WriterDocumentReader {
         let nextBytes = snapshot.userData[WriterDocumentData.key(for: nextKey.documentID)]
         if key == nextKey, bytes == nextBytes, let result { return try result.get() }
         let decoded = Result { try WriterDocumentData.decode(nextBytes, documentID: nextKey.documentID) }
-        key = nextKey; bytes = nextBytes; result = decoded
+        key = nextKey
+        bytes = nextBytes
+        result = decoded
         return try decoded.get()
     }
 }

@@ -1,11 +1,11 @@
-import Observation
 import Combine
 import Foundation
-import PurloryFoundation
-import PurloryStorage
+import Observation
 import PurloryDocumentEngine
+import PurloryFoundation
 import PurloryInference
 import PurloryIntelligence
+import PurloryStorage
 
 /// Sole mutable in-memory owner for the active writing project.
 ///
@@ -16,19 +16,35 @@ import PurloryIntelligence
 public final class ProjectSession {
     // Native consumers need synchronous value events before ownership changes.
     private let _activeProjectEvents = CurrentValueSubject<WritingProject?, Never>(nil)
-    var activeProjectChanges: AnyPublisher<WritingProject?, Never> { _activeProjectEvents.eraseToAnyPublisher() }
+    var activeProjectChanges: AnyPublisher<WritingProject?, Never> {
+        _activeProjectEvents.eraseToAnyPublisher()
+    }
+
     private let _runtimeIdentityEvents = CurrentValueSubject<ProjectRuntimeIdentity?, Never>(nil)
-    var runtimeIdentityChanges: AnyPublisher<ProjectRuntimeIdentity?, Never> { _runtimeIdentityEvents.eraseToAnyPublisher() }
+    var runtimeIdentityChanges: AnyPublisher<ProjectRuntimeIdentity?, Never> {
+        _runtimeIdentityEvents.eraseToAnyPublisher()
+    }
+
     private let _isTransitioningEvents = CurrentValueSubject<Bool, Never>(false)
-    var isTransitioningChanges: AnyPublisher<Bool, Never> { _isTransitioningEvents.eraseToAnyPublisher() }
+    var isTransitioningChanges: AnyPublisher<Bool, Never> {
+        _isTransitioningEvents.eraseToAnyPublisher()
+    }
+
     private let _phaseEvents = CurrentValueSubject<ProjectSessionPhase, Never>(.loading)
-    var phaseChanges: AnyPublisher<ProjectSessionPhase, Never> { _phaseEvents.eraseToAnyPublisher() }
+    var phaseChanges: AnyPublisher<ProjectSessionPhase, Never> {
+        _phaseEvents.eraseToAnyPublisher()
+    }
+
     private let _workspaceModeEvents = CurrentValueSubject<WorkspaceMode, Never>(.write)
-    var workspaceModeChanges: AnyPublisher<WorkspaceMode, Never> { _workspaceModeEvents.eraseToAnyPublisher() }
+    var workspaceModeChanges: AnyPublisher<WorkspaceMode, Never> {
+        _workspaceModeEvents.eraseToAnyPublisher()
+    }
 
     @ObservationIgnored private var projectValue: WritingProject?
     public private(set) var activeProject: WritingProject? {
-        get { access(keyPath: \.activeProject); return projectValue }
+        get { access(keyPath: \.activeProject)
+            return projectValue
+        }
         set { publishProject(newValue, metadataChanged: true) }
     }
 
@@ -47,18 +63,30 @@ public final class ProjectSession {
             } else { projectValue = project }
         }
     }
+
     public private(set) var selectedDocumentID: WritingDocumentID?
-    public private(set) var workspaceMode: WorkspaceMode = .write { willSet { _workspaceModeEvents.send(newValue) } }
-    public private(set) var phase: ProjectSessionPhase = .loading { willSet { _phaseEvents.send(newValue) } }
+    public private(set) var workspaceMode: WorkspaceMode = .write {
+        willSet { _workspaceModeEvents.send(newValue) }
+    }
+
+    public private(set) var phase: ProjectSessionPhase = .loading {
+        willSet { _phaseEvents.send(newValue) }
+    }
+
     public private(set) var savePhase: ProjectSavePhase = .saved
-    public private(set) var runtimeIdentity: ProjectRuntimeIdentity? { willSet { _runtimeIdentityEvents.send(newValue) } }
+    public private(set) var runtimeIdentity: ProjectRuntimeIdentity? {
+        willSet { _runtimeIdentityEvents.send(newValue) }
+    }
+
     public private(set) var assetCatalog: ProjectAssetCatalog?
     public private(set) var recentProjects: [RecentProjectSummary] = []
     public private(set) var lastErrorMessage: String?
     /// `false` means persistence scope is still unknown; callers must not assume legacy.
     public private(set) var hasLoadedActiveProject = false
     /// Generic mutation gate exposed so native editor bridges can mirror ownership transitions.
-    public private(set) var isTransitioning = false { willSet { _isTransitioningEvents.send(newValue) } }
+    public private(set) var isTransitioning = false {
+        willSet { _isTransitioningEvents.send(newValue) }
+    }
 
     @ObservationIgnored public var willTransition: (() -> Void)?
     @ObservationIgnored public var documentDidChange: ((ProjectDocumentSnapshot) -> Void)?
@@ -71,7 +99,8 @@ public final class ProjectSession {
     private let prepareProject: (@Sendable (WritingProject, ProjectStore) async throws -> WritingProject)?
     @ObservationIgnored package var persistenceBaselineProvider: (() -> [WritingDocumentID: String]?)?
     @ObservationIgnored package var conflictedDocumentIDsProvider: (() -> Set<WritingDocumentID>)?
-    @ObservationIgnored package var requiredConflictEntriesProvider: (() -> Set<VaultV2Store.ConflictJournalRequirement>)?
+    @ObservationIgnored package var requiredConflictEntriesProvider: (()
+        -> Set<VaultV2Store.ConflictJournalRequirement>)?
     private struct ScopedPendingJournalCommit {
         let projectID: WritingProjectID
         let activationEpoch: UInt64
@@ -83,8 +112,10 @@ public final class ProjectSession {
     @ObservationIgnored private var restoredRequiredConflictEntries: Set<VaultV2Store.ConflictJournalRequirement> = []
     @ObservationIgnored package var didCommitPersistence: ((WritingProject, ProjectPersistenceSaveOutcome) -> Void)?
     @ObservationIgnored package var didRefreshPartialSyncedHashes: (([WritingDocumentID: String]) -> Void)?
-    @ObservationIgnored package var didEncounterVaultConflict: ((WritingProject, VaultV2OptimisticConflictError) async -> Void)?
-    @ObservationIgnored package var didSkipConflictedDocumentsOnSave: ((WritingProject, Set<WritingDocumentID>) async throws -> Void)?
+    @ObservationIgnored package var didEncounterVaultConflict: ((WritingProject, VaultV2OptimisticConflictError) async
+        -> Void)?
+    @ObservationIgnored package var didSkipConflictedDocumentsOnSave: ((WritingProject,
+                                                                        Set<WritingDocumentID>) async throws -> Void)?
     @ObservationIgnored private var generation: UInt64 = 0
     @ObservationIgnored private var dirtyGeneration: UInt64?
     @ObservationIgnored private var dirtyBodyDocumentIDs: Set<WritingDocumentID> = []
@@ -113,8 +144,8 @@ public final class ProjectSession {
         prepareProject: (@Sendable (WritingProject, ProjectStore) async throws -> WritingProject)? = nil
     ) {
         self.store = store
-        self.activePersistence = LegacyProjectPersistence(store: store)
-        self.sourceSearchIndex = ProjectSourceIndex(store: store)
+        activePersistence = LegacyProjectPersistence(store: store)
+        sourceSearchIndex = ProjectSourceIndex(store: store)
         self.defaults = defaults
         self.autosaveDelay = autosaveDelay
         self.prepareProject = prepareProject
@@ -135,7 +166,10 @@ public final class ProjectSession {
     }
 
     /// Project-scoped presentation preferences do not belong in manuscript storage.
-    var presentationPreferences: UserDefaults { defaults }
+    var presentationPreferences: UserDefaults {
+        defaults
+    }
+
     private(set) var activationEpoch: UInt64 = 0
     private(set) var externalSourceRevision: UInt64 = 0
 
@@ -168,7 +202,8 @@ public final class ProjectSession {
               !project.documents[index].source.isSameVersion(as: source) else { return }
         project.documents[index].source = source
         publishProject(project, metadataChanged: false)
-        noteDocumentChange(); markDirty(structural: false, bodyDocumentIDs: [key.documentID])
+        noteDocumentChange()
+        markDirty(structural: false, bodyDocumentIDs: [key.documentID])
     }
 
     /// Validate every source before publishing any replacement. Selection is not a write address.
@@ -195,7 +230,8 @@ public final class ProjectSession {
         }
         externalSourceRevision &+= 1
         publishProject(project, metadataChanged: false)
-        noteDocumentChange(); markDirty(structural: false, bodyDocumentIDs: editedIDs)
+        noteDocumentChange()
+        markDirty(structural: false, bodyDocumentIDs: editedIDs)
     }
 
     func reorderDocuments(_ ids: some Sequence<WritingDocumentID>, projectID: WritingProjectID) {
@@ -205,7 +241,9 @@ public final class ProjectSession {
               Set(ids) == Set(project.documents.map(\.id)), ids != project.documents.map(\.id) else { return }
         let documents = Dictionary(uniqueKeysWithValues: project.documents.map { ($0.id, $0) })
         project.documents = ids.compactMap { documents[$0] }
-        activeProject = project; noteDocumentChange(); markDirty()
+        activeProject = project
+        noteDocumentChange()
+        markDirty()
     }
 
     public var selectedDocumentSnapshot: ProjectDocumentSnapshot? {
@@ -213,7 +251,8 @@ public final class ProjectSession {
         return ProjectDocumentSnapshot(
             identity: runtimeIdentity, title: selectedDocument.title,
             source: selectedDocument.source, kind: selectedDocument.kind, mode: activeProject.mode,
-            userData: activeProject.userData)
+            userData: activeProject.userData
+        )
     }
 
     /// Derived memory stays unscoped until active-project lookup has completed. Once
@@ -221,7 +260,8 @@ public final class ProjectSession {
     public func storyMemoryScope(for entryID: UUID) -> StoryMemoryScope? {
         guard hasLoadedActiveProject else { return nil }
         return StoryMemoryScopeResolver.resolve(
-            activeProject: activeProject, entryID: entryID)
+            activeProject: activeProject, entryID: entryID
+        )
     }
 
     /// Load and prepare the verified active project before adoption.
@@ -264,16 +304,15 @@ public final class ProjectSession {
 
             let existing = try await store.activeProject()
             let initialID = existing == nil ? try await initialProject?() : nil
-            let initial: WritingProject?
-            if let initialID { initial = try await store.load(id: initialID) }
-            else { initial = existing }
+            let initial: WritingProject? = if let initialID { try await store.load(id: initialID) }
+            else { existing }
             let candidate = try await preparedForAdoption(initial)
-            let catalog: ProjectAssetCatalog?
-            if let candidate { catalog = try await store.assetCatalog(id: candidate.id) }
-            else { catalog = nil }
-            let project: WritingProject?
-            if let initialID { project = try await store.activateInitialProject(id: initialID, expected: candidate) }
-            else { project = candidate }
+            let catalog: ProjectAssetCatalog? = if let candidate { try await store.assetCatalog(id: candidate.id) }
+            else { nil }
+            let project: WritingProject? = if let initialID { try await store.activateInitialProject(
+                id: initialID,
+                expected: candidate
+            ) } else { candidate }
             replaceSecurityScopedURL(nil)
             activePersistence = LegacyProjectPersistence(store: store)
             if let project {
@@ -419,9 +458,8 @@ public final class ProjectSession {
             }
 
             let project = try await preparedForAdoption(store.activeProject())
-            let catalog: ProjectAssetCatalog?
-            if let project { catalog = try await store.assetCatalog(id: project.id) }
-            else { catalog = nil }
+            let catalog: ProjectAssetCatalog? = if let project { try await store.assetCatalog(id: project.id) }
+            else { nil }
             releaseOwner()
             replaceSecurityScopedURL(nil)
             activePersistence = LegacyProjectPersistence(store: store)
@@ -794,8 +832,8 @@ public final class ProjectSession {
             return
         }
         guard id != selectedDocumentID,
-            !project.trashedDocumentIDs.contains(id),
-            project.documents.contains(where: { $0.id == id })
+              !project.trashedDocumentIDs.contains(id),
+              project.documents.contains(where: { $0.id == id })
         else { return }
         willTransition?()
         selectedDocumentID = id
@@ -817,9 +855,9 @@ public final class ProjectSession {
     public func updateSelectedDocumentBody(_ body: String) {
         guard !isTransitioning else { return }
         guard var project = activeProject,
-            let selectedDocumentID,
-            let index = project.documents.firstIndex(where: { $0.id == selectedDocumentID }),
-            !project.documents[index].body.utf16.elementsEqual(body.utf16)
+              let selectedDocumentID,
+              let index = project.documents.firstIndex(where: { $0.id == selectedDocumentID }),
+              !project.documents[index].body.utf16.elementsEqual(body.utf16)
         else { return }
 
         project.documents[index].body = body
@@ -893,7 +931,8 @@ public final class ProjectSession {
         guard let projectID = activeProject?.id, let selectedDocumentID else { return }
         renameDocument(
             ProjectDocumentKey(projectID: projectID, documentID: selectedDocumentID),
-            to: title)
+            to: title
+        )
     }
 
     /// Renames a captured project/document identity without changing a newer editor selection.
@@ -901,10 +940,10 @@ public final class ProjectSession {
     public func renameDocument(_ key: ProjectDocumentKey, to title: String) {
         guard !isTransitioning else { return }
         guard var project = activeProject,
-            project.id == key.projectID,
-            !project.trashedDocumentIDs.contains(key.documentID),
-            let index = project.documents.firstIndex(where: { $0.id == key.documentID }),
-            project.documents[index].title != title
+              project.id == key.projectID,
+              !project.trashedDocumentIDs.contains(key.documentID),
+              let index = project.documents.firstIndex(where: { $0.id == key.documentID }),
+              project.documents[index].title != title
         else { return }
 
         project.documents[index].title = title
@@ -936,12 +975,14 @@ public final class ProjectSession {
             id: WritingDocumentID(),
             title: title.isEmpty ? "Untitled" : title,
             body: "",
-            kind: kind)
+            kind: kind
+        )
         project.documents.append(document)
         do {
             var navigation = try ProjectNavigation.read(project)
             if let folderID {
-                guard navigation.contains(.folder(folderID), in: project) else { throw ProjectSessionError.staleRuntime }
+                guard navigation.contains(.folder(folderID), in: project)
+                else { throw ProjectSessionError.staleRuntime }
                 navigation.documentFolders[document.id] = folderID
             }
             navigation.createdDates[document.id] = Date()
@@ -980,7 +1021,8 @@ public final class ProjectSession {
         var preview = project
         try navigation.apply(edit, to: &preview)
         if let id = selectedDocumentID,
-           preview.trashedDocumentIDs.contains(id) || preview.documents.first(where: { $0.id == id })?.kind != selectedDocument?.kind {
+           preview.trashedDocumentIDs.contains(id) || preview.documents.first(where: { $0.id == id })?
+           .kind != selectedDocument?.kind {
             willTransition?()
             guard let current = activeProject, current.id == projectID else { throw ProjectSessionError.staleRuntime }
             project = current
@@ -989,8 +1031,14 @@ public final class ProjectSession {
         navigation = try ProjectNavigation.read(project)
         try navigation.apply(edit, to: &project)
         if project.documents.allSatisfy({ project.trashedDocumentIDs.contains($0.id) }) {
-            let replacement = WritingDocument(id: WritingDocumentID(), title: "Untitled", body: "", kind: selectedDocument?.kind ?? .manuscript)
-            project.documents.append(replacement); navigation.createdDates[replacement.id] = Date()
+            let replacement = WritingDocument(
+                id: WritingDocumentID(),
+                title: "Untitled",
+                body: "",
+                kind: selectedDocument?.kind ?? .manuscript
+            )
+            project.documents.append(replacement)
+            navigation.createdDates[replacement.id] = Date()
             try navigation.write(to: &project)
         }
         guard project != before else { return }
@@ -1002,11 +1050,15 @@ public final class ProjectSession {
         }
         let previousSelection = selectedDocumentID
         activeProject = project
-        if selectedDocumentID == nil || project.trashedDocumentIDs.contains(selectedDocumentID!) || !project.documents.contains(where: { $0.id == selectedDocumentID }) {
+        let selectionIsValid = selectedDocumentID.map { id in
+            !project.trashedDocumentIDs.contains(id) && project.documents.contains(where: { $0.id == id })
+        } ?? false
+        if !selectionIsValid {
             selectedDocumentID = project.documents.first { !project.trashedDocumentIDs.contains($0.id) }?.id
             if let selectedDocumentID { persistSelection(selectedDocumentID, for: project.id) }
         }
-        noteDocumentChange(); markDirty()
+        noteDocumentChange()
+        markDirty()
         registerNavigationUndo(before: before, after: project, selection: previousSelection, manager: undoManager)
     }
 
@@ -1104,7 +1156,12 @@ public final class ProjectSession {
                 navigation.trashBundles[key]?.documents.remove(id)
             }
             if project.documents.allSatisfy({ project.trashedDocumentIDs.contains($0.id) }) {
-                let replacement = WritingDocument(id: WritingDocumentID(), title: "Untitled", body: "", kind: deletedKind)
+                let replacement = WritingDocument(
+                    id: WritingDocumentID(),
+                    title: "Untitled",
+                    body: "",
+                    kind: deletedKind
+                )
                 project.documents.append(replacement)
                 navigation.createdDates[replacement.id] = Date()
             }
@@ -1115,9 +1172,10 @@ public final class ProjectSession {
         }
 
         activeProject = project
-        if selectedDocumentID == nil
-            || project.trashedDocumentIDs.contains(selectedDocumentID!)
-            || !project.documents.contains(where: { $0.id == selectedDocumentID }) {
+        let selectionIsValid = selectedDocumentID.map { id in
+            !project.trashedDocumentIDs.contains(id) && project.documents.contains(where: { $0.id == id })
+        } ?? false
+        if !selectionIsValid {
             selectedDocumentID = project.documents.first { !project.trashedDocumentIDs.contains($0.id) }?.id
             if let selectedDocumentID {
                 persistSelection(selectedDocumentID, for: project.id)
@@ -1136,10 +1194,13 @@ public final class ProjectSession {
         manager.registerUndo(withTarget: self) { owner in
             MainActor.assumeIsolated {
                 guard owner.activationEpoch == epoch, !owner.isTransitioning, let current = owner.activeProject,
-                      current.id == before.id, current.userData[ProjectNavigation.key] == after.userData[ProjectNavigation.key],
-                      current.documents.map(\.id) == after.documents.map(\.id), current.trashedDocumentIDs == after.trashedDocumentIDs else { return }
+                      current.id == before.id,
+                      current.userData[ProjectNavigation.key] == after.userData[ProjectNavigation.key],
+                      current.documents.map(\.id) == after.documents.map(\.id),
+                      current.trashedDocumentIDs == after.trashedDocumentIDs else { return }
                 let previousIDs = Set(before.documents.map(\.id))
-                guard current.documents.filter({ !previousIDs.contains($0.id) }).allSatisfy({ $0.body.isEmpty }) else { return }
+                guard current.documents.filter({ !previousIDs.contains($0.id) }).allSatisfy({ $0.body.isEmpty })
+                else { return }
                 owner.willTransition?()
                 guard let live = owner.activeProject else { return }
                 var restored = live
@@ -1151,9 +1212,11 @@ public final class ProjectSession {
                 restored.userData[ProjectNavigation.key] = before.userData[ProjectNavigation.key]
                 restored.trashedDocumentIDs = before.trashedDocumentIDs
                 let oldSelection = owner.selectedDocumentID
-                owner.activeProject = restored; owner.selectedDocumentID = selection
+                owner.activeProject = restored
+                owner.selectedDocumentID = selection
                 if let selection { owner.persistSelection(selection, for: restored.id) }
-                owner.noteDocumentChange(); owner.markDirty()
+                owner.noteDocumentChange()
+                owner.markDirty()
                 owner.registerNavigationUndo(before: live, after: restored, selection: oldSelection, manager: manager)
             }
         }
@@ -1176,7 +1239,7 @@ public final class ProjectSession {
             guard dirtyGeneration != nil else { return }
             let flushTask = Task { @MainActor [weak self] in
                 guard let self else { return }
-                try await self.performSerializedFlushLoop()
+                try await performSerializedFlushLoop()
             }
             activeFlushTask = flushTask
             defer {
@@ -1299,7 +1362,7 @@ public final class ProjectSession {
                 try await flush()
                 if let snapshot = activeProject {
                     let providerIDs = conflictedDocumentIDsProvider?() ?? []
-            let conflictedIDs = providerIDs.union(restoredConflictIDs)
+                    let conflictedIDs = providerIDs.union(restoredConflictIDs)
                     if !conflictedIDs.isEmpty {
                         try await activePersistence.preserveUnresolvedConflictCopiesOnTermination(
                             for: conflictedIDs,
@@ -1372,9 +1435,8 @@ public final class ProjectSession {
             .flatMap(UUID.init(uuidString:))
             .map { WritingDocumentID(rawValue: $0) }
         if let remembered,
-            !project.trashedDocumentIDs.contains(remembered),
-            project.documents.contains(where: { $0.id == remembered })
-        {
+           !project.trashedDocumentIDs.contains(remembered),
+           project.documents.contains(where: { $0.id == remembered }) {
             selectedDocumentID = remembered
         } else {
             selectedDocumentID = project.documents.first {
@@ -1409,7 +1471,8 @@ public final class ProjectSession {
         }
         let identity = ProjectRuntimeIdentity(
             key: ProjectDocumentKey(projectID: projectID, documentID: selectedDocumentID),
-            generation: generation)
+            generation: generation
+        )
         runtimeIdentity = identity
         if let snapshot = selectedDocumentSnapshot { documentDidChange?(snapshot) }
     }
@@ -1441,16 +1504,18 @@ public final class ProjectSession {
         activeVaultSecurityScopedURL = next
     }
 
-    private func loadRegisteredVault(_ entry: VaultV2RegisteredVault) async throws -> (
-        persistence: VaultV2ProjectPersistence,
-        project: WritingProject,
-        catalog: ProjectAssetCatalog,
-        persistedConflicts: [VaultV2Conflict],
-        allConflictedDocumentIDs: Set<WritingDocumentID>,
-        requiredConflictEntries: Set<VaultV2Store.ConflictJournalRequirement>,
-        resolvedURL: URL,
-        securityScopedURL: URL?
-    ) {
+    private struct LoadedRegisteredVault {
+        let persistence: VaultV2ProjectPersistence
+        let project: WritingProject
+        let catalog: ProjectAssetCatalog
+        let persistedConflicts: [VaultV2Conflict]
+        let allConflictedDocumentIDs: Set<WritingDocumentID>
+        let requiredConflictEntries: Set<VaultV2Store.ConflictJournalRequirement>
+        let resolvedURL: URL
+        let securityScopedURL: URL?
+    }
+
+    private func loadRegisteredVault(_ entry: VaultV2RegisteredVault) async throws -> LoadedRegisteredVault {
         let resolved = try vaultRegistry.resolveVaultLocation(for: entry)
         do {
             if let refreshed = resolved.refreshedBookmarkData {
@@ -1462,15 +1527,15 @@ public final class ProjectSession {
             let persistence = VaultV2ProjectPersistence(store: vaultStore)
             await persistence.seedBaseline(project: openResult.project, manifest: openResult.manifest)
             let catalog = try await vaultStore.assetCatalog()
-            return (
-                persistence,
-                openResult.project,
-                catalog,
-                openResult.persistedConflicts,
-                openResult.allConflictedDocumentIDs,
-                requiredEntries,
-                resolved.url,
-                resolved.securityScopedURL
+            return LoadedRegisteredVault(
+                persistence: persistence,
+                project: openResult.project,
+                catalog: catalog,
+                persistedConflicts: openResult.persistedConflicts,
+                allConflictedDocumentIDs: openResult.allConflictedDocumentIDs,
+                requiredConflictEntries: requiredEntries,
+                resolvedURL: resolved.url,
+                securityScopedURL: resolved.securityScopedURL
             )
         } catch {
             resolved.securityScopedURL?.stopAccessingSecurityScopedResource()
@@ -1484,13 +1549,13 @@ public final class ProjectSession {
             do {
                 try await Task.sleep(for: autosaveDelay)
                 guard !Task.isCancelled, let self else { return }
-                try await self.flushFromAutosave()
+                try await flushFromAutosave()
             } catch is CancellationError {
                 // Replaced debounce timers are expected and are not save failures.
             } catch {
                 guard let self else { return }
-                self.savePhase = .failed
-                self.lastErrorMessage = error.localizedDescription
+                savePhase = .failed
+                lastErrorMessage = error.localizedDescription
             }
         }
     }
@@ -1541,7 +1606,8 @@ public final class ProjectSession {
                     summary = RecentProjectSummary(
                         id: activeProject.id,
                         title: activeProject.title,
-                        mode: activeProject.mode)
+                        mode: activeProject.mode
+                    )
                 } else if let vaultEntry = registry.registeredVault(for: id) {
                     let location = try vaultRegistry.resolveVaultLocation(for: vaultEntry)
                     defer { location.securityScopedURL?.stopAccessingSecurityScopedResource() }

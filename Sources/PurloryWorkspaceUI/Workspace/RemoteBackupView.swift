@@ -1,7 +1,7 @@
 import AppKit
-import SwiftUI
 import PurloryFoundation
 import PurloryStorage
+import SwiftUI
 
 /// Dedicated editorial sheet for configuring and running project-wide GitHub remote backup.
 /// Separates one-time setup from everyday one-click backup and offers direct conflict recovery.
@@ -11,7 +11,7 @@ struct RemoteBackupSheet: View {
     @Bindable var controller: ProjectRemoteBackupController
     let theme: PurloryTheme
     let close: () -> Void
-    var onToast: ((String) -> Void)? = nil
+    var onToast: ((String) -> Void)?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -67,7 +67,7 @@ struct RemoteBackupContentView: View {
     let requests: ProjectEditorRequests?
     @Bindable var controller: ProjectRemoteBackupController
     let theme: PurloryTheme
-    var onToast: ((String) -> Void)? = nil
+    var onToast: ((String) -> Void)?
 
     @State private var remoteURL = ""
     @State private var branch = "main"
@@ -137,7 +137,8 @@ struct RemoteBackupContentView: View {
         }
         .onChange(of: controller.config) { _, _ in syncDraftFromController() }
         .onChange(of: session.projectPresentation?.title) { _, _ in
-            prefillOAuthDraftsIfNeeded(forceRepoName: newRepoName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            prefillOAuthDraftsIfNeeded(forceRepoName: newRepoName.trimmingCharacters(in: .whitespacesAndNewlines)
+                .isEmpty)
         }
         .alert(
             "이 저장소는 공개 저장소입니다",
@@ -229,7 +230,7 @@ struct RemoteBackupContentView: View {
         let isRequesting = oauth.state == .requestingCode
         return editorialCard {
             VStack(alignment: .leading, spacing: 12) {
-                if oauth.hasConfiguredClientID && !showClientIDEditor {
+                if oauth.hasConfiguredClientID, !showClientIDEditor {
                     HStack(spacing: 8) {
                         Image(systemName: "person.badge.key.fill")
                             .font(.system(size: 13))
@@ -246,11 +247,13 @@ struct RemoteBackupContentView: View {
                         }
                     }
 
-                    Text("브라우저에서 GitHub 권한 허용 페이지를 열고, 저장소 생성 또는 선택만으로 설정을 끝냅니다. 개인 접근 토큰(PAT)을 직접 발급하거나 붙여넣을 필요가 없습니다.")
-                        .purloryUIFont(11)
-                        .foregroundStyle(theme.ink2C)
-                        .lineSpacing(2)
-                        .fixedSize(horizontal: false, vertical: true)
+                    Text(
+                        "브라우저에서 GitHub 권한 허용 페이지를 열고, 저장소 생성 또는 선택만으로 설정을 끝냅니다. 개인 접근 토큰(PAT)을 직접 발급하거나 붙여넣을 필요가 없습니다."
+                    )
+                    .purloryUIFont(11)
+                    .foregroundStyle(theme.ink2C)
+                    .lineSpacing(2)
+                    .fixedSize(horizontal: false, vertical: true)
 
                     Button {
                         localValidationError = nil
@@ -295,11 +298,13 @@ struct RemoteBackupContentView: View {
                         .buttonStyle(.plain)
                     }
 
-                    Text("이 빌드에는 기본 GitHub OAuth Client ID가 포함되어 있지 않습니다. GitHub OAuth 앱에서 ‘Enable Device Flow’를 켠 뒤 공개 Client ID(Ov23…)만 붙여넣으세요. Client Secret은 필요하지 않습니다.")
-                        .purloryUIFont(11)
-                        .foregroundStyle(theme.ink2C)
-                        .lineSpacing(2)
-                        .fixedSize(horizontal: false, vertical: true)
+                    Text(
+                        "이 빌드에는 기본 GitHub OAuth Client ID가 포함되어 있지 않습니다. GitHub OAuth 앱에서 ‘Enable Device Flow’를 켠 뒤 공개 Client ID(Ov23…)만 붙여넣으세요. Client Secret은 필요하지 않습니다."
+                    )
+                    .purloryUIFont(11)
+                    .foregroundStyle(theme.ink2C)
+                    .lineSpacing(2)
+                    .fixedSize(horizontal: false, vertical: true)
 
                     editorialTextField("Ov23li… (GitHub OAuth Client ID)", text: $clientIDInput)
                         .accessibilityIdentifier("purlory.remote.oauth.client-id")
@@ -375,7 +380,10 @@ struct RemoteBackupContentView: View {
                         copiedUserCode = true
                         onToast?("인증 코드(\(deviceCode.userCode))를 복사했습니다")
                     } label: {
-                        Label(copiedUserCode ? "복사됨" : "코드 복사", systemImage: copiedUserCode ? "checkmark" : "doc.on.doc")
+                        Label(
+                            copiedUserCode ? "복사됨" : "코드 복사",
+                            systemImage: copiedUserCode ? "checkmark" : "doc.on.doc"
+                        )
                     }
                     .buttonStyle(EditorialSecondaryButtonStyle(theme: theme))
                     .accessibilityIdentifier("purlory.remote.oauth.copy-code")
@@ -435,7 +443,11 @@ struct RemoteBackupContentView: View {
                 Rectangle().fill(theme.sepC).frame(height: 1)
 
                 HStack(spacing: 6) {
-                    repoModeButton(.createNew, title: "새 비공개 저장소 바로 만들기", identifier: "purlory.remote.oauth.mode.create")
+                    repoModeButton(
+                        .createNew,
+                        title: "새 비공개 저장소 바로 만들기",
+                        identifier: "purlory.remote.oauth.mode.create"
+                    )
                     repoModeButton(.selectExisting, title: "기존 저장소 선택", identifier: "purlory.remote.oauth.mode.select")
                 }
 
@@ -453,10 +465,12 @@ struct RemoteBackupContentView: View {
                         editorialTextField("my-novel-backup", text: $newRepoName)
                             .accessibilityIdentifier("purlory.remote.oauth.new-repo-name")
 
-                        Text("내 GitHub 계정(@\(user.login))에 비공개 저장소를 만들고 원고 \(activeManuscriptCount)편의 백업 대상으로 바로 연결합니다.")
-                            .purloryUIFont(10.5)
-                            .foregroundStyle(theme.ink3C)
-                            .fixedSize(horizontal: false, vertical: true)
+                        Text(
+                            "내 GitHub 계정(@\(user.login))에 비공개 저장소를 만들고 원고 \(activeManuscriptCount)편의 백업 대상으로 바로 연결합니다."
+                        )
+                        .purloryUIFont(10.5)
+                        .foregroundStyle(theme.ink3C)
+                        .fixedSize(horizontal: false, vertical: true)
 
                         Button {
                             createAndConnectOAuthRepository()
@@ -467,7 +481,8 @@ struct RemoteBackupContentView: View {
                                 } else {
                                     Image(systemName: "lock.icloud")
                                 }
-                                Text(oauth.isCreatingRepository || controller.isSyncing ? "저장소 만들고 연결 중…" : "비공개 저장소 만들고 연결")
+                                Text(oauth.isCreatingRepository || controller
+                                    .isSyncing ? "저장소 만들고 연결 중…" : "비공개 저장소 만들고 연결")
                                     .purloryUIFont(12.5, .semibold)
                             }
                             .frame(maxWidth: .infinity)
@@ -476,8 +491,8 @@ struct RemoteBackupContentView: View {
                         .buttonStyle(EditorialPrimaryButtonStyle(theme: theme))
                         .disabled(
                             oauth.isCreatingRepository
-                            || controller.isSyncing
-                            || newRepoName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                || controller.isSyncing
+                                || newRepoName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                         )
                         .accessibilityIdentifier("purlory.remote.oauth.create-connect")
                     }
@@ -500,7 +515,7 @@ struct RemoteBackupContentView: View {
                             .help("저장소 목록 새로고침")
                         }
 
-                        if oauth.isLoadingRepositories && repositories.isEmpty {
+                        if oauth.isLoadingRepositories, repositories.isEmpty {
                             HStack(spacing: 8) {
                                 ProgressView().controlSize(.small)
                                 Text("저장소 목록을 불러오는 중…")
@@ -510,8 +525,8 @@ struct RemoteBackupContentView: View {
                             .padding(.vertical, 12)
                         } else if filteredRepos.isEmpty {
                             Text(repositories.isEmpty
-                                 ? "쓰기 권한이 있는 저장소가 없습니다. 위에서 새 비공개 저장소를 바로 만들어 보세요."
-                                 : "검색어와 일치하는 저장소가 없습니다.")
+                                ? "쓰기 권한이 있는 저장소가 없습니다. 위에서 새 비공개 저장소를 바로 만들어 보세요."
+                                : "검색어와 일치하는 저장소가 없습니다.")
                                 .purloryUIFont(11)
                                 .foregroundStyle(theme.ink3C)
                                 .padding(.vertical, 10)
@@ -556,7 +571,10 @@ struct RemoteBackupContentView: View {
                                         }
                                         .padding(.horizontal, 10)
                                         .padding(.vertical, 8)
-                                        .background(theme.editorSurfaceC, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                        .background(
+                                            theme.editorSurfaceC,
+                                            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        )
                                         .overlay(
                                             RoundedRectangle(cornerRadius: 8, style: .continuous)
                                                 .stroke(theme.sepC, lineWidth: 1)
@@ -626,7 +644,8 @@ struct RemoteBackupContentView: View {
                             } label: {
                                 HStack(spacing: 4) {
                                     Image(systemName: "arrow.triangle.branch")
-                                    Text(branch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "main" : branch)
+                                    Text(branch.trimmingCharacters(in: .whitespacesAndNewlines)
+                                        .isEmpty ? "main" : branch)
                                 }
                                 .purloryUIFont(10.5, .medium)
                                 .foregroundStyle(theme.ink2C)
@@ -741,7 +760,8 @@ struct RemoteBackupContentView: View {
                             RoundedRectangle(cornerRadius: 10, style: .continuous)
                                 .fill(theme.novelBgC)
                                 .frame(width: 38, height: 38)
-                            Image(systemName: controller.isSyncing ? "arrow.triangle.2.circlepath" : "checkmark.icloud.fill")
+                            Image(systemName: controller
+                                .isSyncing ? "arrow.triangle.2.circlepath" : "checkmark.icloud.fill")
                                 .font(.system(size: 16, weight: .medium))
                                 .foregroundStyle(theme.novelC)
                         }
@@ -927,13 +947,15 @@ struct RemoteBackupContentView: View {
                             editorialTextField("https://github.com/아이디/저장소.git", text: $remoteURL)
                             Text("브랜치").purloryUIFont(10.5, .medium).foregroundStyle(theme.ink2C)
                             editorialTextField("main", text: $branch)
-                            Text("토큰 교체 (비워두면 Keychain 토큰 유지)").purloryUIFont(10.5, .medium).foregroundStyle(theme.ink2C)
+                            Text("토큰 교체 (비워두면 Keychain 토큰 유지)").purloryUIFont(10.5, .medium)
+                                .foregroundStyle(theme.ink2C)
                             editorialSecureField("새 GitHub PAT 입력", text: $token)
 
                             HStack(spacing: 8) {
                                 Button("변경 저장 및 확인") { connectRemote() }
                                     .buttonStyle(EditorialSecondaryButtonStyle(theme: theme))
-                                    .disabled(controller.isSyncing || remoteURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                                    .disabled(controller.isSyncing || remoteURL
+                                        .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
                                 Spacer()
 
@@ -971,10 +993,12 @@ struct RemoteBackupContentView: View {
                         Text("원격 ‘\(conflict.branch)’에 다른 기록이 있습니다")
                             .purloryUIFont(13.5, .semibold)
                     }
-                    Text("원격 저장소에 이 Mac에 없는 커밋(\(conflict.remoteSHA.prefix(7)))이 있어 기존 내용을 실수로 지우지 않도록 백업을 멈췄습니다. 원하시는 방식을 선택해 바로 해결하세요.")
-                        .purloryUIFont(11.5)
-                        .foregroundStyle(theme.ink2C)
-                        .lineSpacing(3)
+                    Text(
+                        "원격 저장소에 이 Mac에 없는 커밋(\(conflict.remoteSHA.prefix(7)))이 있어 기존 내용을 실수로 지우지 않도록 백업을 멈췄습니다. 원하시는 방식을 선택해 바로 해결하세요."
+                    )
+                    .purloryUIFont(11.5)
+                    .foregroundStyle(theme.ink2C)
+                    .lineSpacing(3)
                 }
             }
 
@@ -1167,7 +1191,7 @@ struct RemoteBackupContentView: View {
         guard !query.isEmpty else { return repositories }
         return repositories.filter {
             $0.name.localizedCaseInsensitiveContains(query)
-            || $0.fullName.localizedCaseInsensitiveContains(query)
+                || $0.fullName.localizedCaseInsensitiveContains(query)
         }
     }
 
@@ -1315,19 +1339,19 @@ struct RemoteBackupContentView: View {
 
     private func autoBackupLabel(_ policy: ProjectGitAutoBackupPolicy) -> String {
         switch policy {
-        case .manual: return "수동"
-        case .every10Minutes: return "10분마다"
-        case .every30Minutes: return "30분마다"
-        case .onClose: return "앱 닫을 때"
+        case .manual: "수동"
+        case .every10Minutes: "10분마다"
+        case .every30Minutes: "30분마다"
+        case .onClose: "앱 닫을 때"
         }
     }
 
     private func autoBackupDescription(_ policy: ProjectGitAutoBackupPolicy) -> String {
         switch policy {
-        case .manual: return "직접 누를 때만 백업"
-        case .every10Minutes: return "집필 중 10분 간격"
-        case .every30Minutes: return "집필 중 30분 간격"
-        case .onClose: return "종료 시 자동 백업"
+        case .manual: "직접 누를 때만 백업"
+        case .every10Minutes: "집필 중 10분 간격"
+        case .every30Minutes: "집필 중 30분 간격"
+        case .onClose: "종료 시 자동 백업"
         }
     }
 }

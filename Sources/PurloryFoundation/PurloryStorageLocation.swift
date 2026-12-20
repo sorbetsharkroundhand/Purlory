@@ -17,9 +17,23 @@ public struct PurloryStorageLocation: Sendable {
         return PurloryStorageLocation(rootDirectory: base.appendingPathComponent("Purlory", isDirectory: true))
     }()
 
-    public var projectsDirectory: URL { rootDirectory.appendingPathComponent("Projects", isDirectory: true) }
-    public var vaultsDirectory: URL { rootDirectory.appendingPathComponent("Vaults", isDirectory: true) }
-    package var knowledgeDirectory: URL { rootDirectory.appendingPathComponent("knowledge", isDirectory: true) }
-    package var metricsFileURL: URL { rootDirectory.appendingPathComponent("metrics.jsonl") }
-    package var stopwordsFileURL: URL { rootDirectory.appendingPathComponent("character-stopwords.txt") }
+    public var projectsDirectory: URL {
+        rootDirectory.appendingPathComponent("Projects", isDirectory: true)
+    }
+
+    public var vaultsDirectory: URL {
+        rootDirectory.appendingPathComponent("Vaults", isDirectory: true)
+    }
+
+    package var knowledgeDirectory: URL {
+        rootDirectory.appendingPathComponent("knowledge", isDirectory: true)
+    }
+
+    package var metricsFileURL: URL {
+        rootDirectory.appendingPathComponent("metrics.jsonl")
+    }
+
+    package var stopwordsFileURL: URL {
+        rootDirectory.appendingPathComponent("character-stopwords.txt")
+    }
 }

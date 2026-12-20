@@ -1,15 +1,16 @@
-@testable import PurloryIntelligence
 import Foundation
-import XCTest
-import PurloryKoreanBackend
 @testable import PurloryCore
+@testable import PurloryIntelligence
+import PurloryKoreanBackend
 @testable import PurloryWorkspaceUI
+import XCTest
 
 @MainActor
 final class KoreanCorrectnessTests: XCTestCase {
     func testUnambiguousTypoAndMorphologicalSpacing() async throws {
         try await withProvider { _, provider in
-            for fixture in try fixtures().filter({ !$0.expected.isEmpty && !$0.id.hasPrefix("nfd") && $0.id != "mixed" }) {
+            for fixture in try fixtures()
+                .filter({ !$0.expected.isEmpty && !$0.id.hasPrefix("nfd") && $0.id != "mixed" }) {
                 try await verify(fixture, provider: provider)
             }
         }
@@ -19,7 +20,9 @@ final class KoreanCorrectnessTests: XCTestCase {
         try await withProvider { _, provider in
             for fixture in try fixtures().filter({ $0.expected.isEmpty }) {
                 let findings = try await provider.analyze(request(fixture.text))
-                print("Korean correctness fixture: \(fixture.id), expected 0, actual \(findings.filter { $0.severity == .correctness }.count)")
+                print(
+                    "Korean correctness fixture: \(fixture.id), expected 0, actual \(findings.filter { $0.severity == .correctness }.count)"
+                )
                 XCTAssertFalse(findings.contains { $0.severity == .correctness }, fixture.id)
             }
             var profile = WritingStyleProfile(learnedWords: ["됬다", "할수"])
@@ -30,7 +33,11 @@ final class KoreanCorrectnessTests: XCTestCase {
             XCTAssertEqual(notLearned.filter { $0.severity == .correctness }.count, 1)
             profile.learnedWords = ["있다"]
             let unrelatedLearned = try await provider.analyze(request("나는 할수 있다.", profile: profile))
-            XCTAssertEqual(unrelatedLearned.count, 1, "An unchanged learned predicate must not hide a different lexical error")
+            XCTAssertEqual(
+                unrelatedLearned.count,
+                1,
+                "An unchanged learned predicate must not hide a different lexical error"
+            )
         }
     }
 
@@ -55,18 +62,23 @@ final class KoreanCorrectnessTests: XCTestCase {
             let findings = try await provider.analyze(request(text))
             XCTAssertEqual(findings.filter { $0.kind == .spelling }.count, 1)
             for invalid in [String(repeating: "가", count: 4097), "한글\0뒤"] {
-                do { _ = try await morphology.analyze(invalid); XCTFail("Invalid input admitted") } catch {}
+                do { _ = try await morphology.analyze(invalid)
+                    XCTFail("Invalid input admitted")
+                } catch {}
             }
             let task = Task { try await morphology.analyze("나는 할수 있다.") }
             task.cancel()
-            do { _ = try await task.value; XCTFail("Cancelled analysis published") } catch {}
+            do { _ = try await task.value
+                XCTFail("Cancelled analysis published")
+            } catch {}
         }
     }
 
     func testUnsupportedLanguageDoesNotRequireBackendResources() async throws {
         let worker = KoreanNativeWorker(resources: URL(fileURLWithPath: "/missing-synthetic-korean-resources"))
         let provider = KoreanDiagnosticsProvider(morphology: KoreanMorphology(worker: worker))
-        var input = request("그 일은 어제 됬다."); input.languageTag = "en"
+        var input = request("그 일은 어제 됬다.")
+        input.languageTag = "en"
         let findings = try await provider.analyze(input)
         XCTAssertTrue(findings.isEmpty)
         await worker.release()
@@ -74,23 +86,38 @@ final class KoreanCorrectnessTests: XCTestCase {
 
     func testOversizedComposedInputCannotReportCleanSuccess() async throws {
         try await withProvider { morphology, provider in
-            let text = "가" + String(repeating: "\u{0301}", count: 2_000) + " 뒤"
+            let text = "가" + String(repeating: "\u{0301}", count: 2000) + " 뒤"
             let analysis = try await morphology.analyze(text)
             XCTAssertFalse(analysis.unsupportedRanges.isEmpty)
             XCTAssertTrue(analysis.tokens.contains { $0.form == "뒤" })
-            do { _ = try await provider.analyze(request(text)); XCTFail("Unassessed text was reported as provider success") } catch {}
+            do { _ = try await provider.analyze(request(text))
+                XCTFail("Unassessed text was reported as provider success")
+            } catch {}
         }
     }
 
     func testMalformedNativeRangesAreRejectedBeforeClamping() throws {
-        for range in [NSRange(location: -1, length: 1), NSRange(location: 0, length: Int.max), NSRange(location: 1, length: 1)] {
-            let native = KoreanNativeAnalysis(tokens: [.init(form: "bad", tag: "NNG", range: range)], sentences: [], candidates: [])
+        for range in [
+            NSRange(location: -1, length: 1),
+            NSRange(location: 0, length: Int.max),
+            NSRange(location: 1, length: 1)
+        ] {
+            let native = KoreanNativeAnalysis(
+                tokens: [.init(form: "bad", tag: "NNG", range: range)],
+                sentences: [],
+                candidates: []
+            )
             XCTAssertThrowsError(try KoreanMorphology.convert(native, text: "🙂"))
         }
-        let virtual = KoreanNativeAnalysis(tokens: [.init(form: "ᆯ", tag: "ETM", range: NSRange(location: 0, length: 0))], sentences: [], candidates: [])
+        let virtual = KoreanNativeAnalysis(
+            tokens: [.init(form: "ᆯ", tag: "ETM", range: NSRange(location: 0, length: 0))],
+            sentences: [],
+            candidates: []
+        )
         XCTAssertEqual(try KoreanMorphology.convert(virtual, text: "할").tokens.first?.range.length, 0)
         let malformed = KoreanNativeAnalysis(tokens: [], sentences: [], candidates: [
-            .init(originalRange: NSRange(location: 0, length: 3), replacement: "bad", origin: "kiwi.join")])
+            .init(originalRange: NSRange(location: 0, length: 3), replacement: "bad", origin: "kiwi.join")
+        ])
         XCTAssertThrowsError(try KoreanMorphology.convert(malformed, text: "가"))
         XCTAssertThrowsError(try KoreanMorphology.convert(virtual, text: "할", offset: Int.max))
     }
@@ -121,33 +148,60 @@ final class KoreanCorrectnessTests: XCTestCase {
             guard let finding = correct.first(where: {
                 $0.kind.rawValue == expected.kind
                     && $0.range.location == expected.location && $0.range.length == expected.length
-            }) else { XCTFail("Missing required original span: \(fixture.id)"); continue }
-            XCTAssertTrue((fixture.text as NSString).substring(with: finding.range.nsRange).utf16.elementsEqual(expected.original.utf16), fixture.id)
+            }) else { XCTFail("Missing required original span: \(fixture.id)")
+                continue
+            }
+            XCTAssertTrue(
+                (fixture.text as NSString).substring(with: finding.range.nsRange).utf16
+                    .elementsEqual(expected.original.utf16),
+                fixture.id
+            )
             XCTAssertEqual(finding.alternatives, [expected.replacement], fixture.id)
             XCTAssertNil(finding.confidence, "No calibrated confidence is claimed")
-            XCTAssertEqual((fixture.text as NSString).rangeOfComposedCharacterSequences(for: finding.range.nsRange), finding.range.nsRange)
+            XCTAssertEqual(
+                (fixture.text as NSString).rangeOfComposedCharacterSequences(for: finding.range.nsRange),
+                finding.range.nsRange
+            )
         }
         XCTAssertEqual(Set(findings.map(\.id)).count, findings.count)
     }
-    private func request(_ text: String, profile: WritingStyleProfile = WritingStyleProfile()) -> WritingDiagnosticsRequest {
+
+    private func request(_ text: String,
+                         profile: WritingStyleProfile = WritingStyleProfile()) -> WritingDiagnosticsRequest {
         .init(projectID: WritingProjectID(), documentID: WritingDocumentID(), text: text,
               languageTag: "ko", scope: .local, styleProfile: profile)
     }
+
     private func withProvider(_ body: (KoreanMorphology, KoreanDiagnosticsProvider) async throws -> Void) async throws {
         let worker = KoreanNativeWorker(resources: KoreanNativeWorker.bundledResourcesURL)
         let morphology = KoreanMorphology(worker: worker), provider = KoreanDiagnosticsProvider(morphology: morphology)
-        do { try await body(morphology, provider); await worker.release() }
-        catch { await worker.release(); throw error }
+        do { try await body(morphology, provider)
+            await worker.release()
+        } catch { await worker.release()
+            throw error
+        }
     }
+
     private struct Fixture: Decodable {
         struct Expected: Decodable {
-            let original: String; let replacement: String; let kind: String
-            let location: Int; let length: Int
+            let original: String
+            let replacement: String
+            let kind: String
+            let location: Int
+            let length: Int
         }
-        let id: String; let text: String; let expected: [Expected]
+
+        let id: String
+        let text: String
+        let expected: [Expected]
     }
+
     private func fixtures() throws -> [Fixture] {
-        let path = try XCTUnwrap(Bundle.module.url(forResource: "correctness", withExtension: "json", subdirectory: "KoreanDiagnostics"))
+        let path = try XCTUnwrap(Bundle.module.url(
+            forResource: "correctness",
+            withExtension: "json",
+            subdirectory: "KoreanDiagnostics"
+        ))
         return try JSONDecoder().decode([Fixture].self, from: Data(contentsOf: path))
     }
 }

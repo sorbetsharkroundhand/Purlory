@@ -1,16 +1,16 @@
+import AppKit
+@testable import PurloryCore
 @testable import PurloryIntelligence
 @testable import PurloryStorage
-import AppKit
+@testable import PurloryWorkspaceUI
 import SwiftUI
 import XCTest
-@testable import PurloryCore
-@testable import PurloryWorkspaceUI
 
 @MainActor
 final class EditorTypesettingTests: XCTestCase {
     func testFictionManuscriptIndentsOnlyItsFirstVisualLineThroughFontChanges() async throws {
         let harness = try await TypesettingHarness(mode: .fiction, kind: .manuscript,
-            body: String(repeating: "원고의 첫 줄과 이어지는 줄을 구분한다. ", count: 8))
+                                                   body: String(repeating: "원고의 첫 줄과 이어지는 줄을 구분한다. ", count: 8))
         defer { harness.close() }
         let editor = try await harness.editor()
         let original = editor.serialize()
@@ -43,7 +43,7 @@ final class EditorTypesettingTests: XCTestCase {
             let end = fragment.characters.upperBound
             let before = ns.character(at: end - 1), after = ns.character(at: end)
             XCTAssertFalse(isHangul(before) && isHangul(after),
-                "A word that fits the column must not split between Hangul syllables")
+                           "A word that fits the column must not split between Hangul syllables")
         }
         let longToken = String(repeating: "가", count: 200)
         editor.load(markdown: longToken)
@@ -52,7 +52,7 @@ final class EditorTypesettingTests: XCTestCase {
         XCTAssertEqual(tokenLines.last?.characters.upperBound, 200)
         for fragment in tokenLines {
             XCTAssertLessThanOrEqual(fragment.rect.maxX, 150.5,
-                "An oversized token must stay inside the editable column")
+                                     "An oversized token must stay inside the editable column")
         }
         XCTAssertEqual(editor.serialize(), longToken)
     }
@@ -95,7 +95,7 @@ final class EditorTypesettingTests: XCTestCase {
 
     func testDeletingStyledProseRebuildsInheritedColorSizeAndAlignmentForFurtherTyping() async throws {
         let harness = try await TypesettingHarness(mode: .fiction, kind: .manuscript,
-            body: "<p align=\"right\"><font color=\"#FF453A\" size=\"30\">***원고***</font></p>")
+                                                   body: "<p align=\"right\"><font color=\"#FF453A\" size=\"30\">***원고***</font></p>")
         defer { harness.close() }
         let editor = try await harness.editor()
         harness.window.makeFirstResponder(editor)
@@ -123,12 +123,15 @@ final class EditorTypesettingTests: XCTestCase {
         editor.insertText("다음", replacementRange: editor.selectedRange())
         undo.endUndoGrouping()
         XCTAssertEqual(editor.serialize(),
-            "<p align=\"right\"><font color=\"#FF453A\" size=\"30\">***다음***</font></p>")
+                       "<p align=\"right\"><font color=\"#FF453A\" size=\"30\">***다음***</font></p>")
     }
 
     func testGeneralManuscriptsAndFictionNotesAndReferencesKeepSpacedLayout() async throws {
-        for (mode, kind) in [(WritingMode.general, WritingDocument.Kind.manuscript),
-                              (.fiction, .note), (.fiction, .reference)] {
+        for (mode, kind) in [
+            (WritingMode.general, WritingDocument.Kind.manuscript),
+            (.fiction, .note),
+            (.fiction, .reference)
+        ] {
             let harness = try await TypesettingHarness(mode: mode, kind: kind, body: "첫 문단\n다음 문단")
             defer { harness.close() }
             let editor = try await harness.editor()
@@ -166,7 +169,7 @@ final class EditorTypesettingTests: XCTestCase {
 
     func testDocumentSwitchReusesEditorAndRestoresLayoutWithoutChangingExplicitFormatting() async throws {
         let harness = try await TypesettingHarness(mode: .fiction, kind: .manuscript,
-            body: "<p align=\"right\">**첫 문단**</p>\n다음 문단")
+                                                   body: "<p align=\"right\">**첫 문단**</p>\n다음 문단")
         defer { harness.close() }
         let editor = try await harness.editor()
         harness.window.makeFirstResponder(editor)
@@ -174,7 +177,8 @@ final class EditorTypesettingTests: XCTestCase {
         harness.settings.editorFontSize = 24
         try await harness.waitUntil { editor.baseFontSize == 24 }
         let expectedSpacing = CGFloat(CompletionSettings.resolvedLineSpacing(
-            fontSize: 24, multiple: harness.settings.lineHeightMultiple))
+            fontSize: 24, multiple: harness.settings.lineHeightMultiple
+        ))
         XCTAssertEqual(try paragraphStyle(editor, at: 0).lineSpacing, expectedSpacing)
         XCTAssertEqual(try paragraphStyle(editor, at: 0).alignment, .right)
         let formatted = editor.serialize()
@@ -200,7 +204,9 @@ final class EditorTypesettingTests: XCTestCase {
             as? NSParagraphStyle)
     }
 
-    private func isHangul(_ character: unichar) -> Bool { (0xAC00...0xD7A3).contains(character) }
+    private func isHangul(_ character: unichar) -> Bool {
+        (0xAC00 ... 0xD7A3).contains(character)
+    }
 
     private func lineFragments(_ editor: BlockTextView, width: CGFloat) throws
         -> [(rect: NSRect, characters: NSRange)] {
@@ -248,12 +254,14 @@ private final class TypesettingHarness {
         try await session.bootstrap()
         try await session.activateProject(id: project.id)
         window = LegacyUndoWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 800),
-            styleMask: [.titled], backing: .buffered, defer: false)
+                                  styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.testUndo.groupsByEvent = false
         host = NSHostingView(rootView: EditorPane(projectSession: session,
-            editorRequests: ProjectEditorRequests(), completion: completion, settings: settings,
-            theme: .light, positionStore: WritingPositionStore(defaults: defaults)))
+                                                  editorRequests: ProjectEditorRequests(), completion: completion,
+                                                  settings: settings,
+                                                  theme: .light,
+                                                  positionStore: WritingPositionStore(defaults: defaults)))
         window.contentView = host
     }
 
@@ -263,7 +271,7 @@ private final class TypesettingHarness {
     }
 
     func waitUntil(_ condition: () -> Bool) async throws {
-        for _ in 0..<100 {
+        for _ in 0 ..< 100 {
             host.layoutSubtreeIfNeeded()
             if condition() { return }
             try await Task.sleep(for: .milliseconds(20))

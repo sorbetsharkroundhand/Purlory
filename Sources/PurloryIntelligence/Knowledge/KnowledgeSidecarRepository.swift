@@ -79,7 +79,8 @@ public actor KnowledgeSidecarRepository: KnowledgeSidecarPersisting {
         try await withDatabase(scope: scope) { database, original in
             // An explicit cache removal also retires its old derived JSON, so it
             // cannot silently reappear as a migration input on the next load.
-            if FileManager.default.fileExists(atPath: original.path) { try FileManager.default.removeItem(at: original) }
+            if FileManager.default
+                .fileExists(atPath: original.path) { try FileManager.default.removeItem(at: original) }
             try database.removeSidecar(scope: scope)
         }
     }
@@ -94,12 +95,15 @@ public actor KnowledgeSidecarRepository: KnowledgeSidecarPersisting {
                 let id = WritingDocumentID(rawValue: uuid)
                 if !documentIDs.contains(id) { retired.append(.legacy(documentID: id)) }
             }
-            for scope in retired { try database.removeSidecar(scope: scope) }
+            for scope in retired {
+                try database.removeSidecar(scope: scope)
+            }
         }
         guard (try? ProjectPaths.rejectSymlink(legacyDirectory)) != nil else { return }
         guard
             let files = try? FileManager.default.contentsOfDirectory(
-                at: legacyDirectory, includingPropertiesForKeys: nil)
+                at: legacyDirectory, includingPropertiesForKeys: nil
+            )
         else { return }
         let live = Set(documentIDs.map { $0.rawValue })
         for file in files where file.pathExtension == "json" {
@@ -110,7 +114,8 @@ public actor KnowledgeSidecarRepository: KnowledgeSidecarPersisting {
         }
     }
 
-    private func withDatabase<Result: Sendable>(scope: StoryMemoryScope,
+    private func withDatabase<Result: Sendable>(
+        scope: StoryMemoryScope,
         operation: @Sendable (IntelligenceDatabase, URL) throws -> Result
     ) async throws -> Result {
         let originalName: String
@@ -130,7 +135,9 @@ public actor KnowledgeSidecarRepository: KnowledgeSidecarPersisting {
             }
             guard let projectStore else { throw Error.projectStoreUnavailable }
             return try await projectStore.withIntelligenceFile(projectID: projectID, documentID: documentID,
-                name: IntelligenceDatabase.fileName, companions: IntelligenceDatabase.companions + [originalName]) { url in
+                                                               name: IntelligenceDatabase.fileName,
+                                                               companions: IntelligenceDatabase
+                                                                   .companions + [originalName]) { url in
                 let original = try ProjectPaths.checked(originalName, under: url.deletingLastPathComponent())
                 return try IntelligenceDatabase.withConnection(at: url) { try operation($0, original) }
             }

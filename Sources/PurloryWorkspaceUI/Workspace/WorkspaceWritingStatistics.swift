@@ -3,7 +3,7 @@ import os
 import PurloryFoundation
 
 struct WorkspaceWritingStatistics {
-    private struct CacheState: Sendable {
+    private struct CacheState {
         var scanCount = 0
         var cached: (text: String, characters: Int, paragraphs: Int)?
     }
@@ -23,8 +23,8 @@ struct WorkspaceWritingStatistics {
         let safeChars = max(0, characters)
         self.characters = safeChars
         self.paragraphs = max(1, paragraphs)
-        self.readingSeconds = max(10, Int((Double(safeChars) / 450 * 60).rounded()))
-        self.progress = min(1, Double(safeChars) / Double(goal > 0 ? goal : 500))
+        readingSeconds = max(10, Int((Double(safeChars) / 450 * 60).rounded()))
+        progress = min(1, Double(safeChars) / Double(goal > 0 ? goal : 500))
     }
 
     init(source: DocumentSource, goal: Int = 500) {

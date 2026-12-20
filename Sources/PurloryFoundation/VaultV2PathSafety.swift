@@ -108,7 +108,8 @@ public enum VaultV2PathSafety {
 
         let relative: String
         let canonicalPrefix = canonicalRoot.path.hasSuffix("/") ? canonicalRoot.path : canonicalRoot.path + "/"
-        let standardizedPrefix = standardizedRoot.path.hasSuffix("/") ? standardizedRoot.path : standardizedRoot.path + "/"
+        let standardizedPrefix = standardizedRoot.path.hasSuffix("/") ? standardizedRoot.path : standardizedRoot
+            .path + "/"
 
         if standardizedURL.path.hasPrefix(canonicalPrefix) {
             relative = String(standardizedURL.path.dropFirst(canonicalPrefix.count))

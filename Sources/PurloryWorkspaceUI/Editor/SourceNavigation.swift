@@ -1,9 +1,9 @@
 import AppKit
-import PurloryFoundation
 import PurloryDocumentEngine
+import PurloryFoundation
 import PurloryIntelligence
 
-struct SourceWritingPosition: Equatable, Sendable {
+struct SourceWritingPosition: Equatable {
     let key: ProjectDocumentKey
     let manuscript: String
     let nativeText: String
@@ -12,7 +12,7 @@ struct SourceWritingPosition: Equatable, Sendable {
     let sourceCursor: Int
 }
 
-enum SourceNavigationIntent: Equatable, Sendable {
+enum SourceNavigationIntent: Equatable {
     case passage(SourceSearchHit)
     case heading(OutlineSourceTarget)
     case storyMap(StoryMapSourceTarget)
@@ -42,15 +42,21 @@ extension ProjectEditorRequests {
             return false
         }
         if sourceReturnPoint?.key.projectID != point.key.projectID { sourceReturnPoint = point }
-        sourceNavigationError = nil; issueSourceNavigation(.storyMap(target)); return true
+        sourceNavigationError = nil
+        issueSourceNavigation(.storyMap(target))
+        return true
     }
 
     @discardableResult
     func jump(to heading: DocumentOutlineProjection.Heading, prepared: PreparedDocumentOutline,
               in session: ProjectSession) -> Bool {
         let target = OutlineSourceTarget(identity: prepared.identity, revision: prepared.projection.revision,
-            evidence: .init(documentID: prepared.identity.key.documentID, quote: heading.quote, utf16Hint: heading.id),
-            level: heading.level, sourceOffset: heading.id)
+                                         evidence: .init(
+                                             documentID: prepared.identity.key.documentID,
+                                             quote: heading.quote,
+                                             utf16Hint: heading.id
+                                         ),
+                                         level: heading.level, sourceOffset: heading.id)
         guard session.runtimeIdentity == prepared.identity,
               prepared.projection.headings.contains(heading),
               let body = session.selectedDocument?.body, target.matchesSource(body),
@@ -66,21 +72,23 @@ extension ProjectEditorRequests {
 
     func captureSourcePosition(in session: ProjectSession) -> SourceWritingPosition? {
         guard session.isEditorEditable, let key = session.runtimeIdentity?.key,
-            nativeEditorKey == key, let view = nativeEditor, !view.hasMarkedText(),
-            view.writingDocumentIdentity == .project(key),
-            let manuscript = session.selectedDocument?.body, view.serialize().utf16.elementsEqual(manuscript.utf16) else { return nil }
+              nativeEditorKey == key, let view = nativeEditor, !view.hasMarkedText(),
+              view.writingDocumentIdentity == .project(key),
+              let manuscript = session.selectedDocument?.body,
+              view.serialize().utf16.elementsEqual(manuscript.utf16) else { return nil }
         return SourceWritingPosition(key: key, manuscript: manuscript, nativeText: view.string,
-            selection: view.selectedRange(), scrollOrigin: view.enclosingScrollView?.contentView.bounds.origin ?? .zero,
-            sourceCursor: view.sourceCursorOffset())
+                                     selection: view.selectedRange(),
+                                     scrollOrigin: view.enclosingScrollView?.contentView.bounds.origin ?? .zero,
+                                     sourceCursor: view.sourceCursorOffset())
     }
 
     @discardableResult
     func jump(to hit: SourceSearchHit, in session: ProjectSession) -> Bool {
         guard let point = captureSourcePosition(in: session),
-            let project = session.activeProject, project.id == hit.projectID,
-            !project.trashedDocumentIDs.contains(hit.documentID),
-            let document = project.documents.first(where: { $0.id == hit.documentID }),
-            SourceAnchor.exactRange(for: hit.evidence, in: document.body, revision: hit.revision) != nil else {
+              let project = session.activeProject, project.id == hit.projectID,
+              !project.trashedDocumentIDs.contains(hit.documentID),
+              let document = project.documents.first(where: { $0.id == hit.documentID }),
+              SourceAnchor.exactRange(for: hit.evidence, in: document.body, revision: hit.revision) != nil else {
             sourceNavigationError = "원문이 변경되었습니다. 다시 검색하세요."
             return false
         }
@@ -94,10 +102,10 @@ extension ProjectEditorRequests {
     @discardableResult
     func returnToWriting(in session: ProjectSession) -> Bool {
         guard session.isEditorEditable, nativeEditor?.hasMarkedText() == false,
-            let point = sourceReturnPoint, let project = session.activeProject,
-            point.key.projectID == project.id, !project.trashedDocumentIDs.contains(point.key.documentID),
-            let body = project.documents.first(where: { $0.id == point.key.documentID })?.body,
-            body.utf16.elementsEqual(point.manuscript.utf16) else {
+              let point = sourceReturnPoint, let project = session.activeProject,
+              point.key.projectID == project.id, !project.trashedDocumentIDs.contains(point.key.documentID),
+              let body = project.documents.first(where: { $0.id == point.key.documentID })?.body,
+              body.utf16.elementsEqual(point.manuscript.utf16) else {
             sourceNavigationError = "이전 집필 위치의 문서가 변경되었습니다."
             return false
         }
@@ -120,9 +128,10 @@ extension ProjectEditorRequests {
             }
         }
         searchJump = EditorSearchJump(documentID: source.key.documentID, query: "",
-            sequence: (searchJump?.sequence ?? 0) + 1, source: resolved)
+                                      sequence: (searchJump?.sequence ?? 0) + 1, source: resolved)
         if spatialWorkspace != nil, let identity = registeredSession?.runtimeIdentity, let searchJump {
-            pendingSpatialJump = (searchJump, identity); scheduleSpatialNavigation()
+            pendingSpatialJump = (searchJump, identity)
+            scheduleSpatialNavigation()
         }
         focusEditor()
     }
@@ -130,16 +139,16 @@ extension ProjectEditorRequests {
     func scheduleSpatialNavigation() {
         guard let pending = pendingSpatialJump else { return }
         DispatchQueue.main.async { [weak self] in
-            guard let self, self.pendingSpatialJump?.jump == pending.jump,
-                  let session = self.registeredSession, session.runtimeIdentity == pending.identity,
-                  session.isEditorEditable, let editor = self.editor(for: pending.identity.key),
+            guard let self, pendingSpatialJump?.jump == pending.jump,
+                  let session = registeredSession, session.runtimeIdentity == pending.identity,
+                  session.isEditorEditable, let editor = editor(for: pending.identity.key),
                   editor.window != nil, !editor.hasMarkedText() else { return }
             // New tiles initialize their native source projection during attachment. Leave
             // the fresh request pending until that exact runtime has a proven mapping.
             if case .original = pending.jump.source, !editor.ownsOriginalSource(pending.identity) { return }
-            self.pendingSpatialJump = nil
+            pendingSpatialJump = nil
             if let source = pending.jump.source {
-                self.didNavigateSource(editor.applySourceNavigation(source), jump: pending.jump)
+                didNavigateSource(editor.applySourceNavigation(source), jump: pending.jump)
             } else {
                 editor.revealMatch(of: pending.jump.query)
                 editor.window?.makeFirstResponder(editor)
@@ -170,31 +179,34 @@ extension BlockTextView {
             guard applyOriginalSource(target) else { return false }
         case .returnTo(let point):
             guard serialize().utf16.elementsEqual(point.manuscript.utf16),
-                string.utf16.elementsEqual(point.nativeText.utf16) else { return false }
+                  string.utf16.elementsEqual(point.nativeText.utf16) else { return false }
             restoreSelection(to: point.selection)
             if let scroll = enclosingScrollView {
-                var bounds = scroll.contentView.bounds; bounds.origin = point.scrollOrigin
+                var bounds = scroll.contentView.bounds
+                bounds.origin = point.scrollOrigin
                 scroll.contentView.scroll(to: scroll.contentView.constrainBoundsRect(bounds).origin)
                 scroll.reflectScrolledClipView(scroll.contentView)
             }
         case .passage(let hit):
             let manuscript = serialize()
             guard let quote = SourceAnchor.exactRange(for: hit.evidence, in: manuscript, revision: hit.revision),
-                let oldQuoteStart = hit.evidence.utf16Hint else { return false }
+                  let oldQuoteStart = hit.evidence.utf16Hint else { return false }
             let location = quote.location + hit.matchedRange.location - oldQuoteStart
             func matches(_ text: String) -> [NSRange] {
-                let ns = text as NSString; var ranges: [NSRange] = [], start = 0
+                let ns = text as NSString
+                var ranges: [NSRange] = [], start = 0
                 while start < ns.length {
                     let range = ns.range(of: hit.matchedText, options: .caseInsensitive,
-                        range: NSRange(location: start, length: ns.length - start))
+                                         range: NSRange(location: start, length: ns.length - start))
                     guard range.location != NSNotFound else { break }
-                    ranges.append(range); start = NSMaxRange(range)
+                    ranges.append(range)
+                    start = NSMaxRange(range)
                 }
                 return ranges
             }
             let originals = matches(manuscript), native = matches(string)
             guard originals.count == native.count,
-                let index = originals.firstIndex(where: { $0.location == location }) else { return false }
+                  let index = originals.firstIndex(where: { $0.location == location }) else { return false }
             restoreSelection(to: native[index])
         }
         window?.makeFirstResponder(self)

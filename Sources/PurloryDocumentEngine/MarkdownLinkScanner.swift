@@ -5,7 +5,7 @@ import Foundation
 /// so literal link openers inside code/math remain protected while delimiters inside real link/image
 /// destinations never escape into surrounding prose or subsequent links.
 package enum MarkdownLinkScanner {
-    package struct Link: Sendable, Equatable {
+    package struct Link: Equatable {
         package let source: NSRange
         package let label: NSRange
         package let image: Bool
@@ -23,7 +23,7 @@ package enum MarkdownLinkScanner {
         }
     }
 
-    package struct ScanResult: Sendable, Equatable {
+    package struct ScanResult: Equatable {
         package let links: [Link]
         package let unclosedDestinationStart: Int?
 
@@ -95,7 +95,7 @@ package enum MarkdownLinkScanner {
         }
         var normalized = ranges[0].length > 0
         if normalized {
-            for idx in 1..<ranges.count {
+            for idx in 1 ..< ranges.count {
                 if ranges[idx].length <= 0 || ranges[idx - 1].upperBound > ranges[idx].location {
                     normalized = false
                     break
@@ -120,7 +120,7 @@ package enum MarkdownLinkScanner {
         let n = units.count
         var escaped = Array(repeating: false, count: n)
         var nextIsEscaped = false
-        for i in 0..<n {
+        for i in 0 ..< n {
             escaped[i] = nextIsEscaped
             nextIsEscaped = !nextIsEscaped && units[i] == backslash
         }
@@ -137,8 +137,8 @@ package enum MarkdownLinkScanner {
         var escaped = Array(repeating: false, count: n)
         var nextIsEscaped = false
         var steps = 0
-        for i in 0..<n {
-            if steps >= 2_048 {
+        for i in 0 ..< n {
+            if steps >= 2048 {
                 guard await checkpoint() else { return nil }
                 steps = 0
             }
@@ -146,7 +146,12 @@ package enum MarkdownLinkScanner {
             nextIsEscaped = !nextIsEscaped && units[i] == backslash
             steps += 1
         }
-        return await buildBackwardTablesAsync(units: units, escaped: escaped, isolation: isolation, checkpoint: checkpoint)
+        return await buildBackwardTablesAsync(
+            units: units,
+            escaped: escaped,
+            isolation: isolation,
+            checkpoint: checkpoint
+        )
     }
 
     private static func buildBackwardTables(units: [UInt16], escaped: [Bool]) -> ScanTable {
@@ -202,7 +207,7 @@ package enum MarkdownLinkScanner {
             }
             nextEnclosingCloseBracket[i] = unmatchedCloseBracketStack.last ?? -1
 
-            if !isEsc && sp {
+            if !isEsc, sp {
                 segEnd = i
                 segHasTrailingBackslash = false
                 if !unmatchedCloseParenStack.isEmpty { unmatchedCloseParenStack.removeAll(keepingCapacity: true) }
@@ -274,7 +279,7 @@ package enum MarkdownLinkScanner {
         var i = n - 1
         var steps = 0
         while i >= 0 {
-            if steps >= 2_048 {
+            if steps >= 2048 {
                 guard await checkpoint() else { return nil }
                 steps = 0
             }
@@ -307,7 +312,7 @@ package enum MarkdownLinkScanner {
             }
             nextEnclosingCloseBracket[i] = unmatchedCloseBracketStack.last ?? -1
 
-            if !isEsc && sp {
+            if !isEsc, sp {
                 segEnd = i
                 segHasTrailingBackslash = false
                 if !unmatchedCloseParenStack.isEmpty { unmatchedCloseParenStack.removeAll(keepingCapacity: true) }
@@ -371,12 +376,11 @@ package enum MarkdownLinkScanner {
         let beforeSpace = end
         end = table.nextNonSpace[end]
         if beforeSpace != end, end < n {
-            let titleClose: Int
-            switch table.units[end] {
-            case doubleQuote: titleClose = table.nextDoubleQuote[end + 1]
-            case singleQuote: titleClose = table.nextSingleQuote[end + 1]
-            case openParen: titleClose = table.nextCloseParen[end + 1]
-            default: titleClose = -1
+            let titleClose: Int = switch table.units[end] {
+            case doubleQuote: table.nextDoubleQuote[end + 1]
+            case singleQuote: table.nextSingleQuote[end + 1]
+            case openParen: table.nextCloseParen[end + 1]
+            default: -1
             }
             if titleClose >= 0 {
                 end = table.nextNonSpace[titleClose + 1]
@@ -434,10 +438,10 @@ package enum MarkdownLinkScanner {
         var protIdx = 0
         var i = 0
         while i < n {
-            while protIdx < protected.count && protected[protIdx].upperBound <= i {
+            while protIdx < protected.count, protected[protIdx].upperBound <= i {
                 protIdx += 1
             }
-            if protIdx < protected.count && protected[protIdx].location <= i {
+            if protIdx < protected.count, protected[protIdx].location <= i {
                 i = protected[protIdx].upperBound
                 continue
             }
@@ -499,14 +503,14 @@ package enum MarkdownLinkScanner {
         var i = 0
         var steps = 0
         while i < n {
-            if steps >= 2_048 {
+            if steps >= 2048 {
                 guard await checkpoint() else { return nil }
                 steps = 0
             }
-            while protIdx < protected.count && protected[protIdx].upperBound <= i {
+            while protIdx < protected.count, protected[protIdx].upperBound <= i {
                 protIdx += 1
             }
-            if protIdx < protected.count && protected[protIdx].location <= i {
+            if protIdx < protected.count, protected[protIdx].location <= i {
                 i = protected[protIdx].upperBound
                 steps += 1
                 continue
@@ -601,7 +605,7 @@ package enum MarkdownLinkScanner {
         let close = table.nextBacktick[i + 1]
         guard close > i + 1, close < protectedLimit else { return nil }
         let nl = table.nextNewline[i + 1]
-        if nl >= 0 && nl < close { return nil }
+        if nl >= 0, nl < close { return nil }
         if escapesEnclosingValidLink(
             from: i,
             closingRange: NSRange(location: close, length: 1),
@@ -635,11 +639,11 @@ package enum MarkdownLinkScanner {
                 return (nil, 2)
             }
             let atom = table.nextAtom[i + 2]
-            if atom >= 0 && atom < close + 2 {
+            if atom >= 0, atom < close + 2 {
                 return (nil, 2)
             }
             let nl = table.nextNewline[i + 2]
-            if nl >= 0 && nl < close {
+            if nl >= 0, nl < close {
                 return (nil, 2)
             }
             guard table.nextNonWhitespace[i + 2] < close else {
@@ -675,7 +679,7 @@ package enum MarkdownLinkScanner {
         if beforeClose == space || beforeClose == tab { return (nil, 1) }
         if close + 1 < n {
             let after = units[close + 1]
-            if after >= zero && after <= nine { return (nil, 1) }
+            if after >= zero, after <= nine { return (nil, 1) }
         }
         if escapesEnclosingValidLink(
             from: i,
@@ -704,10 +708,10 @@ package enum MarkdownLinkScanner {
         var i = 0
 
         while i < n {
-            while protIdx < protected.count && protected[protIdx].upperBound <= i {
+            while protIdx < protected.count, protected[protIdx].upperBound <= i {
                 protIdx += 1
             }
-            if protIdx < protected.count && protected[protIdx].location <= i {
+            if protIdx < protected.count, protected[protIdx].location <= i {
                 i = protected[protIdx].upperBound
                 continue
             }
@@ -731,7 +735,7 @@ package enum MarkdownLinkScanner {
                 continue
             }
 
-            if u == dollar && !(i > 0 && units[i - 1] == backslash) {
+            if u == dollar, !(i > 0 && units[i - 1] == backslash) {
                 let outcome = tryConsumeMath(
                     at: i,
                     in: table,
@@ -804,14 +808,14 @@ package enum MarkdownLinkScanner {
         var steps = 0
 
         while i < n {
-            if steps >= 2_048 {
+            if steps >= 2048 {
                 guard await checkpoint() else { return nil }
                 steps = 0
             }
-            while protIdx < protected.count && protected[protIdx].upperBound <= i {
+            while protIdx < protected.count, protected[protIdx].upperBound <= i {
                 protIdx += 1
             }
-            if protIdx < protected.count && protected[protIdx].location <= i {
+            if protIdx < protected.count, protected[protIdx].location <= i {
                 i = protected[protIdx].upperBound
                 steps += 1
                 continue
@@ -838,7 +842,7 @@ package enum MarkdownLinkScanner {
                 continue
             }
 
-            if u == dollar && !(i > 0 && units[i - 1] == backslash) {
+            if u == dollar, !(i > 0 && units[i - 1] == backslash) {
                 let outcome = tryConsumeMath(
                     at: i,
                     in: table,

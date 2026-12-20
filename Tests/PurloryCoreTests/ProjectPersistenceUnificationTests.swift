@@ -1,11 +1,11 @@
 import AppKit
 import CloudKit
 import Foundation
-import XCTest
 @testable import PurloryCore
 @testable import PurloryFoundation
 @testable import PurloryStorage
 @testable import PurloryWorkspaceUI
+import XCTest
 
 @MainActor
 final class ProjectPersistenceUnificationTests: XCTestCase {
@@ -27,18 +27,20 @@ final class ProjectPersistenceUnificationTests: XCTestCase {
         return dir
     }
 
+    private struct SessionFixture {
+        let root: URL
+        let location: PurloryStorageLocation
+        let store: ProjectStore
+        let session: ProjectSession
+        let project: WritingProject
+        let defaults: UserDefaults
+        let suite: String
+    }
+
     private func makeSessionFixture(
         projectTitle: String = "단일 저장소 소설",
         documents: [WritingDocument]? = nil
-    ) async throws -> (
-        root: URL,
-        location: PurloryStorageLocation,
-        store: ProjectStore,
-        session: ProjectSession,
-        project: WritingProject,
-        defaults: UserDefaults,
-        suite: String
-    ) {
+    ) async throws -> SessionFixture {
         let root = try makeTempDir("fixture")
         let location = PurloryStorageLocation(rootDirectory: root)
         let store = ProjectStore(root: location.projectsDirectory)
@@ -46,11 +48,19 @@ final class ProjectPersistenceUnificationTests: XCTestCase {
         let defaults = UserDefaults(suiteName: suite)!
         let session = ProjectSession(store: store, defaults: defaults, autosaveDelay: .seconds(3600))
         let docs = documents ?? [
-            WritingDocument(id: WritingDocumentID(), title: "1장", body: "초기 본문\n", kind: .manuscript),
+            WritingDocument(id: WritingDocumentID(), title: "1장", body: "초기 본문\n", kind: .manuscript)
         ]
         let project = WritingProject(id: WritingProjectID(), title: projectTitle, mode: .fiction, documents: docs)
         try await session.saveAndActivate(project)
-        return (root, location, store, session, project, defaults, suite)
+        return SessionFixture(
+            root: root,
+            location: location,
+            store: store,
+            session: session,
+            project: project,
+            defaults: defaults,
+            suite: suite
+        )
     }
 
     // MARK: - 1. Single Primary Persistence & Termination Flush Without SwiftUI Mirroring
@@ -72,7 +82,7 @@ final class ProjectPersistenceUnificationTests: XCTestCase {
         // Edit in session and call session.saveNow() WITHOUT any SwiftUI WorkspaceSaveMirrorObservation.
         let key = ProjectDocumentKey(projectID: fixture.project.id, documentID: docID)
         try fixture.session.applyDocumentEdits([
-            ProjectDocumentEdit(key: key, expectedBody: "초기 본문\n", body: "DIRECT_PRIMARY_SAVE\n"),
+            ProjectDocumentEdit(key: key, expectedBody: "초기 본문\n", body: "DIRECT_PRIMARY_SAVE\n")
         ])
         try await fixture.session.saveNow()
 
@@ -82,9 +92,10 @@ final class ProjectPersistenceUnificationTests: XCTestCase {
         let v1AfterPrimarySave = try await fixture.store.load(id: fixture.project.id)
         XCTAssertEqual(v1AfterPrimarySave.documents.first?.body, v1SnapshotBeforeEdits.documents.first?.body)
 
-        // Leave unsaved edits dirty, then invoke ProjectTerminationCoordinator (simulating Cmd+Q before 800ms autosave).
+        // Leave unsaved edits dirty, then invoke ProjectTerminationCoordinator (simulating Cmd+Q before 800ms
+        // autosave).
         try fixture.session.applyDocumentEdits([
-            ProjectDocumentEdit(key: key, expectedBody: "DIRECT_PRIMARY_SAVE\n", body: "FINAL_LINE_BEFORE_QUIT\n"),
+            ProjectDocumentEdit(key: key, expectedBody: "DIRECT_PRIMARY_SAVE\n", body: "FINAL_LINE_BEFORE_QUIT\n")
         ])
         XCTAssertEqual(fixture.session.savePhase, .dirty)
 
@@ -105,13 +116,16 @@ final class ProjectPersistenceUnificationTests: XCTestCase {
         defer { fixture.defaults.removePersistentDomain(forName: fixture.suite) }
 
         let runtime = VaultWorkspaceRuntime(storageLocation: fixture.location)
-        let vaultDest = fixture.location.vaultsDirectory.appendingPathComponent("TerminationConflictVault", isDirectory: true)
+        let vaultDest = fixture.location.vaultsDirectory.appendingPathComponent(
+            "TerminationConflictVault",
+            isDirectory: true
+        )
         _ = try await runtime.migrateActiveProjectToVaultV2(session: fixture.session, destinationURL: vaultDest)
         let docID = try XCTUnwrap(fixture.project.documents.first?.id)
         let key = ProjectDocumentKey(projectID: fixture.project.id, documentID: docID)
 
         try fixture.session.applyDocumentEdits([
-            ProjectDocumentEdit(key: key, expectedBody: "초기 본문\n", body: "로컬 종료 미저장 원고\n"),
+            ProjectDocumentEdit(key: key, expectedBody: "초기 본문\n", body: "로컬 종료 미저장 원고\n")
         ])
         XCTAssertEqual(fixture.session.savePhase, .dirty)
 
@@ -169,7 +183,12 @@ final class ProjectPersistenceUnificationTests: XCTestCase {
 
         let deviceBRoot = try makeTempDir("device-b").appendingPathComponent("VaultB", isDirectory: true)
         let storeB = VaultV2Store(vaultRoot: deviceBRoot)
-        _ = try await storeB.save(WritingProject(id: fixture.project.id, title: fixture.project.title, mode: .fiction, documents: []))
+        _ = try await storeB.save(WritingProject(
+            id: fixture.project.id,
+            title: fixture.project.title,
+            mode: .fiction,
+            documents: []
+        ))
         let engineB = VaultCloudKitSyncEngine(
             store: storeB,
             policy: .managedCloudKit(),
@@ -234,7 +253,7 @@ final class ProjectPersistenceUnificationTests: XCTestCase {
             mode: .fiction,
             documents: [
                 WritingDocument(id: doc2.id, title: doc2.title, body: doc2.body, kind: .note),
-                WritingDocument(id: doc1.id, title: "1장 수정", body: doc1.body, kind: .manuscript),
+                WritingDocument(id: doc1.id, title: "1장 수정", body: doc1.body, kind: .manuscript)
             ]
         )
         _ = try await storeA.save(editedA, folderPaths: [doc1.id: "Part 1", doc2.id: "Notes"])
@@ -314,7 +333,8 @@ final class ProjectPersistenceUnificationTests: XCTestCase {
             return XCTFail("Expected .pushed from Vault v2 remote push, got \(pushResult)")
         }
 
-        // Verify commit was created inside Vault v2's `.git` containing human-readable `프롤로그.md` + `.purlory/project.json`.
+        // Verify commit was created inside Vault v2's `.git` containing human-readable `프롤로그.md` +
+        // `.purlory/project.json`.
         let vaultStore = try XCTUnwrap(runtime.activeVaultStore)
         let snapshots = try await vaultStore.listVaultGitSnapshots(branch: "remote-sync/main", limit: 10)
         XCTAssertFalse(snapshots.isEmpty, "Vault v2 git repo should record commit on remote push")
@@ -336,8 +356,14 @@ final class ProjectPersistenceUnificationTests: XCTestCase {
         defer { onlineFixture.defaults.removePersistentDomain(forName: onlineFixture.suite) }
 
         let onlineRuntime = VaultWorkspaceRuntime(storageLocation: onlineFixture.location)
-        let onlineVault = onlineFixture.location.vaultsDirectory.appendingPathComponent("OnCloseOnlineVault", isDirectory: true)
-        _ = try await onlineRuntime.migrateActiveProjectToVaultV2(session: onlineFixture.session, destinationURL: onlineVault)
+        let onlineVault = onlineFixture.location.vaultsDirectory.appendingPathComponent(
+            "OnCloseOnlineVault",
+            isDirectory: true
+        )
+        _ = try await onlineRuntime.migrateActiveProjectToVaultV2(
+            session: onlineFixture.session,
+            destinationURL: onlineVault
+        )
 
         let credStore = P1InMemoryCredentialStore()
         let onCloseConfig = ProjectGitRemoteConfig(
@@ -385,8 +411,14 @@ final class ProjectPersistenceUnificationTests: XCTestCase {
         defer { offlineFixture.defaults.removePersistentDomain(forName: offlineFixture.suite) }
 
         let offlineRuntime = VaultWorkspaceRuntime(storageLocation: offlineFixture.location)
-        let offlineVault = offlineFixture.location.vaultsDirectory.appendingPathComponent("OnCloseOfflineVault", isDirectory: true)
-        _ = try await offlineRuntime.migrateActiveProjectToVaultV2(session: offlineFixture.session, destinationURL: offlineVault)
+        let offlineVault = offlineFixture.location.vaultsDirectory.appendingPathComponent(
+            "OnCloseOfflineVault",
+            isDirectory: true
+        )
+        _ = try await offlineRuntime.migrateActiveProjectToVaultV2(
+            session: offlineFixture.session,
+            destinationURL: offlineVault
+        )
 
         let offlineCreds = P1InMemoryCredentialStore()
         _ = try await ManuscriptVersionActions.saveRemoteConfig(
@@ -398,7 +430,7 @@ final class ProjectPersistenceUnificationTests: XCTestCase {
         let docID = try XCTUnwrap(offlineFixture.project.documents.first?.id)
         let key = ProjectDocumentKey(projectID: offlineFixture.project.id, documentID: docID)
         try offlineFixture.session.applyDocumentEdits([
-            ProjectDocumentEdit(key: key, expectedBody: "초기.\n", body: "오프라인 종료 저장.\n"),
+            ProjectDocumentEdit(key: key, expectedBody: "초기.\n", body: "오프라인 종료 저장.\n")
         ])
 
         let hangingTransport = P1HangingHTTPTransport()
@@ -444,7 +476,7 @@ final class ProjectPersistenceUnificationTests: XCTestCase {
         let docID = try XCTUnwrap(fixture.project.documents.first?.id)
         let key = ProjectDocumentKey(projectID: fixture.project.id, documentID: docID)
         try fixture.session.applyDocumentEdits([
-            ProjectDocumentEdit(key: key, expectedBody: "BASE\n", body: "LATEST\n"),
+            ProjectDocumentEdit(key: key, expectedBody: "BASE\n", body: "LATEST\n")
         ])
         try await fixture.session.saveNow()
         runtime.detach()
@@ -468,7 +500,7 @@ final class ProjectPersistenceUnificationTests: XCTestCase {
 
         // Edits after restart must write directly into Vault v2.
         try restarted.applyDocumentEdits([
-            ProjectDocumentEdit(key: key, expectedBody: "LATEST\n", body: "AFTER_RESTART\n"),
+            ProjectDocumentEdit(key: key, expectedBody: "LATEST\n", body: "AFTER_RESTART\n")
         ])
         try await restarted.saveNow()
         XCTAssertEqual(
@@ -494,12 +526,20 @@ final class ProjectPersistenceUnificationTests: XCTestCase {
         )
 
         // 3. Standalone external Vault (no v1 bundle in store.root) must survive cold restart & recent list.
-        let externalVaultDir = try makeTempDir("external-vault").appendingPathComponent("ExternalNovel", isDirectory: true)
+        let externalVaultDir = try makeTempDir("external-vault").appendingPathComponent(
+            "ExternalNovel",
+            isDirectory: true
+        )
         let externalProject = WritingProject(
             id: WritingProjectID(),
             title: "외부 보관함 소설",
             mode: .fiction,
-            documents: [WritingDocument(id: WritingDocumentID(), title: "프롤로그", body: "EXTERNAL_ONLY\n", kind: .manuscript)]
+            documents: [WritingDocument(
+                id: WritingDocumentID(),
+                title: "프롤로그",
+                body: "EXTERNAL_ONLY\n",
+                kind: .manuscript
+            )]
         )
         let externalStore = VaultV2Store(vaultRoot: externalVaultDir)
         _ = try await externalStore.save(externalProject)
@@ -508,7 +548,11 @@ final class ProjectPersistenceUnificationTests: XCTestCase {
         try await extRuntime.openVaultV2(at: externalVaultDir, session: restarted)
         extRuntime.detach()
 
-        let restartedExternal = ProjectSession(store: fixture.store, defaults: fixture.defaults, autosaveDelay: .seconds(3600))
+        let restartedExternal = ProjectSession(
+            store: fixture.store,
+            defaults: fixture.defaults,
+            autosaveDelay: .seconds(3600)
+        )
         try await restartedExternal.loadActiveProject()
         XCTAssertEqual(restartedExternal.activeProject?.id, externalProject.id)
         XCTAssertEqual(restartedExternal.activeProject?.documents.first?.body, "EXTERNAL_ONLY\n")
@@ -531,7 +575,7 @@ final class ProjectPersistenceUnificationTests: XCTestCase {
         let docID = try XCTUnwrap(fixture.project.documents.first?.id)
         let key = ProjectDocumentKey(projectID: fixture.project.id, documentID: docID)
         try fixture.session.applyDocumentEdits([
-            ProjectDocumentEdit(key: key, expectedBody: "BASE\n", body: "LATEST_UNSAVED\n"),
+            ProjectDocumentEdit(key: key, expectedBody: "BASE\n", body: "LATEST_UNSAVED\n")
         ])
         XCTAssertEqual(fixture.session.savePhase, .dirty)
 
@@ -567,7 +611,11 @@ final class ProjectPersistenceUnificationTests: XCTestCase {
         try Data("OFFLINE_EXTERNAL_EDIT\n".utf8).write(to: mdURL, options: .atomic)
 
         // Reopen Vault with fresh runtime and session.
-        let freshSession = ProjectSession(store: fixture.store, defaults: fixture.defaults, autosaveDelay: .seconds(3600))
+        let freshSession = ProjectSession(
+            store: fixture.store,
+            defaults: fixture.defaults,
+            autosaveDelay: .seconds(3600)
+        )
         let freshRuntime = VaultWorkspaceRuntime(storageLocation: fixture.location)
         try await freshRuntime.openVaultV2(at: vaultDest, session: freshSession)
 
@@ -576,7 +624,11 @@ final class ProjectPersistenceUnificationTests: XCTestCase {
         // First local edit + saveNow() MUST succeed without VaultV2OptimisticConflictError.
         let key = ProjectDocumentKey(projectID: fixture.project.id, documentID: docID)
         try freshSession.applyDocumentEdits([
-            ProjectDocumentEdit(key: key, expectedBody: "OFFLINE_EXTERNAL_EDIT\n", body: "OFFLINE_EXTERNAL_EDIT\nLOCAL_FOLLOWUP\n"),
+            ProjectDocumentEdit(
+                key: key,
+                expectedBody: "OFFLINE_EXTERNAL_EDIT\n",
+                body: "OFFLINE_EXTERNAL_EDIT\nLOCAL_FOLLOWUP\n"
+            )
         ])
         try await freshSession.saveNow()
 
@@ -586,7 +638,8 @@ final class ProjectPersistenceUnificationTests: XCTestCase {
         freshRuntime.detach()
     }
 
-    func testStage5_7_LocalGitManuscriptVersionCaptureWorksOnVaultCreatedSceneWithoutPollutingWorkingTree() async throws {
+    func testStage5_7_LocalGitManuscriptVersionCaptureWorksOnVaultCreatedSceneWithoutPollutingWorkingTree(
+    ) async throws {
         let fixture = try await makeSessionFixture(
             documents: [WritingDocument(id: WritingDocumentID(), title: "1장", body: "첫 장.\n", kind: .manuscript)]
         )
@@ -603,7 +656,7 @@ final class ProjectPersistenceUnificationTests: XCTestCase {
         let newDocID = try XCTUnwrap(fixture.session.createDocument(title: "2장", kind: .manuscript))
         let key = ProjectDocumentKey(projectID: fixture.project.id, documentID: newDocID)
         try fixture.session.applyDocumentEdits([
-            ProjectDocumentEdit(key: key, expectedBody: "", body: "새로 만든 장면 원고.\n"),
+            ProjectDocumentEdit(key: key, expectedBody: "", body: "새로 만든 장면 원고.\n")
         ])
         try await fixture.session.saveNow()
 
@@ -613,7 +666,10 @@ final class ProjectPersistenceUnificationTests: XCTestCase {
             requests: requests,
             label: "2장 초고"
         )
-        let commitSHA = try XCTUnwrap(captured.gitCommitSHA, "Captured Vault scene version must record a Git commit SHA")
+        let commitSHA = try XCTUnwrap(
+            captured.gitCommitSHA,
+            "Captured Vault scene version must record a Git commit SHA"
+        )
 
         // Must NOT create a stray `Manuscripts/` folder inside the plain-text Vault working tree.
         XCTAssertFalse(
@@ -627,7 +683,10 @@ final class ProjectPersistenceUnificationTests: XCTestCase {
 
         // Must be recorded under Vault `.git/refs/heads/manuscripts/<doc-id>/` and readable via activePersistence.
         let refsDir = vaultDest
-            .appendingPathComponent(".git/refs/heads/manuscripts/\(newDocID.rawValue.uuidString.lowercased())", isDirectory: true)
+            .appendingPathComponent(
+                ".git/refs/heads/manuscripts/\(newDocID.rawValue.uuidString.lowercased())",
+                isDirectory: true
+            )
         let refEntries = (try? FileManager.default.contentsOfDirectory(atPath: refsDir.path)) ?? []
         XCTAssertFalse(refEntries.isEmpty, "Vault v2 git repo must record manuscript branch ref for \(commitSHA)")
         let blobText = try await fixture.session.activePersistence.readManuscriptGitBlob(
@@ -691,7 +750,10 @@ final class ProjectPersistenceUnificationTests: XCTestCase {
         defer { fixture.defaults.removePersistentDomain(forName: fixture.suite) }
 
         let runtime = VaultWorkspaceRuntime(storageLocation: fixture.location)
-        let vaultDest = fixture.location.vaultsDirectory.appendingPathComponent("UncooperativeCloseVault", isDirectory: true)
+        let vaultDest = fixture.location.vaultsDirectory.appendingPathComponent(
+            "UncooperativeCloseVault",
+            isDirectory: true
+        )
         _ = try await runtime.migrateActiveProjectToVaultV2(session: fixture.session, destinationURL: vaultDest)
 
         let credStore = P1InMemoryCredentialStore()
@@ -727,7 +789,7 @@ final class ProjectPersistenceUnificationTests: XCTestCase {
         runtime.detach()
     }
 
-    func testStage6_3_AppleCKSyncEngineTransportSystemFieldsEnvelopePreservesRecordMetadata() throws {
+    func testStage6_3_AppleCKSyncEngineTransportSystemFieldsEnvelopePreservesRecordMetadata() {
         let zoneID = CKRecordZone.ID(zoneName: "PurloryVault-test-zone", ownerName: CKCurrentUserDefaultName)
         let ckID = CKRecord.ID(recordName: "doc-sample-1", zoneID: zoneID)
         let original = CKRecord(recordType: VaultCloudKitRecordType.document.rawValue, recordID: ckID)
@@ -786,7 +848,7 @@ final class ProjectPersistenceUnificationTests: XCTestCase {
 
     func testStage6_5_VaultV2ProjectPersistenceUsesDirtyHintWithoutMetadataSignatureAllocation() async throws {
         var docs: [WritingDocument] = []
-        for idx in 0..<20 {
+        for idx in 0 ..< 20 {
             docs.append(WritingDocument(
                 id: WritingDocumentID(),
                 title: "장면 \(idx + 1)",
@@ -808,7 +870,7 @@ final class ProjectPersistenceUnificationTests: XCTestCase {
         let targetDoc = docs[7]
         let key = ProjectDocumentKey(projectID: fixture.project.id, documentID: targetDoc.id)
         try fixture.session.applyDocumentEdits([
-            ProjectDocumentEdit(key: key, expectedBody: "초기 본문 8\n", body: "증분 본문 8\n"),
+            ProjectDocumentEdit(key: key, expectedBody: "초기 본문 8\n", body: "증분 본문 8\n")
         ])
         try await fixture.session.saveNow()
 
@@ -842,7 +904,10 @@ final class ProjectPersistenceUnificationTests: XCTestCase {
         defer { fixture.defaults.removePersistentDomain(forName: fixture.suite) }
 
         let runtime = VaultWorkspaceRuntime(storageLocation: fixture.location)
-        let vaultDest = fixture.location.vaultsDirectory.appendingPathComponent("RestartConflictVault", isDirectory: true)
+        let vaultDest = fixture.location.vaultsDirectory.appendingPathComponent(
+            "RestartConflictVault",
+            isDirectory: true
+        )
         _ = try await runtime.migrateActiveProjectToVaultV2(session: fixture.session, destinationURL: vaultDest)
 
         let docID = try XCTUnwrap(fixture.project.documents.first?.id)
@@ -866,7 +931,11 @@ final class ProjectPersistenceUnificationTests: XCTestCase {
 
         // Cold restart: bootstrap reloads Vault, attachIfAdopted restores persisted conflict,
         // and subsequent saves still refuse to clobber REMOTE_DISK on disk.
-        let restartedSession = ProjectSession(store: fixture.store, defaults: fixture.defaults, autosaveDelay: .seconds(3600))
+        let restartedSession = ProjectSession(
+            store: fixture.store,
+            defaults: fixture.defaults,
+            autosaveDelay: .seconds(3600)
+        )
         try await restartedSession.loadActiveProject()
         let restartedRuntime = VaultWorkspaceRuntime(storageLocation: fixture.location)
         await restartedRuntime.attachIfAdopted(session: restartedSession)
@@ -932,7 +1001,7 @@ private actor P1MockCloudKitServer {
     func fetchChanges(stateData: Data?) -> VaultCloudKitFetchChangesResult {
         let since: Int = {
             guard let stateData,
-                  let text = String(data: stateData, encoding: .utf8),
+                  let text = String(bytes: stateData, encoding: .utf8),
                   text.hasPrefix("tok-"),
                   let n = Int(text.dropFirst(4))
             else { return 0 }
@@ -951,7 +1020,8 @@ private actor P1MockCloudKitServer {
 private struct P1MockCloudKitTransport: VaultCloudKitSyncTransport {
     let server: P1MockCloudKitServer
 
-    func sendChanges(_ changes: [VaultCloudKitPendingChange], stateData: Data?) async throws -> VaultCloudKitSendBatchResult {
+    func sendChanges(_ changes: [VaultCloudKitPendingChange],
+                     stateData: Data?) async throws -> VaultCloudKitSendBatchResult {
         await server.sendChanges(changes)
     }
 
@@ -962,9 +1032,18 @@ private struct P1MockCloudKitTransport: VaultCloudKitSyncTransport {
 
 private actor P1InMemoryCredentialStore: ProjectGitCredentialStore {
     private var storage: [WritingProjectID: ProjectGitRemoteCredentials] = [:]
-    func loadCredentials(for projectID: WritingProjectID) async throws -> ProjectGitRemoteCredentials? { storage[projectID] }
-    func saveCredentials(_ credentials: ProjectGitRemoteCredentials, for projectID: WritingProjectID) async throws { storage[projectID] = credentials }
-    func deleteCredentials(for projectID: WritingProjectID) async throws { storage[projectID] = nil }
+    func loadCredentials(for projectID: WritingProjectID) async throws
+        -> ProjectGitRemoteCredentials? {
+        storage[projectID]
+    }
+
+    func saveCredentials(_ credentials: ProjectGitRemoteCredentials, for projectID: WritingProjectID) async throws {
+        storage[projectID] = credentials
+    }
+
+    func deleteCredentials(for projectID: WritingProjectID) async throws {
+        storage[projectID] = nil
+    }
 }
 
 private final class P1SmartHTTPReceivePackTransport: ProjectGitHTTPTransport, @unchecked Sendable {
@@ -980,9 +1059,17 @@ private final class P1SmartHTTPReceivePackTransport: ProjectGitHTTPTransport, @u
             data.append(Data(String(format: "%04x", caps.utf8.count + 4).utf8))
             data.append(Data(caps.utf8))
             data.append(Data("0000".utf8))
-            return (data, HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/x-git-receive-pack-advertisement"])!)
+            return (
+                data,
+                HTTPURLResponse(
+                    url: url,
+                    statusCode: 200,
+                    httpVersion: "HTTP/1.1",
+                    headerFields: ["Content-Type": "application/x-git-receive-pack-advertisement"]
+                )!
+            )
         }
-        // Respond to POST /git-receive-pack with clean report-status unpack ok + ref ok
+        /// Respond to POST /git-receive-pack with clean report-status unpack ok + ref ok
         func pkt(_ line: String) -> Data {
             Data(String(format: "%04x", line.utf8.count + 4).utf8) + Data(line.utf8)
         }
@@ -997,7 +1084,15 @@ private final class P1SmartHTTPReceivePackTransport: ProjectGitHTTPTransport, @u
         framed.append(Data(String(format: "%04x", band.count + 4).utf8))
         framed.append(band)
         framed.append(Data("0000".utf8))
-        return (framed, HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/x-git-receive-pack-result"])!)
+        return (
+            framed,
+            HTTPURLResponse(
+                url: url,
+                statusCode: 200,
+                httpVersion: "HTTP/1.1",
+                headerFields: ["Content-Type": "application/x-git-receive-pack-result"]
+            )!
+        )
     }
 }
 

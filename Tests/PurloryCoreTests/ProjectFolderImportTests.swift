@@ -1,9 +1,9 @@
+import Darwin
+@testable import PurloryCore
 @testable import PurloryIntelligence
 @testable import PurloryStorage
-import Darwin
-import XCTest
-@testable import PurloryCore
 @testable import PurloryWorkspaceUI
+import XCTest
 
 @MainActor
 final class ProjectFolderImportTests: XCTestCase {
@@ -19,8 +19,9 @@ final class ProjectFolderImportTests: XCTestCase {
             XCTAssertEqual(try tree(f.source), original)
             XCTAssertEqual(try Data(contentsOf: f.marker), marker)
             XCTAssertFalse(FileManager.default.fileExists(atPath: f.source.deletingLastPathComponent()
-                .appendingPathComponent(".store.lock").path))
-            XCTAssertTrue(FileManager.default.fileExists(atPath: f.imported.appendingPathComponent("UserData/empty").path))
+                    .appendingPathComponent(".store.lock").path))
+            XCTAssertTrue(FileManager.default
+                .fileExists(atPath: f.imported.appendingPathComponent("UserData/empty").path))
             try await f.store.activate(id: id)
             try FileManager.default.removeItem(at: f.source)
             let reopened = ProjectStore(root: f.target)
@@ -42,8 +43,9 @@ final class ProjectFolderImportTests: XCTestCase {
         let destination = try tree(f.imported)
         let source = try tree(f.source)
         let marker = try Data(contentsOf: f.marker)
-        do { _ = try await f.store.prepareProjectImport(from: f.source); XCTFail("Collision accepted") }
-        catch {}
+        do { _ = try await f.store.prepareProjectImport(from: f.source)
+            XCTFail("Collision accepted")
+        } catch {}
         XCTAssertEqual(try tree(f.imported), destination)
         XCTAssertEqual(try tree(f.source), source)
         XCTAssertEqual(try Data(contentsOf: f.marker), marker)
@@ -57,7 +59,8 @@ final class ProjectFolderImportTests: XCTestCase {
             var manifest = try JSONDecoder().decode(ProjectManifest.self, from: Data(contentsOf: manifestURL))
             switch damage {
             case "json": try Data("broken".utf8).write(to: manifestURL)
-            case "blob": try Data("changed".utf8).write(to: f.source.appendingPathComponent(manifest.documents[0].relativePath))
+            case "blob": try Data("changed".utf8)
+                .write(to: f.source.appendingPathComponent(manifest.documents[0].relativePath))
             default:
                 if damage == "schema" { manifest.schemaVersion += 1 }
                 if damage == "id" { manifest.id = WritingProjectID() }
@@ -87,8 +90,9 @@ final class ProjectFolderImportTests: XCTestCase {
             }
             let source = try tree(f.source)
             let marker = try Data(contentsOf: f.marker)
-            do { _ = try await f.store.prepareProjectImport(from: f.source); XCTFail("Symlink accepted") }
-            catch {}
+            do { _ = try await f.store.prepareProjectImport(from: f.source)
+                XCTFail("Symlink accepted")
+            } catch {}
             XCTAssertEqual(try tree(f.source), source)
             XCTAssertEqual(try Data(contentsOf: f.marker), marker)
             XCTAssertEqual(try Data(contentsOf: outside.appendingPathComponent("sentinel")), Data("untouched".utf8))
@@ -104,10 +108,12 @@ final class ProjectFolderImportTests: XCTestCase {
         XCTAssertEqual(mkfifo(manifest.path, mode_t(0o600)), 0)
         let readMarker = f.root.appendingPathComponent("unexpected-read")
         let store = ProjectStore(root: f.target, fileSystem: ManifestReadTrap(
-            manifest: manifest, marker: readMarker))
+            manifest: manifest, marker: readMarker
+        ))
         let marker = try Data(contentsOf: f.marker)
-        do { _ = try await store.prepareProjectImport(from: f.source); XCTFail("FIFO accepted") }
-        catch {}
+        do { _ = try await store.prepareProjectImport(from: f.source)
+            XCTFail("FIFO accepted")
+        } catch {}
         XCTAssertFalse(FileManager.default.fileExists(atPath: readMarker.path), "Reading a FIFO can block indefinitely")
         XCTAssertFalse(FileManager.default.fileExists(atPath: f.imported.path))
         XCTAssertEqual(try Data(contentsOf: f.marker), marker)
@@ -121,7 +127,8 @@ final class ProjectFolderImportTests: XCTestCase {
             let marker = try Data(contentsOf: f.marker)
             let current = try tree(f.target.appendingPathComponent(f.current.id.rawValue.uuidString))
             let store = ProjectStore(root: f.target, fileSystem: ImportFaultFiles(
-                source: f.source, target: f.target, fault: fault))
+                source: f.source, target: f.target, fault: fault
+            ))
             do {
                 _ = try await Task { try await store.prepareProjectImport(from: f.source) }.value
                 XCTFail("Fault accepted: \(fault)")
@@ -140,8 +147,13 @@ final class ProjectFolderImportTests: XCTestCase {
         let root: URL, source: URL, target: URL
         let project: WritingProject, previous: WritingProject, current: WritingProject
         let store: ProjectStore
-        var imported: URL { target.appendingPathComponent(project.id.rawValue.uuidString) }
-        var marker: URL { target.appendingPathComponent("active-project.json") }
+        var imported: URL {
+            target.appendingPathComponent(project.id.rawValue.uuidString)
+        }
+
+        var marker: URL {
+            target.appendingPathComponent("active-project.json")
+        }
     }
 
     private func fixture(mode: WritingMode = .general) async throws -> Fixture {
@@ -157,7 +169,10 @@ final class ProjectFolderImportTests: XCTestCase {
         project.trashedDocumentIDs = [project.documents[1].id]
         try await sourceStore.save(project)
         let source = sourceRoot.appendingPathComponent(project.id.rawValue.uuidString)
-        try FileManager.default.createDirectory(at: source.appendingPathComponent("UserData/empty"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(
+            at: source.appendingPathComponent("UserData/empty"),
+            withIntermediateDirectories: true
+        )
         try Data(#"{"decision":"원문"}"#.utf8).write(to: source.appendingPathComponent("UserData/decisions.json"))
         try Data([0, 255, 1]).write(to: source.appendingPathComponent("opaque.bin"))
         try FileManager.default.removeItem(at: sourceRoot.appendingPathComponent(".store.lock"))
@@ -167,14 +182,15 @@ final class ProjectFolderImportTests: XCTestCase {
         try await store.save(current)
         try await store.activate(id: current.id)
         return Fixture(root: root, source: source, target: target,
-            project: project, previous: previous, current: current, store: store)
+                       project: project, previous: previous, current: current, store: store)
     }
 
     private func assertRejected(_ f: Fixture) async throws {
         let source = try tree(f.source)
         let marker = try Data(contentsOf: f.marker)
-        do { _ = try await f.store.prepareProjectImport(from: f.source); XCTFail("Damaged project accepted") }
-        catch {}
+        do { _ = try await f.store.prepareProjectImport(from: f.source)
+            XCTFail("Damaged project accepted")
+        } catch {}
         XCTAssertEqual(try tree(f.source), source)
         XCTAssertEqual(try Data(contentsOf: f.marker), marker)
         XCTAssertFalse(FileManager.default.fileExists(atPath: f.imported.path))
@@ -182,11 +198,14 @@ final class ProjectFolderImportTests: XCTestCase {
 
     private func tree(_ root: URL) throws -> [String: Data] {
         let iterator = try XCTUnwrap(FileManager.default.enumerator(at: root,
-            includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey]))
+                                                                    includingPropertiesForKeys: [
+                                                                        .isRegularFileKey,
+                                                                        .isSymbolicLinkKey
+                                                                    ]))
         var result: [String: Data] = [:]
         for case let url as URL in iterator {
             let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
-            if values.isRegularFile == true && values.isSymbolicLink != true {
+            if values.isRegularFile == true, values.isSymbolicLink != true {
                 let prefix = root.resolvingSymlinksInPath().path + "/"
                 let path = url.resolvingSymlinksInPath().path
                 XCTAssertTrue(path.hasPrefix(prefix))
@@ -200,9 +219,18 @@ final class ProjectFolderImportTests: XCTestCase {
 private struct ManifestReadTrap: ProjectFileSystem {
     let manifest: URL, marker: URL
     private let real = LocalProjectFileSystem()
-    func createDirectory(at url: URL) throws { try real.createDirectory(at: url) }
-    func fileExists(at url: URL) -> Bool { real.fileExists(at: url) }
-    func writeAtomically(_ data: Data, to url: URL) throws { try real.writeAtomically(data, to: url) }
+    func createDirectory(at url: URL) throws {
+        try real.createDirectory(at: url)
+    }
+
+    func fileExists(at url: URL) -> Bool {
+        real.fileExists(at: url)
+    }
+
+    func writeAtomically(_ data: Data, to url: URL) throws {
+        try real.writeAtomically(data, to: url)
+    }
+
     func read(_ url: URL) throws -> Data {
         if url.resolvingSymlinksInPath() == manifest.resolvingSymlinksInPath() {
             try Data().write(to: marker)
@@ -216,19 +244,32 @@ private enum ImportFault: CaseIterable { case copy, verification, corruptCopy, s
 private struct ImportFaultFiles: ProjectFileSystem {
     let source: URL, target: URL, fault: ImportFault
     private let real = LocalProjectFileSystem()
-    func createDirectory(at url: URL) throws { try real.createDirectory(at: url) }
-    func fileExists(at url: URL) -> Bool { real.fileExists(at: url) }
+    func createDirectory(at url: URL) throws {
+        try real.createDirectory(at: url)
+    }
+
+    func fileExists(at url: URL) -> Bool {
+        real.fileExists(at: url)
+    }
+
     func read(_ url: URL) throws -> Data {
-        if fault == .verification && url.resolvingSymlinksInPath().path.hasPrefix(target.resolvingSymlinksInPath().path + "/") && url.lastPathComponent == "decisions.json" {
+        if fault == .verification,
+           url.resolvingSymlinksInPath().path.hasPrefix(target.resolvingSymlinksInPath().path + "/"),
+           url.lastPathComponent == "decisions.json" {
             throw CocoaError(.fileReadCorruptFile)
         }
         return try real.read(url)
     }
+
     func writeAtomically(_ data: Data, to url: URL) throws {
         guard url.lastPathComponent == "decisions.json" else { return try real.writeAtomically(data, to: url) }
         if fault == .copy { throw CocoaError(.fileWriteOutOfSpace) }
         try real.writeAtomically(fault == .corruptCopy ? Data("damaged copy".utf8) : data, to: url)
-        if fault == .sourceChange { try Data("writer's newer decision".utf8).write(to: source.appendingPathComponent("UserData/decisions.json")) }
+        if fault ==
+            .sourceChange {
+            try Data("writer's newer decision".utf8)
+                .write(to: source.appendingPathComponent("UserData/decisions.json"))
+        }
         if fault == .cancel { withUnsafeCurrentTask { $0?.cancel() } }
     }
 }

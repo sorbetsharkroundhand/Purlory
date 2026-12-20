@@ -1,13 +1,12 @@
 import AppKit
-import SwiftUI
-import XCTest
 @testable import PurloryCore
 @testable import PurloryDocumentEngine
 @testable import PurloryIntelligence
 @testable import PurloryWorkspaceUI
+import SwiftUI
+import XCTest
 
 final class P0SafetyHardeningTests: XCTestCase {
-
     @MainActor
     private func makeHostedEditor(markdown: String) -> (NSWindow, NSScrollView, BlockTextView) {
         let storage = NSTextStorage()
@@ -39,9 +38,9 @@ final class P0SafetyHardeningTests: XCTestCase {
     // MARK: - Cluster 1: Editor Correctness, Teardown Leaks & Codec Safety
 
     @MainActor
-    func testObjectKeyActionUsesDownArrowNotF1() {
-        let downArrow = String(UnicodeScalar(NSEvent.SpecialKey.downArrow.rawValue)!)
-        let f1Key = String(UnicodeScalar(NSEvent.SpecialKey.f1.rawValue)!)
+    func testObjectKeyActionUsesDownArrowNotF1() throws {
+        let downArrow = String(try XCTUnwrap(UnicodeScalar(NSEvent.SpecialKey.downArrow.rawValue)))
+        let f1Key = String(try XCTUnwrap(UnicodeScalar(NSEvent.SpecialKey.f1.rawValue)))
 
         XCTAssertEqual(BlockTextView.objectKeyAction(downArrow, command: false, option: false), .exitAfter)
         XCTAssertEqual(BlockTextView.objectKeyAction(downArrow, command: false, option: true), .move(1))
@@ -55,7 +54,7 @@ final class P0SafetyHardeningTests: XCTestCase {
         defer { window.close() }
         editor.setSelectedRange(NSRange(location: 2, length: 0))
 
-        let f1 = String(UnicodeScalar(NSEvent.SpecialKey.f1.rawValue)!)
+        let f1 = String(try XCTUnwrap(UnicodeScalar(NSEvent.SpecialKey.f1.rawValue)))
         let f1Event = try XCTUnwrap(NSEvent.keyEvent(
             with: .keyDown,
             location: .zero,
@@ -71,7 +70,7 @@ final class P0SafetyHardeningTests: XCTestCase {
         XCTAssertFalse(editor.handleMathEditingKey(f1Event), "F1 must not trigger math move")
         XCTAssertEqual(editor.serialize(), "$$E=mc^2$$\n본문 줄")
 
-        let down = String(UnicodeScalar(NSEvent.SpecialKey.downArrow.rawValue)!)
+        let down = String(try XCTUnwrap(UnicodeScalar(NSEvent.SpecialKey.downArrow.rawValue)))
         let downEvent = try XCTUnwrap(NSEvent.keyEvent(
             with: .keyDown,
             location: .zero,
@@ -95,7 +94,9 @@ final class P0SafetyHardeningTests: XCTestCase {
 
         final class SpyDelegate: NSObject, NSTextViewDelegate {
             var didChangeCount = 0
-            func textDidChange(_ notification: Notification) { didChangeCount += 1 }
+            func textDidChange(_ notification: Notification) {
+                didChangeCount += 1
+            }
         }
         let spy = SpyDelegate()
         editor.delegate = spy

@@ -1,19 +1,18 @@
 import AppKit
 import ImageIO
-import UniformTypeIdentifiers
-import XCTest
 @testable import PurloryCore
 @testable import PurloryFoundation
 @testable import PurloryInference
 @testable import PurloryIntelligence
 @testable import PurloryStorage
 @testable import PurloryWorkspaceUI
+import UniformTypeIdentifiers
+import XCTest
 
 final class P2TunabilityAndHardeningTests: XCTestCase {
-
     // MARK: - 1. ContextAssembler budget ladder preserves raw manuscript C before trimming
 
-    func testContextAssemblerPreservesManuscriptWindowWhenDroppingKnowledgeFitsBudget() {
+    func testContextAssemblerPreservesManuscriptWindowWhenDroppingKnowledgeFitsBudget() throws {
         // Word-based deterministic token counter (1 token per whitespace-separated word + 1).
         let counter = TokenCounter { text in
             text.split(whereSeparator: { $0 == " " || $0 == "\n" }).count + 1
@@ -23,7 +22,7 @@ final class P2TunabilityAndHardeningTests: XCTestCase {
             title: "긴 소설",
             kind: .novel,
             genre: "미스터리",
-            characters: (0..<5).map { idx in
+            characters: (0 ..< 5).map { idx in
                 CharacterCard(
                     name: "인물\(idx)",
                     note: String(repeating: "성격설명\(idx) ", count: 25)
@@ -31,7 +30,7 @@ final class P2TunabilityAndHardeningTests: XCTestCase {
             },
             entryID: entryID
         )
-        let scenesBody = (0..<24).map { idx in
+        let scenesBody = (0 ..< 24).map { idx in
             "# \(idx)장\n장면 \(idx)에서 인물들이 만나 대화를 나누고 단서를 발견했다.\n"
         }.joined()
         let outline = DocumentOutline.parse(scenesBody)
@@ -59,7 +58,7 @@ final class P2TunabilityAndHardeningTests: XCTestCase {
         let reducedOutcome = ContextAssembler.assembleCore(
             prefix: prefix, document: document, knowledge: knowledge,
             prefixStartUTF16: cursorStart, style: .continuation,
-            knobs: ContextAssembler.BudgetKnobs.ladder.last!, counter: counter
+            knobs: try XCTUnwrap(ContextAssembler.BudgetKnobs.ladder.last), counter: counter
         )
         let fullTokens = fullOutcome.totalTokens ?? 0
         let reducedTokens = reducedOutcome.totalTokens ?? 0
@@ -90,10 +89,19 @@ final class P2TunabilityAndHardeningTests: XCTestCase {
         try await withExportedEpub(body: body) { archive in
             let chapterData = try epubMember("OEBPS/chapter0.xhtml", in: archive)
             let parser = XMLParser(data: chapterData)
-            XCTAssertTrue(parser.parse(), "Exported XHTML must be valid XML: \(parser.parserError?.localizedDescription ?? "")")
-            let xhtml = String(decoding: chapterData, as: UTF8.self)
-            XCTAssertTrue(xhtml.contains("<math"), "Trailing spaces after closing $$ must still produce MathML: \(xhtml)")
-            XCTAssertFalse(xhtml.contains("<mo>$</mo>"), "Trailing whitespace after $$ must not leak a stray $ into MathML: \(xhtml)")
+            XCTAssertTrue(
+                parser.parse(),
+                "Exported XHTML must be valid XML: \(parser.parserError?.localizedDescription ?? "")"
+            )
+            let xhtml = try XCTUnwrap(String(bytes: chapterData, encoding: .utf8))
+            XCTAssertTrue(
+                xhtml.contains("<math"),
+                "Trailing spaces after closing $$ must still produce MathML: \(xhtml)"
+            )
+            XCTAssertFalse(
+                xhtml.contains("<mo>$</mo>"),
+                "Trailing whitespace after $$ must not leak a stray $ into MathML: \(xhtml)"
+            )
             XCTAssertFalse(xhtml.contains("z^2 $"), "Raw LaTeX fallback with leaked $ must not appear: \(xhtml)")
         }
     }
@@ -113,7 +121,7 @@ final class P2TunabilityAndHardeningTests: XCTestCase {
                 parser.parse(),
                 "Illegal XML 1.0 control characters must be stripped so XHTML parses cleanly: \(parser.parserError?.localizedDescription ?? "")"
             )
-            let xhtml = String(decoding: chapterData, as: UTF8.self)
+            let xhtml = try XCTUnwrap(String(bytes: chapterData, encoding: .utf8))
             XCTAssertFalse(xhtml.contains("javascript:"), "Unsafe javascript: href must not be emitted in EPUB XHTML")
             XCTAssertFalse(xhtml.contains("data:text/html"), "Unsafe data: href must not be emitted in EPUB XHTML")
             XCTAssertTrue(xhtml.contains("Bad link"), "Plain label text of rejected link should remain readable")
@@ -167,7 +175,7 @@ final class P2TunabilityAndHardeningTests: XCTestCase {
             progress: 1,
             hover: 0
         )
-        let actions = (0..<6).map { i in
+        let actions = (0 ..< 6).map { i in
             WorkspacePouchAction(id: "action.\(i)", label: "Action \(i)", symbol: "circle") {}
         }
         view.configure(theme: .light, actions: actions)

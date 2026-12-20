@@ -1,22 +1,27 @@
-@testable import PurloryIntelligence
 import Foundation
-import XCTest
 @testable import PurloryCore
+@testable import PurloryIntelligence
 @testable import PurloryWorkspaceUI
+import XCTest
 
 final class WritingProjectionIndexTests: XCTestCase {
     func testHugeParagraphSpliceVisitsBoundedInput() throws {
-        for source in [String(repeating: "긴 문장이다.\n", count: 12_500),
-                       String(repeating: "긴 문장이다.\n", count: 37_500),
-                       String(repeating: "가", count: 300_000)] {
+        for source in [
+            String(repeating: "긴 문장이다.\n", count: 12500),
+            String(repeating: "긴 문장이다.\n", count: 37500),
+            String(repeating: "가", count: 300_000)
+        ] {
             let index = WritingProjectionIndex()
             index.reset(source: source)
             let piece = try XCTUnwrap(index.sourcePiece(containing: 3))
             let suffixID = index.sourcePiece(containing: source.utf16.count)?.block.id
-            let replacement = (piece.block.sourceText as NSString).replacingCharacters(in: NSRange(location: 3 - piece.range.location, length: 0), with: "나")
+            let replacement = (piece.block.sourceText as NSString).replacingCharacters(
+                in: NSRange(location: 3 - piece.range.location, length: 0),
+                with: "나"
+            )
             let resets = index.resetCount
             XCTAssertTrue(index.apply(.init(oldSourceRange: piece.range,
-                                           replacement: WritingProseProjection.blocks(source: replacement))))
+                                            replacement: WritingProseProjection.blocks(source: replacement))))
             XCTAssertEqual(index.resetCount, resets)
             XCTAssertLessThanOrEqual(index.lastMutationSourceUTF16, 4096)
             XCTAssertLessThan(index.lastMutationVisits, 100)
@@ -33,13 +38,13 @@ final class WritingProjectionIndexTests: XCTestCase {
     }
 
     func testLazyWindowsStayFrozenAndRespectGraphemeOverlap() throws {
-        let source = String(repeating: "🙂한 가족👨‍👩‍👧‍👦. ", count: 15_000)
+        let source = String(repeating: "🙂한 가족👨‍👩‍👧‍👦. ", count: 15000)
         let index = WritingProjectionIndex()
         index.reset(source: source)
         let frozen = index.windows(intersecting: .init(location: 0, length: source.utf16.count))
         let piece = try XCTUnwrap(index.sourcePiece(containing: 0))
         XCTAssertTrue(index.apply(.init(oldSourceRange: piece.range,
-                                       replacement: WritingProseProjection.blocks(source: "바뀐 문장. "))))
+                                        replacement: WritingProseProjection.blocks(source: "바뀐 문장. "))))
         var previousEnd = 0, count = 0
         let ns = source as NSString
         for window in frozen {
@@ -65,7 +70,7 @@ final class WritingProjectionIndexTests: XCTestCase {
     }
 
     func testRequestSplitterIsLazyBoundedAndPreservesClusters() {
-        let text = String(repeating: "🙂한. ", count: 30_000)
+        let text = String(repeating: "🙂한. ", count: 30000)
         let ns = text as NSString
         var previousEnd = 0
         for item in WritingWindowSplitter.ranges(in: text) {
@@ -82,10 +87,16 @@ final class WritingProjectionIndexTests: XCTestCase {
         let index = WritingProjectionIndex()
         index.reset(source: "원문")
         let changed = WritingProseBlock(sourceText: "원문", proseText: "다른",
-            segments: [.init(source: NSRange(location: 0, length: 2), prose: NSRange(location: 0, length: 2))])
+                                        segments: [.init(
+                                            source: NSRange(location: 0, length: 2),
+                                            prose: NSRange(location: 0, length: 2)
+                                        )])
         XCTAssertFalse(index.apply(.init(oldSourceRange: .init(location: 0, length: 2), replacement: [changed])))
         let outOfBounds = WritingProseBlock(sourceText: "원문", proseText: "문",
-            segments: [.init(source: NSRange(location: 100, length: 1), prose: NSRange(location: 0, length: 1))])
+                                            segments: [.init(
+                                                source: NSRange(location: 100, length: 1),
+                                                prose: NSRange(location: 0, length: 1)
+                                            )])
         XCTAssertFalse(index.apply(.init(oldSourceRange: .init(location: 0, length: 2), replacement: [outOfBounds])))
         XCTAssertEqual(index.sourceLength, 2)
     }
@@ -122,6 +133,13 @@ private final class ProjectionAdmission: @unchecked Sendable {
     private let lock = NSLock()
     private var calls = 0
     private let limit: Int
-    init(limit: Int) { self.limit = limit }
-    func next() -> Bool { lock.withLock { calls += 1; return calls <= limit } }
+    init(limit: Int) {
+        self.limit = limit
+    }
+
+    func next() -> Bool {
+        lock.withLock { calls += 1
+            return calls <= limit
+        }
+    }
 }

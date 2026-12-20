@@ -1,23 +1,28 @@
 import Foundation
-import XCTest
 @testable import PurloryCore
 @testable import PurloryFoundation
 @testable import PurloryStorage
 @testable import PurloryWorkspaceUI
+import XCTest
 
 @MainActor
 final class ReviewPR5ConflictPerfTests: XCTestCase {
     private var tempDirs: [URL] = []
 
     override func tearDown() async throws {
-        for dir in tempDirs { try? FileManager.default.removeItem(at: dir) }
+        for dir in tempDirs {
+            try? FileManager.default.removeItem(at: dir)
+        }
         tempDirs.removeAll()
         try await super.tearDown()
     }
 
     private func verifyConstantLookupCost(documentCount: Int, conflictIndex: Int) async throws {
         let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("purlory-pr5-\(documentCount)-\(conflictIndex)-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent(
+                "purlory-pr5-\(documentCount)-\(conflictIndex)-\(UUID().uuidString)",
+                isDirectory: true
+            )
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         tempDirs.append(root)
         let loc = PurloryStorageLocation(rootDirectory: root)
@@ -27,10 +32,15 @@ final class ReviewPR5ConflictPerfTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
 
         let session = ProjectSession(store: store, defaults: defaults, autosaveDelay: .seconds(3600))
-        let docs = (0..<documentCount).map {
+        let docs = (0 ..< documentCount).map {
             WritingDocument(id: WritingDocumentID(), title: "S\($0)", body: "v\($0)", kind: .manuscript)
         }
-        let project = WritingProject(id: WritingProjectID(), title: "Perf-\(documentCount)", mode: .fiction, documents: docs)
+        let project = WritingProject(
+            id: WritingProjectID(),
+            title: "Perf-\(documentCount)",
+            mode: .fiction,
+            documents: docs
+        )
         try await session.saveAndActivate(project)
 
         let vault = VaultV2Store(vaultRoot: loc.vaultsDirectory.appendingPathComponent("Vault", isDirectory: true))
@@ -40,13 +50,21 @@ final class ReviewPR5ConflictPerfTests: XCTestCase {
         let persistence = VaultV2ProjectPersistence(store: vault)
         await persistence.seedBaseline(project: project, manifest: manifest)
         try await session.adoptPersistence(persistence, project: project, catalog: vault.assetCatalog())
-        try session.vaultRegistry.recordActiveVault(projectID: project.id, vaultURL: vault.vaultRoot, ownership: .purloryManaged)
+        try session.vaultRegistry.recordActiveVault(
+            projectID: project.id,
+            vaultURL: vault.vaultRoot,
+            ownership: .purloryManaged
+        )
         await runtime.attachIfAdopted(session: session)
 
         // Trigger a conflict on the target document (first, middle, or last).
         let targetDoc = docs[conflictIndex]
         try session.applyDocumentEdits([
-            ProjectDocumentEdit(key: ProjectDocumentKey(projectID: project.id, documentID: targetDoc.id), expectedBody: nil, body: "local-draft"),
+            ProjectDocumentEdit(
+                key: ProjectDocumentKey(projectID: project.id, documentID: targetDoc.id),
+                expectedBody: nil,
+                body: "local-draft"
+            )
         ])
         try Data("external-edit".utf8).write(
             to: vault.vaultRoot.appendingPathComponent("S\(conflictIndex).md"),
@@ -66,7 +84,11 @@ final class ReviewPR5ConflictPerfTests: XCTestCase {
         let siblingID = docs[siblingIndex].id
         let prevMetaBuilds = await persistence.metadataSignatureBuildCount
         try session.applyDocumentEdits([
-            ProjectDocumentEdit(key: ProjectDocumentKey(projectID: project.id, documentID: siblingID), expectedBody: nil, body: "sibling-updated"),
+            ProjectDocumentEdit(
+                key: ProjectDocumentKey(projectID: project.id, documentID: siblingID),
+                expectedBody: nil,
+                body: "sibling-updated"
+            )
         ])
         try await session.flush()
 
@@ -76,12 +98,21 @@ final class ReviewPR5ConflictPerfTests: XCTestCase {
         XCTAssertEqual(visits, 1, "docCount=\(documentCount) conflictIndex=\(conflictIndex)")
         XCTAssertEqual(rebuilds, 0, "docCount=\(documentCount) conflictIndex=\(conflictIndex)")
         XCTAssertEqual(metaBuilds, prevMetaBuilds, "docCount=\(documentCount) conflictIndex=\(conflictIndex)")
-        XCTAssertEqual(runtime.lastRuntimeConflictLookupCount, 1, "docCount=\(documentCount) conflictIndex=\(conflictIndex)")
+        XCTAssertEqual(
+            runtime.lastRuntimeConflictLookupCount,
+            1,
+            "docCount=\(documentCount) conflictIndex=\(conflictIndex)"
+        )
         XCTAssertEqual(runtime.externalChanges.pendingConflicts.first?.localUnsavedBody, "local-draft")
 
-        // Edit the conflicted document itself and verify the refreshed body propagates into runtime memory without scanning.
+        // Edit the conflicted document itself and verify the refreshed body propagates into runtime memory without
+        // scanning.
         try session.applyDocumentEdits([
-            ProjectDocumentEdit(key: ProjectDocumentKey(projectID: project.id, documentID: targetDoc.id), expectedBody: nil, body: "local-draft-v2"),
+            ProjectDocumentEdit(
+                key: ProjectDocumentKey(projectID: project.id, documentID: targetDoc.id),
+                expectedBody: nil,
+                body: "local-draft-v2"
+            )
         ])
         try await session.flush()
         let visits2 = await persistence.lastConflictBodyVisitCount

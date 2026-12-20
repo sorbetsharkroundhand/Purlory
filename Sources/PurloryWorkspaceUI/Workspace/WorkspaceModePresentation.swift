@@ -5,7 +5,9 @@ struct WorkspaceModeOption: Equatable, Identifiable {
     let mode: WorkspaceMode
     let label: String
 
-    var id: WorkspaceMode { mode }
+    var id: WorkspaceMode {
+        mode
+    }
 }
 
 enum WorkspaceModePresentation {

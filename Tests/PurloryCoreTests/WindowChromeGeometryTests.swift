@@ -1,8 +1,8 @@
-@testable import PurloryIntelligence
 import AppKit
-import XCTest
 @testable import PurloryCore
+@testable import PurloryIntelligence
 @testable import PurloryWorkspaceUI
+import XCTest
 
 final class WindowChromeGeometryTests: XCTestCase {
     @MainActor
@@ -14,21 +14,25 @@ final class WindowChromeGeometryTests: XCTestCase {
     func testMissingWindowGeometryUsesDesignPadding() {
         XCTAssertEqual(
             WindowChromeGeometry.leadingContentInset(trafficLightMaxX: nil),
-            WindowChromeGeometry.navigatorBaseLeadingPadding)
+            WindowChromeGeometry.navigatorBaseLeadingPadding
+        )
         XCTAssertEqual(
             WindowChromeGeometry.leadingContentInset(trafficLightMaxX: 0),
-            WindowChromeGeometry.navigatorBaseLeadingPadding)
+            WindowChromeGeometry.navigatorBaseLeadingPadding
+        )
     }
 
     func testMeasuredTrafficLightsDefineLeadingSafeRegion() {
         XCTAssertEqual(
             WindowChromeGeometry.leadingContentInset(trafficLightMaxX: 68),
-            80)
+            80
+        )
     }
 
     func testTinyMeasuredValueNeverShrinksDesignPadding() {
         XCTAssertEqual(
             WindowChromeGeometry.leadingContentInset(trafficLightMaxX: 2),
-            WindowChromeGeometry.navigatorBaseLeadingPadding)
+            WindowChromeGeometry.navigatorBaseLeadingPadding
+        )
     }
 }

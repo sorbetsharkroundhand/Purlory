@@ -1,8 +1,7 @@
-@testable import PurloryIntelligence
-import XCTest
-
 @testable import PurloryCore
+@testable import PurloryIntelligence
 @testable import PurloryWorkspaceUI
+import XCTest
 
 /// 리프레시 경로의 O(문서) 임시 속성 제거 제거 — 범위 한정 닦기 (이슈 #18).
 ///
@@ -12,7 +11,6 @@ import XCTest
 /// - clear는 심긴 범위에만 존재한다 (문서 나머지는 무손성).
 @MainActor
 final class MathClearAttributeTests: XCTestCase {
-
     private func makeTextView() -> BlockTextView {
         let container = NSTextContainer(size: NSSize(width: 600, height: CGFloat.greatestFiniteMagnitude))
         container.widthTracksTextView = true
@@ -37,9 +35,11 @@ final class MathClearAttributeTests: XCTestCase {
         XCTAssertEqual(
             textView.layoutManager?.temporaryAttribute(
                 .foregroundColor, atCharacterIndex: mathRange.location,
-                effectiveRange: nil) as? NSColor,
+                effectiveRange: nil
+            ) as? NSColor,
             NSColor.clear,
-            "수식 문단에 clear 억제가 없다")
+            "수식 문단에 clear 억제가 없다"
+        )
 
         // 그룹 해체 — 수식 줄을 산문으로 편집.
         let proseOnly = "E=mc^2는 공식이다\n뒤의 산문 문단입니다."
@@ -52,7 +52,8 @@ final class MathClearAttributeTests: XCTestCase {
             ) as? NSColor
             XCTAssertNotEqual(
                 attr, NSColor.clear,
-                "위치 \(location): 산문에 clear 잔상 — 본문이 안 보인다")
+                "위치 \(location): 산문에 clear 잔상 — 본문이 안 보인다"
+            )
         }
     }
 }

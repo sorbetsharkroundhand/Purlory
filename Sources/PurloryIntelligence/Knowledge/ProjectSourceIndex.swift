@@ -1,15 +1,15 @@
 import Foundation
+import PurloryDocumentEngine
 import PurloryFoundation
 import PurloryStorage
-import PurloryDocumentEngine
 
-package struct SourceIndexPreparation: Sendable {
+package struct SourceIndexPreparation {
     package let candidates: [String: Set<WritingDocumentID>]
     package let outlines: [WritingDocumentID: DocumentOutline]
     package let revisions: [WritingDocumentID: String]
 }
 
-package struct DualSearchPreparation: Sendable {
+package struct DualSearchPreparation {
     package let ranked: DualFTS5SearchResult
     package let outlines: [WritingDocumentID: DocumentOutline]
     package let revisions: [WritingDocumentID: String]
@@ -29,7 +29,7 @@ public actor ProjectSourceIndex {
     private static let indexFormatVersion = "v2"
     private static let maxCachedSearchSessions = 8
 
-    private struct SearchSessionCacheKey: Hashable, Sendable {
+    private struct SearchSessionCacheKey: Hashable {
         let projectID: WritingProjectID
         let query: String
         let effectiveOrigin: WritingDocumentID?
@@ -40,8 +40,8 @@ public actor ProjectSourceIndex {
         let enableRanking: Bool
     }
 
-    private struct SearchSessionFingerprint: Sendable {
-        struct DocumentStamp: Sendable {
+    private struct SearchSessionFingerprint {
+        struct DocumentStamp {
             let id: WritingDocumentID
             let source: DocumentSource
             let title: String
@@ -56,35 +56,35 @@ public actor ProjectSourceIndex {
         let energyConstrained: Bool
 
         init(project: WritingProject, energyConstrained: Bool) {
-            self.title = project.title
-            self.mode = project.mode
-            self.trashedDocumentIDs = project.trashedDocumentIDs
-            self.documents = project.documents.map {
+            title = project.title
+            mode = project.mode
+            trashedDocumentIDs = project.trashedDocumentIDs
+            documents = project.documents.map {
                 DocumentStamp(id: $0.id, source: $0.source, title: $0.title, kind: $0.kind)
             }
-            self.userData = project.userData
+            userData = project.userData
             self.energyConstrained = energyConstrained
         }
 
         func matches(project: WritingProject, energyConstrained: Bool) -> Bool {
             guard self.energyConstrained == energyConstrained,
-                  self.title == project.title,
-                  self.mode == project.mode,
-                  self.trashedDocumentIDs == project.trashedDocumentIDs,
-                  self.documents.count == project.documents.count
+                  title == project.title,
+                  mode == project.mode,
+                  trashedDocumentIDs == project.trashedDocumentIDs,
+                  documents.count == project.documents.count
             else { return false }
-            for (stamp, doc) in zip(self.documents, project.documents) {
+            for (stamp, doc) in zip(documents, project.documents) {
                 guard stamp.id == doc.id,
                       stamp.source.isSameVersion(as: doc.source),
                       stamp.title == doc.title,
                       stamp.kind == doc.kind
                 else { return false }
             }
-            return self.userData == project.userData
+            return userData == project.userData
         }
     }
 
-    private struct CachedSearchSession: Sendable {
+    private struct CachedSearchSession {
         let key: SearchSessionCacheKey
         let fingerprint: SearchSessionFingerprint
         let session: SourceSearch.RankedSearchSession
@@ -95,7 +95,7 @@ public actor ProjectSourceIndex {
     private var memoryPressurePaused = false
     private var thermalOrLowPowerPaused = false
 
-    private struct Prepared: Sendable {
+    private struct Prepared {
         let source: DocumentSource
         let title: String
         let kind: WritingDocument.Kind
@@ -120,7 +120,7 @@ public actor ProjectSourceIndex {
 
     public init(store: ProjectStore) {
         self.store = store
-        self.tokenizer = KoreanSearchTokenizer.shared
+        tokenizer = KoreanSearchTokenizer.shared
     }
 
     package init(store: ProjectStore, tokenizer: KoreanSearchTokenizer) {
@@ -326,7 +326,7 @@ public actor ProjectSourceIndex {
                 ? term.text
                 : nil
             var lemmaTerms: [String] = []
-            if useKiwi && !term.isPhrase {
+            if useKiwi, !term.isPhrase {
                 let lemmas = try await tokenizer.queryLemmas(for: term.text)
                 if !lemmas.isEmpty {
                     positiveQueryLemmas[term.text] = lemmas
@@ -442,7 +442,7 @@ public actor ProjectSourceIndex {
                 headings,
                 body,
                 metadata.notes,
-                tagsText,
+                tagsText
             ].joined(separator: "\u{1F}")
             let digest = ProjectDigest.hash(Data(digestInput.utf8))
 
@@ -529,8 +529,16 @@ public actor ProjectSourceIndex {
                 tags.insert(genre.lowercased())
             }
             for card in writer.characters where card.autoRegistered != true {
-                for field in [card.name, card.aliases, card.role ?? "", card.note,
-                              card.motivation ?? "", card.goal ?? "", card.conflict ?? "", card.epiphany ?? ""] {
+                for field in [
+                    card.name,
+                    card.aliases,
+                    card.role ?? "",
+                    card.note,
+                    card.motivation ?? "",
+                    card.goal ?? "",
+                    card.conflict ?? "",
+                    card.epiphany ?? ""
+                ] {
                     let trimmed = field.trimmingCharacters(in: .whitespacesAndNewlines)
                     if !trimmed.isEmpty { noteParts.append(trimmed) }
                 }
@@ -564,13 +572,16 @@ public actor ProjectSourceIndex {
                     var end = start
                     while end < body.endIndex {
                         let c = body[end]
-                        if c.isWhitespace || c == "#" || c == "," || c == "." || c == "!" || c == "?" || c == ";" || c == ":" || c == ")" || c == "]" || c == "\"" || c == "'" {
+                        if c
+                            .isWhitespace || c == "#" || c == "," || c == "." || c == "!" || c == "?" || c == ";" ||
+                            c ==
+                            ":" || c == ")" || c == "]" || c == "\"" || c == "'" {
                             break
                         }
                         end = body.index(after: end)
                     }
-                    let tag = String(body[start..<end])
-                    if !tag.isEmpty && tag.count <= 64 {
+                    let tag = String(body[start ..< end])
+                    if !tag.isEmpty, tag.count <= 64 {
                         tags.append(tag)
                     }
                     index = end
@@ -585,7 +596,7 @@ public actor ProjectSourceIndex {
     }
 }
 
-struct IndexedSource: Sendable {
+struct IndexedSource {
     let scope: StoryMemoryScope
     let title: String
     let headings: String
@@ -605,7 +616,7 @@ struct IndexedSource: Sendable {
     static func hasSafeTrigrams(_ text: String) -> Bool {
         text.unicodeScalars.allSatisfy { scalar in
             if scalar.value == 0 { return false }
-            if scalar.isASCII || (0xAC00...0xD7A3).contains(scalar.value) { return true }
+            if scalar.isASCII || (0xAC00 ... 0xD7A3).contains(scalar.value) { return true }
             return !CharacterSet.letters.contains(scalar) && !CharacterSet.nonBaseCharacters.contains(scalar)
         }
     }

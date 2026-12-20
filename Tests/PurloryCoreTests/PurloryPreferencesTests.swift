@@ -1,7 +1,7 @@
-@testable import PurloryIntelligence
-import XCTest
 @testable import PurloryCore
+@testable import PurloryIntelligence
 @testable import PurloryWorkspaceUI
+import XCTest
 
 @MainActor
 final class PurloryPreferencesTests: XCTestCase {
@@ -10,9 +10,14 @@ final class PurloryPreferencesTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set("new author", forKey: "purlory.authorName")
-        let legacy: [String: Any] = ["mint.authorName": "old author", "mint.chromeHidden": false,
-                                   "editor.fontSize": 22.0, "completion.enabled": false,
-                                   "NSUnrelated": "ignore", "mint.recentProjects": ["old-id"]]
+        let legacy: [String: Any] = [
+            "mint.authorName": "old author",
+            "mint.chromeHidden": false,
+            "editor.fontSize": 22.0,
+            "completion.enabled": false,
+            "NSUnrelated": "ignore",
+            "mint.recentProjects": ["old-id"]
+        ]
         PurloryPreferences.importLegacy(legacy, into: defaults)
         XCTAssertEqual(defaults.string(forKey: "purlory.authorName"), "new author")
         XCTAssertEqual(defaults.object(forKey: "purlory.chromeHidden") as? Bool, false)
@@ -32,9 +37,12 @@ final class PurloryPreferencesTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(false, forKey: "purlory.chromeHidden")
-        PurloryPreferences.importLegacy(["mint.chromeHidden": true, "completion.enabled": true,
-                                        "completion.authorization": "authorized",
-                                        "mint.initialModelConfirmed": true], into: defaults)
+        PurloryPreferences.importLegacy([
+            "mint.chromeHidden": true,
+            "completion.enabled": true,
+            "completion.authorization": "authorized",
+            "mint.initialModelConfirmed": true
+        ], into: defaults)
         XCTAssertFalse(defaults.bool(forKey: "purlory.chromeHidden"))
         XCTAssertNil(defaults.object(forKey: "completion.authorization"))
         XCTAssertNil(defaults.object(forKey: "purlory.initialModelConfirmed"))

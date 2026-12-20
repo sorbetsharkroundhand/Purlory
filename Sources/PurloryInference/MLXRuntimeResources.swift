@@ -29,8 +29,10 @@ public enum MLXRuntimeResources {
     static func validate(in bundle: Bundle, load: (URL) throws -> Void) throws -> URL {
         var candidates: [URL] = []
         if let directory = bundle.executableURL?.deletingLastPathComponent() {
-            candidates += [directory.appendingPathComponent("mlx.metallib"),
-                           directory.appendingPathComponent("Resources/mlx.metallib")]
+            candidates += [
+                directory.appendingPathComponent("mlx.metallib"),
+                directory.appendingPathComponent("Resources/mlx.metallib")
+            ]
         }
         if let resources = bundle.resourceURL,
            let package = Bundle(url: resources.appendingPathComponent("mlx-swift_Cmlx.bundle")),

@@ -150,7 +150,9 @@ public extension ProjectPersistence {
         in project: WritingProject
     ) async throws {}
 
-    func currentSyncedDocumentHashes() async -> [WritingDocumentID: String]? { nil }
+    func currentSyncedDocumentHashes() async -> [WritingDocumentID: String]? {
+        nil
+    }
 }
 
 /// Primary persistence backed by v1 UUID bundle `ProjectStore`.
@@ -294,14 +296,14 @@ public actor VaultV2ProjectPersistence: ProjectPersistence {
         let userData: [String: Data]
 
         init(project: WritingProject) {
-            self.projectID = project.id
-            self.title = project.title
-            self.mode = project.mode
-            self.trashedDocumentIDs = project.trashedDocumentIDs
-            self.documentMetadata = project.documents.map {
+            projectID = project.id
+            title = project.title
+            mode = project.mode
+            trashedDocumentIDs = project.trashedDocumentIDs
+            documentMetadata = project.documents.map {
                 DocumentMeta(id: $0.id, title: $0.title, kind: $0.kind)
             }
-            self.userData = project.userData
+            userData = project.userData
         }
     }
 
@@ -317,7 +319,7 @@ public actor VaultV2ProjectPersistence: ProjectPersistence {
 
     public init(store: VaultV2Store) {
         self.store = store
-        self.kind = .vaultV2(store.vaultRoot)
+        kind = .vaultV2(store.vaultRoot)
     }
 
     public func seedBaseline(project: WritingProject, manifest: VaultV2Manifest) {
@@ -454,7 +456,11 @@ public actor VaultV2ProjectPersistence: ProjectPersistence {
 
             if hintValid {
                 if resolvedDirtyDocs.isEmpty {
-                    let conflictBodies = try await persistExcludedConflictBodies(from: project, excludedIDs: excludedConflictedDocumentIDs, requiredEntries: requiredConflictEntries)
+                    let conflictBodies = try await persistExcludedConflictBodies(
+                        from: project,
+                        excludedIDs: excludedConflictedDocumentIDs,
+                        requiredEntries: requiredConflictEntries
+                    )
                     return ProjectPersistenceSaveOutcome(
                         syncedDocumentHashes: lastSyncedHashes,
                         updatedDocumentHashes: [:],
@@ -480,7 +486,11 @@ public actor VaultV2ProjectPersistence: ProjectPersistence {
                         lastSyncedHashes[entry.id] = entry.contentHash
                         updatedOnly[entry.id] = entry.contentHash
                     }
-                    let conflictBodies = try await persistExcludedConflictBodies(from: project, excludedIDs: excludedConflictedDocumentIDs, requiredEntries: requiredConflictEntries)
+                    let conflictBodies = try await persistExcludedConflictBodies(
+                        from: project,
+                        excludedIDs: excludedConflictedDocumentIDs,
+                        requiredEntries: requiredConflictEntries
+                    )
                     return ProjectPersistenceSaveOutcome(
                         syncedDocumentHashes: lastSyncedHashes,
                         updatedDocumentHashes: updatedOnly,
@@ -506,7 +516,11 @@ public actor VaultV2ProjectPersistence: ProjectPersistence {
                 return !previousSource.isSameVersion(as: doc.source)
             }
             if dirtyDocs.isEmpty {
-                let conflictBodies = try await persistExcludedConflictBodies(from: project, excludedIDs: excludedConflictedDocumentIDs, requiredEntries: requiredConflictEntries)
+                let conflictBodies = try await persistExcludedConflictBodies(
+                    from: project,
+                    excludedIDs: excludedConflictedDocumentIDs,
+                    requiredEntries: requiredConflictEntries
+                )
                 return ProjectPersistenceSaveOutcome(
                     syncedDocumentHashes: lastSyncedHashes,
                     updatedDocumentHashes: [:],
@@ -530,7 +544,11 @@ public actor VaultV2ProjectPersistence: ProjectPersistence {
                     lastSyncedHashes[entry.id] = entry.contentHash
                     updatedOnly[entry.id] = entry.contentHash
                 }
-                let conflictBodies = try await persistExcludedConflictBodies(from: project, excludedIDs: excludedConflictedDocumentIDs, requiredEntries: requiredConflictEntries)
+                let conflictBodies = try await persistExcludedConflictBodies(
+                    from: project,
+                    excludedIDs: excludedConflictedDocumentIDs,
+                    requiredEntries: requiredConflictEntries
+                )
                 return ProjectPersistenceSaveOutcome(
                     syncedDocumentHashes: lastSyncedHashes,
                     updatedDocumentHashes: updatedOnly,
@@ -550,12 +568,17 @@ public actor VaultV2ProjectPersistence: ProjectPersistence {
             skipOverwriteDocumentIDs: excludedConflictedDocumentIDs,
             syncConflictDrafts: true
         )
-        let conflictBodies = try await persistExcludedConflictBodies(from: project, excludedIDs: excludedConflictedDocumentIDs, requiredEntries: requiredConflictEntries)
-        let priorConflictedHashes = excludedConflictedDocumentIDs.reduce(into: [WritingDocumentID: String]()) { map, id in
-            if let existing = baselineHashes[id] ?? lastSyncedHashes[id] {
-                map[id] = existing
+        let conflictBodies = try await persistExcludedConflictBodies(
+            from: project,
+            excludedIDs: excludedConflictedDocumentIDs,
+            requiredEntries: requiredConflictEntries
+        )
+        let priorConflictedHashes = excludedConflictedDocumentIDs
+            .reduce(into: [WritingDocumentID: String]()) { map, id in
+                if let existing = baselineHashes[id] ?? lastSyncedHashes[id] {
+                    map[id] = existing
+                }
             }
-        }
         seedBaseline(project: project, manifest: manifest)
         for id in excludedConflictedDocumentIDs {
             lastSavedSources.removeValue(forKey: id)

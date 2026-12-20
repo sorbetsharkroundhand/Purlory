@@ -1,17 +1,17 @@
+import AppKit
+@testable import PurloryCore
 @testable import PurloryIntelligence
 @testable import PurloryStorage
-import AppKit
-import XCTest
-@testable import PurloryCore
 @testable import PurloryWorkspaceUI
+import XCTest
 
 @MainActor
 final class LongNovelLagRegressionTests: XCTestCase {
     private var windows: [NSWindow] = []
 
-    override func tearDown() {
+    override func tearDown() async throws {
         windows.removeAll()
-        super.tearDown()
+        try await super.tearDown()
     }
 
     private func makeEditor() -> BlockTextView {
@@ -19,16 +19,19 @@ final class LongNovelLagRegressionTests: XCTestCase {
         let layoutManager = PurloryLayoutManager()
         storage.addLayoutManager(layoutManager)
         let container = NSTextContainer(
-            containerSize: NSSize(width: 700, height: CGFloat.greatestFiniteMagnitude))
+            containerSize: NSSize(width: 700, height: CGFloat.greatestFiniteMagnitude)
+        )
         container.widthTracksTextView = true
         layoutManager.addTextContainer(container)
         let view = BlockTextView(
-            frame: NSRect(x: 0, y: 0, width: 700, height: 900), textContainer: container)
+            frame: NSRect(x: 0, y: 0, width: 700, height: 900), textContainer: container
+        )
         storage.delegate = view
         view.allowsUndo = true
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 760, height: 900),
-            styleMask: [.titled], backing: .buffered, defer: false)
+            styleMask: [.titled], backing: .buffered, defer: false
+        )
         window.contentView = NSView(frame: window.contentRect(forFrameRect: window.frame))
         window.contentView?.addSubview(view)
         window.makeFirstResponder(view)
@@ -36,11 +39,11 @@ final class LongNovelLagRegressionTests: XCTestCase {
         return view
     }
 
-    private func makeSyntheticNovel(paragraphPairs: Int = 3_300) -> String {
+    private func makeSyntheticNovel(paragraphPairs: Int = 3300) -> String {
         var lines: [String] = ["# 합성 장편 소설", "저자: 테스트 작가", "출전: 합성 신문(1934.8.1~12.22)"]
         lines.reserveCapacity(paragraphPairs * 2 + 4)
         let sentence = "그들에게서 들으면 이러하였다. 마을 앞 넓은 들판에는 차가운 가을 바람이 불고 사람들은 긴 황톳길을 걸어갔다."
-        for index in 0..<paragraphPairs {
+        for index in 0 ..< paragraphPairs {
             lines.append("제\(index + 1)문단 \(sentence)")
             lines.append("")
         }
@@ -48,7 +51,7 @@ final class LongNovelLagRegressionTests: XCTestCase {
     }
 
     func testCursorMoveAndLineEditsDoNotTriggerFullSerialCacheRebuildInLongNovel() {
-        let novel = makeSyntheticNovel(paragraphPairs: 3_300)
+        let novel = makeSyntheticNovel(paragraphPairs: 3300)
         XCTAssertGreaterThan(novel.utf16.count, 230_000)
 
         let view = makeEditor()
@@ -68,11 +71,23 @@ final class LongNovelLagRegressionTests: XCTestCase {
             XCTAssertNotEqual(startRange.location, NSNotFound)
             view.setSelectedRange(NSRange(location: startRange.location, length: 0))
             // Simulate Hangul IME jamo composition at the very start of the paragraph.
-            view.setMarkedText("ㅎ", selectedRange: NSRange(location: 1, length: 0), replacementRange: view.selectedRange())
+            view.setMarkedText(
+                "ㅎ",
+                selectedRange: NSRange(location: 1, length: 0),
+                replacementRange: view.selectedRange()
+            )
             _ = view.serializedSource()
-            view.setMarkedText("하", selectedRange: NSRange(location: 1, length: 0), replacementRange: view.markedRange())
+            view.setMarkedText(
+                "하",
+                selectedRange: NSRange(location: 1, length: 0),
+                replacementRange: view.markedRange()
+            )
             _ = view.serializedSource()
-            view.setMarkedText("한", selectedRange: NSRange(location: 1, length: 0), replacementRange: view.markedRange())
+            view.setMarkedText(
+                "한",
+                selectedRange: NSRange(location: 1, length: 0),
+                replacementRange: view.markedRange()
+            )
             _ = view.serializedSource()
             view.insertText("한 ", replacementRange: view.markedRange())
             _ = view.serializedSource()
@@ -98,14 +113,14 @@ final class LongNovelLagRegressionTests: XCTestCase {
     }
 
     func testWorkspaceWritingStatisticsMemoizesRepeatedReadsAndMatchesCounts() throws {
-        let novel = makeSyntheticNovel(paragraphPairs: 3_300)
+        let novel = makeSyntheticNovel(paragraphPairs: 3300)
         let expectedLines = novel.components(separatedBy: "\n")
         let expectedCharacters = expectedLines.reduce(0) { $0 + $1.utf16.count }
         let expectedParagraphs = max(1, expectedLines.count)
 
         let beforeScans = WorkspaceWritingStatistics.scanCount
         var stats = WorkspaceWritingStatistics(text: novel, goal: 500)
-        for _ in 0..<20 {
+        for _ in 0 ..< 20 {
             stats = WorkspaceWritingStatistics(text: novel, goal: 500)
         }
         let afterScans = WorkspaceWritingStatistics.scanCount
@@ -132,7 +147,7 @@ final class LongNovelLagRegressionTests: XCTestCase {
         let h = try await FramedWorkspaceHarness(mode: .fiction)
         defer { h.close() }
         let session = h.fixture.session
-        let novel = makeSyntheticNovel(paragraphPairs: 3_300)
+        let novel = makeSyntheticNovel(paragraphPairs: 3300)
         session.updateSelectedDocumentBody(novel)
         await h.layout()
 
@@ -181,7 +196,7 @@ final class LongNovelLagRegressionTests: XCTestCase {
         session.updateSelectedDocumentBody("그들에게서 들으면 합성 장편 소설의 이야기가 시작되었다.")
 
         let noteID = try XCTUnwrap(session.createDocument(title: "합성 장편 고증", kind: .note))
-        let largeNote = makeSyntheticNovel(paragraphPairs: 3_300)
+        let largeNote = makeSyntheticNovel(paragraphPairs: 3300)
         let controller = WorkspaceEntityController(session: session, requests: h.requests)
         let scansBefore = controller.noteParagraphScanCount
 
@@ -208,7 +223,7 @@ final class LongNovelLagRegressionTests: XCTestCase {
     }
 
     func testSetWritingDiagnosticsReusesResolvedNativeRangesAcrossWindowUpdates() {
-        let body = (0..<200).map { "문단 \($0)에서 됬다라는 표현이 나온다." }.joined(separator: "\n")
+        let body = (0 ..< 200).map { "문단 \($0)에서 됬다라는 표현이 나온다." }.joined(separator: "\n")
         let harness = WritingEditorHarness(body)
         defer { harness.close() }
 
@@ -227,7 +242,7 @@ final class LongNovelLagRegressionTests: XCTestCase {
         let beforeLookups = harness.editor.writingDecorationLookupCount
 
         // Simulate 10 incremental window publications where 10 findings are added each time.
-        for step in 1...10 {
+        for step in 1 ... 10 {
             let prefixFindings = Array(findings.prefix(step * 10))
             harness.editor.setWritingDiagnostics(prefixFindings, revision: revision)
         }
@@ -243,7 +258,7 @@ final class LongNovelLagRegressionTests: XCTestCase {
         let h = try await FramedWorkspaceHarness(mode: .fiction)
         defer { h.close() }
         let session = h.fixture.session
-        let novel = makeSyntheticNovel(paragraphPairs: 3_300)
+        let novel = makeSyntheticNovel(paragraphPairs: 3300)
         session.updateSelectedDocumentBody(novel)
         await h.layout()
 
@@ -290,13 +305,19 @@ final class LongNovelLagRegressionTests: XCTestCase {
                     selectedRange: NSRange(location: (jamo as NSString).length, length: 0),
                     replacementRange: replacement
                 )
-                editor.layoutManager?.ensureLayout(forCharacterRange: NSRange(location: max(0, replacement.location - 32), length: 64))
+                editor.layoutManager?.ensureLayout(forCharacterRange: NSRange(
+                    location: max(0, replacement.location - 32),
+                    length: 64
+                ))
                 let elapsedMs = Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000.0
                 stepDurationsMs.append(elapsedMs)
             }
             let start = DispatchTime.now().uptimeNanoseconds
             editor.insertText(syllable.committed, replacementRange: editor.markedRange())
-            editor.layoutManager?.ensureLayout(forCharacterRange: NSRange(location: max(0, editor.selectedRange().location - 32), length: 64))
+            editor.layoutManager?.ensureLayout(forCharacterRange: NSRange(
+                location: max(0, editor.selectedRange().location - 32),
+                length: 64
+            ))
             let elapsedMs = Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000.0
             stepDurationsMs.append(elapsedMs)
         }
@@ -331,7 +352,7 @@ final class LongNovelLagRegressionTests: XCTestCase {
     }
 
     func testScrollingUpToTopAfterDiagnosticsScanRebasesDecorationsAndTracksNewlineParagraphInO1() throws {
-        let novel = makeSyntheticNovel(paragraphPairs: 3_300)
+        let novel = makeSyntheticNovel(paragraphPairs: 3300)
         let harness = WritingEditorHarness(novel)
         defer { harness.close() }
 
@@ -342,7 +363,8 @@ final class LongNovelLagRegressionTests: XCTestCase {
         var findings: [WritingDiagnosticsFinding] = []
         let initialRevision = editor.writingNativeRevision
 
-        // Populate ~150 correctness findings across the 240k-char novel (simulating staying in a region until scan completes).
+        // Populate ~150 correctness findings across the 240k-char novel (simulating staying in a region until scan
+        // completes).
         for idx in stride(from: 20, to: 3200, by: 20) {
             let token = "제\(idx)문단"
             let range = ns.range(of: token)
@@ -371,13 +393,22 @@ final class LongNovelLagRegressionTests: XCTestCase {
         let commitsAfterNewline = harness.commits.count
         XCTAssertEqual(commitsAfterNewline, commitsBefore + 1)
 
-        // Type in the newly created paragraph right after the newline — must hit single-paragraph fast path, not rebuildSerialCache().
+        // Type in the newly created paragraph right after the newline — must hit single-paragraph fast path, not
+        // rebuildSerialCache().
         harness.window.testUndo.beginUndoGrouping()
-        editor.setMarkedText("ㅁ", selectedRange: NSRange(location: 1, length: 0), replacementRange: editor.selectedRange())
+        editor.setMarkedText(
+            "ㅁ",
+            selectedRange: NSRange(location: 1, length: 0),
+            replacementRange: editor.selectedRange()
+        )
         // Simulate Hangul syllable transition within an active composition scope (commit 'ㅁ' -> mark 'ㄴ').
         editor.writingProjectionCapture.beginComposition()
         editor.insertText("ㅁ", replacementRange: editor.markedRange())
-        editor.setMarkedText("ㄴ", selectedRange: NSRange(location: 1, length: 0), replacementRange: editor.selectedRange())
+        editor.setMarkedText(
+            "ㄴ",
+            selectedRange: NSRange(location: 1, length: 0),
+            replacementRange: editor.selectedRange()
+        )
         editor.writingProjectionCapture.endComposition(editor.markedRange())
         XCTAssertTrue(editor.hasMarkedText())
         XCTAssertEqual(
@@ -398,7 +429,10 @@ final class LongNovelLagRegressionTests: XCTestCase {
         let delta = 3
         let shiftedFindings: [WritingDiagnosticsFinding] = findings.map { item in
             var copy = item
-            let shiftedRange = WritingDiagnosticRange(location: item.sourceRanges[0].location + delta, length: item.sourceRanges[0].length)
+            let shiftedRange = WritingDiagnosticRange(
+                location: item.sourceRanges[0].location + delta,
+                length: item.sourceRanges[0].length
+            )
             copy.sourceRanges = [shiftedRange]
             copy.contextRange = shiftedRange
             copy.evidence = EvidenceAnchor(

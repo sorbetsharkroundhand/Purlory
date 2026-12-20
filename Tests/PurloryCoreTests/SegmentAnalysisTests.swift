@@ -1,18 +1,16 @@
-@testable import PurloryIntelligence
-@testable import PurloryDocumentEngine
-import XCTest
-
 @testable import PurloryCore
+@testable import PurloryDocumentEngine
+@testable import PurloryIntelligence
 @testable import PurloryWorkspaceUI
+import XCTest
 
 /// 서사 구간 분석 회귀 테스트 (요구사항 §7–§10, PLAN §6.5).
 /// **과거형 ≠ 회상**의 원칙 위에서, LLM 게이트(표지 감지)와 파서 검증
 /// (환각 경계 차단·복귀 불확실 보존·깊이 스택)를 고정한다.
 final class SegmentAnalysisTests: XCTestCase {
-
     private let scene =
         "남편은 창밖을 보았다. 어린 시절이 떠올랐다. 시골 길을 걸었다. 소년은 웃었다. "
-        + "다시 방 안이었다. 아내가 말을 걸었다."
+            + "다시 방 안이었다. 아내가 말을 걸었다."
 
     // MARK: - 1단: 결정적 후보 감지 (LLM 호출 게이트)
 
@@ -43,7 +41,8 @@ final class SegmentAnalysisTests: XCTestCase {
         XCTAssertEqual(segment.localStart, ns.range(of: "어린 시절이 떠올랐다").location)
         XCTAssertEqual(
             segment.localEnd,
-            ns.range(of: "다시 방 안이었다").location + ns.range(of: "다시 방 안이었다").length)
+            ns.range(of: "다시 방 안이었다").location + ns.range(of: "다시 방 안이었다").length
+        )
         XCTAssertEqual(segment.returnState, .found)
         XCTAssertEqual(segment.endQuote, "다시 방 안이었다")
         XCTAssertEqual(segment.pov, "남편")
@@ -90,8 +89,8 @@ final class SegmentAnalysisTests: XCTestCase {
     }
 
     func test한_씬의_구간은_최대_여섯개() {
-        let longScene = (0..<8).map { "\($0)번째 문장이 여기 있다." }.joined(separator: " ")
-        let output = (0..<8).map { "구간: 층=회상 | 시작=\"\($0)번째 문장이 여기\"" }
+        let longScene = (0 ..< 8).map { "\($0)번째 문장이 여기 있다." }.joined(separator: " ")
+        let output = (0 ..< 8).map { "구간: 층=회상 | 시작=\"\($0)번째 문장이 여기\"" }
             .joined(separator: "\n")
 
         XCTAssertEqual(SegmentParser.parse(output, sceneHash: "h", sceneText: longScene).count, 6)
@@ -122,21 +121,24 @@ final class SegmentAnalysisTests: XCTestCase {
         let hash = try XCTUnwrap(outline.scenes.first?.contentHash)
         var segment = NarrativeSegment(
             sceneHash: hash, localStart: 5, localEnd: 30,
-            startQuote: "낡은 시작", layer: .flashback, persistentID: "seg-1")
+            startQuote: "낡은 시작", layer: .flashback, persistentID: "seg-1"
+        )
         segment.localEnd = 40
 
         let overrides = NarrativeOverrides([
-            NarrativeOverride(kind: .segmentStart, key: "seg-1", value: "\"다시 방 안이었다\""),
+            NarrativeOverride(kind: .segmentStart, key: "seg-1", value: "\"다시 방 안이었다\"")
         ])
         let applied = SegmentParser.applyingBoundaryOverrides(
             [hash: SceneSegmentation(segments: [segment])],
-            overrides: overrides, outline: outline, body: scene)
+            overrides: overrides, outline: outline, body: scene
+        )
 
         let updated = try XCTUnwrap(applied[hash]?.segments.first)
         XCTAssertEqual(
-            updated.localStart, (scene as NSString).range(of: "다시 방 안이었다").location)
+            updated.localStart, (scene as NSString).range(of: "다시 방 안이었다").location
+        )
         XCTAssertEqual(updated.confidence, 1) // 사용자 판정 = 확정
-        XCTAssertEqual(updated.localEnd, 40)  // 건드리지 않은 쪽은 유지
+        XCTAssertEqual(updated.localEnd, 40) // 건드리지 않은 쪽은 유지
     }
 
     func test못_찾는_경계_수정은_무시한다() throws {
@@ -145,14 +147,16 @@ final class SegmentAnalysisTests: XCTestCase {
         let hash = try XCTUnwrap(outline.scenes.first?.contentHash)
         let segment = NarrativeSegment(
             sceneHash: hash, localStart: 5, localEnd: 30,
-            startQuote: "낡은 시작", layer: .flashback, persistentID: "seg-1")
+            startQuote: "낡은 시작", layer: .flashback, persistentID: "seg-1"
+        )
 
         let overrides = NarrativeOverrides([
-            NarrativeOverride(kind: .segmentStart, key: "seg-1", value: "\"원문에 없는 문장입니다\""),
+            NarrativeOverride(kind: .segmentStart, key: "seg-1", value: "\"원문에 없는 문장입니다\"")
         ])
         let applied = SegmentParser.applyingBoundaryOverrides(
             [hash: SceneSegmentation(segments: [segment])],
-            overrides: overrides, outline: outline, body: scene)
+            overrides: overrides, outline: outline, body: scene
+        )
 
         XCTAssertEqual(applied[hash]?.segments.first?.localStart, 5)
     }

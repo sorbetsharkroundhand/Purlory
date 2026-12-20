@@ -1,8 +1,8 @@
 import CryptoKit
 import Darwin
 import Foundation
-import zlib
 import PurloryFoundation
+import zlib
 
 public struct ProjectGitCommitRecord: Codable, Equatable, Sendable {
     public let sha: String
@@ -126,7 +126,7 @@ package enum ProjectGitRepository {
         for scalar in trimmed.unicodeScalars {
             if CharacterSet.alphanumerics.contains(scalar) || scalar == "-" || scalar == "_" {
                 scalars.append(scalar)
-            } else if scalar.value >= 0xAC00 && scalar.value <= 0xD7A3 {
+            } else if scalar.value >= 0xAC00, scalar.value <= 0xD7A3 {
                 scalars.append(scalar)
             } else {
                 scalars.append("-")
@@ -154,16 +154,21 @@ package enum ProjectGitRepository {
     ) throws -> String? {
         let refURL = try ProjectPaths.checked(branchRefPath(documentID: documentID, branch: branch), under: projectRoot)
         if files.fileExists(at: refURL),
-           let existing = String(data: try files.read(refURL), encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           let existing = String(bytes: try files.read(refURL), encoding: .utf8)?
+           .trimmingCharacters(in: .whitespacesAndNewlines),
            isValidSHA(existing) {
             return existing
         }
         let trimmed = branch.trimmingCharacters(in: .whitespacesAndNewlines)
         let legacyToken = legacySanitizedBranchToken(branch)
         guard legacyToken == (trimmed.isEmpty ? "main" : trimmed) else { return nil }
-        let legacyURL = try ProjectPaths.checked(legacyBranchRefPath(documentID: documentID, branch: branch), under: projectRoot)
+        let legacyURL = try ProjectPaths.checked(
+            legacyBranchRefPath(documentID: documentID, branch: branch),
+            under: projectRoot
+        )
         if files.fileExists(at: legacyURL),
-           let existing = String(data: try files.read(legacyURL), encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           let existing = String(bytes: try files.read(legacyURL), encoding: .utf8)?
+           .trimmingCharacters(in: .whitespacesAndNewlines),
            isValidSHA(existing) {
             return existing
         }
@@ -230,7 +235,12 @@ package enum ProjectGitRepository {
             }
         }
         if resolvedParents.isEmpty,
-           let existing = try readExistingBranchRef(documentID: documentID, branch: branch, at: projectRoot, files: files),
+           let existing = try readExistingBranchRef(
+               documentID: documentID,
+               branch: branch,
+               at: projectRoot,
+               files: files
+           ),
            commitObjectExists(sha: existing, at: projectRoot, files: files) {
             resolvedParents = [existing]
         }
@@ -291,6 +301,7 @@ package enum ProjectGitRepository {
             let name: String
             let headVersionID: UUID
         }
+
         let documentID: WritingDocumentID
         let activeBranch: String
         let branches: [BranchHead]
@@ -349,11 +360,10 @@ package enum ProjectGitRepository {
                 resolvedSHA[item.envelope.id] = existingSHA
             } else {
                 let parentSHAs = (item.envelope.parentIDs ?? []).compactMap { resolvedSHA[$0] }
-                let bodyForGit: String
-                if item.envelope.scope == "document" {
-                    bodyForGit = item.envelope.text
+                let bodyForGit: String = if item.envelope.scope == "document" {
+                    item.envelope.text
                 } else {
-                    bodyForGit = project.documents.first(where: { $0.id == item.envelope.documentID })?.body ?? item.envelope.text
+                    project.documents.first(where: { $0.id == item.envelope.documentID })?.body ?? item.envelope.text
                 }
                 let rebuilt = try commitManuscript(
                     at: targetProjectRoot,
@@ -402,7 +412,10 @@ package enum ProjectGitRepository {
                 }
             }
             for (branch, sha) in branchHeadSHAs.sorted(by: { $0.key < $1.key }) {
-                let refURL = try ProjectPaths.checked(branchRefPath(documentID: docID, branch: branch), under: targetProjectRoot)
+                let refURL = try ProjectPaths.checked(
+                    branchRefPath(documentID: docID, branch: branch),
+                    under: targetProjectRoot
+                )
                 try files.createDirectory(at: refURL.deletingLastPathComponent())
                 try files.writeAtomically(Data((sha + "\n").utf8), to: refURL)
             }
@@ -445,7 +458,7 @@ package enum ProjectGitRepository {
             objectsToWrite.append((type, body))
             switch type {
             case "commit":
-                guard let text = String(data: body, encoding: .utf8) else { return false }
+                guard let text = String(bytes: body, encoding: .utf8) else { return false }
                 var foundTree = false
                 for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
                     if line.isEmpty { break }
@@ -489,7 +502,7 @@ package enum ProjectGitRepository {
             let shaStart = treeData.index(after: nul)
             guard treeData.distance(from: shaStart, to: treeData.endIndex) >= 20 else { return nil }
             let shaEnd = treeData.index(shaStart, offsetBy: 20)
-            let sha = treeData[shaStart..<shaEnd].map { String(format: "%02x", $0) }.joined()
+            let sha = treeData[shaStart ..< shaEnd].map { String(format: "%02x", $0) }.joined()
             shas.append(sha)
             index = shaEnd
         }
@@ -505,7 +518,7 @@ package enum ProjectGitRepository {
         guard isValidSHA(commitSHA) else { throw ProjectStoreError.invalidManifest }
         let (commitType, commitBody) = try readObject(sha: commitSHA, at: projectRoot, files: files)
         guard commitType == "commit",
-              let commitString = String(data: commitBody, encoding: .utf8),
+              let commitString = String(bytes: commitBody, encoding: .utf8),
               let treeLine = commitString.split(separator: "\n").first(where: { $0.hasPrefix("tree ") })
         else { throw ProjectStoreError.damagedFile(commitSHA) }
         let rootTreeSHA = String(treeLine.dropFirst("tree ".count))
@@ -521,7 +534,7 @@ package enum ProjectGitRepository {
             throw ProjectStoreError.damagedFile(subTreeSHA)
         }
         let (blobType, blobBody) = try readObject(sha: blobSHA, at: projectRoot, files: files)
-        guard blobType == "blob", let text = String(data: blobBody, encoding: .utf8) else {
+        guard blobType == "blob", let text = String(bytes: blobBody, encoding: .utf8) else {
             throw ProjectStoreError.damagedFile(blobSHA)
         }
         return text
@@ -529,7 +542,7 @@ package enum ProjectGitRepository {
 
     package static func isValidSHA(_ sha: String) -> Bool {
         sha.utf8.count == 40 && sha.utf8.allSatisfy {
-            (48...57).contains($0) || (97...102).contains($0)
+            (48 ... 57).contains($0) || (97 ... 102).contains($0)
         }
     }
 
@@ -566,7 +579,7 @@ package enum ProjectGitRepository {
         let raw = try zlibDecompress(compressed)
         let actualHex = Insecure.SHA1.hash(data: raw).map { String(format: "%02x", $0) }.joined()
         guard actualHex == sha, let nulIndex = raw.firstIndex(of: 0),
-              let header = String(data: raw[..<nulIndex], encoding: .utf8)
+              let header = String(bytes: raw[..<nulIndex], encoding: .utf8)
         else { throw ProjectStoreError.damagedFile(filePath) }
         let parts = header.split(separator: " ")
         guard parts.count == 2, let expectedSize = Int(parts[1]) else {
@@ -581,14 +594,14 @@ package enum ProjectGitRepository {
         var index = treeData.startIndex
         while index < treeData.endIndex {
             guard let nul = treeData[index...].firstIndex(of: 0) else { return nil }
-            let header = String(data: treeData[index..<nul], encoding: .utf8) ?? ""
+            let header = String(bytes: treeData[index ..< nul], encoding: .utf8) ?? ""
             let shaStart = treeData.index(after: nul)
             guard treeData.distance(from: shaStart, to: treeData.endIndex) >= 20 else { return nil }
             let shaEnd = treeData.index(shaStart, offsetBy: 20)
             if let space = header.firstIndex(of: " ") {
                 let entryName = String(header[header.index(after: space)...])
                 if entryName == targetName {
-                    return treeData[shaStart..<shaEnd].map { String(format: "%02x", $0) }.joined()
+                    return treeData[shaStart ..< shaEnd].map { String(format: "%02x", $0) }.joined()
                 }
             }
             index = shaEnd

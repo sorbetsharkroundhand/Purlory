@@ -1,9 +1,9 @@
+import Foundation
+@testable import PurloryCore
 @testable import PurloryIntelligence
 @testable import PurloryStorage
-import Foundation
-import XCTest
-@testable import PurloryCore
 @testable import PurloryWorkspaceUI
+import XCTest
 
 @MainActor
 final class ImportProjectCoordinatorTests: XCTestCase {
@@ -19,12 +19,14 @@ final class ImportProjectCoordinatorTests: XCTestCase {
 
     private func writeLegacyFixture(at root: URL) throws -> URL {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let data = Data(#"{"entries":[{"id":"00000000-0000-0000-0000-000000000201","title":"Draft","createdAt":"2026-09-01T00:00:00Z","body":"한글\r\n가\n![그림](images/a.png)\n","kind":"novel","characters":[]}],"activeID":"00000000-0000-0000-0000-000000000201","folders":[],"expandedFolderIDs":[]}"#.utf8)
+        let data = Data(#"{"entries":[{"id":"00000000-0000-0000-0000-000000000201","title":"Draft","createdAt":"2026-09-01T00:00:00Z","body":"한글\r\n가\n![그림](images/a.png)\n","kind":"novel","characters":[]}],"activeID":"00000000-0000-0000-0000-000000000201","folders":[],"expandedFolderIDs":[]}"#
+            .utf8)
         let source = root.appendingPathComponent("entries.json")
         try data.write(to: source)
         try FileManager.default.createDirectory(
             at: root.appendingPathComponent("images"),
-            withIntermediateDirectories: true)
+            withIntermediateDirectories: true
+        )
         try Data([1, 2, 3]).write(to: root.appendingPathComponent("images/a.png"))
         return source
     }
@@ -71,11 +73,14 @@ final class ImportProjectCoordinatorTests: XCTestCase {
         XCTAssertEqual(session.activeProject?.mode, .general)
         XCTAssertEqual(session.assetCatalog?.data(for: "images/a.png"), Data([1, 2, 3]))
         XCTAssertEqual(try Data(contentsOf: source), original)
-        XCTAssertEqual(try Data(contentsOf: source.deletingLastPathComponent().appendingPathComponent("images/a.png")), Data([1, 2, 3]))
+        XCTAssertEqual(
+            try Data(contentsOf: source.deletingLastPathComponent().appendingPathComponent("images/a.png")),
+            Data([1, 2, 3])
+        )
     }
 
-    // Import the exact shipped manual-test archive, rather than constructing a
-    // different valid archive that could hide a broken owner fixture.
+    /// Import the exact shipped manual-test archive, rather than constructing a
+    /// different valid archive that could hide a broken owner fixture.
     func testOwnerFixtureImportsAndReopensWithoutChangingSource() async throws {
         let source = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -95,12 +100,14 @@ final class ImportProjectCoordinatorTests: XCTestCase {
         XCTAssertEqual(project.id, id)
         XCTAssertEqual(project.mode, .general)
         XCTAssertEqual(project.documents.map(\.id.rawValue), [
-            UUID(uuidString: "10000000-0000-0000-0000-000000000001")!,
-            UUID(uuidString: "10000000-0000-0000-0000-000000000002")!])
+            try XCTUnwrap(UUID(uuidString: "10000000-0000-0000-0000-000000000001")),
+            try XCTUnwrap(UUID(uuidString: "10000000-0000-0000-0000-000000000002"))
+        ])
         XCTAssertEqual(project.documents.map(\.title), ["문서 A", "문서 B"])
         XCTAssertEqual(project.documents.map(\.body), [
             "# 1장\n\n## 역\n\n### 입구\n\n미나는 푸른 우산을 들었다.\n\n### 승강장\n\n준호도 푸른 우산을 보았다.\n\n# 2장\n\n## 항구\n\n### 부두\n\n상자 안에 푸른 우산이 있었다.\n",
-            "# 문서 B\n\n문서 B에도 푸른 우산이 있다.\n\n문서 B에만 있는 표식: 은빛 열쇠.\n"])
+            "# 문서 B\n\n문서 B에도 푸른 우산이 있다.\n\n문서 B에만 있는 표식: 은빛 열쇠.\n"
+        ])
         let reopened = ProjectSession(store: ProjectStore(root: url), defaults: defaults)
         try await reopened.bootstrap()
         XCTAssertEqual(reopened.activeProject, project)
@@ -122,15 +129,20 @@ final class ImportProjectCoordinatorTests: XCTestCase {
             try await normal.activate(id: current.id)
             let marker = target.appendingPathComponent("active-project.json")
             let markerBytes = try Data(contentsOf: marker)
-            let store = failure == "activate" ? ProjectStore(root: target,
-                fileSystem: FailingProjectFiles(fragment: "active-project.json")) : normal
+            let store = failure == "activate" ? ProjectStore(
+                root: target,
+                fileSystem: FailingProjectFiles(fragment: "active-project.json")
+            ) : normal
             let session = ProjectSession(store: store, defaults: defaults)
             try await session.bootstrap()
             let identity = session.runtimeIdentity
             let coordinator = ImportProjectCoordinator(store: store, session: session,
-                cancellationCheckpoint: { if failure == "cancel" { throw CancellationError() } })
-            do { _ = try await coordinator.importProject(from: source); XCTFail("Failed handoff accepted") }
-            catch { if failure == "cancel" { XCTAssertTrue(error is CancellationError) } }
+                                                       cancellationCheckpoint: {
+                                                           if failure == "cancel" { throw CancellationError() }
+                                                       })
+            do { _ = try await coordinator.importProject(from: source)
+                XCTFail("Failed handoff accepted")
+            } catch { if failure == "cancel" { XCTAssertTrue(error is CancellationError) } }
             XCTAssertEqual(session.activeProject, current)
             XCTAssertEqual(session.runtimeIdentity, identity)
             XCTAssertEqual(try Data(contentsOf: marker), markerBytes)
@@ -175,13 +187,14 @@ final class ImportProjectCoordinatorTests: XCTestCase {
         let result = try await coordinator.importLegacy(
             from: source,
             mode: .fiction,
-            title: "Imported Novel")
+            title: "Imported Novel"
+        )
 
         XCTAssertEqual(try Data(contentsOf: source), original)
         XCTAssertEqual(session.activeProject?.id, result.projectID)
         XCTAssertEqual(session.activeProject?.mode, .fiction)
         XCTAssertEqual(session.activeProject?.documents.first?.body,
-            "한글\r\n가\n![그림](images/a.png)\n")
+                       "한글\r\n가\n![그림](images/a.png)\n")
         let importedState = try await FirstRunStateResolver.resolve(using: store)
         XCTAssertEqual(importedState, .ready(result.projectID))
     }
@@ -206,7 +219,8 @@ final class ImportProjectCoordinatorTests: XCTestCase {
             _ = try await coordinator.importLegacy(
                 from: broken,
                 mode: .fiction,
-                title: "Broken")
+                title: "Broken"
+            )
             XCTFail("Malformed import unexpectedly succeeded")
         } catch {}
 
@@ -233,13 +247,15 @@ final class ImportProjectCoordinatorTests: XCTestCase {
         let coordinator = ImportProjectCoordinator(
             store: store,
             session: session,
-            cancellationCheckpoint: { throw CancellationError() })
+            cancellationCheckpoint: { throw CancellationError() }
+        )
 
         do {
             _ = try await coordinator.importLegacy(
                 from: source,
                 mode: .fiction,
-                title: "Import")
+                title: "Import"
+            )
             XCTFail("Cancelled import unexpectedly succeeded")
         } catch is CancellationError {
             // Expected at the prepare/commit boundary.

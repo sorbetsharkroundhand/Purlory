@@ -25,10 +25,16 @@ public final class MemoryPressureRuntime {
                 try await engine.unload()
             },
             releaseFailed: { [weak completion] in completion?.noteMemoryReleaseFailure($0) },
-            pressureDidChange: { [weak writingDiagnostics] in writingDiagnostics?.noteMemoryPressure($0) })
+            pressureDidChange: { [weak writingDiagnostics] in writingDiagnostics?.noteMemoryPressure($0) }
+        )
         coordinator.start(source: source)
     }
 
-    public func stop() { coordinator.stop() }
-    public func drain() async { await coordinator.waitForRelease() }
+    public func stop() {
+        coordinator.stop()
+    }
+
+    public func drain() async {
+        await coordinator.waitForRelease()
+    }
 }

@@ -1,20 +1,20 @@
-@testable import PurloryIntelligence
-@testable import PurloryDocumentEngine
 import Foundation
-import XCTest
 @testable import PurloryCore
+@testable import PurloryDocumentEngine
+@testable import PurloryIntelligence
 @testable import PurloryWorkspaceUI
+import XCTest
 
 @MainActor
 final class DocumentOutlineProjectionTests: XCTestCase {
     func testLongHeadingWhitespaceKeepsFullGrammarAndBoundedOriginalEvidence() async throws {
-        let line = "## " + String(repeating: " \t", count: 5_000) + "한🙂 제목" + String(repeating: " ", count: 5_000)
+        let line = "## " + String(repeating: " \t", count: 5000) + "한🙂 제목" + String(repeating: " ", count: 5000)
         let source = line + "\n# Next"
         let result = try await DocumentOutlineProjection.build(source)
         XCTAssertEqual(result.headings.map(\.title), ["한🙂 제목", "Next"])
         XCTAssertEqual(result.headings.map(\.level), [2, 1])
         let first = try XCTUnwrap(result.headings.first)
-        XCTAssertEqual(first.sourceRange, 0..<line.utf16.count)
+        XCTAssertEqual(first.sourceRange, 0 ..< line.utf16.count)
         XCTAssertLessThanOrEqual(first.quote.utf16.count, 256)
         XCTAssertTrue(source.utf16.starts(with: first.quote.utf16))
     }
@@ -29,7 +29,7 @@ final class DocumentOutlineProjectionTests: XCTestCase {
         guard result.headings.count == 3 else { return }
         for heading in result.headings {
             let original = (source as NSString).substring(with: NSRange(location: heading.sourceRange.lowerBound,
-                length: heading.quote.utf16.count))
+                                                                        length: heading.quote.utf16.count))
             XCTAssertTrue(original.utf16.elementsEqual(heading.quote.utf16))
             XCTAssertEqual(heading.id, heading.sourceRange.lowerBound)
         }
@@ -53,12 +53,12 @@ final class DocumentOutlineProjectionTests: XCTestCase {
             XCTAssertTrue(result.headings.isEmpty)
             XCTAssertNil(result.currentHeading(at: Int.max))
         }
-        let source = "# " + String(repeating: "🙂한", count: 60_000)
+        let source = "# " + String(repeating: "🙂한", count: 60000)
         let result = try await DocumentOutlineProjection.build(source)
         let heading = try XCTUnwrap(result.headings.first)
         XCTAssertLessThanOrEqual(heading.title.utf16.count, 256)
         XCTAssertLessThanOrEqual(heading.quote.utf16.count, 256)
-        XCTAssertEqual(heading.sourceRange, 0..<source.utf16.count)
+        XCTAssertEqual(heading.sourceRange, 0 ..< source.utf16.count)
         XCTAssertTrue(source.utf16.starts(with: heading.quote.utf16))
     }
 
@@ -66,18 +66,22 @@ final class DocumentOutlineProjectionTests: XCTestCase {
         let source = String(repeating: "# Heading\n본문🙂\n", count: 100_000)
         let task = Task { try await DocumentOutlineProjection.build(source) }
         task.cancel()
-        do { _ = try await task.value; XCTFail("Cancelled preparation must not publish a partial outline") }
-        catch is CancellationError { }
+        do { _ = try await task.value
+            XCTFail("Cancelled preparation must not publish a partial outline")
+        } catch is CancellationError {}
     }
 
     func testAdmittedLargeWorkerCancellationCannotCachePartialPreparation() async throws {
         let worker = DocumentOutlineProjector()
         let snapshot = outlineSnapshot(body: String(repeating: "# Large\n원고🙂\n", count: 300_000))
         let task = Task { try await worker.project(snapshot) }
-        while await worker.buildCount == 0 { await Task.yield() }
+        while await worker.buildCount == 0 {
+            await Task.yield()
+        }
         task.cancel()
-        do { _ = try await task.value; XCTFail("Retire an admitted scan before publishing or caching it") }
-        catch is CancellationError { }
+        do { _ = try await task.value
+            XCTFail("Retire an admitted scan before publishing or caching it")
+        } catch is CancellationError {}
         let retained = await worker.retainedCount
         XCTAssertEqual(retained, 0)
     }
@@ -95,7 +99,9 @@ final class DocumentOutlineProjectionTests: XCTestCase {
         _ = try await worker.project(outlineSnapshot(key: key, generation: 3, body: "# 한"))
         let afterUnicodeChange = await worker.buildCount
         XCTAssertEqual(afterUnicodeChange, 2, "Canonical String equality is insufficient for original evidence")
-        for _ in 0..<4 { _ = try await worker.project(outlineSnapshot(body: "# Other")) }
+        for _ in 0 ..< 4 {
+            _ = try await worker.project(outlineSnapshot(body: "# Other"))
+        }
         let retained = await worker.retainedCount
         XCTAssertLessThanOrEqual(retained, 2)
     }
@@ -103,5 +109,11 @@ final class DocumentOutlineProjectionTests: XCTestCase {
 
 func outlineSnapshot(key: ProjectDocumentKey = .init(projectID: WritingProjectID(), documentID: WritingDocumentID()),
                      generation: UInt64 = 1, body: String = "# 원고\n본문") -> ProjectDocumentSnapshot {
-    .init(identity: .init(key: key, generation: generation), title: "Synthetic", body: body, kind: .manuscript, mode: .general)
+    .init(
+        identity: .init(key: key, generation: generation),
+        title: "Synthetic",
+        body: body,
+        kind: .manuscript,
+        mode: .general
+    )
 }

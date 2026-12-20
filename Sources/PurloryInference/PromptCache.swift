@@ -7,7 +7,6 @@ import MLXLMCommon
 /// leaves at least one token for generation input. Lease/capability checks below keep
 /// concurrent, retired or unsupported cache state out of this calculation.
 enum PromptCacheMath {
-
     /// 캐시 상태에서 새 프롬프트로 재사용 가능한 접두 토큰 수.
     ///
     /// - `offset`: 캐시에 실제로 들어있는 토큰 수 (생성·중단된 프리필 포함 — 진실).
@@ -27,7 +26,9 @@ enum PromptCacheMath {
     }
 
     /// 재사용분을 뺀 trim 양 — 생성 토큰이든 중단된 프리필이든 이 값으로 몰아 정리된다.
-    static func trimAmount(offset: Int, reused: Int) -> Int { offset - reused }
+    static func trimAmount(offset: Int, reused: Int) -> Int {
+        offset - reused
+    }
 
     /// Tokenization can merge at the boundary after A+B. Only the actual matching
     /// token prefix is reusable; text equality or an estimated token count is not proof.
@@ -41,7 +42,7 @@ enum PromptCacheMath {
 
 /// Shared generation state is leased until the engine has drained its generation task.
 final class PromptCacheBox: @unchecked Sendable {
-    struct Owner: Equatable, Sendable {
+    struct Owner: Equatable {
         let modelID: String
         let modelIdentity: ObjectIdentifier
         let maxKVSize: Int?
@@ -51,16 +52,24 @@ final class PromptCacheBox: @unchecked Sendable {
         let kvScheme: String?
         let kvConfiguration: KVCacheConfiguration?
         init(modelID: String, modelIdentity: ObjectIdentifier, parameters: GenerateParameters) {
-            self.modelID = modelID; self.modelIdentity = modelIdentity
-            maxKVSize = parameters.maxKVSize; kvBits = parameters.kvBits
-            kvGroupSize = parameters.kvGroupSize; quantizedKVStart = parameters.quantizedKVStart
-            kvScheme = parameters.kvScheme; kvConfiguration = parameters.kvCache
+            self.modelID = modelID
+            self.modelIdentity = modelIdentity
+            maxKVSize = parameters.maxKVSize
+            kvBits = parameters.kvBits
+            kvGroupSize = parameters.kvGroupSize
+            quantizedKVStart = parameters.quantizedKVStart
+            kvScheme = parameters.kvScheme
+            kvConfiguration = parameters.kvCache
         }
     }
-    struct Lease: Equatable, Sendable {
+
+    struct Lease: Equatable {
         fileprivate let id: UUID
-        fileprivate init() { id = UUID() }
+        fileprivate init() {
+            id = UUID()
+        }
     }
+
     struct Reuse {
         let cache: [KVCache]
         let suffix: [Int]
@@ -79,12 +88,13 @@ final class PromptCacheBox: @unchecked Sendable {
         let tokens: [Int]
         let cache: [KVCache]
     }
+
     private var pinned: Pin?
     private let maxPinnedTokens: Int
     private let maxPinnedBytes: Int
     private let copyPrefix: ([KVCache], Int, Int) -> [KVCache]?
 
-    // The copy seam keeps ownership and retirement tests independent of Metal.
+    /// The copy seam keeps ownership and retirement tests independent of Metal.
     init(maxPinnedTokens: Int = 4096, maxPinnedBytes: Int = 128 * 1024 * 1024,
          copyPrefix: @escaping ([KVCache], Int, Int) -> [KVCache]? = PromptCacheCapability.independentPrefix) {
         self.maxPinnedTokens = max(0, maxPinnedTokens)
@@ -92,15 +102,27 @@ final class PromptCacheBox: @unchecked Sendable {
         self.copyPrefix = copyPrefix
     }
 
-    func begin(modelID: String, tokens: [Int], pinTokens: [Int]? = nil, model: any LanguageModel, parameters: GenerateParameters) throws -> Reuse? {
-        try begin(owner: Owner(modelID: modelID, modelIdentity: ObjectIdentifier(model), parameters: parameters), tokens: tokens, pinTokens: pinTokens) {
+    func begin(
+        modelID: String,
+        tokens: [Int],
+        pinTokens: [Int]? = nil,
+        model: any LanguageModel,
+        parameters: GenerateParameters
+    ) throws -> Reuse? {
+        try begin(
+            owner: Owner(modelID: modelID, modelIdentity: ObjectIdentifier(model), parameters: parameters),
+            tokens: tokens,
+            pinTokens: pinTokens
+        ) {
             try makePromptCache(model: model, parameters: parameters)
         }
     }
 
     /// The factory seam shares production ownership logic without requiring a loaded model in tests.
-    func begin(owner: Owner, tokens: [Int], pinTokens: [Int]? = nil, makeCache: () throws -> [KVCache]) rethrows -> Reuse? {
-        lock.lock(); defer { lock.unlock() }
+    func begin(owner: Owner, tokens: [Int], pinTokens: [Int]? = nil,
+               makeCache: () throws -> [KVCache]) rethrows -> Reuse? {
+        lock.lock()
+        defer { lock.unlock() }
         guard active == nil, !tokens.isEmpty else { return nil }
         let lease = Lease()
         let requestedPin = pinTokens.flatMap {
@@ -112,20 +134,41 @@ final class PromptCacheBox: @unchecked Sendable {
            case .exactPrefix(let offset) = PromptCacheCapability.inspect(cache) {
             livePrefix = PromptCacheMath.reusablePrefix(offset: offset, recorded: promptTokens, requested: tokens)
         }
-        let pinnedPrefix = pinned.map { tokens.starts(with: $0.tokens) ? min($0.tokens.count, tokens.count - 1) : 0 } ?? 0
+        let pinnedPrefix = pinned
+            .map { tokens.starts(with: $0.tokens) ? min($0.tokens.count, tokens.count - 1) : 0 } ?? 0
         if pinnedPrefix > livePrefix,
-           let reuse = restorePin(prefix: pinnedPrefix, owner: owner, tokens: tokens, pinTokens: requestedPin, lease: lease) { epoch &+= 1; return reuse }
+           let reuse = restorePin(
+               prefix: pinnedPrefix,
+               owner: owner,
+               tokens: tokens,
+               pinTokens: requestedPin,
+               lease: lease
+           ) { epoch &+= 1
+            return reuse
+        }
         if livePrefix > 0, let cache, PromptCacheCapability.trim(cache, to: livePrefix) {
             epoch &+= 1
             active = (lease, tokens, requestedPin)
             return Reuse(cache: cache, suffix: Array(tokens[livePrefix...]), reusedTokens: livePrefix, lease: lease)
         }
         if pinnedPrefix > 0,
-           let reuse = restorePin(prefix: pinnedPrefix, owner: owner, tokens: tokens, pinTokens: requestedPin, lease: lease) { epoch &+= 1; return reuse }
+           let reuse = restorePin(
+               prefix: pinnedPrefix,
+               owner: owner,
+               tokens: tokens,
+               pinTokens: requestedPin,
+               lease: lease
+           ) { epoch &+= 1
+            return reuse
+        }
         epoch &+= 1
-        cache = nil; promptTokens = []; self.owner = nil
+        cache = nil
+        promptTokens = []
+        self.owner = nil
         let fresh = try makeCache()
-        cache = fresh; promptTokens = []; self.owner = owner
+        cache = fresh
+        promptTokens = []
+        self.owner = owner
         active = (lease, tokens, requestedPin)
         return Reuse(cache: fresh, suffix: tokens, reusedTokens: 0, lease: lease)
     }
@@ -133,7 +176,9 @@ final class PromptCacheBox: @unchecked Sendable {
     private func restorePin(prefix: Int, owner: Owner, tokens: [Int], pinTokens: [Int]?, lease: Lease) -> Reuse? {
         guard let pinned, pinned.owner == owner,
               let restored = snapshot(pinned.cache, count: prefix) else { return nil }
-        cache = restored; promptTokens = pinned.tokens; self.owner = owner
+        cache = restored
+        promptTokens = pinned.tokens
+        self.owner = owner
         active = (lease, tokens, pinTokens)
         return Reuse(cache: restored, suffix: Array(tokens[prefix...]), reusedTokens: prefix, lease: lease)
     }
@@ -143,7 +188,8 @@ final class PromptCacheBox: @unchecked Sendable {
               case .exactPrefix(let offset) = PromptCacheCapability.inspect(source), count <= offset,
               let result = copyPrefix(source, count, maxPinnedBytes), result.count == source.count,
               PromptCacheCapability.inspect(result) == .exactPrefix(offset: count),
-              !result.contains(where: { candidate in source.contains { (candidate as AnyObject) === ($0 as AnyObject) } })
+              !result
+              .contains(where: { candidate in source.contains { (candidate as AnyObject) === ($0 as AnyObject) } })
         else { return nil }
         return result
     }
@@ -166,7 +212,10 @@ final class PromptCacheBox: @unchecked Sendable {
             }
         } else {
             epoch &+= 1
-            cache = nil; promptTokens = []; owner = nil; pinned = nil
+            cache = nil
+            promptTokens = []
+            owner = nil
+            pinned = nil
             pinCandidate = nil
         }
         self.active = nil
@@ -185,18 +234,27 @@ final class PromptCacheBox: @unchecked Sendable {
     }
 
     func abandon(lease: Lease) {
-        lock.lock(); defer { lock.unlock() }
+        lock.lock()
+        defer { lock.unlock() }
         guard active?.lease == lease else { return }
         // A failed live request cannot mutate the independently owned pin.
         epoch &+= 1
-        cache = nil; promptTokens = []; owner = nil; active = nil
+        cache = nil
+        promptTokens = []
+        owner = nil
+        active = nil
     }
 
     /// Retired leases may still finish, but cannot modify any subsequent owner or state.
     func invalidate() {
-        lock.lock(); defer { lock.unlock() }
+        lock.lock()
+        defer { lock.unlock() }
         epoch &+= 1
-        cache = nil; promptTokens = []; owner = nil; active = nil; pinned = nil
+        cache = nil
+        promptTokens = []
+        owner = nil
+        active = nil
+        pinned = nil
     }
 }
 
@@ -231,7 +289,8 @@ enum PromptCacheCapability: Equatable {
         var bytes = 0
         for layer in cache {
             let state = layer.state
-            let validCount = type(of: layer) == KVCacheSimple.self ? state.count == 2 : (state.count == 4 || state.count == 6)
+            let validCount = type(of: layer) == KVCacheSimple.self ? state
+                .count == 2 : (state.count == 4 || state.count == 6)
             guard validCount else { return nil }
             for array in state {
                 guard array.ndim == 4, array.dim(2) == offset, array.shape.allSatisfy({ $0 > 0 }) else { return nil }
@@ -242,7 +301,7 @@ enum PromptCacheCapability: Equatable {
         }
         let snapshot = cache.map { $0.copy() }
         guard trim(snapshot, to: count) else { return nil }
-        let indices = MLXArray(0..<count)
+        let indices = MLXArray(0 ..< count)
         for var layer in snapshot {
             let owned = layer.state.map { take($0, indices, axis: 2) }
             eval(owned)

@@ -11,7 +11,9 @@ public struct ProjectSearchResult: Equatable, Identifiable, Sendable {
     public let score: Double
     public let highlightRanges: [NSRange]
 
-    public var id: WritingDocumentID { documentID }
+    public var id: WritingDocumentID {
+        documentID
+    }
 
     public init(
         projectID: WritingProjectID,
@@ -130,9 +132,8 @@ public enum ProjectSearch {
             enableLemmatization: true,
             enableRanking: true
         )
-        let session: SourceSearch.RankedSearchSession
-        if let index {
-            session = try await index.rankedSearchSession(
+        let session: SourceSearch.RankedSearchSession = if let index {
+            try await index.rankedSearchSession(
                 query: query,
                 in: project,
                 origin: origin,
@@ -140,7 +141,7 @@ public enum ProjectSearch {
                 options: options
             )
         } else {
-            session = try SourceSearch.buildRankedSession(
+            try SourceSearch.buildRankedSession(
                 query: query,
                 in: project,
                 origin: origin,
@@ -186,7 +187,8 @@ public enum ProjectSearch {
         )
     }
 
-    public static func results(query rawQuery: String, in project: WritingProject, index: ProjectSourceIndex) async -> [ProjectSearchResult] {
+    public static func results(query rawQuery: String, in project: WritingProject,
+                               index: ProjectSourceIndex) async -> [ProjectSearchResult] {
         let query = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty, !Task.isCancelled else { return [] }
         let preparation = try? await index.prepare(terms: [query], in: project)
@@ -209,8 +211,11 @@ public enum ProjectSearch {
         let documents = project.documents
         return documents.compactMap { document in
             guard !project.trashedDocumentIDs.contains(document.id),
-                document.title.range(of: query, options: .caseInsensitive) != nil
-                    || (candidates?.contains(document.id) != false && document.body.range(of: query, options: .caseInsensitive) != nil)
+                  document.title.range(of: query, options: .caseInsensitive) != nil
+                  || (candidates?.contains(document.id) != false && document.body.range(
+                      of: query,
+                      options: .caseInsensitive
+                  ) != nil)
             else { return nil }
 
             return ProjectSearchResult(
@@ -218,7 +223,8 @@ public enum ProjectSearch {
                 documentID: document.id,
                 title: document.title,
                 snippet: SourceAnchor.searchSnippet(document.body, query: query),
-                query: query)
+                query: query
+            )
         }
     }
 }

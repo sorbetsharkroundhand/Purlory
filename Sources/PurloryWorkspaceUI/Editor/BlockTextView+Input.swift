@@ -1,30 +1,36 @@
 import AppKit
+import PurloryDocumentEngine
+import PurloryIntelligence
 import SwiftMath
 import SwiftUI
 import UniformTypeIdentifiers
-import PurloryDocumentEngine
-import PurloryIntelligence
 
-// Native commands, IME, undo and text-storage edit routing.
+/// Native commands, IME, undo and text-storage edit routing.
 extension BlockTextView {
     @objc func undo(_ sender: Any?) {
         guard isEditable, !hasMarkedText(), let manager = undoManager, manager.canUndo else { return }
-        breakUndoCoalescing(); manager.undo()
+        breakUndoCoalescing()
+        manager.undo()
         if !isSourceMode { refreshRenderedBlocks(collapseInlineMath: false) }
     }
+
     @objc func redo(_ sender: Any?) {
         guard isEditable, !hasMarkedText(), let manager = undoManager, manager.canRedo else { return }
-        breakUndoCoalescing(); manager.redo()
+        breakUndoCoalescing()
+        manager.redo()
         if !isSourceMode { refreshRenderedBlocks(collapseInlineMath: false) }
     }
+
     func historyCommandEnabled(_ action: Selector?) -> Bool? {
         if action == #selector(undo(_:)) { return isEditable && !hasMarkedText() && undoManager?.canUndo == true }
         if action == #selector(redo(_:)) { return isEditable && !hasMarkedText() && undoManager?.canRedo == true }
         return nil
     }
+
     override func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         historyCommandEnabled(menuItem.action) ?? super.validateMenuItem(menuItem)
     }
+
     override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
         historyCommandEnabled(item.action) ?? super.validateUserInterfaceItem(item)
     }
@@ -46,7 +52,7 @@ extension BlockTextView {
         guard automaticallyFocusOnAttachment, !didInitialFocus, window != nil else { return }
         didInitialFocus = true
         DispatchQueue.main.async { [weak self] in
-            guard let self, let window = self.window else { return }
+            guard let self, let window else { return }
             window.makeFirstResponder(self)
         }
     }
@@ -81,17 +87,34 @@ extension BlockTextView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        if let workspaceTrackingArea { removeTrackingArea(workspaceTrackingArea); self.workspaceTrackingArea = nil }
+        if let workspaceTrackingArea { removeTrackingArea(workspaceTrackingArea)
+            self.workspaceTrackingArea = nil
+        }
         guard workspaceInteraction != nil else { return }
-        let area = NSTrackingArea(rect: bounds, options: [.mouseMoved, .mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self)
-        addTrackingArea(area); workspaceTrackingArea = area
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseMoved, .mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect],
+            owner: self
+        )
+        addTrackingArea(area)
+        workspaceTrackingArea = area
     }
-    override func mouseMoved(with event: NSEvent) { super.mouseMoved(with: event); workspaceInteraction?.mouseMoved(event) }
-    override func mouseExited(with event: NSEvent) { super.mouseExited(with: event); workspaceInteraction?.mouseExited() }
+
+    override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        workspaceInteraction?.mouseMoved(event)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        workspaceInteraction?.mouseExited()
+    }
+
     override func mouseDragged(with event: NSEvent) {
         if workspaceInteraction?.mouseDragged(event) == true { return }
         super.mouseDragged(with: event)
     }
+
     override func mouseUp(with event: NSEvent) {
         if workspaceInteraction?.mouseUp(event) == true { return }
         super.mouseUp(with: event)
@@ -103,7 +126,7 @@ extension BlockTextView {
         let ns = string as NSString
         mediaState.mayHaveMarkers =
             ns.range(of: "$$").location != NSNotFound
-            || ns.range(of: "![").location != NSNotFound
+                || ns.range(of: "![").location != NSNotFound
     }
 
     /// Force-invalidates the incremental serialization cache (e.g. after full document load).
@@ -112,8 +135,7 @@ extension BlockTextView {
     }
 
     override func shouldChangeText(in affectedCharRange: NSRange, replacementString: String?)
-        -> Bool
-    {
+        -> Bool {
         if replacementString != nil {
             let ns = string as NSString
             let removedNewlines: Int
@@ -137,7 +159,8 @@ extension BlockTextView {
         let isOutermost = activeTextChangeDepth == 0
         let priorCleanCaret = cleanTypingCaretLocation
         let allowed = super.shouldChangeText(
-            inRanges: affectedRanges, replacementStrings: replacementStrings)
+            inRanges: affectedRanges, replacementStrings: replacementStrings
+        )
         if allowed {
             activeTextChangeDepth += 1
             if isOutermost,
@@ -244,7 +267,7 @@ extension BlockTextView {
             }
         }
 
-        if lastChar != 0x29 && lastChar != 0x24 {
+        if lastChar != 0x29, lastChar != 0x24 {
             if caretIsInsideUnclosedLinkDestination(in: para, content: text, caretInPara: caretInPara) {
                 return nil
             }
@@ -253,11 +276,13 @@ extension BlockTextView {
             storage.enumerateAttribute(.purloryCode, in: para, options: []) { value, run, _ in
                 if value as? Bool == true {
                     codeAttrRanges.append(
-                        NSRange(location: run.location - para.location, length: run.length))
+                        NSRange(location: run.location - para.location, length: run.length)
+                    )
                 }
             }
             let rawCodeRanges = MarkdownInlineScanner.rawInlineCodeRanges(
-                in: text, links: links, protectedRanges: codeAttrRanges)
+                in: text, links: links, protectedRanges: codeAttrRanges
+            )
             let rawMathRanges: [NSRange]
             if nsText.range(of: "$", options: .literal).location != NSNotFound {
                 var skips = inlineCodeSkips(in: para, content: text)
@@ -281,15 +306,19 @@ extension BlockTextView {
                 ) else { continue }
                 let openRange = NSRange(
                     location: para.location + match.range.location,
-                    length: match.body.location - match.range.location)
+                    length: match.body.location - match.range.location
+                )
                 let bodyRange = NSRange(
                     location: para.location + match.body.location,
-                    length: match.body.length)
+                    length: match.body.length
+                )
                 let closeRange = NSRange(
                     location: para.location + match.body.upperBound,
-                    length: match.range.upperBound - match.body.upperBound)
+                    length: match.range.upperBound - match.body.upperBound
+                )
                 let markerRange = NSRange(
-                    location: para.location + match.range.location, length: match.range.length)
+                    location: para.location + match.range.location, length: match.range.length
+                )
                 let expandedBody = isCode ? expandedInlineMathText(in: bodyRange) : nil
                 let expectedInner = expandedBody?.text ?? nsText.substring(with: match.body)
                 let priorCleanCaret = cleanTypingCaretLocation
@@ -307,7 +336,8 @@ extension BlockTextView {
                         let mathDelta = expandInlineMathAtomsInPlace(in: bodyRange, onReplace: onReplace)
                         styledBodyRange = NSRange(
                             location: bodyRange.location,
-                            length: bodyRange.length + mathDelta)
+                            length: bodyRange.length + mathDelta
+                        )
                         finalBodyLength = styledBodyRange.length
                         storage.removeAttribute(.purloryBold, range: styledBodyRange)
                         storage.removeAttribute(.purloryItalic, range: styledBodyRange)
@@ -322,11 +352,13 @@ extension BlockTextView {
                     }
                     storage.endEditing()
                     let newPara = (string as NSString).paragraphRange(
-                        for: NSRange(location: para.location, length: 0))
+                        for: NSRange(location: para.location, length: 0)
+                    )
                     applyBlock(
                         info.block, checked: info.checked, marker: info.marker,
                         indent: info.indent, codeLang: info.codeLang,
-                        to: newPara, registerUndo: false)
+                        to: newPara, registerUndo: false
+                    )
                     didChangeText()
                 }
                 isTransforming = false
@@ -376,7 +408,7 @@ extension BlockTextView {
         let first = ns.character(at: para.location)
         // 블록 마커 시작 후보(`[`, `>`, `` ` ``, `$`, `-`, `#`, `*`, `0`~`9`)가 아니면 문단 복사·정규식을 건너뛴다.
         guard first == 0x5B || first == 0x3E || first == 0x60 || first == 0x24
-            || first == 0x2D || first == 0x23 || first == 0x2A || (0x30...0x39).contains(first)
+            || first == 0x2D || first == 0x23 || first == 0x2A || (0x30 ... 0x39).contains(first)
         else { return }
         let info = blockInfo(in: para)
         let text = paragraphContent(para)
@@ -385,8 +417,9 @@ extension BlockTextView {
             // "- [ ] "를 두 단계로 쓰는 경우: bullet 상태에서 "[ ] " → todo.
             if let match = text.range(of: #"^\[\s?\]\s"#, options: .regularExpression) {
                 consumeMarker(
-                    length: text[text.startIndex..<match.upperBound].utf16.count,
-                    in: para, block: .todo, indent: info.indent)
+                    length: text[text.startIndex ..< match.upperBound].utf16.count,
+                    in: para, block: .todo, indent: info.indent
+                )
             }
             return
         }
@@ -401,8 +434,9 @@ extension BlockTextView {
         } else if let match = text.range(of: #"^```([A-Za-z0-9_+#.-]+)\s$"#, options: .regularExpression) {
             let lang = String(text.dropFirst(3)).trimmingCharacters(in: .whitespaces)
             consumeMarker(
-                length: text[text.startIndex..<match.upperBound].utf16.count,
-                in: para, block: .code, codeLang: lang.isEmpty ? nil : lang)
+                length: text[text.startIndex ..< match.upperBound].utf16.count,
+                in: para, block: .code, codeLang: lang.isEmpty ? nil : lang
+            )
         } else if text == "$$ " {
             consumeMarker(length: 3, in: para, block: .math)
         } else if text.hasPrefix("$$"), text.hasSuffix("$$"), text.count >= 5 {
@@ -425,18 +459,20 @@ extension BlockTextView {
             consumeMarker(length: 2, in: para, block: .h1)
         } else if let match = text.range(of: #"^\[\s?\]\s"#, options: .regularExpression) {
             consumeMarker(
-                length: text[text.startIndex..<match.upperBound].utf16.count,
-                in: para, block: .todo)
+                length: text[text.startIndex ..< match.upperBound].utf16.count,
+                in: para, block: .todo
+            )
         } else if text.hasPrefix("> ") {
             consumeMarker(length: 2, in: para, block: .quote)
         } else if text.hasPrefix("- ") || text.hasPrefix("* ") {
             consumeMarker(length: 2, in: para, block: .bullet)
         } else if let match = text.range(of: #"^(\d+)\.\s"#, options: .regularExpression) {
-            let marker = String(text[text.startIndex..<match.upperBound])
+            let marker = String(text[text.startIndex ..< match.upperBound])
                 .trimmingCharacters(in: .whitespaces)
             consumeMarker(
-                length: text[text.startIndex..<match.upperBound].utf16.count,
-                in: para, block: .number, marker: marker)
+                length: text[text.startIndex ..< match.upperBound].utf16.count,
+                in: para, block: .number, marker: marker
+            )
         }
     }
 
@@ -465,14 +501,16 @@ extension BlockTextView {
         let inner = String(text.dropFirst(2).dropLast(2))
         isTransforming = true
         let contentRange = NSRange(
-            location: paragraph.location, length: (text as NSString).length)
+            location: paragraph.location, length: (text as NSString).length
+        )
         if shouldChangeText(in: contentRange, replacementString: inner) {
             storage.replaceCharacters(in: contentRange, with: inner)
             didChangeText()
         }
         isTransforming = false
         let newPara = (string as NSString).paragraphRange(
-            for: NSRange(location: paragraph.location, length: 0))
+            for: NSRange(location: paragraph.location, length: 0)
+        )
         applyBlock(.math, to: newPara)
         refreshRenderedBlocks()
     }
@@ -491,10 +529,11 @@ extension BlockTextView {
         applyBlock(.divider, to: dividerPara)
         // 디자인처럼 아래에 새 문단을 만들고 커서를 옮긴다.
         setSelectedRange(NSRange(location: dividerPara.upperBound > dividerPara.location
-            ? dividerPara.upperBound - 1 : dividerPara.location, length: 0))
+                ? dividerPara.upperBound - 1 : dividerPara.location, length: 0))
         insertText("\n", replacementRange: selectedRange())
         let caretPara = (string as NSString).paragraphRange(
-            for: NSRange(location: selectedRange().location, length: 0))
+            for: NSRange(location: selectedRange().location, length: 0)
+        )
         applyBlock(.p, to: caretPara)
     }
 
@@ -529,7 +568,8 @@ extension BlockTextView {
                     let nextMarker = info.block == .number && delta > 0 ? "1." : info.marker
                     applyBlock(
                         info.block, checked: info.checked, marker: nextMarker,
-                        indent: nextIndent, to: para)
+                        indent: nextIndent, to: para
+                    )
                     changed = true
                 }
             }
@@ -559,7 +599,8 @@ extension BlockTextView {
         // (그림 블럭 완성도). insertText가 막혀 있어 기본 경로로는 아무 일도 없다.
         if let loc = mediaState.selectedImageLocation {
             let para = (string as NSString).paragraphRange(
-                for: NSRange(location: min(loc, (string as NSString).length), length: 0))
+                for: NSRange(location: min(loc, (string as NSString).length), length: 0)
+            )
             imageLineBreak(after: para)
             return
         }
@@ -592,11 +633,12 @@ extension BlockTextView {
 
         // 빈 목록/코드 블록에서 Enter → 들여쓰기가 있으면 한 단계 내리고, 0이면 본문으로 해제.
         if sel.length == 0, paragraphContent(para).isEmpty,
-            [.bullet, .number, .todo, .code].contains(info.block) {
+           [.bullet, .number, .todo, .code].contains(info.block) {
             if info.indent > 0 {
                 applyBlock(
                     info.block, checked: false, marker: info.marker,
-                    indent: info.indent - 1, to: para)
+                    indent: info.indent - 1, to: para
+                )
             } else {
                 applyBlock(.p, to: para)
             }
@@ -607,7 +649,8 @@ extension BlockTextView {
 
         // 새 문단의 블록 상속 규칙.
         let caretPara = (string as NSString).paragraphRange(
-            for: NSRange(location: selectedRange().location, length: 0))
+            for: NSRange(location: selectedRange().location, length: 0)
+        )
         switch info.block {
         case .h1, .h2, .h3, .h4, .h5, .h6, .quote, .math, .divider, .image:
             applyBlock(.p, to: caretPara)
@@ -635,7 +678,8 @@ extension BlockTextView {
         // 이미지가 객체 선택된 상태면 백스페이스로 문단째 지운다 (요구 3).
         if let loc = mediaState.selectedImageLocation {
             let para = (string as NSString).paragraphRange(
-                for: NSRange(location: min(loc, (string as NSString).length), length: 0))
+                for: NSRange(location: min(loc, (string as NSString).length), length: 0)
+            )
             deleteImageParagraph(para)
             return
         }
@@ -655,7 +699,8 @@ extension BlockTextView {
                 if info.indent > 0 {
                     applyBlock(
                         info.block, checked: info.checked, marker: info.marker,
-                        indent: info.indent - 1, to: para)
+                        indent: info.indent - 1, to: para
+                    )
                 } else {
                     applyBlock(.p, to: para)
                     if info.block == .math {
@@ -670,7 +715,11 @@ extension BlockTextView {
 
     override func keyDown(with event: NSEvent) {
         let recorder = inputTraceRecorder
-        let traceToken = recorder?.beginOperation(kind: .keyDown, eventTimestamp: event.timestamp, composing: hasMarkedText())
+        let traceToken = recorder?.beginOperation(
+            kind: .keyDown,
+            eventTimestamp: event.timestamp,
+            composing: hasMarkedText()
+        )
         defer { if let traceToken { recorder?.endOperation(traceToken) } }
         workspaceInteraction?.keyDown(event)
         if mediaState.selectedImageLocation != nil, handleObjectKey(event) { return }
@@ -704,7 +753,7 @@ extension BlockTextView {
     override func doCommand(by selector: Selector) {
         if isHandlingSoftReturn, !hasMarkedText(),
            selector == #selector(NSStandardKeyBindingResponding.insertNewline(_:))
-            || selector == #selector(NSStandardKeyBindingResponding.insertNewlineIgnoringFieldEditor(_:)) {
+           || selector == #selector(NSStandardKeyBindingResponding.insertNewlineIgnoringFieldEditor(_:)) {
             super.doCommand(by: #selector(NSStandardKeyBindingResponding.insertLineBreak(_:)))
         } else {
             super.doCommand(by: selector)
@@ -720,10 +769,11 @@ extension BlockTextView {
         let ns = string as NSString
         let sel = selectedRange()
         let para = ns.paragraphRange(
-            for: NSRange(location: min(sel.location, ns.length), length: 0))
+            for: NSRange(location: min(sel.location, ns.length), length: 0)
+        )
         guard blockInfo(in: para).block == .math,
               NSIntersectionRange(sel, para).length > 0 || NSLocationInRange(sel.location, para)
-                || sel.location == para.location
+              || sel.location == para.location
         else { return false }
         let raw = event.charactersIgnoringModifiers ?? ""
         let flags = event.modifierFlags.intersection([.shift, .control, .option, .command])
@@ -731,9 +781,13 @@ extension BlockTextView {
             exitMathBlockToParagraph()
             return true
         }
-        let upArrow = String(UnicodeScalar(NSEvent.SpecialKey.upArrow.rawValue)!)
-        let downArrow = String(UnicodeScalar(NSEvent.SpecialKey.downArrow.rawValue)!)
-        let deleteForward = String(UnicodeScalar(NSEvent.SpecialKey.deleteForward.rawValue)!)
+        guard let upScalar = UnicodeScalar(NSEvent.SpecialKey.upArrow.rawValue),
+              let downScalar = UnicodeScalar(NSEvent.SpecialKey.downArrow.rawValue),
+              let deleteForwardScalar = UnicodeScalar(NSEvent.SpecialKey.deleteForward.rawValue)
+        else { return false }
+        let upArrow = String(upScalar)
+        let downArrow = String(downScalar)
+        let deleteForward = String(deleteForwardScalar)
         switch (raw, flags.contains(.option), flags.contains(.command)) {
         case (upArrow, true, false):
             moveMathParagraph(para, offset: -1)
@@ -1265,7 +1319,8 @@ extension BlockTextView {
                             let cand = paras[j]
                             let candBlock = storageBlockInfo(in: cand).block
                             let candDelim = storageMathDelim(in: cand)
-                            if candBlock == .code || (candBlock == .math && candDelim == nil && !paragraphHasAnyMathDelim(in: cand)) {
+                            if candBlock == .code ||
+                                (candBlock == .math && candDelim == nil && !paragraphHasAnyMathDelim(in: cand)) {
                                 break
                             }
                             if Self.isMultilineMathCloserLine(paragraphContent(cand)) {
@@ -1317,16 +1372,15 @@ extension BlockTextView {
                 }
             }
 
-            let needsUpdate: Bool
-            if targetBlock != info.block || targetDelim != existingDelim {
-                needsUpdate = true
-            } else if targetDelim == nil && hasAnyDelim {
-                needsUpdate = true
+            let needsUpdate: Bool = if targetBlock != info.block || targetDelim != existingDelim {
+                true
+            } else if targetDelim == nil, hasAnyDelim {
+                true
             } else if targetBlock == .math, let targetDelim,
                       !paragraphHasUniformMathMetadata(in: p, block: .math, delim: targetDelim) {
-                needsUpdate = true
+                true
             } else {
-                needsUpdate = false
+                false
             }
 
             if needsUpdate {
@@ -1358,9 +1412,10 @@ extension BlockTextView {
             return
         }
 
+        guard let firstChange = changes.first, let lastChange = changes.last else { return }
         let span = NSRange(
-            location: changes.first!.para.location,
-            length: changes.last!.para.upperBound - changes.first!.para.location
+            location: firstChange.para.location,
+            length: lastChange.para.upperBound - firstChange.para.location
         )
         let wasTransforming = isTransforming
         isTransforming = true
@@ -1394,7 +1449,8 @@ extension BlockTextView {
         let para = ns.paragraphRange(for: NSRange(location: min(loc, ns.length), length: 0))
         return Self.imageAttrs(
             from: paragraphContent(para).trimmingCharacters(in: .whitespaces),
-            definitions: currentImageDefinitions())?.width ?? 100
+            definitions: currentImageDefinitions()
+        )?.width ?? 100
     }
 
     /// Moves an image paragraph up (`offset < 0`) or down (`offset > 0`) as an atomic undoable swap.
@@ -1461,7 +1517,6 @@ extension BlockTextView {
         )
     }
 
-
     // MARK: 체크박스 클릭
 
     override func mouseDown(with event: NSEvent) {
@@ -1471,14 +1526,17 @@ extension BlockTextView {
         if event.clickCount == 2, revealInlineMathSource(at: point) { return }
         if let layoutManager, let textContainer {
             let containerPoint = NSPoint(
-                x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
+                x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y
+            )
             let index = layoutManager.characterIndex(
                 for: containerPoint, in: textContainer,
-                fractionOfDistanceBetweenInsertionPoints: nil)
+                fractionOfDistanceBetweenInsertionPoints: nil
+            )
             let ns = string as NSString
             if ns.length > 0, index <= ns.length {
                 let para = ns.paragraphRange(
-                    for: NSRange(location: min(index, ns.length), length: 0))
+                    for: NSRange(location: min(index, ns.length), length: 0)
+                )
                 let info = blockInfo(in: para)
                 // ⌘+클릭: 인라인 마크다운 링크(`[텍스트](URL)`) 열기.
                 if event.modifierFlags.contains(.command),
@@ -1501,9 +1559,9 @@ extension BlockTextView {
                 // 렌더된 수식 박스 클릭 — 끌면 블록 이동, 그 자리에서 떼면
                 // 기존처럼 소스 편집 모드 (요구 6).
                 if info.block == .math,
-                    let mathBox = mathDrawnRect(forParagraphAt: para.location)?
-                        .insetBy(dx: -Self.mathBoxMargin, dy: -Self.mathBoxMargin),
-                    mathBox.contains(point) {
+                   let mathBox = mathDrawnRect(forParagraphAt: para.location)?
+                   .insetBy(dx: -Self.mathBoxMargin, dy: -Self.mathBoxMargin),
+                   mathBox.contains(point) {
                     clearImageSelection()
                     trackMathDrag(from: event, paragraph: para)
                     return
@@ -1544,17 +1602,19 @@ extension BlockTextView {
         let point = convert(event.locationInWindow, from: nil)
         if let layoutManager, let textContainer {
             let containerPoint = NSPoint(
-                x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
+                x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y
+            )
             let index = layoutManager.characterIndex(
                 for: containerPoint, in: textContainer,
-                fractionOfDistanceBetweenInsertionPoints: nil)
+                fractionOfDistanceBetweenInsertionPoints: nil
+            )
             let ns = string as NSString
             if ns.length > 0 {
                 let para = ns.paragraphRange(
-                    for: NSRange(location: min(index, ns.length), length: 0))
+                    for: NSRange(location: min(index, ns.length), length: 0)
+                )
                 if blockInfo(in: para).block == .math,
-                    let latex = mathSource(at: para.location), !latex.isEmpty
-                {
+                   let latex = mathSource(at: para.location), !latex.isEmpty {
                     mediaState.mathActionLocation = para.location
                     let menu = NSMenu(title: "수식")
                     menu.addItem(withTitle: "LaTeX 복사", action: #selector(copyMathLatex(_:)), keyEquivalent: "")
@@ -1772,7 +1832,8 @@ extension BlockTextView {
         let sel = selectedRange()
         let initialNS = string as NSString
         let firstPara = initialNS.paragraphRange(
-            for: NSRange(location: min(sel.location, initialNS.length), length: 0))
+            for: NSRange(location: min(sel.location, initialNS.length), length: 0)
+        )
         let resolved: PurloryBlock = blockInfo(in: firstPara).block == target ? .p : target
         let affectedRange: NSRange = sel.length == 0
             ? firstPara
@@ -1824,7 +1885,8 @@ extension BlockTextView {
             let keepIndent = [.bullet, .number, .todo, .quote].contains(resolved) ? current.indent : 0
             applyBlock(
                 resolved, indent: keepIndent, to: para,
-                registerUndo: false, invalidateCache: false, notifyOverlays: false)
+                registerUndo: false, invalidateCache: false, notifyOverlays: false
+            )
             location = para.upperBound
         }
         storage.endEditing()
@@ -1893,14 +1955,14 @@ extension BlockTextView {
         let generationAtInvocation = storageEditGeneration
         schedulePostUndoAction { [weak self] in
             guard let self else { return }
-            if isRedoing && self.storageEditGeneration != generationAtInvocation {
+            if isRedoing, storageEditGeneration != generationAtInvocation {
                 return
             }
-            self.applyClampedSelections(selections)
-            self.applyRestoredCleanTypingCaret(cleanCaret)
-            if forceProseAtEmptyTail, self.isCaretOnEmptyTrailingParagraph {
-                self.typingAttributes = self.proseLineAttributes()
-                self.updateTailSnapshot()
+            applyClampedSelections(selections)
+            applyRestoredCleanTypingCaret(cleanCaret)
+            if forceProseAtEmptyTail, isCaretOnEmptyTrailingParagraph {
+                typingAttributes = proseLineAttributes()
+                updateTailSnapshot()
             }
         }
     }
@@ -1918,10 +1980,10 @@ extension BlockTextView {
         let generationAtInvocation = storageEditGeneration
         schedulePostUndoAction { [weak self] in
             guard let self else { return }
-            if isRedoing && self.storageEditGeneration != generationAtInvocation {
+            if isRedoing, storageEditGeneration != generationAtInvocation {
                 return
             }
-            self.applyRestoredCleanTypingCaret(cleanCaret)
+            applyRestoredCleanTypingCaret(cleanCaret)
         }
     }
 
@@ -1982,12 +2044,14 @@ extension BlockTextView {
         var location = range.location
         repeat {
             let para = ns.paragraphRange(
-                for: NSRange(location: min(location, ns.length), length: 0))
+                for: NSRange(location: min(location, ns.length), length: 0)
+            )
             let info = blockInfo(in: para)
             applyBlock(
                 info.block, checked: info.checked, marker: info.marker,
                 indent: info.indent, codeLang: info.codeLang,
-                to: para, registerUndo: false)
+                to: para, registerUndo: false
+            )
             location = para.upperBound
         } while location < range.upperBound
     }
@@ -2018,37 +2082,105 @@ extension BlockTextView {
         return super.performKeyEquivalent(with: event)
     }
 
-    // 메뉴(보기 ▸ 문서에서 찾기)용 리스폰더 체인 진입점 — 단축키가 IME 사정으로
-    // 뷰에 닿지 못해도 메뉴 경로로는 항상 열리게 한다.
-    @objc func purloryFindInDocument(_ sender: Any?) { performFind(.showFindInterface) }
-    @objc func purloryFindNext(_ sender: Any?) { performFind(.nextMatch) }
-    @objc func purloryFindPrevious(_ sender: Any?) { performFind(.previousMatch) }
+    /// 메뉴(보기 ▸ 문서에서 찾기)용 리스폰더 체인 진입점 — 단축키가 IME 사정으로
+    /// 뷰에 닿지 못해도 메뉴 경로로는 항상 열리게 한다.
+    @objc func purloryFindInDocument(_ sender: Any?) {
+        performFind(.showFindInterface)
+    }
+
+    @objc func purloryFindNext(_ sender: Any?) {
+        performFind(.nextMatch)
+    }
+
+    @objc func purloryFindPrevious(_ sender: Any?) {
+        performFind(.previousMatch)
+    }
 
     // MARK: 메뉴 명령 (리스폰더 체인 — PurloryCommands가 NSApp.sendAction으로 호출)
+
     //
     // 선택이 있으면 선택에, 없으면 커서 문단에 적용된다(convert는 문단 단위,
     // toggleInlineStyle은 선택이 있어야 동작). 에디터가 first responder일 때만 도달한다.
 
-    @objc func purloryFormatBold(_ sender: Any?) { toggleInlineStyle(.purloryBold) }
-    @objc func purloryFormatItalic(_ sender: Any?) { toggleInlineStyle(.purloryItalic) }
-    @objc func purloryFormatStrikethrough(_ sender: Any?) { toggleInlineStyle(.purloryStrikethrough) }
-    @objc func purloryFormatHighlight(_ sender: Any?) { toggleInlineStyle(.purloryHighlight) }
-    @objc func purloryFormatCode(_ sender: Any?) { toggleInlineStyle(.purloryCode) }
-    @objc func purloryFormatLink(_ sender: Any?) { insertMarkdownLinkAtSelection() }
-    @objc func purloryHeading1(_ sender: Any?) { convertSelectionBlock(to: .h1) }
-    @objc func purloryHeading2(_ sender: Any?) { convertSelectionBlock(to: .h2) }
-    @objc func purloryHeading3(_ sender: Any?) { convertSelectionBlock(to: .h3) }
-    @objc func purloryHeading4(_ sender: Any?) { convertSelectionBlock(to: .h4) }
-    @objc func purloryHeading5(_ sender: Any?) { convertSelectionBlock(to: .h5) }
-    @objc func purloryHeading6(_ sender: Any?) { convertSelectionBlock(to: .h6) }
-    @objc func purloryBodyText(_ sender: Any?) { convertSelectionBlock(to: .p) }
-    @objc func purloryBulletList(_ sender: Any?) { convertSelectionBlock(to: .bullet) }
-    @objc func purloryNumberedList(_ sender: Any?) { convertSelectionBlock(to: .number) }
-    @objc func purloryQuoteBlock(_ sender: Any?) { convertSelectionBlock(to: .quote) }
-    @objc func purloryCodeBlock(_ sender: Any?) { convertSelectionBlock(to: .code) }
-    @objc func purloryMoveParagraphUp(_ sender: Any?) { moveCurrentParagraph(direction: -1) }
-    @objc func purloryMoveParagraphDown(_ sender: Any?) { moveCurrentParagraph(direction: 1) }
-    @objc func purloryToggleSourceMode(_ sender: Any?) { setSourceMode(!isSourceMode) }
+    @objc func purloryFormatBold(_ sender: Any?) {
+        toggleInlineStyle(.purloryBold)
+    }
+
+    @objc func purloryFormatItalic(_ sender: Any?) {
+        toggleInlineStyle(.purloryItalic)
+    }
+
+    @objc func purloryFormatStrikethrough(_ sender: Any?) {
+        toggleInlineStyle(.purloryStrikethrough)
+    }
+
+    @objc func purloryFormatHighlight(_ sender: Any?) {
+        toggleInlineStyle(.purloryHighlight)
+    }
+
+    @objc func purloryFormatCode(_ sender: Any?) {
+        toggleInlineStyle(.purloryCode)
+    }
+
+    @objc func purloryFormatLink(_ sender: Any?) {
+        insertMarkdownLinkAtSelection()
+    }
+
+    @objc func purloryHeading1(_ sender: Any?) {
+        convertSelectionBlock(to: .h1)
+    }
+
+    @objc func purloryHeading2(_ sender: Any?) {
+        convertSelectionBlock(to: .h2)
+    }
+
+    @objc func purloryHeading3(_ sender: Any?) {
+        convertSelectionBlock(to: .h3)
+    }
+
+    @objc func purloryHeading4(_ sender: Any?) {
+        convertSelectionBlock(to: .h4)
+    }
+
+    @objc func purloryHeading5(_ sender: Any?) {
+        convertSelectionBlock(to: .h5)
+    }
+
+    @objc func purloryHeading6(_ sender: Any?) {
+        convertSelectionBlock(to: .h6)
+    }
+
+    @objc func purloryBodyText(_ sender: Any?) {
+        convertSelectionBlock(to: .p)
+    }
+
+    @objc func purloryBulletList(_ sender: Any?) {
+        convertSelectionBlock(to: .bullet)
+    }
+
+    @objc func purloryNumberedList(_ sender: Any?) {
+        convertSelectionBlock(to: .number)
+    }
+
+    @objc func purloryQuoteBlock(_ sender: Any?) {
+        convertSelectionBlock(to: .quote)
+    }
+
+    @objc func purloryCodeBlock(_ sender: Any?) {
+        convertSelectionBlock(to: .code)
+    }
+
+    @objc func purloryMoveParagraphUp(_ sender: Any?) {
+        moveCurrentParagraph(direction: -1)
+    }
+
+    @objc func purloryMoveParagraphDown(_ sender: Any?) {
+        moveCurrentParagraph(direction: 1)
+    }
+
+    @objc func purloryToggleSourceMode(_ sender: Any?) {
+        setSourceMode(!isSourceMode)
+    }
 
     /// 마크다운 원문 모드 전환 (⌘/) — 현재 문서를 직렬화한 뒤 원문/블록 뷰로 다시 로드한다.
     /// Undo 스택에서 모드 전환 전후의 NSAttributedString 좌표계가 어긋나지 않도록
@@ -2088,7 +2220,8 @@ extension BlockTextView {
         toSelection: NSRange
     ) {
         guard let undoManager else { return }
-        let needsExplicitGroup = !undoManager.isUndoing && !undoManager.isRedoing && undoManager.groupingLevel == 0 && !undoManager.groupsByEvent
+        let needsExplicitGroup = !undoManager.isUndoing && !undoManager.isRedoing && undoManager
+            .groupingLevel == 0 && !undoManager.groupsByEvent
         if needsExplicitGroup { undoManager.beginUndoGrouping() }
         undoManager.registerUndo(withTarget: self) { target in
             target.applyModeTransitionSnapshot(
@@ -2165,7 +2298,7 @@ extension BlockTextView {
             if unit.length == 0 {
                 return caret == unit.location
             }
-            if unit.location <= caret && caret < unit.upperBound {
+            if unit.location <= caret, caret < unit.upperBound {
                 return true
             }
             return unit == units.last && caret == unit.upperBound
@@ -2231,7 +2364,8 @@ extension BlockTextView {
         let scrollOrigin = enclosingScrollView?.contentView.bounds.origin
 
         if let undoManager {
-            let needsExplicitGroup = !undoManager.isUndoing && !undoManager.isRedoing && undoManager.groupingLevel == 0 && !undoManager.groupsByEvent
+            let needsExplicitGroup = !undoManager.isUndoing && !undoManager.isRedoing && undoManager
+                .groupingLevel == 0 && !undoManager.groupsByEvent
             if needsExplicitGroup { undoManager.beginUndoGrouping() }
             undoManager.registerUndo(withTarget: self) { target in
                 target.applyAttributedParagraphSwap(
@@ -2300,7 +2434,9 @@ extension BlockTextView {
                 }
                 let trimmed = line.trimmingCharacters(in: .whitespaces)
                 let opensMultilineMath = trimmed == "$$"
-                    || (line.hasPrefix("$$") && !line.dropFirst(2).hasPrefix("$") && !(line.hasSuffix("$$") && line.count >= 4))
+                    ||
+                    (line.hasPrefix("$$") && !line.dropFirst(2)
+                        .hasPrefix("$") && !(line.hasSuffix("$$") && line.count >= 4))
                 if opensMultilineMath {
                     var end = para.upperBound
                     while end < ns.length {
@@ -2342,7 +2478,11 @@ extension BlockTextView {
                         let nextPara = ns.paragraphRange(for: NSRange(location: end, length: 0))
                         let nextInfo = storageBlockInfo(in: nextPara)
                         guard nextInfo.block == .math else { break }
-                        let nextDelim = storage.attribute(.purloryMathDelim, at: nextPara.location, effectiveRange: nil) as? String
+                        let nextDelim = storage.attribute(
+                            .purloryMathDelim,
+                            at: nextPara.location,
+                            effectiveRange: nil
+                        ) as? String
                         end = nextPara.upperBound
                         if nextDelim == "close" || nextDelim == nil {
                             break
@@ -2362,6 +2502,7 @@ extension BlockTextView {
         }
         return units
     }
+
     func performFind(_ action: NSTextFinder.Action) {
         if workspaceFind?(action) == true { return }
         let item = NSMenuItem()
@@ -2371,7 +2512,6 @@ extension BlockTextView {
 }
 
 extension BlockTextView: @preconcurrency NSTextStorageDelegate {
-
     /// 편집된 범위에 수식·이미지 마커가 들어왔는지만 본다 — 문서 길이와 무관.
     ///
     /// 범위를 **양옆 1글자 넓혀** 검사하는 이유: `$`를 치고 다음 키에 `$`를 치면
@@ -2387,18 +2527,23 @@ extension BlockTextView: @preconcurrency NSTextStorageDelegate {
         changeInLength delta: Int
     ) {
         inputTraceRecorder?.storageProcessed(range: editedRange, delta: delta,
-            editedCharacters: editedMask.contains(.editedCharacters), composing: hasMarkedText())
+                                             editedCharacters: editedMask.contains(.editedCharacters),
+                                             composing: hasMarkedText())
         // Font/paragraph edits and undo can bypass text input overrides. Wait
         // until TextKit has processed their layout invalidation before measuring.
         scheduleEditingOverlayRefresh()
         // A committed IME insertion can transform Markdown before its native
         // composition call unwinds. Those semantic attributes must reach storage caches.
-        if (isRestylingPresentation || (writingProjectionCapture.compositionDepth > 0 && !isTransforming))
-            && !editedMask.contains(.editedCharacters)
-        {
+        if (isRestylingPresentation || (writingProjectionCapture.compositionDepth > 0 && !isTransforming)),
+           !editedMask.contains(.editedCharacters) {
             return
         }
-        writingProjectionCapture.storageChanged(mask: editedMask, range: editedRange, delta: delta, storage: textStorage)
+        writingProjectionCapture.storageChanged(
+            mask: editedMask,
+            range: editedRange,
+            delta: delta,
+            storage: textStorage
+        )
         if editedMask.contains(.editedCharacters) {
             storageEditGeneration &+= 1
             mediaState.lastEditedCharacterRange = editedRange
@@ -2424,18 +2569,18 @@ extension BlockTextView: @preconcurrency NSTextStorageDelegate {
         let checkRange = NSRange(location: start, length: end - start)
         if checkRange.length <= 8 {
             var prev: unichar = 0
-            for idx in start..<end {
+            for idx in start ..< end {
                 let ch = ns.character(at: idx)
                 if ch == 0x5B /* '[' */ {
                     mediaState.imageDefinitionsDirty = true
-                    if !mediaState.mayHaveMarkers && prev == 0x21 /* '!' */ {
+                    if !mediaState.mayHaveMarkers, prev == 0x21 /* '!' */ {
                         mediaState.mayHaveMarkers = true
                     }
-                } else if ch == 0x3A /* ':' */ && prev == 0x5D /* ']' */ {
+                } else if ch == 0x3A /* ':' */, prev == 0x5D /* ']' */ {
                     mediaState.imageDefinitionsDirty = true
                 } else if ch == 0x24 /* '$' */ {
                     mediaState.mayHaveInlineMath = true
-                    if !mediaState.mayHaveMarkers && prev == 0x24 /* '$' */ {
+                    if !mediaState.mayHaveMarkers, prev == 0x24 /* '$' */ {
                         mediaState.mayHaveMarkers = true
                     }
                 }
@@ -2444,20 +2589,17 @@ extension BlockTextView: @preconcurrency NSTextStorageDelegate {
         } else {
             if !mediaState.imageDefinitionsDirty {
                 if ns.range(of: "[", options: .literal, range: checkRange).location != NSNotFound
-                    || ns.range(of: "]:", options: .literal, range: checkRange).location != NSNotFound
-                {
+                    || ns.range(of: "]:", options: .literal, range: checkRange).location != NSNotFound {
                     mediaState.imageDefinitionsDirty = true
                 }
             }
             if !mediaState.mayHaveInlineMath,
-               ns.range(of: "$", options: .literal, range: checkRange).location != NSNotFound
-            {
+               ns.range(of: "$", options: .literal, range: checkRange).location != NSNotFound {
                 mediaState.mayHaveInlineMath = true
             }
             if !mediaState.mayHaveMarkers {
                 if ns.range(of: "$$", options: .literal, range: checkRange).location != NSNotFound
-                    || ns.range(of: "![", options: .literal, range: checkRange).location != NSNotFound
-                {
+                    || ns.range(of: "![", options: .literal, range: checkRange).location != NSNotFound {
                     mediaState.mayHaveMarkers = true
                 }
             }

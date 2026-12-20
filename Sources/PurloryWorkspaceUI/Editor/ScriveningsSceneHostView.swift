@@ -24,15 +24,18 @@ final class ScriveningsSceneHostView: NSView, NSTextViewDelegate {
             applyPresentation()
         }
     }
+
     var increaseContrast: Bool = false {
         didSet {
             guard increaseContrast != oldValue else { return }
             applyPresentation()
         }
     }
+
     var showsTopDivider: Bool = true {
         didSet { hairlineView.isHidden = !showsTopDivider }
     }
+
     var sceneTitle: String = "" {
         didSet { titleLabel.stringValue = sceneTitle.isEmpty ? "제목 없음" : sceneTitle }
     }
@@ -64,8 +67,13 @@ final class ScriveningsSceneHostView: NSView, NSTextViewDelegate {
     private var deferredExactMeasureTask: Task<Void, Never>?
     private(set) var fullRelayoutCount = 0
 
-    override var isFlipped: Bool { true }
-    override var isOpaque: Bool { true }
+    override var isFlipped: Bool {
+        true
+    }
+
+    override var isOpaque: Bool {
+        true
+    }
 
     init(
         sceneID: WritingDocumentID,
@@ -85,10 +93,10 @@ final class ScriveningsSceneHostView: NSView, NSTextViewDelegate {
         self.sceneIndex = sceneIndex
         self.theme = theme
         self.increaseContrast = increaseContrast
-        self.sceneTitle = title
-        self.showsTopDivider = sceneIndex > 0
+        sceneTitle = title
+        showsTopDivider = sceneIndex > 0
 
-        self.textView = BlockTextView.makeScriveningsHost(
+        textView = BlockTextView.makeScriveningsHost(
             documentIdentity: documentIdentity,
             theme: theme,
             lineSpacing: lineSpacing,
@@ -129,7 +137,7 @@ final class ScriveningsSceneHostView: NSView, NSTextViewDelegate {
         textView.delegate = self
         textView.editorDidActivate = { [weak self] in
             guard let self else { return }
-            self.onDidActivate?(self.sceneID, self.textView)
+            onDidActivate?(self.sceneID, textView)
         }
         addSubview(textView)
 
@@ -161,7 +169,8 @@ final class ScriveningsSceneHostView: NSView, NSTextViewDelegate {
 
         let resolvedContrast = self.increaseContrast || NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
         layer?.backgroundColor = self.theme.editorSurface.cgColor
-        hairlineView.layer?.backgroundColor = (resolvedContrast ? self.theme.sepStrong : self.theme.borderHairline).cgColor
+        hairlineView.layer?.backgroundColor = (resolvedContrast ? self.theme.sepStrong : self.theme.borderHairline)
+            .cgColor
         titleLabel.textColor = resolvedContrast ? self.theme.ink2 : self.theme.ink3
         indexLabel.textColor = resolvedContrast ? self.theme.ink3 : self.theme.mutedInk
 
@@ -274,7 +283,9 @@ final class ScriveningsSceneHostView: NSView, NSTextViewDelegate {
             return index.newlineCount
         }
         var count = 0
-        for unit in textView.string.utf16 where unit == 0x000A { count += 1 }
+        for unit in textView.string.utf16 where unit == 0x000A {
+            count += 1
+        }
         return count
     }
 
@@ -290,7 +301,11 @@ final class ScriveningsSceneHostView: NSView, NSTextViewDelegate {
         )
     }
 
-    private func applyIncrementalEditorHeight(_ nextUnclampedHeight: CGFloat, hostWidth: CGFloat, scheduleExactReconcile: Bool) {
+    private func applyIncrementalEditorHeight(
+        _ nextUnclampedHeight: CGFloat,
+        hostWidth: CGFloat,
+        scheduleExactReconcile: Bool
+    ) {
         let headerHeight = ScriveningsController.defaultHeaderHeight
         lastUnclampedEditorHeight = max(0, nextUnclampedHeight)
         let clampedEditorHeight = ceil(max(ScriveningsController.defaultMinimumEditorHeight, lastUnclampedEditorHeight))
@@ -314,7 +329,7 @@ final class ScriveningsSceneHostView: NSView, NSTextViewDelegate {
         deferredExactMeasureTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(200))
             guard !Task.isCancelled, let self, !self.textView.hasMarkedText() else { return }
-            self.relayoutAndMeasure(notifyParent: true)
+            relayoutAndMeasure(notifyParent: true)
         }
     }
 
@@ -332,7 +347,7 @@ final class ScriveningsSceneHostView: NSView, NSTextViewDelegate {
         let currentNewlines = currentStorageNewlineCount()
 
         guard let tracked = trackedParagraph else {
-            if ns.length <= 8_192 {
+            if ns.length <= 8192 {
                 relayoutAndMeasure(forWidth: hostWidth, notifyParent: true)
             } else {
                 captureTrackedParagraph(forWidth: hostWidth, newlineCount: currentNewlines)
@@ -345,9 +360,11 @@ final class ScriveningsSceneHostView: NSView, NSTextViewDelegate {
         // Fast path (~95% of typing): edit stayed within the same paragraph with unchanged newline count.
         if currentNewlines == tracked.newlineCount,
            firstAffectedPara.location == tracked.location,
-           lastAffectedPara.location == tracked.location
-        {
-            let newParaHeight = textView.scriveningsSpanMeasuredHeight(forCharacterRange: firstAffectedPara, width: hostWidth)
+           lastAffectedPara.location == tracked.location {
+            let newParaHeight = textView.scriveningsSpanMeasuredHeight(
+                forCharacterRange: firstAffectedPara,
+                width: hostWidth
+            )
             let delta = newParaHeight - tracked.height
             let updatedCaretHeight = caretPara.location == firstAffectedPara.location
                 ? newParaHeight
@@ -359,36 +376,46 @@ final class ScriveningsSceneHostView: NSView, NSTextViewDelegate {
             )
             trackedStorageGeneration = textView.storageEditGeneration
             guard abs(delta) > 0.5 else { return }
-            applyIncrementalEditorHeight(lastUnclampedEditorHeight + delta, hostWidth: hostWidth, scheduleExactReconcile: true)
+            applyIncrementalEditorHeight(
+                lastUnclampedEditorHeight + delta,
+                hostWidth: hostWidth,
+                scheduleExactReconcile: true
+            )
             return
         }
 
         // Multi-line insertion starting in tracked paragraph (Enter or pasted/programmatic lines):
         // measure ONLY the affected span instead of forcing full-scene layout.
         if currentNewlines > tracked.newlineCount,
-           firstAffectedPara.location == tracked.location
-        {
+           firstAffectedPara.location == tracked.location {
             let span = NSRange(
                 location: firstAffectedPara.location,
                 length: max(0, lastAffectedPara.upperBound - firstAffectedPara.location)
             )
-            if span.length <= 8_192 {
+            if span.length <= 8192 {
                 let newSpanHeight = textView.scriveningsSpanMeasuredHeight(forCharacterRange: span, width: hostWidth)
                 let delta = newSpanHeight - tracked.height
-                let caretParaHeight = textView.scriveningsSpanMeasuredHeight(forCharacterRange: caretPara, width: hostWidth)
+                let caretParaHeight = textView.scriveningsSpanMeasuredHeight(
+                    forCharacterRange: caretPara,
+                    width: hostWidth
+                )
                 trackedParagraph = TrackedParagraphMetrics(
                     location: caretPara.location,
                     height: caretParaHeight,
                     newlineCount: currentNewlines
                 )
                 trackedStorageGeneration = textView.storageEditGeneration
-                applyIncrementalEditorHeight(lastUnclampedEditorHeight + delta, hostWidth: hostWidth, scheduleExactReconcile: true)
+                applyIncrementalEditorHeight(
+                    lastUnclampedEditorHeight + delta,
+                    hostWidth: hostWidth,
+                    scheduleExactReconcile: true
+                )
                 return
             }
         }
 
         // Line deletion / merge or distant programmatic replacement.
-        if ns.length <= 8_192 {
+        if ns.length <= 8192 {
             relayoutAndMeasure(forWidth: hostWidth, notifyParent: true)
         } else {
             let lineHeight = textView.baseFontSize * 1.45 + textView.lineSpacing
@@ -400,7 +427,11 @@ final class ScriveningsSceneHostView: NSView, NSTextViewDelegate {
                 newlineCount: currentNewlines
             )
             trackedStorageGeneration = textView.storageEditGeneration
-            applyIncrementalEditorHeight(lastUnclampedEditorHeight + estimatedDelta, hostWidth: hostWidth, scheduleExactReconcile: true)
+            applyIncrementalEditorHeight(
+                lastUnclampedEditorHeight + estimatedDelta,
+                hostWidth: hostWidth,
+                scheduleExactReconcile: true
+            )
         }
     }
 
@@ -448,11 +479,10 @@ final class ScriveningsSceneHostView: NSView, NSTextViewDelegate {
         if (editor.layoutManager as? PurloryLayoutManager)?.processingStorageEdit == true
             || editor.activeTextChangeDepth > 0
             || editor.activePasteDepth > 0
-            || isUndoingOrRedoing
-        {
+            || isUndoingOrRedoing {
             DispatchQueue.main.async { [weak self, weak editor] in
-                guard let self, let editor, editor === self.textView else { return }
-                self.finishSelectionChange(editor, suppressInlineMathCollapse: isUndoingOrRedoing)
+                guard let self, let editor, editor === textView else { return }
+                finishSelectionChange(editor, suppressInlineMathCollapse: isUndoingOrRedoing)
             }
             return
         }

@@ -6,9 +6,9 @@ public struct ProjectAssetCatalog: Sendable, Equatable {
     public let projectID: WritingProjectID
     private let assets: [String: Data]
 
-    internal init(projectID: WritingProjectID, verifiedAssets: [String: Data]) {
+    init(projectID: WritingProjectID, verifiedAssets: [String: Data]) {
         self.projectID = projectID
-        self.assets = verifiedAssets
+        assets = verifiedAssets
     }
 
     public func data(for reference: String) -> Data? {

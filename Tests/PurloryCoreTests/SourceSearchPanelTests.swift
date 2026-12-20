@@ -1,14 +1,15 @@
-@testable import PurloryIntelligence
 import AppKit
 import Combine
-import XCTest
 @testable import PurloryCore
+@testable import PurloryIntelligence
 @testable import PurloryWorkspaceUI
+import XCTest
 
 @MainActor
 final class SourceSearchPanelTests: XCTestCase {
     func testNativePanelUsesAccessibleControlsAndCancelRestoresWritingWithoutMutation() async throws {
-        let h = try await SourceNavigationHarness(short: true); defer { h.close() }
+        let h = try await SourceNavigationHarness(short: true)
+        defer { h.close() }
         let view = try await h.editor(), before = h.fixture.session.activeProject
         view.setSelectedRange(NSRange(location: 3, length: 4))
         let selection = view.selectedRange(), focus = h.requests.editorFocusRequest
@@ -20,7 +21,11 @@ final class SourceSearchPanelTests: XCTestCase {
         XCTAssertEqual(panel.resultTable.accessibilityIdentifier(), "purlory.source-search.results")
         XCTAssertEqual(panel.searchField.maximumRecents, 0)
         XCTAssertLessThanOrEqual(try XCTUnwrap(panel.window).frame.width, h.window.frame.width)
-        XCTAssertTrue(panel.control(panel.searchField, textView: NSTextView(), doCommandBy: #selector(NSResponder.cancelOperation(_:))))
+        XCTAssertTrue(panel.control(
+            panel.searchField,
+            textView: NSTextView(),
+            doCommandBy: #selector(NSResponder.cancelOperation(_:))
+        ))
         await h.layout()
         XCTAssertEqual(h.requests.editorFocusRequest, focus + 1)
         XCTAssertEqual(h.fixture.session.activeProject, before)
@@ -29,8 +34,10 @@ final class SourceSearchPanelTests: XCTestCase {
     }
 
     func testKeyboardSelectsOriginalResultAndReturnUsesNativeWritingPosition() async throws {
-        let h = try await SourceNavigationHarness(short: true); defer { h.close() }
-        let view = try await h.editor(); view.setSelectedRange(NSRange(location: 0, length: 0))
+        let h = try await SourceNavigationHarness(short: true)
+        defer { h.close() }
+        let view = try await h.editor()
+        view.setSelectedRange(NSRange(location: 0, length: 0))
         let panel = try XCTUnwrap(SourceSearchPanel.present(session: h.fixture.session, requests: h.requests))
         defer { panel.close() }
         let ready = expectation(description: "Original results")
@@ -40,25 +47,47 @@ final class SourceSearchPanelTests: XCTestCase {
         await fulfillment(of: [ready], timeout: 2)
         XCTAssertEqual(panel.resultTable.numberOfRows, 2)
         XCTAssertEqual(panel.resultTable.selectedRow, 0)
-        XCTAssertTrue(panel.control(panel.searchField, textView: NSTextView(), doCommandBy: #selector(NSResponder.moveDown(_:))))
+        XCTAssertTrue(panel.control(
+            panel.searchField,
+            textView: NSTextView(),
+            doCommandBy: #selector(NSResponder.moveDown(_:))
+        ))
         XCTAssertEqual(panel.resultTable.selectedRow, 1)
-        XCTAssertTrue(panel.control(panel.searchField, textView: NSTextView(), doCommandBy: #selector(NSResponder.insertNewline(_:))))
+        XCTAssertTrue(panel.control(
+            panel.searchField,
+            textView: NSTextView(),
+            doCommandBy: #selector(NSResponder.insertNewline(_:))
+        ))
         await h.layout()
-        XCTAssertEqual(view.selectedRange().location, (view.string as NSString).range(of: "needle", options: .backwards).location)
+        XCTAssertEqual(
+            view.selectedRange().location,
+            (view.string as NSString).range(of: "needle", options: .backwards).location
+        )
         XCTAssertFalse(panel.window?.isVisible == true)
-        XCTAssertTrue(h.requests.returnToWriting(in: h.fixture.session)); await h.layout()
+        XCTAssertTrue(h.requests.returnToWriting(in: h.fixture.session))
+        await h.layout()
         XCTAssertEqual(view.selectedRange(), NSRange(location: 0, length: 0))
         withExtendedLifetime(sub) {}
     }
 
     func testCompositionKeepsNavigationKeysAndDocumentSwitchClosesPanel() async throws {
-        let h = try await SourceNavigationHarness(short: true); defer { h.close() }
+        let h = try await SourceNavigationHarness(short: true)
+        defer { h.close() }
         let panel = try XCTUnwrap(SourceSearchPanel.present(session: h.fixture.session, requests: h.requests))
         defer { panel.close() }
-        let composer = NSTextView(); composer.allowsUndo = false
-        composer.setMarkedText("한", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: 0, length: 0))
-        for command in [#selector(NSResponder.moveDown(_:)), #selector(NSResponder.moveUp(_:)),
-                        #selector(NSResponder.insertNewline(_:)), #selector(NSResponder.cancelOperation(_:))] {
+        let composer = NSTextView()
+        composer.allowsUndo = false
+        composer.setMarkedText(
+            "한",
+            selectedRange: NSRange(location: 1, length: 0),
+            replacementRange: NSRange(location: 0, length: 0)
+        )
+        for command in [
+            #selector(NSResponder.moveDown(_:)),
+            #selector(NSResponder.moveUp(_:)),
+            #selector(NSResponder.insertNewline(_:)),
+            #selector(NSResponder.cancelOperation(_:))
+        ] {
             XCTAssertFalse(panel.control(panel.searchField, textView: composer, doCommandBy: command))
         }
         XCTAssertTrue(composer.hasMarkedText())
@@ -71,12 +100,19 @@ final class SourceSearchPanelTests: XCTestCase {
     }
 
     func testMarkedManuscriptCannotBeInterruptedByOpeningSearch() async throws {
-        let h = try await SourceNavigationHarness(short: true); defer { h.close() }
+        let h = try await SourceNavigationHarness(short: true)
+        defer { h.close() }
         let view = try await h.editor(), manager = try XCTUnwrap(view.undoManager)
         manager.beginUndoGrouping()
-        view.setMarkedText("한", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: 0, length: 0))
+        view.setMarkedText(
+            "한",
+            selectedRange: NSRange(location: 1, length: 0),
+            replacementRange: NSRange(location: 0, length: 0)
+        )
         XCTAssertNil(SourceSearchPanel.present(session: h.fixture.session, requests: h.requests))
         XCTAssertTrue(view.hasMarkedText())
-        view.unmarkText(); view.didChangeText(); manager.endUndoGrouping()
+        view.unmarkText()
+        view.didChangeText()
+        manager.endUndoGrouping()
     }
 }

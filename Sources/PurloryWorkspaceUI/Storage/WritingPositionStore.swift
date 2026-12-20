@@ -13,7 +13,6 @@ import PurloryFoundation
 /// 확정되지 않은 한글 조합 자리를 복원하면 깨진 글자 자리로 뛰는 꼴이 된다.
 @MainActor
 public final class WritingPositionStore {
-
     public struct Position: Codable, Equatable, Sendable {
         /// 커서 UTF-16 위치 — 저장 시점 기준.
         public var location: Int
@@ -100,7 +99,8 @@ public final class WritingPositionStore {
         positions[entryID] = Position(
             location: location, selectionLength: 0,
             before: String(before.suffix(24)),
-            after: String(after.prefix(24)))
+            after: String(after.prefix(24))
+        )
         needsPersistence = true
         schedulePersist()
     }
@@ -116,7 +116,8 @@ public final class WritingPositionStore {
             location: max(0, location),
             selectionLength: max(0, selectionLength),
             before: String(before.suffix(24)),
-            after: String(after.prefix(24)))
+            after: String(after.prefix(24))
+        )
         needsPersistence = true
         schedulePersist()
     }
@@ -138,9 +139,12 @@ public final class WritingPositionStore {
             location: safeLocation,
             selectionLength: safeSelectionLength,
             before: ns.substring(
-                with: NSRange(location: beforeStart, length: safeLocation - beforeStart)),
+                with: NSRange(location: beforeStart, length: safeLocation - beforeStart)
+            ),
             after: ns.substring(
-                with: NSRange(location: selectionEnd, length: afterEnd - selectionEnd)))
+                with: NSRange(location: selectionEnd, length: afterEnd - selectionEnd)
+            )
+        )
         needsPersistence = true
         schedulePersist()
     }
@@ -158,33 +162,34 @@ public final class WritingPositionStore {
     /// 없을 때에만 동일 UUID의 legacy 레코드를 fallback으로 읽는다.
     func restore(in text: String, for key: ProjectDocumentKey) -> Position? {
         guard let stored = projectPositions[key] ?? positions[key.documentID.rawValue],
-            let location = Self.resolve(stored, in: text)
+              let location = Self.resolve(stored, in: text)
         else { return nil }
         let length = (text as NSString).length
         return Position(
             location: location,
             selectionLength: max(
-                0, min(stored.selectionLength, max(0, length - location))),
+                0, min(stored.selectionLength, max(0, length - location))
+            ),
             before: stored.before,
-            after: stored.after)
+            after: stored.after
+        )
     }
 
     private static func resolve(_ p: Position, in text: String) -> Int? {
         let ns = text as NSString
         let length = ns.length
         if p.location >= 0, p.selectionLength >= 0, p.location <= length,
-            p.selectionLength <= length - p.location
-        {
+           p.selectionLength <= length - p.location {
             let selectionEnd = p.location + p.selectionLength
             let beforeStart = max(0, p.location - p.before.utf16.count)
             let beforeMatches =
                 ns.substring(with: NSRange(location: beforeStart, length: p.location - beforeStart))
-                .hasSuffix(p.before)
+                    .hasSuffix(p.before)
             let afterEnd = min(length, selectionEnd + p.after.utf16.count)
             let afterMatches =
                 ns.substring(with: NSRange(location: selectionEnd, length: afterEnd - selectionEnd))
-                .hasPrefix(p.after)
-            if beforeMatches && afterMatches { return p.location }
+                    .hasPrefix(p.after)
+            if beforeMatches, afterMatches { return p.location }
         }
         // 재안착 — before 꼬리로. 짧은 앵커일수록 허위 적중이 늘지만, 12자 연속
         // 일치가 허위일 확률은 한국어 장편에서 무시할 수준이다.
@@ -195,7 +200,7 @@ public final class WritingPositionStore {
             while searchRange.location < length {
                 let found = ns.range(of: anchor, range: searchRange)
                 guard found.location != NSNotFound else { break }
-                best = found.upperBound  // 마지막 등장 — 최근에 쓴 자리일 가능성.
+                best = found.upperBound // 마지막 등장 — 최근에 쓴 자리일 가능성.
                 searchRange.location = found.upperBound
                 searchRange.length = length - found.upperBound
             }
@@ -234,12 +239,13 @@ public final class WritingPositionStore {
     private static func projectKey(from rawValue: String) -> ProjectDocumentKey? {
         let parts = rawValue.split(separator: "/", omittingEmptySubsequences: false)
         guard parts.count == 2,
-            let projectID = UUID(uuidString: String(parts[0])),
-            let documentID = UUID(uuidString: String(parts[1]))
+              let projectID = UUID(uuidString: String(parts[0])),
+              let documentID = UUID(uuidString: String(parts[1]))
         else { return nil }
         return ProjectDocumentKey(
             projectID: WritingProjectID(rawValue: projectID),
-            documentID: WritingDocumentID(rawValue: documentID))
+            documentID: WritingDocumentID(rawValue: documentID)
+        )
     }
 
     private func schedulePersist() {

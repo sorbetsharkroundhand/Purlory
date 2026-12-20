@@ -1,15 +1,13 @@
-@testable import PurloryIntelligence
-import XCTest
-
 @testable import PurloryCore
+@testable import PurloryIntelligence
 @testable import PurloryWorkspaceUI
+import XCTest
 
 /// 사건 로그 파서 회귀 테스트 (PLAN §6.3, docs/m6-events.md).
 /// 델타 세부는 StateDeltaTests, 근거 검증·중복 제거는 NarrativeIntelligenceTests가
 /// 담당한다 — 여기선 **줄 한 줄이 사건이 되기까지의 관문**(참여 resolve·중요도
 /// clamp·상한·형식 게이트)을 고정한다.
 final class EventLogTests: XCTestCase {
-
     private let seoyeon = UUID()
     private let minjun = UUID()
 
@@ -45,31 +43,34 @@ final class EventLogTests: XCTestCase {
 
     func test환각_참여자만_버린다() {
         let events = EventParser.parse(
-            "서연이 웃었다 | 참여: 서연, 유령", sceneHash: "h", nameIndex: ["서연": seoyeon])
+            "서연이 웃었다 | 참여: 서연, 유령", sceneHash: "h", nameIndex: ["서연": seoyeon]
+        )
 
         XCTAssertEqual(events[0].participants, [seoyeon])
     }
 
     func test조사가_붙어도_접두매칭으로_찾는다() {
         let events = EventParser.parse(
-            "서연이 문을 닫았다 | 참여: 서연이", sceneHash: "h", nameIndex: index)
+            "서연이 문을 닫았다 | 참여: 서연이", sceneHash: "h", nameIndex: index
+        )
 
         XCTAssertEqual(events[0].participants, [seoyeon])
     }
 
     func test중요도는_1에서_5로_클램프된다() {
         let cases: [(String, Int)] = [
-            ("9", 5), ("0", 1), ("높음", 3),  // 깨진 표기는 중간값
+            ("9", 5), ("0", 1), ("높음", 3) // 깨진 표기는 중간값
         ]
         for (raw, expected) in cases {
             let events = EventParser.parse(
-                "서연이 결심했다 | 중요도: \(raw)", sceneHash: "h", nameIndex: index)
+                "서연이 결심했다 | 중요도: \(raw)", sceneHash: "h", nameIndex: index
+            )
             XCTAssertEqual(events.first?.importance, expected, "중요도 \(raw)")
         }
     }
 
     func test한_씬에는_최대_세개까지만() {
-        let output = (0..<5).map { "서연이 \($0)번째 방을 나섰다 | 중요도: 3" }
+        let output = (0 ..< 5).map { "서연이 \($0)번째 방을 나섰다 | 중요도: 3" }
             .joined(separator: "\n")
 
         XCTAssertEqual(EventParser.parse(output, sceneHash: "h", nameIndex: index).count, 3)

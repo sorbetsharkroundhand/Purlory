@@ -1,22 +1,20 @@
-@testable import PurloryIntelligence
-@testable import PurloryDocumentEngine
-import XCTest
-
 @testable import PurloryCore
+@testable import PurloryDocumentEngine
+@testable import PurloryIntelligence
 @testable import PurloryWorkspaceUI
+import XCTest
 
 /// Cold narrative projection cost. NarrativeView caches this result until the snapshot
 /// generation, projection or minor-group expansion changes; ordinary hover/typing reuses it.
 /// The existing frame-budget gate protects the rebuild without measuring actual app paint.
 final class NarrativeViewPerfTests: XCTestCase {
-
     /// 장편 규모 픽스처 — 씬 200개, 씬당 사건 3개(=600), 플롯 6개.
     /// 30만 자 장편에서 실제로 나올 수 있는 규모.
     private func makeLargeSnapshot(
         sceneCount: Int = 200, eventsPerScene: Int = 3, threadCount: Int = 6
     ) -> KnowledgeSnapshot {
         var body = ""
-        for index in 0..<sceneCount {
+        for index in 0 ..< sceneCount {
             body += "# \(index + 1)장\n"
             body += "인물이 무언가를 했다. 그리고 또 다른 일이 벌어졌다. 장면이 이어졌다.\n\n"
         }
@@ -26,13 +24,14 @@ final class NarrativeViewPerfTests: XCTestCase {
         var allKeys: [String] = []
         for (index, scene) in outline.scenes.enumerated() {
             var sceneEvents: [StoryEvent] = []
-            for offset in 0..<eventsPerScene {
+            for offset in 0 ..< eventsPerScene {
                 let summary = "사건 \(index)-\(offset) 무언가가 일어났다"
                 let event = StoryEvent(
                     sceneHash: scene.contentHash, participants: [],
                     summary: summary,
                     // 중요도 3 이상 — 사소 묶음으로 접히지 않게 (최악 경우 측정).
-                    importance: 3 + (offset % 3))
+                    importance: 3 + (offset % 3)
+                )
                 sceneEvents.append(event)
                 allKeys.append(event.stableKey)
             }
@@ -41,7 +40,7 @@ final class NarrativeViewPerfTests: XCTestCase {
 
         // 플롯 스레드 — 사건을 라운드로빈으로 나눠 여러 레인이 겹치게.
         var threads: [PlotThread] = []
-        for threadIndex in 0..<threadCount {
+        for threadIndex in 0 ..< threadCount {
             let members = allKeys.enumerated()
                 .filter { $0.offset % threadCount == threadIndex }
                 .map { EventThreadMembership(eventKey: $0.element) }
@@ -49,7 +48,9 @@ final class NarrativeViewPerfTests: XCTestCase {
             threads.append(
                 PlotThread(
                     title: "플롯 \(threadIndex)", summary: "",
-                    memberships: members))
+                    memberships: members
+                )
+            )
         }
 
         return KnowledgeSnapshot(
@@ -57,7 +58,8 @@ final class NarrativeViewPerfTests: XCTestCase {
             events: events,
             plotThreadAnalysis: PlotThreadAnalysis(threads: threads, memoHash: "m"),
             characters: [],
-            overrides: NarrativeOverrides([]))
+            overrides: NarrativeOverrides([])
+        )
     }
 
     /// Rebuild the cold projection at each synthetic scale, without using the view cache.
@@ -68,13 +70,13 @@ final class NarrativeViewPerfTests: XCTestCase {
             let snapshot = makeLargeSnapshot(sceneCount: sceneCount)
             var rows: [GraphRow] = []
             let rowsStart = CFAbsoluteTimeGetCurrent()
-            for _ in 0..<20 {
+            for _ in 0 ..< 20 {
                 rows = GraphRow.flowRows(from: snapshot, expandedMinors: [])
             }
             let rowsMs = (CFAbsoluteTimeGetCurrent() - rowsStart) / 20 * 1000
 
             let layoutStart = CFAbsoluteTimeGetCurrent()
-            for _ in 0..<20 {
+            for _ in 0 ..< 20 {
                 _ = ThreadGraphLayout.compute(rows: rows, threads: snapshot.plotThreads)
             }
             let layoutMs = (CFAbsoluteTimeGetCurrent() - layoutStart) / 20 * 1000
@@ -83,9 +85,11 @@ final class NarrativeViewPerfTests: XCTestCase {
             print(
                 String(
                     format:
-                        "  씬 %4d · 사건 %4d · 행 %4d │ flowRows %6.3fms + layout %6.3fms = %6.3fms (%3.0f%%)",
+                    "  씬 %4d · 사건 %4d · 행 %4d │ flowRows %6.3fms + layout %6.3fms = %6.3fms (%3.0f%%)",
                     sceneCount, snapshot.canonicalEvents.count, rows.count,
-                    rowsMs, layoutMs, rowsMs + layoutMs, (rowsMs + layoutMs) / 16.7 * 100))
+                    rowsMs, layoutMs, rowsMs + layoutMs, (rowsMs + layoutMs) / 16.7 * 100
+                )
+            )
         }
         print("")
 
@@ -104,6 +108,7 @@ final class NarrativeViewPerfTests: XCTestCase {
         // 첫 행 중심 = 제 높이의 절반, 이후는 누적.
         XCTAssertEqual(geometry.centers[0], rows[0].height / 2)
         XCTAssertEqual(
-            geometry.centers[1], rows[0].height + rows[1].height / 2, accuracy: 0.001)
+            geometry.centers[1], rows[0].height + rows[1].height / 2, accuracy: 0.001
+        )
     }
 }

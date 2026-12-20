@@ -82,7 +82,8 @@ public struct VaultV2DocumentEntry: Codable, Equatable, Sendable {
 }
 
 /// Durable project metadata stored at `.purlory/project.json`.
-/// Manuscript `.md` files remain pure CommonMark; rebuildable intelligence lives separately under `.purlory/cache/` and `.purlory/knowledge.sqlite3`.
+/// Manuscript `.md` files remain pure CommonMark; rebuildable intelligence lives separately under `.purlory/cache/` and
+/// `.purlory/knowledge.sqlite3`.
 public struct VaultV2Manifest: Codable, Equatable, Sendable {
     public static let currentSchemaVersion = 2
     public static let formatIdentifier = "purlory-vault-v2"
@@ -144,7 +145,8 @@ public struct VaultV2Manifest: Codable, Equatable, Sendable {
         mode = try container.decode(WritingMode.self, forKey: .mode)
         documents = try container.decode([VaultV2DocumentEntry].self, forKey: .documents)
         trashedDocumentIDs = try container.decodeIfPresent(
-            Set<WritingDocumentID>.self, forKey: .trashedDocumentIDs) ?? []
+            Set<WritingDocumentID>.self, forKey: .trashedDocumentIDs
+        ) ?? []
         assets = try container.decodeIfPresent([ProjectAssetRecord].self, forKey: .assets) ?? []
         legacySource = try container.decodeIfPresent(ProjectFileRecord.self, forKey: .legacySource)
         userData = try container.decodeIfPresent([String: ProjectFileRecord].self, forKey: .userData) ?? [:]
@@ -259,7 +261,8 @@ public struct VaultV2Conflict: Codable, Equatable, Sendable, Identifiable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, projectID, generation, documentID, relativePath, localUnsavedBody, externalDiskBody, baseContentHash, externalContentHash, isExternalDeletion
+        case id, projectID, generation, documentID, relativePath, localUnsavedBody, externalDiskBody, baseContentHash,
+             externalContentHash, isExternalDeletion
     }
 
     public init(from decoder: Decoder) throws {

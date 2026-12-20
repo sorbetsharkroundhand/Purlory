@@ -1,19 +1,28 @@
 import Foundation
 import PurloryDocumentEngine
 
-package struct WritingProseSegment: Sendable {
+package struct WritingProseSegment {
     package let source: NSRange
     package let prose: NSRange
-    package var native: NSRange? = nil
+    package var native: NSRange?
     package var eligible = true
     package var unsupported = false
-    package init(source: NSRange, prose: NSRange, native: NSRange? = nil, eligible: Bool = true, unsupported: Bool = false) {
-        self.source = source; self.prose = prose; self.native = native
-        self.eligible = eligible; self.unsupported = unsupported
+    package init(
+        source: NSRange,
+        prose: NSRange,
+        native: NSRange? = nil,
+        eligible: Bool = true,
+        unsupported: Bool = false
+    ) {
+        self.source = source
+        self.prose = prose
+        self.native = native
+        self.eligible = eligible
+        self.unsupported = unsupported
     }
 }
 
-package struct WritingProseBlock: Sendable {
+package struct WritingProseBlock {
     package let id: UUID
     package let sourceText: String
     package let proseText: String
@@ -21,9 +30,14 @@ package struct WritingProseBlock: Sendable {
     package let proseLength: Int
     package let segments: [WritingProseSegment]
     package init(id: UUID = UUID(), sourceText: String, proseText: String, segments: [WritingProseSegment]) {
-        self.id = id; self.sourceText = sourceText; self.proseText = proseText; self.segments = segments
-        sourceLength = sourceText.utf16.count; proseLength = proseText.utf16.count
+        self.id = id
+        self.sourceText = sourceText
+        self.proseText = proseText
+        self.segments = segments
+        sourceLength = sourceText.utf16.count
+        proseLength = proseText.utf16.count
     }
+
     package var hasValidMap: Bool {
         if segments.count == 1, let segment = segments.first,
            segment.eligible, !segment.unsupported, proseLength > 0,
@@ -33,7 +47,8 @@ package struct WritingProseBlock: Sendable {
         }
         var sourceEnd = 0, proseEnd = 0
         func valid(_ range: NSRange, length: Int) -> Bool {
-            range.location >= 0 && range.location <= length && range.length >= 0 && range.length <= length - range.location
+            range.location >= 0 && range.location <= length && range.length >= 0 && range.length <= length - range
+                .location
         }
         for segment in segments {
             guard valid(segment.source, length: sourceLength), valid(segment.prose, length: proseLength),
@@ -43,40 +58,56 @@ package struct WritingProseBlock: Sendable {
                 guard segment.source.length == segment.prose.length,
                       Range(segment.source, in: sourceText) != nil, Range(segment.prose, in: proseText) != nil,
                       (sourceText as NSString).substring(with: segment.source).utf16.elementsEqual(
-                        (proseText as NSString).substring(with: segment.prose).utf16) else { return false }
+                          (proseText as NSString).substring(with: segment.prose).utf16
+                      ) else { return false }
             }
-            sourceEnd = segment.source.upperBound; proseEnd = segment.prose.upperBound
+            sourceEnd = segment.source.upperBound
+            proseEnd = segment.prose.upperBound
         }
         return proseEnd == proseLength
     }
 }
 
-package struct WritingProjectionPatch: Sendable {
+package struct WritingProjectionPatch {
     package let oldSourceRange: WritingDiagnosticRange
     package let replacement: [WritingProseBlock]
     package init(oldSourceRange: WritingDiagnosticRange, replacement: [WritingProseBlock]) {
-        self.oldSourceRange = oldSourceRange; self.replacement = replacement
+        self.oldSourceRange = oldSourceRange
+        self.replacement = replacement
     }
 }
 
 /// Load/recovery projection. Ordinary edits supply already bounded, authoritative pieces.
 package enum WritingProseProjection {
-    package struct Run: Sendable {
+    package struct Run {
         package let source: NSRange
         package let eligible: Bool
         package var unsupported: Bool
         package init(source: NSRange, eligible: Bool, unsupported: Bool = false) {
-            self.source = source; self.eligible = eligible; self.unsupported = unsupported
+            self.source = source
+            self.eligible = eligible
+            self.unsupported = unsupported
         }
     }
+
     private static let alignment = rx(#"^<p align="(?:center|right)">([^\n]*)</p>$"#)
     private static let prefix = rx(#"^(?:#{1,6} |(?:  ){0,6}(?:[-*] |\d+\.\s|- \[[ x]\] )|(?:> )+|>+$)"#)
     private static let divider = rx(#"^---+\s*$"#)
-    private static func rx(_ pattern: String) -> NSRegularExpression { try! NSRegularExpression(pattern: pattern) }
+    private static func rx(_ pattern: String) -> NSRegularExpression {
+        do {
+            return try NSRegularExpression(pattern: pattern)
+        } catch {
+            preconditionFailure("Invalid static regex '\(pattern)': \(error)")
+        }
+    }
 
     package static func blocks(source: String) -> [WritingProseBlock] {
         // The existing synchronous load path always admits its complete projection.
-        try! blocks(source: source, admission: { true })
+        do {
+            return try blocks(source: source, admission: { true })
+        } catch {
+            preconditionFailure("Unexpected error when admission always succeeds: \(error)")
+        }
     }
 
     package static func blocks(source: String, admission: @Sendable () -> Bool) throws -> [WritingProseBlock] {
@@ -93,7 +124,7 @@ package enum WritingProseProjection {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             if !inMath, !inCode, trimmed.hasPrefix("```"), !trimmed.dropFirst(3).contains("`") { inCode = true }
             else if !inMath, inCode, trimmed == "```" { inCode = false }
-            else if inCode { }
+            else if inCode {}
             else if inMath {
                 if trimmed == "$$" || (trimmed.hasSuffix("$$") && trimmed.count >= 2) { inMath = false }
             } else {
@@ -108,7 +139,10 @@ package enum WritingProseProjection {
                     || (content.hasPrefix("$$") && !content.dropFirst(2).hasPrefix("$"))
                 if completeMath || opensMath {
                     inMath = !completeMath
-                } else if !(content.hasPrefix("---") && divider.firstMatch(in: content, range: NSRange(location: 0, length: body.length)) != nil) {
+                } else if !(content.hasPrefix("---") && divider.firstMatch(
+                    in: content,
+                    range: NSRange(location: 0, length: body.length)
+                ) != nil) {
                     if let first = content.unicodeScalars.first,
                        "#-* >0123456789".unicodeScalars.contains(first),
                        let match = prefix.firstMatch(in: content, range: NSRange(location: 0, length: body.length)) {
@@ -117,7 +151,8 @@ package enum WritingProseProjection {
                         let indentUTF16 = content.utf16.count - trimmedContent.utf16.count
                         let count = (trimmedContent.hasPrefix("- [ ] ") || trimmedContent.hasPrefix("- [x] "))
                             ? indentUTF16 + 6 : match.range.length
-                        body.location += count; body.length -= count
+                        body.location += count
+                        body.length -= count
                     }
                     runs += inlineRuns(body == range ? content : ns.substring(with: body), offset: body.location)
                 }
@@ -134,12 +169,19 @@ package enum WritingProseProjection {
                 // A single oversized composed character cannot fit a native window.
                 // Preserve it in source, with an ineligible barrier, then resume prose.
                 result.append(WritingProseBlock(sourceText: ns.substring(with: bounds), proseText: "\n",
-                    segments: [.init(source: NSRange(location: 0, length: bounds.length), prose: NSRange(location: 0, length: 1), eligible: false, unsupported: true)]))
+                                                segments: [.init(
+                                                    source: NSRange(location: 0, length: bounds.length),
+                                                    prose: NSRange(location: 0, length: 1),
+                                                    eligible: false,
+                                                    unsupported: true
+                                                )]))
                 continue
             }
-            while firstRun < runs.count && runs[firstRun].source.upperBound <= bounds.location { firstRun += 1 }
+            while firstRun < runs.count, runs[firstRun].source.upperBound <= bounds.location {
+                firstRun += 1
+            }
             var segments: [WritingProseSegment] = [], proseOffset = 0, i = firstRun
-            while i < runs.count && runs[i].source.location < bounds.upperBound {
+            while i < runs.count, runs[i].source.location < bounds.upperBound {
                 guard admission() else { throw CancellationError() }
                 let run = runs[i], clipped = NSIntersectionRange(run.source, bounds)
                 if clipped.length > 0 {
@@ -148,8 +190,14 @@ package enum WritingProseProjection {
                         if !run.unsupported, let last = segments.last, last.eligible, !last.unsupported,
                            last.source.upperBound == localSource.location, last.prose.upperBound == proseOffset {
                             segments[segments.count - 1] = WritingProseSegment(
-                                source: NSRange(location: last.source.location, length: last.source.length + localSource.length),
-                                prose: NSRange(location: last.prose.location, length: last.prose.length + clipped.length),
+                                source: NSRange(
+                                    location: last.source.location,
+                                    length: last.source.length + localSource.length
+                                ),
+                                prose: NSRange(
+                                    location: last.prose.location,
+                                    length: last.prose.length + clipped.length
+                                ),
                                 eligible: true,
                                 unsupported: false
                             )
@@ -243,8 +291,14 @@ package enum WritingProseProjection {
                 omitted.append(link.source)
                 barriers.append(link.source)
             } else {
-                omitted.append(NSRange(location: link.source.location, length: link.label.location - link.source.location))
-                omitted.append(NSRange(location: link.label.upperBound, length: link.source.upperBound - link.label.upperBound))
+                omitted.append(NSRange(
+                    location: link.source.location,
+                    length: link.label.location - link.source.location
+                ))
+                omitted.append(NSRange(
+                    location: link.label.upperBound,
+                    length: link.source.upperBound - link.label.upperBound
+                ))
             }
         }
         let mergedOmitted = mergeSortedRanges(omitted)
@@ -261,27 +315,36 @@ package enum WritingProseProjection {
             }
             var pieceStart = spanRange.location
             let pieceEnd = spanRange.upperBound
-            while omittedCursor < mergedOmitted.count && mergedOmitted[omittedCursor].upperBound <= pieceStart {
+            while omittedCursor < mergedOmitted.count, mergedOmitted[omittedCursor].upperBound <= pieceStart {
                 omittedCursor += 1
             }
             var j = omittedCursor
-            while j < mergedOmitted.count && mergedOmitted[j].location < pieceEnd {
+            while j < mergedOmitted.count, mergedOmitted[j].location < pieceEnd {
                 let exclusion = mergedOmitted[j]
                 if exclusion.location > pieceStart {
-                    result.append(Run(source: NSRange(location: offset + pieceStart, length: exclusion.location - pieceStart), eligible: true))
+                    result.append(Run(
+                        source: NSRange(location: offset + pieceStart, length: exclusion.location - pieceStart),
+                        eligible: true
+                    ))
                 }
                 pieceStart = max(pieceStart, exclusion.upperBound)
                 if pieceStart >= pieceEnd { break }
                 j += 1
             }
             if pieceStart < pieceEnd {
-                result.append(Run(source: NSRange(location: offset + pieceStart, length: pieceEnd - pieceStart), eligible: true))
+                result.append(Run(
+                    source: NSRange(location: offset + pieceStart, length: pieceEnd - pieceStart),
+                    eligible: true
+                ))
             }
         }
         // Collapse overlapping exclusions so a nested image/code fragment has one barrier.
         var end = -1
         for range in barriers.sorted(by: { $0.location < $1.location }) where range.location >= end {
-            result.append(Run(source: NSRange(location: offset + range.location, length: range.length), eligible: false))
+            result.append(Run(
+                source: NSRange(location: offset + range.location, length: range.length),
+                eligible: false
+            ))
             end = range.upperBound
         }
         return result
@@ -417,19 +480,24 @@ package enum WritingWindowSplitter {
     package static func overlapUTF16(in text: String) -> Int {
         var cursor = text.endIndex, length = 0
         while cursor > text.startIndex {
-            let previous = text.index(before: cursor), size = text[previous..<cursor].utf16.count
+            let previous = text.index(before: cursor), size = text[previous ..< cursor].utf16.count
             if length + size > 256 { break }
-            length += size; cursor = previous
+            length += size
+            cursor = previous
         }
         return length
     }
+
     package static func ranges(in text: String) -> AnySequence<WritingDiagnosticRange> {
         split(text, maximum: 4096, overlap: 256, skipOversized: true)
     }
+
     package static func pieces(in text: String, maximum: Int) -> AnySequence<WritingDiagnosticRange> {
         split(text, maximum: maximum, overlap: 0, skipOversized: false)
     }
-    private static func split(_ text: String, maximum: Int, overlap: Int, skipOversized: Bool) -> AnySequence<WritingDiagnosticRange> {
+
+    private static func split(_ text: String, maximum: Int, overlap: Int,
+                              skipOversized: Bool) -> AnySequence<WritingDiagnosticRange> {
         AnySequence {
             var cursor = text.startIndex, offset = 0
             return AnyIterator {
@@ -437,23 +505,28 @@ package enum WritingWindowSplitter {
                     let start = cursor, startOffset = offset
                     var end = start, length = 0
                     while end < text.endIndex {
-                        let next = text.index(after: end), size = text[end..<next].utf16.count
+                        let next = text.index(after: end), size = text[end ..< next].utf16.count
                         if length + size > maximum { break }
-                        length += size; end = next
+                        length += size
+                        end = next
                     }
                     if end == start {
-                        let next = text.index(after: start), size = text[start..<next].utf16.count
-                        cursor = next; offset += size
+                        let next = text.index(after: start), size = text[start ..< next].utf16.count
+                        cursor = next
+                        offset += size
                         if skipOversized { continue }
                         return WritingDiagnosticRange(location: startOffset, length: size)
                     }
-                    cursor = end; offset += length
-                    if end < text.endIndex && overlap > 0 {
+                    cursor = end
+                    offset += length
+                    if end < text.endIndex, overlap > 0 {
                         var count = 0
                         while cursor > start {
-                            let previous = text.index(before: cursor), size = text[previous..<cursor].utf16.count
+                            let previous = text.index(before: cursor), size = text[previous ..< cursor].utf16.count
                             if count + size > overlap { break }
-                            count += size; cursor = previous; offset -= size
+                            count += size
+                            cursor = previous
+                            offset -= size
                         }
                     }
                     return WritingDiagnosticRange(location: startOffset, length: length)

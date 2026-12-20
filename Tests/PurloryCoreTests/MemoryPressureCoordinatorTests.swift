@@ -1,8 +1,8 @@
+@testable import PurloryCore
 @testable import PurloryIntelligence
 @_spi(Benchmark) @testable import PurloryInference
-import XCTest
-@testable import PurloryCore
 @testable import PurloryWorkspaceUI
+import XCTest
 
 @MainActor
 final class MemoryPressureCoordinatorTests: XCTestCase {
@@ -12,9 +12,11 @@ final class MemoryPressureCoordinatorTests: XCTestCase {
         let released = expectation(description: "Injected critical releases model")
         var backgroundCalls = 0
         let coordinator = MemoryPressureCoordinator(backgroundPause: {
-            if $0 { backgroundCalls += 1; if backgroundCalls == 1 { warning.fulfill() } }
-        },
-            completionPause: { _ in }, releaseModel: { released.fulfill() })
+                                                        if $0 { backgroundCalls += 1
+                                                            if backgroundCalls == 1 { warning.fulfill() }
+                                                        }
+                                                    },
+                                                    completionPause: { _ in }, releaseModel: { released.fulfill() })
         coordinator.start(source: source)
         source.handler?(.warning)
         await fulfillment(of: [warning], timeout: 1)
@@ -32,7 +34,7 @@ final class MemoryPressureCoordinatorTests: XCTestCase {
         let stale = expectation(description: "Retired source must not release")
         stale.isInverted = true
         let coordinator = MemoryPressureCoordinator(backgroundPause: { _ in },
-            completionPause: { _ in }, releaseModel: { stale.fulfill() })
+                                                    completionPause: { _ in }, releaseModel: { stale.fulfill() })
         coordinator.start(source: retired)
         let queued = retired.handler
         coordinator.stop()
@@ -49,7 +51,10 @@ final class MemoryPressureCoordinatorTests: XCTestCase {
         let coordinator = MemoryPressureCoordinator(
             backgroundPause: { events.append("background:\($0)") },
             completionPause: { events.append("completion:\($0)") },
-            releaseModel: { events.append("release"); released.fulfill() })
+            releaseModel: { events.append("release")
+                released.fulfill()
+            }
+        )
         coordinator.handle(.warning)
         XCTAssertEqual(events, ["background:true"])
         coordinator.handle(.critical)
@@ -65,8 +70,12 @@ final class MemoryPressureCoordinatorTests: XCTestCase {
         let barrier = MemoryReleaseBarrier(started: started)
         let resumed = expectation(description: "Normal permits completion after drain")
         let coordinator = MemoryPressureCoordinator(backgroundPause: { backgroundPaused = $0 },
-            completionPause: { paused = $0; if !$0 { resumed.fulfill() } },
-            releaseModel: { releaseCount += 1; await barrier.wait() })
+                                                    completionPause: { paused = $0
+                                                        if !$0 { resumed.fulfill() }
+                                                    },
+                                                    releaseModel: { releaseCount += 1
+                                                        await barrier.wait()
+                                                    })
         coordinator.handle(.critical)
         await fulfillment(of: [started], timeout: 1)
         coordinator.handle(.critical)
@@ -87,8 +96,11 @@ final class MemoryPressureCoordinatorTests: XCTestCase {
         let barrier = MemoryReleaseBarrier(started: started)
         let finished = expectation(description: "Release operation returned")
         let coordinator = MemoryPressureCoordinator(backgroundPause: { _ in },
-            completionPause: { paused = $0 },
-            releaseModel: { releases += 1; await barrier.wait(); finished.fulfill() })
+                                                    completionPause: { paused = $0 },
+                                                    releaseModel: { releases += 1
+                                                        await barrier.wait()
+                                                        finished.fulfill()
+                                                    })
         coordinator.handle(.critical)
         await fulfillment(of: [started], timeout: 1)
         coordinator.handle(.normal)
@@ -106,8 +118,8 @@ final class MemoryPressureCoordinatorTests: XCTestCase {
         var paused = false
         let failed = expectation(description: "Release error surfaced")
         let coordinator = MemoryPressureCoordinator(backgroundPause: { _ in },
-            completionPause: { paused = $0 }, releaseModel: { throw Failure() },
-            releaseFailed: { _ in failed.fulfill() })
+                                                    completionPause: { paused = $0 }, releaseModel: { throw Failure() },
+                                                    releaseFailed: { _ in failed.fulfill() })
         coordinator.handle(.critical)
         await fulfillment(of: [failed], timeout: 1)
         XCTAssertTrue(paused)
@@ -119,19 +131,33 @@ final class MemoryPressureCoordinatorTests: XCTestCase {
 private actor MemoryReleaseBarrier {
     let started: XCTestExpectation
     var continuation: CheckedContinuation<Void, Never>?
-    init(started: XCTestExpectation) { self.started = started }
+    init(started: XCTestExpectation) {
+        self.started = started
+    }
+
     func wait() async {
         await withCheckedContinuation { continuation in
-            self.continuation = continuation; started.fulfill()
+            self.continuation = continuation
+            started.fulfill()
         }
     }
-    func release() { continuation?.resume(); continuation = nil }
+
+    func release() {
+        continuation?.resume()
+        continuation = nil
+    }
 }
 
 @MainActor
 private final class TestMemoryPressureSource: MemoryPressureEventSource {
     var handler: (@Sendable (MemoryPressureLevel) -> Void)?
     var stopCount = 0
-    func start(_ handler: @escaping @Sendable (MemoryPressureLevel) -> Void) { self.handler = handler }
-    func stop() { stopCount += 1; handler = nil }
+    func start(_ handler: @escaping @Sendable (MemoryPressureLevel) -> Void) {
+        self.handler = handler
+    }
+
+    func stop() {
+        stopCount += 1
+        handler = nil
+    }
 }

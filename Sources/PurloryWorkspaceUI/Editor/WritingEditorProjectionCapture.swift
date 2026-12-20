@@ -1,8 +1,7 @@
 import AppKit
-import PurloryFoundation
 import PurloryDocumentEngine
+import PurloryFoundation
 import PurloryIntelligence
-
 
 struct WritingNativeMappedRange {
     let range: NSRange
@@ -12,13 +11,23 @@ struct WritingNativeMappedRange {
 /// Passive capture only. Publication requires a map prepared by the same serialization.
 @MainActor
 final class WritingEditorProjectionCapture {
-    struct CapturedRow { let native: NSRange; let row: WritingSerializedRow }
-    private struct Change { let old: NSRange; let new: NSRange; var delta: Int { new.length - old.length } }
+    struct CapturedRow { let native: NSRange
+        let row: WritingSerializedRow
+    }
+
+    private struct Change { let old: NSRange
+        let new: NSRange
+        var delta: Int {
+            new.length - old.length
+        }
+    }
+
     private struct DeferredEdit {
         let range: NSRange
         let fragments: [String]
         let rows: WritingNativeRowIndex
     }
+
     private var deferred: [DeferredEdit] = []
     private var projectionTask: Task<Void, Never>?
     private var collectionEpoch: UInt64 = 0
@@ -36,12 +45,18 @@ final class WritingEditorProjectionCapture {
     private var boundRevision: UInt64?
     private var boundIdentity: ProjectRuntimeIdentity?
     private var dirty: NSRange?
-    var currentDirtyRange: NSRange? { dirty }
+    var currentDirtyRange: NSRange? {
+        dirty
+    }
+
     private var oldDirty: NSRange?
     private var changes: [Change] = []
     private var bindingIdentity: ProjectRuntimeIdentity?
     private var knownIdentity: ProjectRuntimeIdentity?
-    var hasInitializedIdentity: Bool { knownIdentity != nil }
+    var hasInitializedIdentity: Bool {
+        knownIdentity != nil
+    }
+
     private var bindingIsCurrent = false
     private var isBinding = false
     private var needsCanonicalLoadCompletion = false
@@ -52,13 +67,17 @@ final class WritingEditorProjectionCapture {
         changes.removeAll(keepingCapacity: true)
         mappedRevision = nil
     }
+
     private weak var serializationStorage: NSAttributedString?
     var nativeLookup: ((WritingDiagnosticRange) -> WritingNativeMappedRange?)?
     var mappedRevision: UInt64?
     var mappedIdentity: ProjectRuntimeIdentity?
     var prepared: (revision: UInt64, patch: WritingProjectionPatch)?
     private var loadedDocumentSource: DocumentSource?
-    var loadedSource: String? { loadedDocumentSource?.string }
+    var loadedSource: String? {
+        loadedDocumentSource?.string
+    }
+
     private var initializing = false
     private var capturingLine: NSRange?
     private var lineHasFeed = false
@@ -71,40 +90,79 @@ final class WritingEditorProjectionCapture {
 
     func rejectUnownedLoad() {
         loadedDocumentSource = nil
-        knownIdentity = nil; mappedIdentity = nil; mappedRevision = nil; nativeLookup = nil
-        base = nil; boundIdentity = nil; boundRevision = nil; prepared = nil
-        projectionTask?.cancel(); projectionTask = nil; deferred.removeAll(); collectionEpoch &+= 1
+        knownIdentity = nil
+        mappedIdentity = nil
+        mappedRevision = nil
+        nativeLookup = nil
+        base = nil
+        boundIdentity = nil
+        boundRevision = nil
+        prepared = nil
+        projectionTask?.cancel()
+        projectionTask = nil
+        deferred.removeAll()
+        collectionEpoch &+= 1
     }
 
     func didLoad(source: String) {
-        projectionTask?.cancel(); projectionTask = nil; deferred.removeAll(); collectionEpoch &+= 1
-        revision &+= 1; resetCount += 1
-        dirty = nil; base = nil; boundRevision = nil; boundIdentity = nil
-        nativeLookup = nil; prepared = nil; marked = nil
-        mappedRevision = nil; mappedIdentity = nil
+        projectionTask?.cancel()
+        projectionTask = nil
+        deferred.removeAll()
+        collectionEpoch &+= 1
+        revision &+= 1
+        resetCount += 1
+        dirty = nil
+        base = nil
+        boundRevision = nil
+        boundIdentity = nil
+        nativeLookup = nil
+        prepared = nil
+        marked = nil
+        mappedRevision = nil
+        mappedIdentity = nil
         loadedDocumentSource = DocumentSource(source)
-        oldDirty = nil; changes.removeAll(); knownIdentity = runtimeIdentity?()
+        oldDirty = nil
+        changes.removeAll()
+        knownIdentity = runtimeIdentity?()
     }
-    func beginInitialCollection() { initializing = true }
+
+    func beginInitialCollection() {
+        initializing = true
+    }
+
     func beginSerialization(storage: NSAttributedString?) {
         serializationStorage = storage
         capturedRows.removeAll(keepingCapacity: true)
     }
+
     func beginLine(_ range: NSRange, hasLineFeed: Bool) {
         capturingLine = nil
         guard runtimeIdentity?() != nil,
-              initializing || dirty.map({ range.location <= $0.upperBound + 1 && range.upperBound >= max(0, $0.location - 1) }) == true else { return }
-        capturingLine = range; lineHasFeed = hasLineFeed
-        bodyLength = 0; bodySpans.removeAll(keepingCapacity: true)
+              initializing || dirty.map({ range.location <= $0.upperBound + 1 && range.upperBound >= max(
+                  0,
+                  $0.location - 1
+              ) }) == true else { return }
+        capturingLine = range
+        lineHasFeed = hasLineFeed
+        bodyLength = 0
+        bodySpans.removeAll(keepingCapacity: true)
     }
-    var capturesCurrentLine: Bool { capturingLine != nil }
+
+    var capturesCurrentLine: Bool {
+        capturingLine != nil
+    }
+
     func recordSpan(_ span: InlineMarkdown.SerializedSpan) {
         guard let range = capturingLine else { return }
         bodyLength = span.source.upperBound
         bodySpans.append(.init(source: span.source, body: span.body,
-                              native: NSRange(location: span.native.location - range.location, length: span.native.length), style: span.style,
-                              prefix: span.prefix, suffix: span.suffix, opaqueID: span.opaqueID))
+                               native: NSRange(
+                                   location: span.native.location - range.location,
+                                   length: span.native.length
+                               ), style: span.style,
+                               prefix: span.prefix, suffix: span.suffix, opaqueID: span.opaqueID))
     }
+
     func recordRawBody() {
         guard let range = capturingLine else { return }
         let length = range.length - (lineHasFeed ? 1 : 0)
@@ -114,23 +172,28 @@ final class WritingEditorProjectionCapture {
                                native: NSRange(location: 0, length: length), style: .init())]
         }
     }
+
     func finishLine(text: String, prefix: String, suffix: String, isCode: Bool, eligible: Bool, literal: Bool = false) {
         guard let native = capturingLine else { return }
         defer { capturingLine = nil }
         let width = prefix.utf16.count
         let spans: [InlineMarkdown.SerializedSpan] = literal ? [] : bodySpans.map { span in
             .init(source: NSRange(location: span.source.location + width, length: span.source.length),
-                  body: span.body.map { NSRange(location: $0.location + width, length: $0.length) }, native: span.native, style: span.style,
+                  body: span.body.map { NSRange(location: $0.location + width, length: $0.length) },
+                  native: span.native,
+                  style: span.style,
                   prefix: span.prefix, suffix: span.suffix, opaqueID: span.opaqueID)
         }
         let attributes = native.location < (serializationStorage?.length ?? 0)
             ? serializationStorage?.attributes(at: native.location, effectiveRange: nil) ?? [:] : [:]
         let row = WritingSerializedRow(text: text, textLength: width + (literal ? 0 : bodyLength) + suffix.utf16.count,
-            nativeContentLength: native.length - (lineHasFeed ? 1 : 0), hasLineFeed: lineHasFeed,
-            isCode: isCode, eligible: eligible, prefix: prefix, suffix: suffix,
-            blockStyle: WritingSerializedBlockStyle(attributes), spans: spans)
+                                       nativeContentLength: native.length - (lineHasFeed ? 1 : 0),
+                                       hasLineFeed: lineHasFeed,
+                                       isCode: isCode, eligible: eligible, prefix: prefix, suffix: suffix,
+                                       blockStyle: WritingSerializedBlockStyle(attributes), spans: spans)
         capturedRows.append(CapturedRow(native: native, row: row))
     }
+
     func finishInitialCollection(original: String, canonical: String, nativeLength: Int) {
         initializing = false
         nativeRows.reset(rows: capturedRows.map(\.row))
@@ -143,10 +206,13 @@ final class WritingEditorProjectionCapture {
             originalIndex.reset(source: original)
             publishedProjection = originalIndex
         }
-        guard equal, nativeRows.nativeLength == nativeLength, nativeRows.sourceLength == sourceProjection.sourceLength else { return }
-        mappedRevision = revision; mappedIdentity = runtimeIdentity?()
+        guard equal, nativeRows.nativeLength == nativeLength,
+              nativeRows.sourceLength == sourceProjection.sourceLength else { return }
+        mappedRevision = revision
+        mappedIdentity = runtimeIdentity?()
         nativeLookup = { [weak self] range in self?.lookup(range) }
     }
+
     private func lookup(_ range: WritingDiagnosticRange) -> WritingNativeMappedRange? {
         guard range.location >= 0, range.length > 0, range.location <= sourceProjection.sourceLength,
               range.length <= sourceProjection.sourceLength - range.location,
@@ -157,7 +223,10 @@ final class WritingEditorProjectionCapture {
             let end = min(range.location + range.length, piece.range.location + piece.range.length)
             var covered = cursor
             for segment in piece.block.segments {
-                let absolute = NSRange(location: piece.range.location + segment.source.location, length: segment.source.length)
+                let absolute = NSRange(
+                    location: piece.range.location + segment.source.location,
+                    length: segment.source.length
+                )
                 let clipped = NSIntersectionRange(absolute, NSRange(location: cursor, length: end - cursor))
                 if clipped.length > 0 {
                     guard segment.eligible, !segment.unsupported, clipped.location == covered else { return nil }
@@ -165,11 +234,15 @@ final class WritingEditorProjectionCapture {
                 }
             }
             guard covered == end else { return nil }
-            original += (piece.block.sourceText as NSString).substring(with: NSRange(location: cursor - piece.range.location, length: end - cursor))
+            original += (piece.block.sourceText as NSString).substring(with: NSRange(
+                location: cursor - piece.range.location,
+                length: end - cursor
+            ))
             cursor = end
         }
         return WritingNativeMappedRange(range: native, original: original)
     }
+
     private func originalPoint(_ point: Int, end: Bool) -> Int {
         var result = point
         for change in changes.reversed() {
@@ -178,11 +251,13 @@ final class WritingEditorProjectionCapture {
         }
         return result
     }
+
     private func movedPoint(_ point: Int, through change: Change, end: Bool) -> Int {
         if point > change.old.upperBound { return point + change.delta }
         if point >= change.old.location { return end ? change.new.upperBound : change.new.location }
         return point
     }
+
     private func authorStyle(_ attributes: [NSAttributedString.Key: Any]) -> MarkdownInlineScanner.Style {
         var result = MarkdownInlineScanner.Style()
         result.code = attributes[.purloryCode] as? Bool == true
@@ -196,36 +271,50 @@ final class WritingEditorProjectionCapture {
         result.fontSize = attributes[.purloryFontSize] as? Double
         return result
     }
+
     func hasUnchangedAuthorMetadata(_ storage: NSAttributedString, range: NSRange) -> Bool {
         oldDirty == nil && dirty == nil && matchesAuthorMetadata(storage, range: range)
     }
+
     private func matchesAuthorMetadata(_ storage: NSAttributedString, range: NSRange) -> Bool {
         guard storage.length == nativeRows.nativeLength, range.location <= storage.length,
               range.length <= storage.length - range.location else { return false }
         var matches = true
         storage.enumerateAttributes(in: range, options: []) { attributes, run, stop in
             var cursor = run.location
-            while cursor < run.upperBound && matches {
-                guard let located = nativeRows.row(containingNative: cursor) else { matches = false; break }
+            while cursor < run.upperBound, matches {
+                guard let located = nativeRows.row(containingNative: cursor) else { matches = false
+                    break
+                }
                 let first = storage.attributes(at: located.nativeRange.location, effectiveRange: nil)
-                guard WritingSerializedBlockStyle(first) == located.row.blockStyle else { matches = false; break }
+                guard WritingSerializedBlockStyle(first) == located.row.blockStyle else { matches = false
+                    break
+                }
                 let relative = cursor - located.nativeRange.location
                 if !located.row.eligible || relative >= located.row.nativeContentLength {
                     cursor = min(run.upperBound, located.nativeRange.upperBound)
                     continue
                 }
-                guard let span = located.row.spans.first(where: { NSLocationInRange(relative, $0.native) }) else { matches = false; break }
+                guard let span = located.row.spans.first(where: { NSLocationInRange(relative, $0.native) })
+                else { matches = false
+                    break
+                }
                 if let opaque = span.opaqueID {
                     guard let atom = attributes[.attachment] as? MathAtomAttachment,
                           ObjectIdentifier(atom) == opaque,
-                          authorStyle(attributes) == span.style else { matches = false; break }
-                } else if authorStyle(attributes) != span.style { matches = false; break }
+                          authorStyle(attributes) == span.style else { matches = false
+                        break
+                    }
+                } else if authorStyle(attributes) != span.style { matches = false
+                    break
+                }
                 cursor = min(run.upperBound, located.nativeRange.location + span.native.upperBound)
             }
             if !matches { stop.pointee = true }
         }
         return matches
     }
+
     private func readSource(_ range: NSRange) -> String? {
         guard range.location <= sourceProjection.sourceLength,
               range.length <= sourceProjection.sourceLength - range.location else { return nil }
@@ -233,42 +322,57 @@ final class WritingEditorProjectionCapture {
         while cursor < range.upperBound {
             guard let piece = sourceProjection.sourcePiece(containing: cursor) else { return nil }
             let end = min(range.upperBound, piece.range.location + piece.range.length)
-            result += (piece.block.sourceText as NSString).substring(with: NSRange(location: cursor - piece.range.location, length: end - cursor))
+            result += (piece.block.sourceText as NSString).substring(with: NSRange(
+                location: cursor - piece.range.location,
+                length: end - cursor
+            ))
             cursor = end
         }
         return result
     }
+
     private func frames(_ row: WritingSerializedRow) -> [InlineMarkdown.SerializedSpan] {
         var result: [InlineMarkdown.SerializedSpan] = []
         for span in row.spans {
-            if span.prefix.isEmpty && span.suffix.isEmpty && span.opaqueID == nil,
-               let previous = result.last, previous.prefix.isEmpty && previous.suffix.isEmpty && previous.opaqueID == nil,
+            if span.prefix.isEmpty, span.suffix.isEmpty, span.opaqueID == nil,
+               let previous = result.last, previous.prefix.isEmpty, previous.suffix.isEmpty, previous.opaqueID == nil,
                let previousBody = previous.body,
                previous.style == span.style, previous.native.upperBound == span.native.location {
                 result.removeLast()
                 result.append(.init(source: NSUnionRange(previous.source, span.source),
-                    body: NSRange(location: previousBody.location, length: previous.native.length + span.native.length),
-                    native: NSUnionRange(previous.native, span.native), style: span.style))
+                                    body: NSRange(
+                                        location: previousBody.location,
+                                        length: previous.native.length + span.native.length
+                                    ),
+                                    native: NSUnionRange(previous.native, span.native), style: span.style))
             } else { result.append(span) }
         }
         return result
     }
+
     private func literalFramesMatch(old: WritingNativeRowIndex.Located, new: CapturedRow, change: Change) -> Bool {
         guard old.row.blockStyle == new.row.blockStyle, old.row.prefix == new.row.prefix,
-              old.row.suffix == new.row.suffix, old.row.isCode == new.row.isCode, old.row.eligible == new.row.eligible else { return false }
+              old.row.suffix == new.row.suffix, old.row.isCode == new.row.isCode,
+              old.row.eligible == new.row.eligible else { return false }
         let before = frames(old.row), after = frames(new.row)
         let relative = NSRange(location: change.old.location - old.nativeRange.location, length: change.old.length)
         guard before.count == after.count,
-              let active = before.firstIndex(where: { $0.body != nil && relative.location >= $0.native.location && relative.upperBound <= $0.native.upperBound }) else { return false }
+              let active = before
+              .firstIndex(where: {
+                  $0.body != nil && relative.location >= $0.native.location && relative.upperBound <= $0.native
+                      .upperBound
+              }) else { return false }
         for i in before.indices {
             let a = before[i], b = after[i]
-            guard a.style == b.style, a.prefix == b.prefix, a.suffix == b.suffix, a.opaqueID == b.opaqueID else { return false }
+            guard a.style == b.style, a.prefix == b.prefix, a.suffix == b.suffix,
+                  a.opaqueID == b.opaqueID else { return false }
             let expected = i == active ? NSRange(location: a.native.location, length: a.native.length + change.delta)
                 : NSRange(location: a.native.location + (i > active ? change.delta : 0), length: a.native.length)
             guard expected == b.native else { return false }
         }
         return true
     }
+
     private static let syntaxPunctuation = CharacterSet(charactersIn: "[](){}!$`*_~=<>\\\n")
     private static let syntaxDelimiters = CharacterSet(charactersIn: "[](){}!$`*_~=<>\\\"'")
     private static let linkSyntaxSensitive = CharacterSet(charactersIn: " \t\"'")
@@ -306,13 +410,23 @@ final class WritingEditorProjectionCapture {
         else {
             guard let a = nativeRows.row(containingNative: oldStart),
                   let b = nativeRows.row(containingNative: max(oldStart, oldEnd - 1)) else { return false }
-            oldNative = NSRange(location: a.nativeRange.location, length: b.nativeRange.upperBound - a.nativeRange.location)
+            oldNative = NSRange(
+                location: a.nativeRange.location,
+                length: b.nativeRange.upperBound - a.nativeRange.location
+            )
         }
         let draft = nativeRows.snapshot()
-        guard draft.replace(oldNative, with: capturedRows.map(\.row)), draft.nativeLength == storage.length else { return false }
+        guard draft.replace(oldNative, with: capturedRows.map(\.row)),
+              draft.nativeLength == storage.length else { return false }
         var replacement: (range: NSRange, text: String)?
-        var literalContext: (footprint: NSRange, context: String, removed: String, inherited: [WritingProseProjection.Run])?
-        if projectionTask == nil, deferred.isEmpty, changes.count == 1, capturedRows.count == 1, let change = changes.first,
+        var literalContext: (
+            footprint: NSRange,
+            context: String,
+            removed: String,
+            inherited: [WritingProseProjection.Run]
+        )?
+        if projectionTask == nil, deferred.isEmpty, changes.count == 1, capturedRows.count == 1,
+           let change = changes.first,
            change.new.length <= 4096, change.old.length <= 4096,
            let oldRow = nativeRows.row(containingNative: change.old.location),
            literalFramesMatch(old: oldRow, new: first, change: change),
@@ -330,7 +444,13 @@ final class WritingEditorProjectionCapture {
                let footprint = projectionFootprint(for: range),
                footprint.length <= 8192,
                let context = readSource(footprint),
-               let inherited = inheritedRuns(in: footprint, context: context, replacing: range, removed: removed, inserted: inserted) {
+               let inherited = inheritedRuns(
+                   in: footprint,
+                   context: context,
+                   replacing: range,
+                   removed: removed,
+                   inserted: inserted
+               ) {
                 replacement = (range, inserted)
                 literalContext = (footprint, context, removed, inherited)
             }
@@ -357,15 +477,19 @@ final class WritingEditorProjectionCapture {
                 let lang = next.row.isCode ? (next.row.blockStyle.codeLang ?? "") : ""
                 fragments.append("```\(lang)\n")
             }
-            let width = capturedRows.reduce(0, { $0 + $1.row.baseSourceLength })
+            let width = capturedRows.reduce(0) { $0 + $1.row.baseSourceLength }
             if projectionTask != nil || !deferred.isEmpty || width > 4096 || coverage.length > 4096 {
                 guard ownerChanged else { return false }
                 deferred.append(DeferredEdit(range: coverage, fragments: fragments, rows: draft))
-                nativeRows = draft; oldDirty = nil; dirty = nil; changes.removeAll(keepingCapacity: true)
+                nativeRows = draft
+                oldDirty = nil
+                dirty = nil
+                changes.removeAll(keepingCapacity: true)
                 return true
             }
             let text = fragments.joined()
-            guard text.utf16.count - coverage.length == draft.sourceLength - nativeRows.sourceLength else { return false }
+            guard text.utf16.count - coverage.length == draft.sourceLength - nativeRows.sourceLength
+            else { return false }
             replacement = (coverage, text)
         }
         guard let replacement else { return false }
@@ -402,23 +526,34 @@ final class WritingEditorProjectionCapture {
             }
             var combined: [WritingProseProjection.Run] = []
             combined.reserveCapacity(prefixRuns.count + suffixRuns.count + 4)
-            for run in prefixRuns { appendCoalescedRun(run, to: &combined) }
+            for run in prefixRuns {
+                appendCoalescedRun(run, to: &combined)
+            }
             for run in inlineRunsForCompleteLines(replacement.text, offset: prefixRange.length) {
                 appendCoalescedRun(run, to: &combined)
             }
-            for run in suffixRuns { appendCoalescedRun(run, to: &combined) }
+            for run in suffixRuns {
+                appendCoalescedRun(run, to: &combined)
+            }
             inherited = combined
         }
-        let changed = (context as NSString).replacingCharacters(in: NSRange(location: replacement.range.location - footprint.location,
-                                                                          length: replacement.range.length), with: replacement.text)
+        let changed = (context as NSString).replacingCharacters(
+            in: NSRange(location: replacement.range.location - footprint.location,
+                        length: replacement.range.length),
+            with: replacement.text
+        )
         lastInputUTF16 = changed.utf16.count
         let blocks = projectedPieces(changed, sourceOffset: footprint.location, rows: draft, inherited: inherited)
         guard sourceProjection.sourceLength + changed.utf16.count - footprint.length == draft.sourceLength,
               sourceProjection.apply(.init(oldSourceRange: .init(footprint), replacement: blocks)) else { return false }
-        nativeRows = draft; needsCanonicalLoadCompletion = false
-        self.oldDirty = nil; dirty = nil; changes.removeAll(keepingCapacity: true)
+        nativeRows = draft
+        needsCanonicalLoadCompletion = false
+        oldDirty = nil
+        dirty = nil
+        changes.removeAll(keepingCapacity: true)
         return true
     }
+
     private func appendCoalescedRun(_ run: WritingProseProjection.Run, to runs: inout [WritingProseProjection.Run]) {
         if run.eligible, let last = runs.last, last.eligible,
            last.unsupported == run.unsupported, last.source.upperBound == run.source.location {
@@ -431,10 +566,12 @@ final class WritingEditorProjectionCapture {
             runs.append(run)
         }
     }
+
     private enum InheritedState: Equatable {
         case omitted
         case segment(eligible: Bool, unsupported: Bool)
     }
+
     private struct InheritedStateInterval {
         let range: NSRange
         let state: InheritedState
@@ -481,12 +618,11 @@ final class WritingEditorProjectionCapture {
                 return eligibleProse
             }
             if offset > 0, let previousPiece = sourceProjection.sourcePiece(containing: offset - 1) {
-                let trailingState: InheritedState
-                if let last = previousPiece.block.segments.last,
-                   last.source.upperBound == previousPiece.range.length {
-                    trailingState = .segment(eligible: last.eligible, unsupported: last.unsupported)
+                let trailingState: InheritedState = if let last = previousPiece.block.segments.last,
+                                                       last.source.upperBound == previousPiece.range.length {
+                    .segment(eligible: last.eligible, unsupported: last.unsupported)
                 } else {
-                    trailingState = .omitted
+                    .omitted
                 }
                 if trailingState == eligibleProse {
                     return eligibleProse
@@ -543,14 +679,20 @@ final class WritingEditorProjectionCapture {
             var localCursor = piece.range.location
             let pieceEnd = piece.range.location + piece.range.length
             for segment in piece.block.segments {
-                let global = NSRange(location: piece.range.location + segment.source.location, length: segment.source.length)
+                let global = NSRange(
+                    location: piece.range.location + segment.source.location,
+                    length: segment.source.length
+                )
                 if global.location > localCursor {
                     appendState(NSRange(location: localCursor, length: global.location - localCursor), .omitted)
                 }
                 appendState(global, .segment(eligible: segment.eligible, unsupported: segment.unsupported))
                 localCursor = global.upperBound
 
-                let before = NSIntersectionRange(global, NSRange(location: footprint.location, length: old.location - footprint.location))
+                let before = NSIntersectionRange(
+                    global,
+                    NSRange(location: footprint.location, length: old.location - footprint.location)
+                )
                 if before.length > 0 {
                     rawRuns.append(.init(
                         source: NSRange(location: before.location - footprint.location, length: before.length),
@@ -558,7 +700,10 @@ final class WritingEditorProjectionCapture {
                         unsupported: segment.unsupported
                     ))
                 }
-                let after = NSIntersectionRange(global, NSRange(location: old.upperBound, length: footprint.upperBound - old.upperBound))
+                let after = NSIntersectionRange(
+                    global,
+                    NSRange(location: old.upperBound, length: footprint.upperBound - old.upperBound)
+                )
                 if after.length > 0 {
                     rawRuns.append(.init(
                         source: NSRange(location: after.location + delta - footprint.location, length: after.length),
@@ -579,32 +724,35 @@ final class WritingEditorProjectionCapture {
         let localOldStart = old.location - footprint.location
         let localOldEnd = old.upperBound - footprint.location
 
-        let beforeUnit: UInt16?
-        if localOldStart > 0 {
-            beforeUnit = contextNS.character(at: localOldStart - 1)
+        let beforeUnit: UInt16? = if localOldStart > 0 {
+            contextNS.character(at: localOldStart - 1)
         } else if footprint.location > 0 {
-            beforeUnit = sourceProjection.sourcePiece(containing: footprint.location - 1)?.block.sourceText.utf16.last
+            sourceProjection.sourcePiece(containing: footprint.location - 1)?.block.sourceText.utf16.last
         } else {
-            beforeUnit = nil
+            nil
         }
-        let afterUnit: UInt16?
-        if localOldEnd < contextNS.length {
-            afterUnit = contextNS.character(at: localOldEnd)
+        let afterUnit: UInt16? = if localOldEnd < contextNS.length {
+            contextNS.character(at: localOldEnd)
         } else if footprint.upperBound < sourceProjection.sourceLength {
-            afterUnit = sourceProjection.sourcePiece(containing: footprint.upperBound)?.block.sourceText.utf16.first
+            sourceProjection.sourcePiece(containing: footprint.upperBound)?.block.sourceText.utf16.first
         } else {
-            afterUnit = nil
+            nil
         }
         if beforeUnit.map(Self.isSyntaxDelimiter) == true || afterUnit.map(Self.isSyntaxDelimiter) == true {
             return nil
         }
 
         let prevNL = localOldStart > 0
-            ? contextNS.range(of: "\n", options: .backwards, range: NSRange(location: 0, length: localOldStart)).location
+            ? contextNS.range(of: "\n", options: .backwards, range: NSRange(location: 0, length: localOldStart))
+            .location
             : NSNotFound
         let lineStartLocal = prevNL == NSNotFound ? 0 : prevNL + 1
         let nextNL = localOldEnd < contextNS.length
-            ? contextNS.range(of: "\n", options: [], range: NSRange(location: localOldEnd, length: contextNS.length - localOldEnd)).location
+            ? contextNS.range(
+                of: "\n",
+                options: [],
+                range: NSRange(location: localOldEnd, length: contextNS.length - localOldEnd)
+            ).location
             : NSNotFound
         let lineEndLocal = nextNL == NSNotFound ? contextNS.length : nextNL
         let lineLocal = NSRange(location: lineStartLocal, length: lineEndLocal - lineStartLocal)
@@ -625,18 +773,18 @@ final class WritingEditorProjectionCapture {
                 $0.state != eligibleProse && NSIntersectionRange($0.range, lineGlobal).length > 0
             }
             let lineHasLinkOpen = contextNS.range(of: "](", options: .literal, range: lineLocal).location != NSNotFound
-            let startsMidLine: Bool
-            if lineStartLocal == 0 && footprint.location > 0,
-               let prevPiece = sourceProjection.sourcePiece(containing: footprint.location - 1) {
-                startsMidLine = prevPiece.block.sourceText.utf16.last != 10
+            let startsMidLine: Bool = if lineStartLocal == 0 && footprint.location > 0,
+                                         let prevPiece = sourceProjection
+                                         .sourcePiece(containing: footprint.location - 1) {
+                prevPiece.block.sourceText.utf16.last != 10
             } else {
-                startsMidLine = false
+                false
             }
-            let endsMidLine: Bool
-            if lineEndLocal == contextNS.length && footprint.upperBound < sourceProjection.sourceLength {
-                endsMidLine = contextNS.length == 0 || contextNS.character(at: contextNS.length - 1) != 10
+            let endsMidLine: Bool = if lineEndLocal == contextNS.length && footprint.upperBound < sourceProjection
+                .sourceLength {
+                contextNS.length == 0 || contextNS.character(at: contextNS.length - 1) != 10
             } else {
-                endsMidLine = false
+                false
             }
             let midLineHasClosingParen = startsMidLine
                 && contextNS.range(of: ")", options: .literal, range: lineLocal).location != NSNotFound
@@ -695,9 +843,12 @@ final class WritingEditorProjectionCapture {
         rawRuns.sort { $0.source.location < $1.source.location }
         var runs: [WritingProseProjection.Run] = []
         runs.reserveCapacity(rawRuns.count)
-        for run in rawRuns { appendCoalescedRun(run, to: &runs) }
+        for run in rawRuns {
+            appendCoalescedRun(run, to: &runs)
+        }
         return runs
     }
+
     private func existingRuns(in range: NSRange, shift: Int) -> [WritingProseProjection.Run]? {
         guard range.length > 0 else { return [] }
         var runs: [WritingProseProjection.Run] = []
@@ -708,7 +859,10 @@ final class WritingEditorProjectionCapture {
             }
             let pieceEnd = piece.range.location + piece.range.length
             for segment in piece.block.segments {
-                let global = NSRange(location: piece.range.location + segment.source.location, length: segment.source.length)
+                let global = NSRange(
+                    location: piece.range.location + segment.source.location,
+                    length: segment.source.length
+                )
                 let clipped = NSIntersectionRange(global, range)
                 if clipped.length > 0 {
                     appendCoalescedRun(
@@ -738,7 +892,9 @@ final class WritingEditorProjectionCapture {
                 offset: offset + cursor
             )
             if lineRuns.count > 1 { lineRuns.sort { $0.source.location < $1.source.location } }
-            for run in lineRuns { appendCoalescedRun(run, to: &runs) }
+            for run in lineRuns {
+                appendCoalescedRun(run, to: &runs)
+            }
             if end < ns.length {
                 appendCoalescedRun(.init(source: NSRange(location: offset + end, length: 1), eligible: true), to: &runs)
             }
@@ -748,14 +904,17 @@ final class WritingEditorProjectionCapture {
     }
 
     private func projectedPieces(_ source: String, sourceOffset: Int, rows: WritingNativeRowIndex,
-                                 inherited: [WritingProseProjection.Run]? = nil, unresolved: [NSRange] = []) -> [WritingProseBlock] {
+                                 inherited: [WritingProseProjection.Run]? = nil,
+                                 unresolved: [NSRange] = []) -> [WritingProseBlock] {
         let ns = source as NSString
         let allSyntax: [WritingProseProjection.Run]
         if let inherited {
             var sorted = true
             if inherited.count > 1 {
-                for idx in 1..<inherited.count where inherited[idx - 1].source.location > inherited[idx].source.location {
-                    sorted = false; break
+                for idx in 1 ..< inherited.count
+                    where inherited[idx - 1].source.location > inherited[idx].source.location {
+                    sorted = false
+                    break
                 }
             }
             allSyntax = sorted ? inherited : inherited.sorted { $0.source.location < $1.source.location }
@@ -772,7 +931,12 @@ final class WritingEditorProjectionCapture {
             let bounds = piece.nsRange, text = ns.substring(with: bounds)
             if bounds.length > 2048 {
                 result.append(WritingProseBlock(sourceText: text, proseText: "\n",
-                    segments: [.init(source: NSRange(location: 0, length: bounds.length), prose: NSRange(location: 0, length: 1), eligible: false, unsupported: true)]))
+                                                segments: [.init(
+                                                    source: NSRange(location: 0, length: bounds.length),
+                                                    prose: NSRange(location: 0, length: 1),
+                                                    eligible: false,
+                                                    unsupported: true
+                                                )]))
                 continue
             }
             let base = sourceOffset + bounds.location
@@ -781,11 +945,12 @@ final class WritingEditorProjectionCapture {
             var blocked = scope.blocked.map { NSRange(location: $0.location - base, length: $0.length) }
 
             var unsupported: [NSRange] = []
-            while firstUnresolved < sortedUnresolved.count && sortedUnresolved[firstUnresolved].upperBound <= bounds.location {
+            while firstUnresolved < sortedUnresolved.count,
+                  sortedUnresolved[firstUnresolved].upperBound <= bounds.location {
                 firstUnresolved += 1
             }
             var uIdx = firstUnresolved
-            while uIdx < sortedUnresolved.count && sortedUnresolved[uIdx].location < bounds.upperBound {
+            while uIdx < sortedUnresolved.count, sortedUnresolved[uIdx].location < bounds.upperBound {
                 let clipped = NSIntersectionRange(sortedUnresolved[uIdx], bounds)
                 if clipped.length > 0 {
                     let local = NSRange(location: clipped.location - bounds.location, length: clipped.length)
@@ -795,13 +960,13 @@ final class WritingEditorProjectionCapture {
                 uIdx += 1
             }
 
-            while firstSyntax < allSyntax.count && allSyntax[firstSyntax].source.upperBound <= bounds.location {
+            while firstSyntax < allSyntax.count, allSyntax[firstSyntax].source.upperBound <= bounds.location {
                 firstSyntax += 1
             }
             var eligible: [NSRange] = []
             var maskIndex = 0
             var sIdx = firstSyntax
-            while sIdx < allSyntax.count && allSyntax[sIdx].source.location < bounds.upperBound {
+            while sIdx < allSyntax.count, allSyntax[sIdx].source.location < bounds.upperBound {
                 let raw = allSyntax[sIdx]
                 let clipped = NSIntersectionRange(raw.source, bounds)
                 if clipped.length > 0 {
@@ -810,11 +975,11 @@ final class WritingEditorProjectionCapture {
                         blocked.append(runSource)
                         if raw.unsupported { unsupported.append(runSource) }
                     } else {
-                        while maskIndex < masks.count && masks[maskIndex].upperBound <= runSource.location {
+                        while maskIndex < masks.count, masks[maskIndex].upperBound <= runSource.location {
                             maskIndex += 1
                         }
                         var m = maskIndex
-                        while m < masks.count && masks[m].location < runSource.upperBound {
+                        while m < masks.count, masks[m].location < runSource.upperBound {
                             let overlap = NSIntersectionRange(runSource, masks[m])
                             if overlap.length > 0 { eligible.append(overlap) }
                             if masks[m].upperBound >= runSource.upperBound { break }
@@ -837,8 +1002,9 @@ final class WritingEditorProjectionCapture {
             // A nested native/syntax exclusion wins over an otherwise eligible body.
             if eligible.count > 1 {
                 var eligibleSorted = true
-                for idx in 1..<eligible.count where eligible[idx - 1].location > eligible[idx].location {
-                    eligibleSorted = false; break
+                for idx in 1 ..< eligible.count where eligible[idx - 1].location > eligible[idx].location {
+                    eligibleSorted = false
+                    break
                 }
                 if !eligibleSorted { eligible.sort { $0.location < $1.location } }
             }
@@ -846,13 +1012,13 @@ final class WritingEditorProjectionCapture {
             allowed.reserveCapacity(eligible.count)
             var barrierIndex = 0
             for range in eligible {
-                while barrierIndex < merged.count && merged[barrierIndex].upperBound <= range.location {
+                while barrierIndex < merged.count, merged[barrierIndex].upperBound <= range.location {
                     barrierIndex += 1
                 }
                 var cursor = range.location
                 let end = range.upperBound
                 var b = barrierIndex
-                while b < merged.count && merged[b].location < end {
+                while b < merged.count, merged[b].location < end {
                     let barrier = merged[b]
                     if barrier.location > cursor {
                         allowed.append(NSRange(location: cursor, length: barrier.location - cursor))
@@ -868,17 +1034,28 @@ final class WritingEditorProjectionCapture {
 
             var rawRuns: [WritingProseProjection.Run] = []
             rawRuns.reserveCapacity(allowed.count + merged.count)
-            for range in allowed { rawRuns.append(.init(source: range, eligible: true)) }
-            for range in merged { rawRuns.append(.init(source: range, eligible: false)) }
+            for range in allowed {
+                rawRuns.append(.init(source: range, eligible: true))
+            }
+            for range in merged {
+                rawRuns.append(.init(source: range, eligible: false))
+            }
             rawRuns.sort { $0.source.location < $1.source.location }
             var runs: [WritingProseProjection.Run] = []
             runs.reserveCapacity(rawRuns.count)
-            for run in rawRuns { appendCoalescedRun(run, to: &runs) }
+            for run in rawRuns {
+                appendCoalescedRun(run, to: &runs)
+            }
 
             if runs.count == 1, let only = runs.first, only.eligible,
                only.source == NSRange(location: 0, length: bounds.length), unsupported.isEmpty {
                 result.append(WritingProseBlock(sourceText: text, proseText: text,
-                    segments: [.init(source: only.source, prose: only.source, eligible: true, unsupported: false)]))
+                                                segments: [.init(
+                                                    source: only.source,
+                                                    prose: only.source,
+                                                    eligible: true,
+                                                    unsupported: false
+                                                )]))
                 continue
             }
 
@@ -904,9 +1081,14 @@ final class WritingEditorProjectionCapture {
                     && mergedUnsupported[unsupportedIndex].location < run.source.upperBound
                 let content = run.eligible ? local.substring(with: run.source) : "\n"
                 let size = run.eligible ? run.source.length : 1
-                segments.append(.init(source: run.source, prose: NSRange(location: length, length: size), eligible: run.eligible,
-                                      unsupported: isUnsupported))
-                prose += content; length += size
+                segments.append(.init(
+                    source: run.source,
+                    prose: NSRange(location: length, length: size),
+                    eligible: run.eligible,
+                    unsupported: isUnsupported
+                ))
+                prose += content
+                length += size
             }
             result.append(WritingProseBlock(sourceText: text, proseText: prose, segments: segments))
         }
@@ -936,6 +1118,7 @@ final class WritingEditorProjectionCapture {
         }
         return blocks
     }
+
     /// Stream a single long (>2048 UTF-16) deferred line using the shared full-line O(N) grammar,
     /// then emit <=2048-UTF-16 blocks with yields between pieces so escapes, code/math spans,
     /// nested link labels, and final-piece unclosed destinations match the authoritative grammar.
@@ -957,12 +1140,12 @@ final class WritingEditorProjectionCapture {
             guard !Task.isCancelled, collectionEpoch == epoch, knownIdentity == runtimeIdentity?() else { return nil }
             let bounds = piece.nsRange
             let pieceText = ns.substring(with: bounds)
-            while firstRun < runs.count && runs[firstRun].source.upperBound <= bounds.location {
+            while firstRun < runs.count, runs[firstRun].source.upperBound <= bounds.location {
                 firstRun += 1
             }
             var pieceRuns: [WritingProseProjection.Run] = []
             var i = firstRun
-            while i < runs.count && runs[i].source.location < bounds.upperBound {
+            while i < runs.count, runs[i].source.location < bounds.upperBound {
                 let run = runs[i]
                 let clipped = NSIntersectionRange(run.source, bounds)
                 if clipped.length > 0 {
@@ -988,6 +1171,7 @@ final class WritingEditorProjectionCapture {
         }
         return blocks
     }
+
     func storageChanged(mask: NSTextStorageEditActions, range: NSRange, delta: Int, storage: NSAttributedString) {
         guard let identity = runtimeIdentity?(), !mask.isEmpty else { return }
         if !mask.contains(.editedCharacters), matchesAuthorMetadata(storage, range: range) { return }
@@ -1004,7 +1188,8 @@ final class WritingEditorProjectionCapture {
                 let b = movedPoint(previous.upperBound, through: change, end: true)
                 dirty = NSRange(location: a, length: max(0, b - a))
             }
-            if let last = changes.last, oldRange.location <= last.new.upperBound, oldRange.upperBound >= last.new.location {
+            if let last = changes.last, oldRange.location <= last.new.upperBound,
+               oldRange.upperBound >= last.new.location {
                 let before = max(0, last.new.location - oldRange.location)
                 let after = max(0, oldRange.upperBound - last.new.upperBound)
                 // `last.old.location == last.new.location` holds by construction, so `last.old.location >= before`.
@@ -1012,7 +1197,10 @@ final class WritingEditorProjectionCapture {
                                            length: last.old.length + before + after)
                 let start = min(last.new.location, range.location)
                 let end = max(range.upperBound, last.new.upperBound + change.delta)
-                changes[changes.count - 1] = Change(old: coalescedOld, new: NSRange(location: start, length: max(0, end - start)))
+                changes[changes.count - 1] = Change(
+                    old: coalescedOld,
+                    new: NSRange(location: start, length: max(0, end - start))
+                )
             } else {
                 changes.append(change)
             }
@@ -1022,15 +1210,18 @@ final class WritingEditorProjectionCapture {
         prepared = nil
         mappedRevision = nil
     }
+
     func willBind() {
         isBinding = true
         if base == nil { base = runtimeIdentity?() }
         bindingIdentity = runtimeIdentity?()
         bindingIsCurrent = bindingIdentity == knownIdentity
     }
+
     func didBind(source: String, storage: NSAttributedString) {
         didBind(source: DocumentSource(source), storage: storage)
     }
+
     func didBind(source: DocumentSource, storage: NSAttributedString) {
         defer { isBinding = false }
         guard bindingIsCurrent, let current = runtimeIdentity?(), current.key == bindingIdentity?.key else {
@@ -1041,14 +1232,17 @@ final class WritingEditorProjectionCapture {
             resetStaleDirtyState()
             return
         }
-        loadedDocumentSource = source; knownIdentity = current
-        boundRevision = revision; boundIdentity = current
+        loadedDocumentSource = source
+        knownIdentity = current
+        boundRevision = revision
+        boundIdentity = current
         if !deferred.isEmpty || projectionTask != nil {
             startDeferredProjection()
             return
         }
         finishBindingProjection()
     }
+
     /// Profile/title transitions can advance ownership without changing source. Verify only at
     /// that explicit snapshot seam; the ordinary binding callback never compares the document.
     func noteSnapshot(_ snapshot: ProjectDocumentSnapshot) {
@@ -1071,7 +1265,8 @@ final class WritingEditorProjectionCapture {
         }
         guard oldDirty == nil, dirty == nil,
               let loadedDocumentSource, loadedDocumentSource == snapshot.source else {
-            mappedRevision = nil; return
+            mappedRevision = nil
+            return
         }
         knownIdentity = snapshot.identity
         if boundIdentity != nil { boundIdentity = snapshot.identity }
@@ -1080,9 +1275,11 @@ final class WritingEditorProjectionCapture {
             startDeferredProjection()
         }
     }
+
     private func finishBindingProjection() {
         guard boundRevision == revision, boundIdentity == runtimeIdentity?() else { return }
-        mappedRevision = revision; mappedIdentity = boundIdentity
+        mappedRevision = revision
+        mappedIdentity = boundIdentity
         nativeLookup = { [weak self] range in self?.lookup(range) }
         if let publishedProjection {
             prepared = (revision, sourceProjection.patch(from: publishedProjection)
@@ -1090,6 +1287,7 @@ final class WritingEditorProjectionCapture {
         }
         publishIfReady()
     }
+
     private func abortDeferredProjection(epoch: UInt64) {
         guard collectionEpoch == epoch else { return }
         deferred.removeAll()
@@ -1098,6 +1296,7 @@ final class WritingEditorProjectionCapture {
         mappedRevision = nil
         prepared = nil
     }
+
     /// Large structural changes consume the already-serialized rows in bounded, yielding pieces.
     /// Subsequent edits queue against native prefix totals; no old task publishes a newer revision.
     private func startDeferredProjection() {
@@ -1117,8 +1316,14 @@ final class WritingEditorProjectionCapture {
             while let edit = deferred.first {
                 guard !Task.isCancelled, collectionEpoch == epoch, knownIdentity == runtimeIdentity?() else { return }
                 guard let footprint = projectionFootprint(for: edit.range) else { return }
-                let prefixRange = NSRange(location: footprint.location, length: edit.range.location - footprint.location)
-                let suffixRange = NSRange(location: edit.range.upperBound, length: footprint.upperBound - edit.range.upperBound)
+                let prefixRange = NSRange(
+                    location: footprint.location,
+                    length: edit.range.location - footprint.location
+                )
+                let suffixRange = NSRange(
+                    location: edit.range.upperBound,
+                    length: footprint.upperBound - edit.range.upperBound
+                )
                 guard let prefix = readSource(prefixRange),
                       let suffix = readSource(suffixRange),
                       let prefixRuns = existingRuns(in: prefixRange, shift: -footprint.location),
@@ -1135,23 +1340,25 @@ final class WritingEditorProjectionCapture {
                     if fragmentLength > 2048 {
                         if size > 0 {
                             blocks += projectedPieces(buffer, sourceOffset: offset, rows: edit.rows)
-                            offset += size; buffer = ""; size = 0
+                            offset += size
+                            buffer = ""
+                            size = 0
                             await Task.yield()
-                            guard !Task.isCancelled, collectionEpoch == epoch, knownIdentity == runtimeIdentity?() else { return }
+                            guard !Task.isCancelled, collectionEpoch == epoch,
+                                  knownIdentity == runtimeIdentity?() else { return }
                         }
-                        let lineBlocks: [WritingProseBlock]?
-                        if let located = edit.rows.row(containingSource: offset),
-                           (!located.row.eligible || located.row.isCode),
-                           located.textStart == offset,
-                           located.row.textLength == fragmentLength {
-                            lineBlocks = await projectOpaqueLongDeferredLine(
+                        let lineBlocks: [WritingProseBlock]? = if let located = edit.rows.row(containingSource: offset),
+                                                                  (!located.row.eligible || located.row.isCode),
+                                                                  located.textStart == offset,
+                                                                  located.row.textLength == fragmentLength {
+                            await projectOpaqueLongDeferredLine(
                                 fragment,
                                 sourceOffset: offset,
                                 rows: edit.rows,
                                 epoch: epoch
                             )
                         } else {
-                            lineBlocks = await projectLongDeferredLine(
+                            await projectLongDeferredLine(
                                 fragment,
                                 sourceOffset: offset,
                                 rows: edit.rows,
@@ -1162,14 +1369,18 @@ final class WritingEditorProjectionCapture {
                         blocks += lineBlocks
                         offset += fragmentLength
                         await Task.yield()
-                        guard !Task.isCancelled, collectionEpoch == epoch, knownIdentity == runtimeIdentity?() else { return }
+                        guard !Task.isCancelled, collectionEpoch == epoch,
+                              knownIdentity == runtimeIdentity?() else { return }
                         continue
                     }
-                    if size > 0 && size + fragmentLength > 2048 {
+                    if size > 0, size + fragmentLength > 2048 {
                         blocks += projectedPieces(buffer, sourceOffset: offset, rows: edit.rows)
-                        offset += size; buffer = ""; size = 0
+                        offset += size
+                        buffer = ""
+                        size = 0
                         await Task.yield()
-                        guard !Task.isCancelled, collectionEpoch == epoch, knownIdentity == runtimeIdentity?() else { return }
+                        guard !Task.isCancelled, collectionEpoch == epoch,
+                              knownIdentity == runtimeIdentity?() else { return }
                     }
                     buffer += fragment
                     size += fragmentLength
@@ -1181,7 +1392,8 @@ final class WritingEditorProjectionCapture {
                 if !suffix.isEmpty {
                     blocks += projectedPieces(suffix, sourceOffset: offset, rows: edit.rows, inherited: suffixRuns)
                 }
-                guard sourceProjection.apply(.init(oldSourceRange: .init(footprint), replacement: blocks)) else { return }
+                guard sourceProjection.apply(.init(oldSourceRange: .init(footprint), replacement: blocks))
+                else { return }
                 if !deferred.isEmpty { deferred.removeFirst() }
             }
             guard sourceProjection.sourceLength == nativeRows.sourceLength else { return }
@@ -1190,7 +1402,11 @@ final class WritingEditorProjectionCapture {
             finishBindingProjection()
         }
     }
-    func beginComposition() { compositionDepth += 1 }
+
+    func beginComposition() {
+        compositionDepth += 1
+    }
+
     func endComposition(_ range: NSRange?) {
         compositionDepth -= 1
         guard compositionDepth == 0 else { return }
@@ -1198,13 +1414,16 @@ final class WritingEditorProjectionCapture {
         compositionDidChange?(marked)
         publishIfReady()
     }
+
     func publishIfReady() {
         guard compositionDepth == 0, marked == nil, let base, let boundIdentity,
               base.key == boundIdentity.key, boundIdentity == runtimeIdentity?(),
               let prepared, prepared.revision == revision, boundRevision == revision else { return }
-        self.base = nil; self.prepared = nil; dirty = nil
+        self.base = nil
+        self.prepared = nil
+        dirty = nil
         publishedProjection = sourceProjection.snapshot()
         commitDidChange?(WritingEditorCommit(baseIdentity: base, nativeRevision: revision,
-                                            patch: prepared.patch, markedRange: nil))
+                                             patch: prepared.patch, markedRange: nil))
     }
 }

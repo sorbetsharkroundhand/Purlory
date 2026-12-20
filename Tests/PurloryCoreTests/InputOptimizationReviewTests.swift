@@ -1,7 +1,7 @@
 import AppKit
-import XCTest
 @testable import PurloryFoundation
 @testable import PurloryWorkspaceUI
+import XCTest
 
 @MainActor
 final class InputOptimizationReviewTests: XCTestCase {
@@ -20,15 +20,16 @@ final class InputOptimizationReviewTests: XCTestCase {
             editor.load(markdown: fixture)
             _ = editor.serializedSource()
             let text = editor.string as NSString
-            let fast = (0...text.length).map { editor.sourceCursorOffset(at: $0) }
+            let fast = (0 ... text.length).map { editor.sourceCursorOffset(at: $0) }
             var paragraphs: [NSRange] = [], cursor = 0
             while cursor < text.length {
                 let range = text.paragraphRange(for: NSRange(location: cursor, length: 0))
-                paragraphs.append(range); cursor = range.upperBound
+                paragraphs.append(range)
+                cursor = range.upperBound
             }
             let fastRanges = paragraphs.map { editor.originalParagraphRange(forNative: $0) }
             editor.invalidateSerialCache()
-            let slow = (0...text.length).map { editor.sourceCursorOffset(at: $0) }
+            let slow = (0 ... text.length).map { editor.sourceCursorOffset(at: $0) }
             let slowRanges = paragraphs.map { editor.originalParagraphRange(forNative: $0) }
             XCTAssertEqual(fast, slow, "Caret coordinates changed for \(fixture)")
             XCTAssertEqual(fastRanges, slowRanges, "Paragraph ownership changed for \(fixture)")

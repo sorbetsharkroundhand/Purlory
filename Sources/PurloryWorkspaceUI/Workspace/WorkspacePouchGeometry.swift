@@ -14,7 +14,9 @@ struct WorkspacePouchPlacement: Equatable {
         guard visible.width > 0, visible.height > 0,
               anchor.maxX > visible.minX, anchor.minX < visible.maxX else { return nil }
         guard toolHeight > 0 else {
-            frame = anchor; trigger = CGRect(origin: .zero, size: anchor.size); card = .zero
+            frame = anchor
+            trigger = CGRect(origin: .zero, size: anchor.size)
+            card = .zero
             return
         }
         let available = visible.insetBy(dx: 8, dy: 8)
@@ -30,7 +32,10 @@ struct WorkspacePouchPlacement: Equatable {
         let x = min(max(available.minX, anchor.maxX - width), available.maxX - width)
         let y = opensBelow ? below : above - height
         let popover = CGRect(x: x, y: y, width: width, height: height)
-        frame = anchor.union(popover.insetBy(dx: -WorkspacePouchStyle.shadowInset, dy: -WorkspacePouchStyle.shadowInset))
+        frame = anchor.union(popover.insetBy(
+            dx: -WorkspacePouchStyle.shadowInset,
+            dy: -WorkspacePouchStyle.shadowInset
+        ))
         trigger = anchor.offsetBy(dx: -frame.minX, dy: -frame.minY)
         card = popover.offsetBy(dx: -frame.minX, dy: -frame.minY)
     }
@@ -45,19 +50,31 @@ enum WorkspacePouchGeometry {
         let availableHeight = max(40, window.height - 36 - size.height - 16)
         let x: CGFloat, y: CGFloat
         switch edge {
-        case .left: x = window.minX + 8; y = window.maxY - 44 - size.height - availableHeight * ratio
-        case .right: x = window.maxX - size.width - 8; y = window.maxY - 44 - size.height - availableHeight * ratio
-        case .top: x = window.minX + 8 + availableWidth * ratio; y = window.maxY - 44 - size.height
-        case .bottom: x = window.minX + 8 + availableWidth * ratio; y = window.minY + 8
+        case .left: x = window.minX + 8
+            y = window.maxY - 44 - size.height - availableHeight * ratio
+        case .right: x = window.maxX - size.width - 8
+            y = window.maxY - 44 - size.height - availableHeight * ratio
+        case .top: x = window.minX + 8 + availableWidth * ratio
+            y = window.maxY - 44 - size.height
+        case .bottom: x = window.minX + 8 + availableWidth * ratio
+            y = window.minY + 8
         }
         return CGRect(origin: CGPoint(x: x.rounded(), y: y.rounded()), size: size)
     }
+
     static func nearestEdge(point: CGPoint, window: CGRect) -> WorkspacePouchEdge {
-        let distances: [(WorkspacePouchEdge, CGFloat)] = [(.left, abs(point.x - window.minX)),
-            (.right, abs(window.maxX - point.x)), (.top, abs(window.maxY - 36 - point.y)),
-            (.bottom, abs(point.y - window.minY))]
-        return distances.min { $0.1 < $1.1 }!.0
+        let distances: [(WorkspacePouchEdge, CGFloat)] = [
+            (.left, abs(point.x - window.minX)),
+            (.right, abs(window.maxX - point.x)),
+            (
+                .top,
+                abs(window.maxY - 36 - point.y)
+            ),
+            (.bottom, abs(point.y - window.minY))
+        ]
+        return distances.min { $0.1 < $1.1 }?.0 ?? .left
     }
+
     static func clampOrb(_ origin: CGPoint, screen: CGRect, margin: CGFloat = 12) -> CGPoint {
         CGPoint(x: min(screen.maxX - 44 - margin, max(screen.minX + margin, origin.x)),
                 y: min(screen.maxY - 44 - margin, max(screen.minY + margin, origin.y)))
@@ -71,8 +88,10 @@ struct WorkspaceSpringPoint {
         let dt = CGFloat(min(0.030, max(0.004, elapsed)))
         velocity.dx += ((target.x - position.x) * stiffness - velocity.dx * damping) * dt
         velocity.dy += ((target.y - position.y) * stiffness - velocity.dy * damping) * dt
-        position.x += velocity.dx * dt; position.y += velocity.dy * dt
+        position.x += velocity.dx * dt
+        position.y += velocity.dy * dt
     }
+
     func isSettled(at target: CGPoint) -> Bool {
         hypot(position.x - target.x, position.y - target.y) < 0.15 && hypot(velocity.dx, velocity.dy) < 0.8
     }

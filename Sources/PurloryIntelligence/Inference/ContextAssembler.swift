@@ -1,6 +1,6 @@
 import Foundation
-import PurloryFoundation
 import PurloryDocumentEngine
+import PurloryFoundation
 import PurloryInference
 
 /// 활성 문서의 메타·바이블 스냅샷 (PLAN §10) — MainActor(EntryStore)에서
@@ -82,7 +82,7 @@ public struct ContextReport: Sendable, Equatable {
 
     public var items: [Item]
     /// Exact stable text before cursor-dependent scene/dialogue context.
-    public var fixedPrefix: String? = nil
+    public var fixedPrefix: String?
     /// 조립 시각 — 인스펙터의 "언제 것인지" 표시.
     public var assembledAt: Date
     /// 이 리포트가 조립된 문서 — 다른 작품의 화면에서 보여주거나, 그 작품의
@@ -109,8 +109,6 @@ public struct ContextReport: Sendable, Equatable {
         self.contextMode = contextMode
         self.rawUTF16Range = rawUTF16Range
     }
-
-    public static let empty = ContextReport(items: [])
 }
 
 /// 예측 프롬프트 조립기 (PLAN §10–§11) — `[A 고정 헤더 | B 지식 | C 최근 원문]`.
@@ -121,7 +119,6 @@ public struct ContextReport: Sendable, Equatable {
 /// (Smart/Story의 원형). 예측 시점엔 준비된 값의 조립만 한다 — LLM 호출·디스크
 /// 접근 금지 (CLAUDE.md §2-2).
 public enum ContextAssembler {
-
     /// A+B 문자 상한 — 소형 모델 프리필 예산 보호 (PLAN §11 초기값, 벤치로 조정).
     package static let maxHeaderCharacters = 700
     /// 주입 카드 수 상한 — 예산 초과 시 삭감 1순위가 카드다 (PLAN §11).
@@ -142,7 +139,7 @@ public enum ContextAssembler {
     package static let maxKnowledgeTokens = 400
     /// 전체 프롬프트 기본 토큰 예산 — 엔진 안전망(기본 3072)보다 여유를 남겨
     /// 조립 단계에서 먼저 맞춘다. 호출부가 `parameters.maxPromptTokens`로 덮는다.
-    public static let defaultPromptTokenBudget = 2_560
+    public static let defaultPromptTokenBudget = 2560
 
     /// 삭감 사다리 손잡이 (#43) — 사건 → 카드 3→2장 → 요약 축소 → (최후) C 축소.
     /// A(고정 헤더)는 어떤 단계에서도 버리지 않는다 (PLAN §11).
@@ -159,10 +156,12 @@ public enum ContextAssembler {
             BudgetKnobs(maxCardsOverride: 2, includeFlowEvents: false),
             BudgetKnobs(
                 maxCardsOverride: 2, knowledgeTokenOverride: maxKnowledgeTokens / 2,
-                includeFlowEvents: false),
+                includeFlowEvents: false
+            ),
             BudgetKnobs(
                 maxCardsOverride: 1, knowledgeTokenOverride: maxKnowledgeTokens / 4,
-                includeFlowEvents: false),
+                includeFlowEvents: false
+            )
         ]
     }
 
@@ -209,8 +208,13 @@ public enum ContextAssembler {
             self.excludes = excludes
         }
 
-        func allows(_ key: String) -> Bool { !excludes.contains(key) }
-        func pinned(_ key: String) -> Bool { pins.contains(key) }
+        func allows(_ key: String) -> Bool {
+            !excludes.contains(key)
+        }
+
+        func pinned(_ key: String) -> Bool {
+            pins.contains(key)
+        }
     }
 
     public static func assembleWithReport(
@@ -226,15 +230,16 @@ public enum ContextAssembler {
     ) -> (prompt: AssembledPrompt, report: ContextReport) {
         if contextMode != .current {
             return assembleRaw(prefix: prefix, prefixStartUTF16: prefixStartUTF16,
-                style: style, mode: contextMode, counter: tokenCounter, budget: tokenBudget,
-                document: document, knowledge: knowledge, originalNameAnchors: originalNameAnchors)
+                               style: style, mode: contextMode, counter: tokenCounter, budget: tokenBudget,
+                               document: document, knowledge: knowledge, originalNameAnchors: originalNameAnchors)
         }
         guard let counter = tokenCounter else {
             // 현행 문자 예산 경로 — 동작 불변 (#43).
             return assembleCore(
                 prefix: prefix, document: document, knowledge: knowledge,
                 prefixStartUTF16: prefixStartUTF16, style: style,
-                knobs: .defaults, counter: nil).result
+                knobs: .defaults, counter: nil
+            ).result
         }
         // 토큰 예산 경로 (#43, PLAN §11) — 삭감 사다리를 순서대로 시도하고 처음
         // 맞는 단계로 확정한다. 순서: 사건 → 카드 3→2장 → 요약 축소 → 최후 C 축소.
@@ -243,26 +248,30 @@ public enum ContextAssembler {
         var outcome = assembleCore(
             prefix: window, document: document, knowledge: knowledge,
             prefixStartUTF16: prefixStartUTF16, style: style,
-            knobs: BudgetKnobs.ladder[0], counter: counter, tokenBudget: budget)
+            knobs: BudgetKnobs.ladder[0], counter: counter, tokenBudget: budget
+        )
         for index in BudgetKnobs.ladder.indices.dropFirst() {
             if (outcome.totalTokens ?? .max) <= budget { break }
-            // Exhaust derived-knowledge reductions (flow events -> cards -> summaries) before trimming raw manuscript C,
+            // Exhaust derived-knowledge reductions (flow events -> cards -> summaries) before trimming raw manuscript
+            // C,
             // preserving immediate prose context and KV-cache prefix stability.
             outcome = assembleCore(
                 prefix: window, document: document, knowledge: knowledge,
                 prefixStartUTF16: prefixStartUTF16,
                 style: style,
-                knobs: BudgetKnobs.ladder[index], counter: counter, tokenBudget: budget)
+                knobs: BudgetKnobs.ladder[index], counter: counter, tokenBudget: budget
+            )
         }
         // 사다리를 다 타고도 넘치면 — C 창만 계속 줄인다 (최후 수단). 지식·카드는
         // 이미 최소라 A 헤더와 남은 C 중에서는 C가 늘 희생이다. 무한 루프 가드.
         var safety = 0
+        guard let minimalKnobs = BudgetKnobs.ladder.last else { return outcome.result }
         while (outcome.totalTokens ?? .max) > budget, !window.isEmpty, safety < 48 {
             var trimmed = Self.wordBoundaryTrimmed(window, keepingFraction: 0.7)
             if trimmed == window {
                 trimmed = Self.rawSuffixTrimmed(window)
             }
-            if trimmed == window { break }  // 더는 못 자른다 — 안전망(엔진 클램프)으로.
+            if trimmed == window { break } // 더는 못 자른다 — 안전망(엔진 클램프)으로.
             window = trimmed
             let windowStartUTF16 =
                 max(0, prefixStartUTF16) + max(0, prefix.utf16.count - window.utf16.count)
@@ -270,7 +279,8 @@ public enum ContextAssembler {
                 prefix: window, document: document, knowledge: knowledge,
                 prefixStartUTF16: windowStartUTF16,
                 style: style,
-                knobs: BudgetKnobs.ladder.last!, counter: counter, tokenBudget: budget)
+                knobs: minimalKnobs, counter: counter, tokenBudget: budget
+            )
             safety += 1
         }
         return outcome.result
@@ -317,15 +327,16 @@ public enum ContextAssembler {
             document: document, window: prefix,
             knowledge: knowledge, windowStart: prefixStartUTF16,
             position: position, controls: controls, report: &items,
-            knobs: knobs, counter: counter)
+            knobs: knobs, counter: counter
+        )
         if document?.kind == .novel,
-            let knowledge,
-            case let block = knowledgeText(
-                knowledge, before: prefixStartUTF16, cursor: cursor, window: prefix,
-                position: position, controls: controls, report: &items,
-                knobs: knobs, counter: counter),
-            !block.isEmpty
-        {
+           let knowledge,
+           case let block = knowledgeText(
+               knowledge, before: prefixStartUTF16, cursor: cursor, window: prefix,
+               position: position, controls: controls, report: &items,
+               knobs: knobs, counter: counter
+           ),
+           !block.isEmpty {
             header = header.isEmpty ? block : header + "\n" + block
         }
         let fixedPrefix = header
@@ -335,7 +346,8 @@ public enum ContextAssembler {
         if document?.kind == .novel, let knowledge {
             let block = currentSceneText(
                 knowledge, document: document, cursor: cursor, window: prefix,
-                position: position, controls: controls, report: &items)
+                position: position, controls: controls, report: &items
+            )
             if !block.isEmpty {
                 header = header.isEmpty ? block : header + "\n" + block
             }
@@ -344,10 +356,10 @@ public enum ContextAssembler {
         // 화자의 말투·예문·존대쌍을 승격한다. 헤더 맨 뒤에 붙는 이유: 이 블록은
         // 커서 위치에 따라 변하므로, 앞에 두면 A+B의 KV 프리픽스까지 식힌다.
         if document?.kind == .novel, let knowledge, let document,
-            isInsideUtterance(prefix)
-        {
+           isInsideUtterance(prefix) {
             let block = dialogueText(
-                knowledge, document: document, cursor: cursor, report: &items)
+                knowledge, document: document, cursor: cursor, report: &items
+            )
             if !block.isEmpty {
                 header = header.isEmpty ? block : header + "\n" + block
             }
@@ -355,7 +367,8 @@ public enum ContextAssembler {
         let startUTF16 = max(0, prefixStartUTF16)
         var report = ContextReport(
             items: items,
-            rawUTF16Range: startUTF16..<max(startUTF16, cursor))
+            rawUTF16Range: startUTF16 ..< max(startUTF16, cursor)
+        )
         let assembled: AssembledPrompt
         switch style {
         case .continuation:
@@ -366,8 +379,8 @@ public enum ContextAssembler {
         case .instruct:
             let system =
                 header.isEmpty
-                ? instructSystem
-                : instructSystem + "\n\n[작품 정보]\n" + header
+                    ? instructSystem
+                    : instructSystem + "\n\n[작품 정보]\n" + header
             assembled = .instruct(system: system, user: instructUser(prefix: prefix))
         }
         // 총량 보고 — 토큰 경로에서만 (사다리 판정용, #43).
@@ -410,33 +423,28 @@ public enum ContextAssembler {
         }
         var lines: [String] = []
         if let meta = knowledge.sceneMetaByHash[scene.contentHash],
-            controls.allows("current")
-        {
+           controls.allows("current") {
             var pieces: [String] = []
             if let title = meta.title, !title.isEmpty,
-                meta.titleUserEdited || isGroundedBeforeCursor(title)
-            {
+               meta.titleUserEdited || isGroundedBeforeCursor(title) {
                 pieces.append(title)
             }
             if meta.type != .present,
-                meta.typeUserEdited || isAtOrAfterSceneEnd || position?.layer.isTemporalShift == true
-            {
+               meta.typeUserEdited || isAtOrAfterSceneEnd || position?.layer.isTemporalShift == true {
                 pieces.append("(\(meta.type.rawValue) 장면)")
             }
             if let location = meta.location, !location.isEmpty,
-                isGroundedBeforeCursor(location)
-            {
+               isGroundedBeforeCursor(location) {
                 pieces.append("· 장소: \(location)")
             }
             // 시점 명시 — 1인칭/제한 삼인칭은 서술 어투와 앎 범위를 결정하는
             // 소설의 핵심 신호다. 구간 시점(회상 속 시점)이 씬 시점보다 이긴다.
-            let pov: String?
-            if let segmentID = position?.segmentID, !segmentID.isEmpty, let segPOV = position?.pov {
-                pov = segPOV
+            let pov: String? = if let segmentID = position?.segmentID, !segmentID.isEmpty, let segPOV = position?.pov {
+                segPOV
             } else if let rawPOV = position?.pov ?? meta.pov, isGroundedBeforeCursor(rawPOV) {
-                pov = rawPOV
+                rawPOV
             } else {
-                pov = nil
+                nil
             }
             if let pov, !pov.isEmpty { pieces.append("· 시점: \(pov)") }
             if !pieces.isEmpty {
@@ -446,7 +454,9 @@ public enum ContextAssembler {
                     ContextReport.Item(
                         kind: .currentScene, text: line,
                         jumpUTF16: scene.utf16Range.lowerBound,
-                        stableKey: "current", pinned: controls.pinned("current")))
+                        stableKey: "current", pinned: controls.pinned("current")
+                    )
+                )
             }
         }
         // 그라운딩 — 지금 공간에 함께 있는 등장인물. 다음 문장 예측의 탄약은
@@ -463,7 +473,9 @@ public enum ContextAssembler {
                 report.append(
                     ContextReport.Item(
                         kind: .cohort, text: line, stableKey: "cohort",
-                        pinned: controls.pinned("cohort")))
+                        pinned: controls.pinned("cohort")
+                    )
+                )
             }
         }
         // 서사 위치 (v5) — 회상·구술·꿈 등 시간 이동 층 안일 때만 한 줄 더.
@@ -480,7 +492,9 @@ public enum ContextAssembler {
             report.append(
                 ContextReport.Item(
                     kind: .narrative, text: line,
-                    stableKey: "narrative", pinned: controls.pinned("narrative")))
+                    stableKey: "narrative", pinned: controls.pinned("narrative")
+                )
+            )
         }
         return lines.joined(separator: "\n")
     }
@@ -518,9 +532,8 @@ public enum ContextAssembler {
         let writingInPast = position?.chrono == .before && position?.layer.isTemporalShift == true
         var allowedChronoIndices: Set<Int>?
         if writingInPast,
-            let currentScene = position?.sceneIndex
-                ?? knowledge.outline.sceneIndex(at: max(windowStart, 0))
-        {
+           let currentScene = position?.sceneIndex
+           ?? knowledge.outline.sceneIndex(at: max(windowStart, 0)) {
             let chronoOrder = knowledge.chronologicalSceneOrder()
             if let currentRank = chronoOrder.firstIndex(of: currentScene) {
                 let allowed = Set(chronoOrder.prefix(currentRank + 1))
@@ -536,11 +549,13 @@ public enum ContextAssembler {
         let cursorChapter = scenes.last(where: { $0.utf16Range.lowerBound <= windowStart })
             .map { Array($0.headingPath.prefix(2)) }
 
-        // 예산 단위 (#43) — 카운터가 있으면 토큰으로 접는다. nil이면 문자(불변).
-        func cost(_ text: String) -> Int { counter?.count(text) ?? text.count }
+        /// 예산 단위 (#43) — 카운터가 있으면 토큰으로 접는다. nil이면 문자(불변).
+        func cost(_ text: String) -> Int {
+            counter?.count(text) ?? text.count
+        }
         var budget =
             knobs.knowledgeTokenOverride
-            ?? (counter != nil ? maxKnowledgeTokens : maxKnowledgeCharacters)
+                ?? (counter != nil ? maxKnowledgeTokens : maxKnowledgeCharacters)
         var lines: [String] = []
         var reported: [ContextReport.Item] = []
 
@@ -552,19 +567,19 @@ public enum ContextAssembler {
             let currentSceneHashes = Set(
                 scenes.enumerated().compactMap { index, scene -> String? in
                     guard scene.utf16Range.lowerBound <= effectiveCursor,
-                        scene.utf16Range.upperBound > windowStart,
-                        allowedChronoIndices?.contains(index) ?? true
+                          scene.utf16Range.upperBound > windowStart,
+                          allowedChronoIndices?.contains(index) ?? true
                     else { return nil }
                     return scene.contentHash
-                })
+                }
+            )
             let flowEvents = knowledge.flowEvents(of: flowID).filter { event in
                 let key = "flow|\(event.canonicalKey)"
                 if controls.pinned(key) { return true }
                 if outsideHashes.contains(event.sceneHash) { return true }
                 guard currentSceneHashes.contains(event.sceneHash) else { return false }
                 if let quote = event.quote?.trimmingCharacters(in: .whitespacesAndNewlines),
-                    !quote.isEmpty
-                {
+                   !quote.isEmpty {
                     return window?.contains(quote) == true
                 }
                 return window == nil
@@ -581,7 +596,9 @@ public enum ContextAssembler {
                 reported.append(
                     ContextReport.Item(
                         kind: .flowEvent, text: line, jumpQuery: event.quote,
-                        stableKey: key, pinned: controls.pinned(key)))
+                        stableKey: key, pinned: controls.pinned(key)
+                    )
+                )
                 budget -= cost(line)
             }
         }
@@ -592,7 +609,8 @@ public enum ContextAssembler {
         // 담화상 가까운 쪽 — 결정적 타이브레이크라 출력이 요동치지 않는다.
         // 실제 줄 순서는 아래에서 문서 순서로 복원한다 (KV 프리픽스 보호).
         let scores = knowledge.sceneSalienceScores(
-            at: windowStart, candidates: outside.map(\.element))
+            at: windowStart, candidates: outside.map(\.element)
+        )
         let pinnedScenes = outside
             .filter { controls.pinned("scene|\($0.element.contentHash)") }
             .sorted { $0.offset < $1.offset }
@@ -624,8 +642,7 @@ public enum ContextAssembler {
             var stableKey = sceneKey
             if chapter == cursorChapter || knowledge.chapterSummariesByPath[chapterKey] == nil
                 || (!chapterFullyBeforeCursor && !controls.pinned("chapter|\(chapterKey)"))
-                || controls.pinned(sceneKey)
-            {
+                || controls.pinned(sceneKey) {
                 // 같은 장(또는 장 요약이 아직 없는 장, 또는 Pin)은 씬 해상도로.
                 guard let summary = knowledge.summariesByHash[scene.contentHash] else { continue }
                 // 씬 제목(내용 기반, v4)이 있으면 헤딩보다 그쪽이 신호가 진하다.
@@ -636,9 +653,10 @@ public enum ContextAssembler {
             } else {
                 // 이전 장은 장 해상도 한 줄로 — 장 하나당 한 번만.
                 guard coveredChapters.insert(chapterKey).inserted,
-                    controls.allows("chapter|\(chapterKey)")
+                      controls.allows("chapter|\(chapterKey)"),
+                      let chapterSummary = knowledge.chapterSummariesByPath[chapterKey]
                 else { continue }
-                line = "\(chapterKey): \(knowledge.chapterSummariesByPath[chapterKey]!)"
+                line = "\(chapterKey): \(chapterSummary)"
                 kind = .chapterSummary
                 stableKey = "chapter|\(chapterKey)"
             }
@@ -648,9 +666,11 @@ public enum ContextAssembler {
             picked.append(
                 (line,
                  ContextReport.Item(
-                    kind: kind, text: line,
-                    jumpUTF16: scene.utf16Range.lowerBound,
-                    stableKey: stableKey, pinned: controls.pinned(stableKey))))
+                     kind: kind, text: line,
+                     jumpUTF16: scene.utf16Range.lowerBound,
+                     stableKey: stableKey, pinned: controls.pinned(stableKey)
+                 ))
+            )
             budget -= cost(line)
         }
         // 문서 순서 복원 — 씬 시작 위치로 정렬 (Pin 우선 수집과 무관하게 안정 출력).
@@ -668,15 +688,16 @@ public enum ContextAssembler {
         let workEvidenceComplete =
             !scenes.isEmpty && scenes.allSatisfy { $0.utf16Range.upperBound <= effectiveCursor }
         if let work = knowledge.workSummary, controls.allows("work"),
-            (workEvidenceComplete && !writingInPast) || controls.pinned("work")
-        {
+           (workEvidenceComplete && !writingInPast) || controls.pinned("work") {
             let line = "지난 줄거리: \(work)"
             if cost(line) + 1 <= budget {
                 lines.append(line)
                 reported.append(
                     ContextReport.Item(
                         kind: .workSummary, text: line,
-                        stableKey: "work", pinned: controls.pinned("work")))
+                        stableKey: "work", pinned: controls.pinned("work")
+                    )
+                )
             }
         }
         report.append(contentsOf: reported)
@@ -726,30 +747,28 @@ public enum ContextAssembler {
 
         var line = "지금 대화 중 — 다음 발화: \(speaker)"
         if let addressee = name(addresseeID),
-            let usage = knowledge.honorific(from: speakerID, to: addresseeID, before: cursor)
-        {
+           let usage = knowledge.honorific(from: speakerID, to: addresseeID, before: cursor) {
             line += " (\(addressee)에게 \(usage.rawValue))"
         } else if let profile = knowledge.speechProfile(of: speakerID, before: cursor),
-            let base = profile.defaultPoliteness
-        {
+                  let base = profile.defaultPoliteness {
             line += " (\(base.rawValue) 기본)"
         }
         if let profile = knowledge.speechProfile(of: speakerID, before: cursor),
-            !profile.examples.isEmpty
-        {
+           !profile.examples.isEmpty {
             let examples = profile.examples.map { "\"\($0)\"" }.joined(separator: " ")
             line += " · \(speaker) 말투 예: \(examples)"
         }
         report.append(ContextReport.Item(kind: .dialogue, text: line, stableKey: "dialogue"))
         // 화자→청자 관계 (v4) — 대사 어조의 핵심 신호. 커서 이전 마지막 관계.
         if let addressee = name(addresseeID),
-            let relation = knowledge.relation(from: speakerID, to: addresseeID, before: cursor)
-        {
+           let relation = knowledge.relation(from: speakerID, to: addresseeID, before: cursor) {
             let relationLine = "\(speaker)→\(addressee) 관계: \(relation.value)"
             report.append(
                 ContextReport.Item(
                     kind: .relation, text: relationLine, jumpQuery: relation.quote,
-                    stableKey: "relation|\(speakerID.uuidString)|\(addresseeID.uuidString)"))
+                    stableKey: "relation|\(speakerID.uuidString)|\(addresseeID.uuidString)"
+                )
+            )
             line += "\n" + relationLine
         }
         return line
@@ -781,7 +800,8 @@ public enum ContextAssembler {
         var report: [ContextReport.Item] = []
         return headerText(
             document: document, window: window, knowledge: knowledge,
-            windowStart: windowStart, report: &report)
+            windowStart: windowStart, report: &report
+        )
     }
 
     /// 헤더 예산 단위 — 카운터가 있으면 토큰 상한, 없으면 문자 상한 (#43).
@@ -809,8 +829,7 @@ public enum ContextAssembler {
         let title = document.title.trimmingCharacters(in: .whitespacesAndNewlines)
         if !title.isEmpty { meta.append("제목: \(title)") }
         if let genre = document.genre?.trimmingCharacters(in: .whitespacesAndNewlines),
-            !genre.isEmpty
-        {
+           !genre.isEmpty {
             meta.append("장르: \(genre)")
         }
         // "소설"이라는 신호 자체가 몇 토큰으로 톤을 바꾼다
@@ -818,7 +837,8 @@ public enum ContextAssembler {
         meta.append("종류: 소설")
         let metaLine = meta.joined(separator: " · ")
         lines.append(
-            (metaLine, [ContextReport.Item(kind: .meta, text: metaLine, stableKey: "meta")]))
+            (metaLine, [ContextReport.Item(kind: .meta, text: metaLine, stableKey: "meta")])
+        )
 
         // 회상 집필 중의 인물 앎은 담화 위치가 아니라 **작품 내 시간**으로 접는다
         // (요구사항 §14·§30) — 그 시점의 인물이 모르는 것은 카드에도 없어야 한다.
@@ -827,13 +847,13 @@ public enum ContextAssembler {
 
         for card in selectCards(
             from: document.characters, window: window, controls: controls,
-            maxCards: knobs.maxCardsOverride ?? Self.maxCards)
-        {
+            maxCards: knobs.maxCardsOverride ?? Self.maxCards
+        ) {
             guard controls.allows("card|\(card.id.uuidString)") else { continue }
             let aliases = aliasList(card)
             let name =
                 aliases.isEmpty
-                ? card.name : "\(card.name)(\(aliases.joined(separator: "·")))"
+                    ? card.name : "\(card.name)(\(aliases.joined(separator: "·")))"
             var rawNoteParts: [String] = []
             let trimmedNote = card.note
                 .replacingOccurrences(of: "\n", with: " ")
@@ -845,7 +865,7 @@ public enum ContextAssembler {
                 ("동기", card.motivation),
                 ("목표", card.goal),
                 ("갈등", card.conflict),
-                ("변화", card.epiphany),
+                ("변화", card.epiphany)
             ]
             for (label, raw) in arcParts {
                 guard let value = raw?
@@ -867,7 +887,8 @@ public enum ContextAssembler {
             var cardItems: [ContextReport.Item] = [
                 ContextReport.Item(
                     kind: .card, text: pieces[0],
-                    stableKey: cardKey, pinned: controls.pinned(cardKey))
+                    stableKey: cardKey, pinned: controls.pinned(cardKey)
+                )
             ]
             // 상태@커서 (PLAN §7 카드 스키마, §8 `state_at`) — 창 시작 시점까지의
             // 델타를 접은 결과를 **산문 절**로 편다. 일관성 > 유창성(CLAUDE.md §3)
@@ -883,7 +904,9 @@ public enum ContextAssembler {
                         cardItems.append(
                             ContextReport.Item(
                                 kind: .state, text: "\(card.name) \(rendered)",
-                                stableKey: "state|\(card.id.uuidString)"))
+                                stableKey: "state|\(card.id.uuidString)"
+                            )
+                        )
                     }
                 }
                 // 앎@커서 (v4, 요구사항 §11·§16) — 그 시점까지 이 인물이 가진
@@ -892,10 +915,10 @@ public enum ContextAssembler {
                 // 시간 기준** (요구사항 §14·§30) — 그때의 인물은 미래의 앎이 없다.
                 let known =
                     writingInPast
-                    ? position?.sceneIndex.map {
-                        knowledge.knowledgeChrono(of: card.id, atSceneIndex: $0, before: windowStart)
-                    } ?? knowledge.knowledgeChrono(of: card.id, atSceneContaining: windowStart)
-                    : knowledge.knowledge(of: card.id, before: windowStart)
+                        ? position?.sceneIndex.map {
+                            knowledge.knowledgeChrono(of: card.id, atSceneIndex: $0, before: windowStart)
+                        } ?? knowledge.knowledgeChrono(of: card.id, atSceneContaining: windowStart)
+                        : knowledge.knowledge(of: card.id, before: windowStart)
                 if !known.isEmpty, controls.allows("knowledge|\(card.id.uuidString)") {
                     let facts = known.suffix(maxKnowledgeFactsPerCard)
                         .map { knowledgeProse(name: card.name, delta: $0) }
@@ -906,15 +929,16 @@ public enum ContextAssembler {
                             kind: .knowledge,
                             text: facts.joined(separator: " "),
                             jumpQuery: known.last?.quote,
-                            stableKey: "knowledge|\(card.id.uuidString)"))
+                            stableKey: "knowledge|\(card.id.uuidString)"
+                        )
+                    )
                 }
             }
             // 커서가 이미 보고 있는 사건은 붙이지 않는다 — C 창에 원문이 그대로
             // 있는데 요약을 겹쳐 넣으면 토큰만 쓴다 (`lastAppearance`가 창 밖
             // 사건만 돌려주므로 이 조건은 질의에서 이미 성립).
             if let recent = knowledge?.lastAppearance(of: card.id, before: windowStart),
-                controls.allows("recent|\(card.id.uuidString)")
-            {
+               controls.allows("recent|\(card.id.uuidString)") {
                 let summary = String(recent.summary.prefix(maxRecentEventCharacters))
                 let piece = "최근에 \(KoreanProse.terminated(summary))"
                 pieces.append(piece)
@@ -922,7 +946,9 @@ public enum ContextAssembler {
                     ContextReport.Item(
                         kind: .recentEvent, text: "\(card.name): \(piece)",
                         jumpQuery: recent.quote,
-                        stableKey: "recent|\(card.id.uuidString)"))
+                        stableKey: "recent|\(card.id.uuidString)"
+                    )
+                )
             }
             lines.append((pieces.joined(separator: " "), cardItems))
         }
@@ -956,7 +982,7 @@ public enum ContextAssembler {
     ) -> [String] {
         StateDelta.Field.allCases.compactMap { field -> String? in
             guard let value = state[field]?.trimmingCharacters(in: .whitespacesAndNewlines),
-                !value.isEmpty
+                  !value.isEmpty
             else { return nil }
             switch field {
             case .vitality:
@@ -965,7 +991,7 @@ public enum ContextAssembler {
                 }
                 // 생존·건강 같은 기본값은 말할 가치가 없다 — 토큰당 품질.
                 guard !value.contains("생존"), !value.contains("건강"),
-                    !value.contains("무사")
+                      !value.contains("무사")
                 else { return nil }
                 return "몸은 \(KoreanProse.copula(value))."
             case .location:
@@ -989,12 +1015,11 @@ public enum ContextAssembler {
     /// 오해(misbelieves)는 "잘못 믿고 있다"로 렌더링해 모델이 그 사실을 진실로
     /// 흡수하는 것을 막는다 (일관성 > 유창성, CLAUDE.md §3).
     package static func knowledgeProse(name: String, delta: KnowledgeDelta) -> String {
-        let attitude: String
-        switch delta.stance {
-        case .knows: attitude = "알고 있다"
-        case .suspects: attitude = "의심한다"
-        case .misbelieves: attitude = "잘못 믿고 있다"
-        case .hides: attitude = "숨기고 있다"
+        let attitude: String = switch delta.stance {
+        case .knows: "알고 있다"
+        case .suspects: "의심한다"
+        case .misbelieves: "잘못 믿고 있다"
+        case .hides: "숨기고 있다"
         }
         return "\(KoreanProse.topic(name)) \(attitude) — \(KoreanProse.terminated(delta.fact))"
     }
@@ -1020,8 +1045,7 @@ public enum ContextAssembler {
         if picked.count < limit {
             for card in valid where !picked.contains(where: { $0.id == card.id }) {
                 if window.contains(card.name)
-                    || aliasList(card).contains(where: { window.contains($0) })
-                {
+                    || aliasList(card).contains(where: { window.contains($0) }) {
                     picked.append(card)
                     if picked.count >= limit { break }
                 }
@@ -1047,10 +1071,10 @@ public enum ContextAssembler {
     // MARK: - instruct 프롬프트 (엔진에서 이관 — 프롬프트의 단일 소유자는 조립기)
 
     package static let instructSystem = """
-        너는 글쓰기 자동완성 엔진이다. 사용자가 쓰던 글의 마지막 부분을 받아, \
-        그 마지막 글자 바로 뒤에 자연스럽게 이어질 짧은 다음 구절(최대 한 문장)을 \
-        출력한다. 설명·인사·따옴표·머리말 없이 이어질 본문만 출력한다.
-        """
+    너는 글쓰기 자동완성 엔진이다. 사용자가 쓰던 글의 마지막 부분을 받아, \
+    그 마지막 글자 바로 뒤에 자연스럽게 이어질 짧은 다음 구절(최대 한 문장)을 \
+    출력한다. 설명·인사·따옴표·머리말 없이 이어질 본문만 출력한다.
+    """
 
     package static func instructUser(prefix: String) -> String {
         """

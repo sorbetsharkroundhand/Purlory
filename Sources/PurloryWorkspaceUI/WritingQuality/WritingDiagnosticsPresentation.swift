@@ -1,17 +1,20 @@
 import CryptoKit
 import Foundation
-import PurloryFoundation
 import PurloryDocumentEngine
+import PurloryFoundation
 import PurloryIntelligence
 
 /// Prepared values only: presentation never owns analysis, source scanning or navigation.
 enum WritingDiagnosticsPresentation {
     enum Operation { case apply(Int), intentional, disableRule, learnWord(String) }
-    struct Binding { let action: MarginAction; let operation: Operation }
+    struct Binding { let action: MarginAction
+        let operation: Operation
+    }
 
     static func insights(from state: WritingDiagnosticsState) -> [MarginInsight] {
         state.findings.compactMap { insight(for: $0) }
     }
+
     static func insight(for finding: WritingDiagnosticsFinding) -> MarginInsight? {
         let diagnostic = finding.diagnostic
         guard diagnostic.severity != .info || !diagnostic.alternatives.isEmpty,
@@ -21,10 +24,17 @@ enum WritingDiagnosticsPresentation {
         }
         var message = diagnostic.message
         if let reason = diagnostic.reason, !reason.isEmpty, reason != message { message += "\n" + reason }
-        return MarginInsight(id: "writing-quality:" + finding.id, kind: .writingQuality, title: title(for: diagnostic.kind),
-            message: message, evidence: [finding.evidence] + finding.relatedEvidence,
-            confidence: diagnostic.confidence, actions: bindings(for: finding).map(\.action))
+        return MarginInsight(
+            id: "writing-quality:" + finding.id,
+            kind: .writingQuality,
+            title: title(for: diagnostic.kind),
+            message: message,
+            evidence: [finding.evidence] + finding.relatedEvidence,
+            confidence: diagnostic.confidence,
+            actions: bindings(for: finding).map(\.action)
+        )
     }
+
     static func bindings(for finding: WritingDiagnosticsFinding) -> [Binding] {
         var values: [Binding] = []
         let stamp = finding.stamp
@@ -38,12 +48,21 @@ enum WritingDiagnosticsPresentation {
         updateHasher(&baseHasher, string: stamp.providerRevision)
         updateHasher(&baseHasher, uint64: UInt64(bitPattern: Int64(stamp.ruleRevision)))
         updateHasher(&baseHasher, string: stamp.windowDigest)
-        func add(_ operation: Operation, verb: String, payload: String = "", kind: MarginAction.Kind = .custom, title: String) {
+        func add(
+            _ operation: Operation,
+            verb: String,
+            payload: String = "",
+            kind: MarginAction.Kind = .custom,
+            title: String
+        ) {
             var hasher = baseHasher
             updateHasher(&hasher, string: verb)
             updateHasher(&hasher, string: payload)
             let digest = hexString(hasher.finalize())
-            values.append(.init(action: .init(id: "writing-action:" + digest, kind: kind, title: title), operation: operation))
+            values.append(.init(
+                action: .init(id: "writing-action:" + digest, kind: kind, title: title),
+                operation: operation
+            ))
         }
         for (index, alternative) in finding.diagnostic.alternatives.enumerated() {
             add(.apply(index), verb: "apply", payload: alternative, title: "‘\(alternative)’로 고치기")
@@ -57,9 +76,11 @@ enum WritingDiagnosticsPresentation {
         }
         return values
     }
+
     private static func updateHasher(_ hasher: inout SHA256, uint64 value: UInt64) {
         withUnsafeBytes(of: value.littleEndian) { hasher.update(bufferPointer: $0) }
     }
+
     private static func updateHasher(_ hasher: inout SHA256, string value: String) {
         var utf8 = value
         utf8.withUTF8 { buffer in
@@ -67,6 +88,7 @@ enum WritingDiagnosticsPresentation {
             hasher.update(bufferPointer: UnsafeRawBufferPointer(buffer))
         }
     }
+
     private static func hexString(_ digest: SHA256Digest) -> String {
         let hex: StaticString = "0123456789abcdef"
         return String(unsafeUninitializedCapacity: 64) { out in
@@ -81,12 +103,15 @@ enum WritingDiagnosticsPresentation {
             return 64
         }
     }
+
     static func learnableWord(_ original: String) -> String? {
         let word = original.precomposedStringWithCanonicalMapping
         let allowed = CharacterSet.letters.union(.nonBaseCharacters).union(.decimalDigits)
-        guard !word.isEmpty, word.utf16.count <= 128, word.unicodeScalars.allSatisfy({ allowed.contains($0) }) else { return nil }
+        guard !word.isEmpty, word.utf16.count <= 128,
+              word.unicodeScalars.allSatisfy({ allowed.contains($0) }) else { return nil }
         return word
     }
+
     private static func title(for kind: WritingDiagnosticKind) -> String {
         switch kind {
         case .spelling: "맞춤법"

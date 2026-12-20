@@ -1,11 +1,11 @@
-@testable import PurloryIntelligence
-@testable import PurloryStorage
 import AppKit
 import CryptoKit
 import Darwin
-import XCTest
 @testable import PurloryCore
+@testable import PurloryIntelligence
+@testable import PurloryStorage
 @testable import PurloryWorkspaceUI
+import XCTest
 
 /// Synthetic AppKit measurements; native event-to-idle/IME and actual paint are owner checks.
 @MainActor
@@ -18,8 +18,9 @@ final class LongDocumentRenderMeasurementTests: XCTestCase {
         let container = NSTextContainer(containerSize: NSSize(width: 600, height: CGFloat.greatestFiniteMagnitude))
         container.widthTracksTextView = true
         let storage = NSTextStorage(), manager = NSLayoutManager()
-        manager.addTextContainer(container); storage.addLayoutManager(manager)
-        let view = BlockTextView(frame: NSRect(x: 0, y: 0, width: 600, height: 4_000), textContainer: container)
+        manager.addTextContainer(container)
+        storage.addLayoutManager(manager)
+        let view = BlockTextView(frame: NSRect(x: 0, y: 0, width: 600, height: 4000), textContainer: container)
         view.textStorage?.delegate = view
         view.projectAssetCatalog = ProjectAssetCatalog(projectID: WritingProjectID(), verifiedAssets: fixture.assets)
         let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 600, height: 600))
@@ -41,7 +42,7 @@ final class LongDocumentRenderMeasurementTests: XCTestCase {
         view.setSelectedRange(NSRange(location: caret, length: 0))
         var typing: [Double] = [], scrolling: [Double] = [], full: [Double] = []
         var typingParagraphs: [Int] = [], scrollParagraphs: [Int] = []
-        for _ in 0..<40 {
+        for _ in 0 ..< 40 {
             typing.append(elapsed {
                 view.insertText("글", replacementRange: view.selectedRange())
                 _ = view.serialize()
@@ -51,7 +52,7 @@ final class LongDocumentRenderMeasurementTests: XCTestCase {
             XCTAssertLessThan(view.lastMediaRenderParagraphCount, paragraphCount / 10)
             XCTAssertEqual(view.mediaIndexBuildCount, buildCount)
         }
-        for index in 0..<40 {
+        for index in 0 ..< 40 {
             scrolling.append(elapsed {
                 let y = max(0, view.frame.height - 600) * CGFloat(index) / 39
                 scroll.contentView.scroll(to: NSPoint(x: 0, y: y))
@@ -61,37 +62,45 @@ final class LongDocumentRenderMeasurementTests: XCTestCase {
             scrollParagraphs.append(view.lastMediaRenderParagraphCount)
             XCTAssertLessThan(view.lastMediaRenderParagraphCount, paragraphCount / 10)
         }
-        for _ in 0..<10 { full.append(elapsed { view.refreshRenderedBlocks(forceRender: true) }) }
+        for _ in 0 ..< 10 {
+            full.append(elapsed { view.refreshRenderedBlocks(forceRender: true) })
+        }
         XCTAssertEqual(view.lastMediaRenderParagraphCount, paragraphCount)
         let report = Report(fixtureVersion: 1, bodySHA256: digest(Data(fixture.body.utf8)),
-            assetSHA256: fixture.assets.mapValues(digest), characters: fixture.body.count,
-            sourceUTF16: (fixture.body as NSString).length, paragraphs: paragraphCount,
-            imageCount: 50, mathCount: 50, imagePixels: [2048, 1024],
-            os: ProcessInfo.processInfo.operatingSystemVersionString,
-            physicalMemoryBytes: ProcessInfo.processInfo.physicalMemory,
-            loadMs: loadMs, firstVisibleRenderReadinessMs: firstVisibleMs,
-            typingMs: typing, scrollMs: scrolling, fullRenderMs: full,
-            typingP95Ms: p95(typing), scrollP95Ms: p95(scrolling), fullRenderP95Ms: p95(full),
-            typingParagraphs: typingParagraphs, scrollParagraphs: scrollParagraphs,
-            processLifetimePeakPhysicalBytes: processPeak())
-        let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+                            assetSHA256: fixture.assets.mapValues(digest), characters: fixture.body.count,
+                            sourceUTF16: (fixture.body as NSString).length, paragraphs: paragraphCount,
+                            imageCount: 50, mathCount: 50, imagePixels: [2048, 1024],
+                            os: ProcessInfo.processInfo.operatingSystemVersionString,
+                            physicalMemoryBytes: ProcessInfo.processInfo.physicalMemory,
+                            loadMs: loadMs, firstVisibleRenderReadinessMs: firstVisibleMs,
+                            typingMs: typing, scrollMs: scrolling, fullRenderMs: full,
+                            typingP95Ms: p95(typing), scrollP95Ms: p95(scrolling), fullRenderP95Ms: p95(full),
+                            typingParagraphs: typingParagraphs, scrollParagraphs: scrollParagraphs,
+                            processLifetimePeakPhysicalBytes: processPeak())
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         if let path = ProcessInfo.processInfo.environment["PURLORY_RENDER_REPORT_PATH"] {
             try encoder.encode(report).write(to: URL(fileURLWithPath: path), options: .withoutOverwriting)
         }
-        print("Synthetic render: typing p95 \(report.typingP95Ms)ms, scroll p95 \(report.scrollP95Ms)ms, full p95 \(report.fullRenderP95Ms)ms")
+        print(
+            "Synthetic render: typing p95 \(report.typingP95Ms)ms, scroll p95 \(report.scrollP95Ms)ms, full p95 \(report.fullRenderP95Ms)ms"
+        )
     }
 
     private func makeFixture() throws -> (body: String, assets: [String: Data]) {
         var body = "", assets: [String: Data] = [:]
         let prose = String(String(repeating: "한글🙂 이야기가 이어지는 합성 원고입니다. ", count: 5).prefix(97)) + "\n"
-        for index in 0..<100 {
+        for index in 0 ..< 100 {
             body += String(repeating: prose, count: 30)
             if index % 2 == 0 {
                 let reference = "images/fixture-\(index).png"
                 assets[reference] = try autoreleasepool {
                     let rep = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 2048,
-                        pixelsHigh: 1024, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
-                        isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+                                                             pixelsHigh: 1024, bitsPerSample: 8, samplesPerPixel: 4,
+                                                             hasAlpha: true,
+                                                             isPlanar: false, colorSpaceName: .deviceRGB,
+                                                             bytesPerRow: 0,
+                                                             bitsPerPixel: 0))
                     let context = try XCTUnwrap(NSGraphicsContext(bitmapImageRep: rep))
                     NSGraphicsContext.saveGraphicsState()
                     defer { NSGraphicsContext.restoreGraphicsState() }
@@ -113,24 +122,28 @@ final class LongDocumentRenderMeasurementTests: XCTestCase {
         work()
         return Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000
     }
-    // Match the editor's existing noteKeystroke percentile convention.
+
+    /// Match the editor's existing noteKeystroke percentile convention.
     private func p95(_ samples: [Double]) -> Double {
         let sorted = samples.sorted()
         return sorted[min(sorted.count - 1, Int(Double(sorted.count) * 0.95))]
     }
+
     private func digest(_ data: Data) -> String {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
-    // Same process-lifetime physical-footprint definition as #179/PurloryBench.
+
+    /// Same process-lifetime physical-footprint definition as #179/PurloryBench.
     private func processPeak() -> UInt64? {
         var usage = rusage_info_v4()
         let status = withUnsafeMutablePointer(to: &usage) {
-            $0.withMemoryRebound(to: Optional<UnsafeMutableRawPointer>.self, capacity: 1) {
+            $0.withMemoryRebound(to: UnsafeMutableRawPointer?.self, capacity: 1) {
                 proc_pid_rusage(getpid(), RUSAGE_INFO_V4, $0)
             }
         }
         return status == 0 ? usage.ri_lifetime_max_phys_footprint : nil
     }
+
     private struct Report: Encodable {
         let fixtureVersion: Int
         let bodySHA256: String

@@ -1,18 +1,17 @@
 import Foundation
 import PurloryFoundation
 
-/// Deterministic single-line inline/display delimiter scanner. No inference or
-/// disk work; multiline display ownership remains with the editor and export.
-///
-/// 오인 방지 규칙 (Pandoc·cmark-gfm 수식 확장의 관습을 따른다):
-/// - 이스케이프 `\$`는 구분자가 아니다 — 가격 강조 `\~\$5\~` 같은 원문 보존.
-/// - 여는 `$` 뒤에 공백·탭이 오면 수식이 아니다 — "$ 5"는 문장 부호다.
-/// - 닫는 `$` 앞에 공백이 오면 안 되고, **바로 뒤에 숫자가 오면 안 된다** —
-///   "5달러와 10달러($5와 $10)"처럼 통화 두 개가 한 쌍으로 뭉치는 것을 막는다.
-/// - 내용은 비어 있으면 안 되고, 안에 `$`(display 시작)를 못 넣는다.
+// Deterministic single-line inline/display delimiter scanner. No inference or
+// disk work; multiline display ownership remains with the editor and export.
+//
+// 오인 방지 규칙 (Pandoc·cmark-gfm 수식 확장의 관습을 따른다):
+// - 이스케이프 `\$`는 구분자가 아니다 — 가격 강조 `\~\$5\~` 같은 원문 보존.
+// - 여는 `$` 뒤에 공백·탭이 오면 수식이 아니다 — "$ 5"는 문장 부호다.
+// - 닫는 `$` 앞에 공백이 오면 안 되고, **바로 뒤에 숫자가 오면 안 된다** —
+//   "5달러와 10달러($5와 $10)"처럼 통화 두 개가 한 쌍으로 뭉치는 것을 막는다.
+// - 내용은 비어 있으면 안 되고, 안에 `$`(display 시작)를 못 넣는다.
 
 package enum MathScanner {
-
     private static let dollar: unichar = 36
     private static let backslash: unichar = 92
     private static let newline: unichar = 10
@@ -61,7 +60,7 @@ package enum MathScanner {
                 if !inSkipped(NSRange(location: i, length: 2), skips),
                    let region = scanDisplay(ns, from: i, skipping: skips) {
                     result.append(region)
-                    i = region.range.upperBound - 1  // 루프의 += 1과 합쳐 다음 문자부터
+                    i = region.range.upperBound - 1 // 루프의 += 1과 합쳐 다음 문자부터
                 } else {
                     // An incomplete or partially skipped display opener still owns both dollars.
                     i += 1
@@ -90,11 +89,11 @@ package enum MathScanner {
         let skips = normalizedSkips(skipRanges)
         var result: [Region] = []
         var i = 0
-        var nextYield = 2_048
+        var nextYield = 2048
         while i < length {
             if i >= nextYield {
                 guard await checkpoint() else { return nil }
-                nextYield = i + 2_048
+                nextYield = i + 2048
             }
             defer { i += 1 }
             guard character(ns, i) == dollar, !inSkipped(NSRange(location: i, length: 1), skips)
@@ -143,7 +142,9 @@ package enum MathScanner {
             let ch = character(ns, j)
             if ch == newline || ch == atomChar { break }
             if ch == dollar {
-                if j > 0, character(ns, j - 1) == backslash { j -= 1; continue }
+                if j > 0, character(ns, j - 1) == backslash { j -= 1
+                    continue
+                }
                 open = j
                 break
             }
@@ -151,7 +152,7 @@ package enum MathScanner {
         }
         guard open >= minOpen else { return nil }
         if open > 0, character(ns, open - 1) == dollar,
-            (open < 2 || character(ns, open - 2) != backslash) {
+           (open < 2 || character(ns, open - 2) != backslash) {
             // Adjacent dollars may belong to display or to two inline formulas.
             // Resolve only this ambiguity with the shared scanner; ordinary
             // inline typing retains its bounded backward search.
@@ -175,7 +176,7 @@ package enum MathScanner {
         }
         var alreadyNormalized = skipRanges[0].length > 0
         if alreadyNormalized {
-            for idx in 1..<skipRanges.count {
+            for idx in 1 ..< skipRanges.count {
                 if skipRanges[idx].length <= 0 || skipRanges[idx - 1].upperBound > skipRanges[idx].location {
                     alreadyNormalized = false
                     break
@@ -259,15 +260,17 @@ package enum MathScanner {
             let ch = character(ns, j)
             if ch == dollar {
                 // 이스케이프된 달러는 내용의 일부 — 건너뛴다.
-                if j > open + 1, character(ns, j - 1) == backslash { j += 1; continue }
+                if j > open + 1, character(ns, j - 1) == backslash { j += 1
+                    continue
+                }
                 close = j
                 break
             }
             if ch == tick {
-                return nil  // 인라인 코드가 먼저 끊는다 — `$a `b` c$`는 수식이 아니다
+                return nil // 인라인 코드가 먼저 끊는다 — `$a `b` c$`는 수식이 아니다
             }
             if ch == atomChar {
-                return nil  // 기존 원자를 끼고 새 쌍을 만들지 않는다
+                return nil // 기존 원자를 끼고 새 쌍을 만들지 않는다
             }
             j += 1
         }
@@ -275,11 +278,12 @@ package enum MathScanner {
         if character(ns, close - 1) == space || character(ns, close - 1) == tab { return nil }
         // 닫는 `$` 뒤 숫자 — "$5와 $10"의 두 번째 $ 쌍을 통화로 판정.
         let after = character(ns, close + 1)
-        if after >= 48 && after <= 57 { return nil }
+        if after >= 48, after <= 57 { return nil }
         let latex = ns.substring(with: NSRange(location: open + 1, length: close - open - 1))
         return Region(
             kind: .inlineText, range: NSRange(location: open, length: close - open + 1),
-            latex: latex)
+            latex: latex
+        )
     }
 
     /// `$$…$$` — 같은 줄에서 짝이 닫혀야 한다. 내용이 곧장 붙든(`$$x$$`)
@@ -297,7 +301,9 @@ package enum MathScanner {
                 return nil
             }
             if character(ns, j) == dollar, character(ns, j + 1) == dollar {
-                if j > open + 2, character(ns, j - 1) == backslash { j += 1; continue }
+                if j > open + 2, character(ns, j - 1) == backslash { j += 1
+                    continue
+                }
                 close = j
                 break
             }
@@ -309,6 +315,7 @@ package enum MathScanner {
         guard !latex.isEmpty else { return nil }
         return Region(
             kind: .displayLine,
-            range: NSRange(location: open, length: close - open + 2), latex: latex)
+            range: NSRange(location: open, length: close - open + 2), latex: latex
+        )
     }
 }

@@ -1,9 +1,9 @@
 import Combine
 import Foundation
-import PurloryKoreanBackend
 import PurloryFoundation
 import PurloryInference
 import PurloryIntelligence
+import PurloryKoreanBackend
 
 /// App-owned offline diagnostics lifetime; the native model remains lazy until admitted work.
 @MainActor
@@ -20,19 +20,36 @@ public final class WritingDiagnosticsRuntime: ObservableObject {
     private var workspaceBinding: WritingDiagnosticsWorkspaceBinding?
     @Published private(set) var actionMessage: String?
 
-    public convenience init() { self.init(observeEnergy: true) }
-    convenience init(observeEnergy: Bool) {
-        self.init(worker: KoreanNativeWorker(resources: KoreanNativeWorker.bundledResourcesURL), observeEnergy: observeEnergy)
+    public convenience init() {
+        self.init(observeEnergy: true)
     }
-    init(worker: KoreanNativeWorker, observeEnergy: Bool, clock: any WritingDiagnosticsClock = ContinuousWritingDiagnosticsClock()) {
+
+    convenience init(observeEnergy: Bool) {
+        self.init(
+            worker: KoreanNativeWorker(resources: KoreanNativeWorker.bundledResourcesURL),
+            observeEnergy: observeEnergy
+        )
+    }
+
+    init(
+        worker: KoreanNativeWorker,
+        observeEnergy: Bool,
+        clock: any WritingDiagnosticsClock = ContinuousWritingDiagnosticsClock()
+    ) {
         self.worker = worker
-        let reader = WritingRuntimeSnapshotReader(); self.reader = reader
+        let reader = WritingRuntimeSnapshotReader()
+        self.reader = reader
         let provider = KoreanDiagnosticsProvider(morphology: KoreanMorphology(worker: worker))
         controller = WritingDiagnosticsController(engine: WritingDiagnosticsEngine(providers: [provider]), clock: clock,
-            currentSnapshot: { reader.current() }, ruleRevision: KoreanDiagnosticsProvider.ruleRevision, reportProvider: provider)
+                                                  currentSnapshot: { reader.current() },
+                                                  ruleRevision: KoreanDiagnosticsProvider.ruleRevision,
+                                                  reportProvider: provider)
         controller.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &observations)
         if observeEnergy {
-            let names: [Notification.Name] = [.NSProcessInfoPowerStateDidChange, ProcessInfo.thermalStateDidChangeNotification]
+            let names: [Notification.Name] = [
+                .NSProcessInfoPowerStateDidChange,
+                ProcessInfo.thermalStateDidChangeNotification
+            ]
             for name in names {
                 NotificationCenter.default.publisher(for: name).sink { [weak self] _ in
                     Task { @MainActor in self?.refreshEnergyPolicy() }
@@ -41,32 +58,52 @@ public final class WritingDiagnosticsRuntime: ObservableObject {
             refreshEnergyPolicy()
         }
     }
-    func configure(currentSnapshot: @escaping @MainActor () -> ProjectDocumentSnapshot?) { reader.provider = currentSnapshot }
+
+    func configure(currentSnapshot: @escaping @MainActor () -> ProjectDocumentSnapshot?) {
+        reader.provider = currentSnapshot
+    }
+
     func connect(session: ProjectSession, editorBridge: ProjectEditorBridge, livingMargin: LivingMarginModel,
                  spatial: SpatialWorkspaceController? = nil, settings: CompletionSettings? = nil) {
         guard !terminated else { return }
         configure(currentSnapshot: { [weak session] in session?.selectedDocumentSnapshot })
-        if let workspaceBinding, workspaceBinding.matches(session: session, bridge: editorBridge, margin: livingMargin) {
+        if let workspaceBinding,
+           workspaceBinding.matches(session: session, bridge: editorBridge, margin: livingMargin) {
             workspaceBinding.configurePresentation(spatial: spatial, settings: settings)
-            workspaceBinding.refresh(); return
+            workspaceBinding.refresh()
+            return
         }
         workspaceBinding?.stop()
-        let binding = WritingDiagnosticsWorkspaceBinding(controller: controller, session: session, bridge: editorBridge, margin: livingMargin,
-            spatial: spatial, settings: settings)
-        workspaceBinding = binding; binding.connect()
+        let binding = WritingDiagnosticsWorkspaceBinding(
+            controller: controller,
+            session: session,
+            bridge: editorBridge,
+            margin: livingMargin,
+            spatial: spatial,
+            settings: settings
+        )
+        workspaceBinding = binding
+        binding.connect()
     }
+
     func configurePresentation(spatial: SpatialWorkspaceController? = nil, settings: CompletionSettings? = nil) {
         workspaceBinding?.configurePresentation(spatial: spatial, settings: settings)
     }
+
     func flushActiveParagraphQuietWindow() {
         workspaceBinding?.flushActiveParagraphQuietWindow()
     }
-    func waitForPresentation() async { await workspaceBinding?.waitForPublication() }
+
+    func waitForPresentation() async {
+        await workspaceBinding?.waitForPublication()
+    }
+
     func navigateMarginEvidence(insightID: String, evidence: EvidenceAnchor, requests: ProjectEditorRequests) -> Bool {
         let succeeded = workspaceBinding?.navigate(insightID: insightID, evidence: evidence, requests: requests) == true
         actionMessage = succeeded ? nil : "원문 위치를 확인할 수 없어요. 새 제안을 확인해 주세요."
         return succeeded
     }
+
     @discardableResult
     func performMarginAction(insightID: String, action: MarginAction) throws -> WritingCorrectionResult? {
         guard let workspaceBinding else { throw WritingDiagnosticsActionError.stale }
@@ -86,14 +123,29 @@ public final class WritingDiagnosticsRuntime: ObservableObject {
             throw error
         }
     }
-    func retry() { actionMessage = nil; controller.retry() }
-    func setForegroundBusy(_ busy: Bool) { guard !terminated else { return }; controller.setForegroundBusy(busy) }
+
+    func retry() {
+        actionMessage = nil
+        controller.retry()
+    }
+
+    func setForegroundBusy(_ busy: Bool) {
+        guard !terminated else { return }
+        controller.setForegroundBusy(busy)
+    }
+
     func setEnergyPolicy(thermal: ProcessInfo.ThermalState, lowPower: Bool) {
-        guard !terminated else { return }; controller.setEnergyPolicy(thermal: thermal, lowPower: lowPower)
+        guard !terminated else { return }
+        controller.setEnergyPolicy(thermal: thermal, lowPower: lowPower)
     }
+
     private func refreshEnergyPolicy() {
-        setEnergyPolicy(thermal: ProcessInfo.processInfo.thermalState, lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled)
+        setEnergyPolicy(
+            thermal: ProcessInfo.processInfo.thermalState,
+            lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled
+        )
     }
+
     /// Synchronous event delivery closes admission before any release task can suspend.
     func noteMemoryPressure(_ next: MemoryPressureLevel) {
         guard !terminated else { return }
@@ -107,36 +159,54 @@ public final class WritingDiagnosticsRuntime: ObservableObject {
             releaseTask = Task { [weak self] in
                 await worker.release()
                 guard let self else { return }
-                self.releaseTask = nil; self.isReleasingNative = false
-                if !self.terminated { self.applyPressurePolicy() }
+                releaseTask = nil
+                isReleasingNative = false
+                if !terminated { applyPressurePolicy() }
             }
         } else {
             applyPressurePolicy()
         }
     }
+
     func setSharedBackgroundPaused(_ paused: Bool) {
         guard sharedBackgroundPaused != paused else { return }
-        sharedBackgroundPaused = paused; applyPressurePolicy()
+        sharedBackgroundPaused = paused
+        applyPressurePolicy()
     }
+
     private func applyPressurePolicy() {
         if releaseTask != nil { controller.setMemoryPressure(.critical) }
-        else if sharedBackgroundPaused && pressure == .normal { controller.setMemoryPressure(.warning) }
+        else if sharedBackgroundPaused, pressure == .normal { controller.setMemoryPressure(.warning) }
         else { controller.setMemoryPressure(pressure) }
     }
-    func waitForNativeRelease() async { await releaseTask?.value }
+
+    func waitForNativeRelease() async {
+        await releaseTask?.value
+    }
+
     func setMemoryPressure(_ level: MemoryPressureLevel) async {
         noteMemoryPressure(level)
         await releaseTask?.value
     }
+
     func prepareForProjectTransition() {
-        workspaceBinding?.resetPublication(); actionMessage = nil
-        controller.clearContext(); worker.cancelPending()
+        workspaceBinding?.resetPublication()
+        actionMessage = nil
+        controller.clearContext()
+        worker.cancelPending()
     }
+
     public func stop() {
         guard !terminated else { return }
-        terminated = true; workspaceBinding?.stop(); workspaceBinding = nil; observations.removeAll()
-        controller.clearContext(); worker.cancelPending(); reader.provider = nil
+        terminated = true
+        workspaceBinding?.stop()
+        workspaceBinding = nil
+        observations.removeAll()
+        controller.clearContext()
+        worker.cancelPending()
+        reader.provider = nil
     }
+
     public func prepareForTermination() async {
         stop()
         if let releaseTask { await releaseTask.value }
@@ -148,5 +218,7 @@ public final class WritingDiagnosticsRuntime: ObservableObject {
 @MainActor
 private final class WritingRuntimeSnapshotReader {
     var provider: (@MainActor () -> ProjectDocumentSnapshot?)?
-    func current() -> ProjectDocumentSnapshot? { provider?() }
+    func current() -> ProjectDocumentSnapshot? {
+        provider?()
+    }
 }

@@ -50,7 +50,7 @@ final class FolderNamingCoordinator {
             else { return }
             let namingAnimation: Animation? =
                 NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-                ? nil : .easeOut(duration: 0.18)
+                    ? nil : .easeOut(duration: 0.18)
             withAnimation(namingAnimation) {
                 try? session.applyNavigation(.renameFolder(folderID, trimmed), projectID: projectID, epoch: epoch)
             }
@@ -75,7 +75,9 @@ final class FolderNamingCoordinator {
     }
 
     func cancelAll(onClearAll: () -> Void) {
-        for (_, task) in tasks { task.cancel() }
+        for (_, task) in tasks {
+            task.cancel()
+        }
         tasks.removeAll()
         onClearAll()
     }

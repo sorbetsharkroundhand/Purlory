@@ -1,11 +1,11 @@
+@testable import PurloryCore
 @testable import PurloryIntelligence
 @testable import PurloryStorage
-import XCTest
-@testable import PurloryCore
 @testable import PurloryWorkspaceUI
+import XCTest
 
 final class ProjectIncrementalSaveTests: XCTestCase {
-    // A warm single-document edit must not read unchanged manuscript bytes.
+    /// A warm single-document edit must not read unchanged manuscript bytes.
     func testWarmSingleEditReadsOnlyChangedContentAtEveryProjectSize() async throws {
         for count in [1, 100, 120] {
             let root = try temporaryProjectRoot()
@@ -17,7 +17,10 @@ final class ProjectIncrementalSaveTests: XCTestCase {
             project.documents[0].body += " revised"
             try await store.save(project)
             let changedID = project.documents[0].id.rawValue.uuidString
-            XCTAssertTrue(files.contentReads.allSatisfy { $0.contains(changedID) }, "Unchanged content read at \(count) documents")
+            XCTAssertTrue(
+                files.contentReads.allSatisfy { $0.contains(changedID) },
+                "Unchanged content read at \(count) documents"
+            )
             XCTAssertEqual(files.contentWrites.count, 1)
             XCTAssertLessThanOrEqual(files.contentReads.count, 2)
             let reopened = try await ProjectStore(root: root).load(id: project.id)
@@ -51,7 +54,7 @@ final class ProjectIncrementalSaveTests: XCTestCase {
         var project = fixture(count: 2)
         project.userData["writer"] = Data("durable decision".utf8)
         try await store.save(project)
-        try await store.addAsset(Data(repeating: 7, count: 65_536), reference: "images/a.png", to: project.id)
+        try await store.addAsset(Data(repeating: 7, count: 65536), reference: "images/a.png", to: project.id)
         try await store.save(project)
         files.reset()
         project.documents[0].body += "!"
@@ -73,7 +76,8 @@ final class ProjectIncrementalSaveTests: XCTestCase {
             let manifest = try JSONDecoder().decode(ProjectManifest.self, from: originalManifest)
             let target = folder.appendingPathComponent(manifest.documents[1].relativePath)
             let original = try Data(contentsOf: target)
-            let date = try XCTUnwrap(FileManager.default.attributesOfItem(atPath: target.path)[.modificationDate] as? Date)
+            let date = try XCTUnwrap(FileManager.default
+                .attributesOfItem(atPath: target.path)[.modificationDate] as? Date)
             switch change {
             case "missing": try FileManager.default.removeItem(at: target)
             case "symlink":
@@ -82,11 +86,16 @@ final class ProjectIncrementalSaveTests: XCTestCase {
                 try FileManager.default.removeItem(at: target)
                 try FileManager.default.createSymbolicLink(at: target, withDestinationURL: outside)
             default:
-                try Data(repeating: 65, count: original.count).write(to: target, options: change == "replacement" ? .atomic : [])
+                try Data(repeating: 65, count: original.count).write(
+                    to: target,
+                    options: change == "replacement" ? .atomic : []
+                )
                 try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: target.path)
             }
             project.documents[0].body += " edit"
-            do { try await store.save(project); XCTFail("Warm cache trusted \(change)") } catch {}
+            do { try await store.save(project)
+                XCTFail("Warm cache trusted \(change)")
+            } catch {}
             XCTAssertEqual(try Data(contentsOf: manifestURL), originalManifest)
         }
     }
@@ -104,10 +113,13 @@ final class ProjectIncrementalSaveTests: XCTestCase {
             let folder = root.appendingPathComponent(project.id.rawValue.uuidString)
             let bytes = try Data(contentsOf: folder.appendingPathComponent("project.json"))
             let manifest = try JSONDecoder().decode(ProjectManifest.self, from: bytes)
-            let record = damageAsset ? try XCTUnwrap(manifest.assets.first?.file) : try XCTUnwrap(manifest.userData["writer"])
+            let record = damageAsset ? try XCTUnwrap(manifest.assets.first?.file) :
+                try XCTUnwrap(manifest.userData["writer"])
             try Data("bad".utf8).write(to: folder.appendingPathComponent(record.relativePath))
             project.documents[0].body += " edit"
-            do { try await store.save(project); XCTFail("Unchanged damaged content accepted") } catch {}
+            do { try await store.save(project)
+                XCTFail("Unchanged damaged content accepted")
+            } catch {}
             XCTAssertEqual(try Data(contentsOf: folder.appendingPathComponent("project.json")), bytes)
         }
     }
@@ -156,7 +168,9 @@ final class ProjectIncrementalSaveTests: XCTestCase {
         var updated = original
         updated.documents[0].body += " changed"
         files.failManifest = true
-        do { try await store.save(updated); XCTFail("Failed commit accepted") } catch {}
+        do { try await store.save(updated)
+            XCTFail("Failed commit accepted")
+        } catch {}
         let unchanged = try await store.load(id: original.id)
         XCTAssertEqual(unchanged, original)
         files.failManifest = false
@@ -182,10 +196,11 @@ final class ProjectIncrementalSaveTests: XCTestCase {
 
     private func fixture(count: Int) -> WritingProject {
         WritingProject(id: WritingProjectID(), title: "Synthetic", mode: .general,
-            documents: (0..<count).map { index in
-                WritingDocument(id: WritingDocumentID(), title: "Chapter \(index)",
-                    body: "\(index): " + String(repeating: "합성 원고 paragraph.\n", count: 64), kind: .manuscript)
-            })
+                       documents: (0 ..< count).map { index in
+                           WritingDocument(id: WritingDocumentID(), title: "Chapter \(index)",
+                                           body: "\(index): " + String(repeating: "합성 원고 paragraph.\n", count: 64),
+                                           kind: .manuscript)
+                       })
     }
 }
 
@@ -199,19 +214,42 @@ private final class CountingProjectFiles: ProjectFileSystem, @unchecked Sendable
         get { lock.withLock { shouldFailManifest } }
         set { lock.withLock { shouldFailManifest = newValue } }
     }
-    var contentReads: [String] { lock.withLock { reads.filter(Self.isContent) } }
-    var contentWrites: [String] { lock.withLock { writes.filter(Self.isContent) } }
-    func reset() { lock.withLock { reads = []; writes = [] } }
+
+    var contentReads: [String] {
+        lock.withLock { reads.filter(Self.isContent) }
+    }
+
+    var contentWrites: [String] {
+        lock.withLock { writes.filter(Self.isContent) }
+    }
+
+    func reset() {
+        lock.withLock { reads = []
+            writes = []
+        }
+    }
+
     private static func isContent(_ path: String) -> Bool {
         ["/Documents/", "/Notes/", "/Assets/", "/UserData/"].contains { path.contains($0) }
     }
-    func createDirectory(at url: URL) throws { try real.createDirectory(at: url) }
-    func fileExists(at url: URL) -> Bool { real.fileExists(at: url) }
-    func version(of url: URL) throws -> ProjectFileVersion? { try real.version(of: url) }
+
+    func createDirectory(at url: URL) throws {
+        try real.createDirectory(at: url)
+    }
+
+    func fileExists(at url: URL) -> Bool {
+        real.fileExists(at: url)
+    }
+
+    func version(of url: URL) throws -> ProjectFileVersion? {
+        try real.version(of: url)
+    }
+
     func read(_ url: URL) throws -> Data {
         lock.withLock { reads.append(url.path) }
         return try real.read(url)
     }
+
     func writeAtomically(_ data: Data, to url: URL) throws {
         if url.lastPathComponent == "project.json", failManifest { throw CocoaError(.fileWriteUnknown) }
         lock.withLock { writes.append(url.path) }

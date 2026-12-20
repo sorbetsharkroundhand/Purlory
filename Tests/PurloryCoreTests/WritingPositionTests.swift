@@ -1,8 +1,7 @@
-@testable import PurloryIntelligence
-import XCTest
-
 @testable import PurloryCore
+@testable import PurloryIntelligence
 @testable import PurloryWorkspaceUI
+import XCTest
 
 /// 문서별 집필 위치 영속·재안착 (이슈 #36 / #65 Phase 6).
 ///
@@ -11,54 +10,61 @@ import XCTest
 /// - IME 조합(marked) 중 기록은 무시된다 — 확정되지 않은 조합 자리 금지.
 /// - 재실행 시뮬레이션(새 스토어 인스턴스)에서 같은 UserDefaults로 복원된다.
 final class WritingPositionTests: XCTestCase {
-
     private struct LegacyPosition: Codable {
         let location: Int
         let before: String
         let after: String
     }
 
-    private var defaults: UserDefaults!
-    private var suiteName: String!
+    private var defaults: UserDefaults?
+    private var suiteName: String?
 
     override func setUp() {
         super.setUp()
-        suiteName = "Purlory-pos-\(UUID().uuidString)"
-        defaults = UserDefaults(suiteName: suiteName)
+        let suite = "Purlory-pos-\(UUID().uuidString)"
+        suiteName = suite
+        defaults = UserDefaults(suiteName: suite)
     }
 
     override func tearDown() {
-        defaults.removePersistentDomain(forName: suiteName)
+        if let suiteName {
+            defaults?.removePersistentDomain(forName: suiteName)
+        }
+        defaults = nil
+        suiteName = nil
         super.tearDown()
     }
 
     @MainActor
     private func makeBody(paragraphs: Int = 200) -> String {
-        (0..<paragraphs)
+        (0 ..< paragraphs)
             .map { index in "\(index)번째 문단이다. 여기에 이야기가 이어진다. 다음 문장도 붙는다." }
             .joined(separator: "\n\n")
     }
 
     @MainActor
-    func test저장과복원_본문불변이면같은위치다() {
+    func test저장과복원_본문불변이면같은위치다() throws {
+        let defaults = try XCTUnwrap(defaults)
         let store = WritingPositionStore(defaults: defaults, persistDelay: .seconds(3600))
         store._testReset()
         let id = UUID()
         let body = makeBody()
         let ns = body as NSString
-        let caret = 1_500
+        let caret = 1500
 
         store.record(
             entryID: id, location: caret,
             before: ns.substring(with: NSRange(location: caret - 20, length: 20)),
             after: ns.substring(with: NSRange(location: caret, length: 20)),
-            marked: false)
+            marked: false
+        )
 
         XCTAssertEqual(store.resolve(for: id, in: body), caret)
     }
 
     @MainActor
-    func test본문이밀리면앵커로재안착한다() {
+    func test본문이밀리면앵커로재안착한다() throws {
+        let defaults = try XCTUnwrap(defaults)
         let store = WritingPositionStore(defaults: defaults, persistDelay: .seconds(3600))
         store._testReset()
         let id = UUID()
@@ -73,7 +79,8 @@ final class WritingPositionTests: XCTestCase {
             entryID: id, location: caret,
             before: ns.substring(with: NSRange(location: caret - 16, length: 16)),
             after: ns.substring(with: NSRange(location: caret, length: 16)),
-            marked: false)
+            marked: false
+        )
 
         // 나중에 앞부분에 문단 하나가 추가돼 모든 오프셋이 밀렸다.
         let edited = "새 머리말 문단이다. 길이는 충분히 길게 유지한다.\n\n" + body
@@ -81,14 +88,15 @@ final class WritingPositionTests: XCTestCase {
         XCTAssertNotNil(resolved)
         // 재안착된 자리의 주변 문맥이 원래 커서 문맥과 같다.
         let editedNS = edited as NSString
-        let contextStart = max(0, resolved! - 10)
+        let contextStart = max(0, try XCTUnwrap(resolved) - 10)
         let contextLength = min(24, editedNS.length - contextStart)
         let context = editedNS.substring(with: NSRange(location: contextStart, length: contextLength))
         XCTAssertTrue(context.contains("이야기가"), "재안착이 엉뚱한 자리를 가리켰다: \(context)")
     }
 
     @MainActor
-    func test조합중기록은무시된다() {
+    func test조합중기록은무시된다() throws {
+        let defaults = try XCTUnwrap(defaults)
         let store = WritingPositionStore(defaults: defaults, persistDelay: .seconds(3600))
         store._testReset()
         let id = UUID()
@@ -98,6 +106,7 @@ final class WritingPositionTests: XCTestCase {
 
     @MainActor
     func test재실행시뮬레이션_디스크라운드트립() throws {
+        let defaults = try XCTUnwrap(defaults)
         // 첫 세션 — 기록 + 즉시 반영.
         let first = WritingPositionStore(defaults: defaults, persistDelay: .seconds(3600))
         first._testReset()
@@ -113,7 +122,8 @@ final class WritingPositionTests: XCTestCase {
     /// A UUID alone is not a document identity: imported projects can legitimately carry the
     /// same durable document UUID without sharing editor state.
     @MainActor
-    func testSameDocumentUUIDInDifferentProjectsKeepsSeparatePositions() {
+    func testSameDocumentUUIDInDifferentProjectsKeepsSeparatePositions() throws {
+        let defaults = try XCTUnwrap(defaults)
         let store = WritingPositionStore(defaults: defaults, persistDelay: .seconds(3600))
         store._testReset()
         let documentID = WritingDocumentID(rawValue: UUID())
@@ -129,6 +139,7 @@ final class WritingPositionTests: XCTestCase {
 
     @MainActor
     func testLegacyUUIDFallbackReadDoesNotRewriteStoredBytes() throws {
+        let defaults = try XCTUnwrap(defaults)
         let documentID = UUID()
         let original = try JSONEncoder().encode([
             documentID: LegacyPosition(location: 4, before: "AAAA", after: "BBBB")
@@ -137,7 +148,8 @@ final class WritingPositionTests: XCTestCase {
         let store = WritingPositionStore(defaults: defaults, persistDelay: .seconds(3600))
         let key = ProjectDocumentKey(
             projectID: WritingProjectID(),
-            documentID: WritingDocumentID(rawValue: documentID))
+            documentID: WritingDocumentID(rawValue: documentID)
+        )
 
         XCTAssertEqual(store.restore(in: "AAAABBBB", for: key)?.location, 4)
         store.persistNow()
@@ -145,9 +157,11 @@ final class WritingPositionTests: XCTestCase {
     }
 
     @MainActor
-    func testCompositeSelectionPersistsAcrossRestart() {
+    func testCompositeSelectionPersistsAcrossRestart() throws {
+        let defaults = try XCTUnwrap(defaults)
         let key = ProjectDocumentKey(
-            projectID: WritingProjectID(), documentID: WritingDocumentID())
+            projectID: WritingProjectID(), documentID: WritingDocumentID()
+        )
         let first = WritingPositionStore(defaults: defaults, persistDelay: .seconds(3600))
         first.record(location: 2, selectionLength: 3, body: "abcdefgh", for: key)
         first.persistNow()
@@ -161,18 +175,21 @@ final class WritingPositionTests: XCTestCase {
     /// The shared cap must not evict one identity category wholesale merely because project and
     /// legacy positions are held in separate dictionaries.
     @MainActor
-    func testCombinedCapTrimsLegacyAndProjectPositionsEvenly() {
+    func testCombinedCapTrimsLegacyAndProjectPositionsEvenly() throws {
+        let defaults = try XCTUnwrap(defaults)
         let store = WritingPositionStore(defaults: defaults, persistDelay: .seconds(3600))
         store._testReset()
-        let legacyIDs = (0..<100).map { _ in UUID() }
-        let projectKeys = (0..<100).map { _ in
+        let legacyIDs = (0 ..< 100).map { _ in UUID() }
+        let projectKeys = (0 ..< 100).map { _ in
             ProjectDocumentKey(
-                projectID: WritingProjectID(), documentID: WritingDocumentID())
+                projectID: WritingProjectID(), documentID: WritingDocumentID()
+            )
         }
 
         for id in legacyIDs {
             store.record(
-                entryID: id, location: 0, before: "", after: "", marked: false)
+                entryID: id, location: 0, before: "", after: "", marked: false
+            )
         }
         for key in projectKeys {
             store.record(location: 0, selectionLength: 0, body: "", for: key)
@@ -180,7 +197,9 @@ final class WritingPositionTests: XCTestCase {
         store.record(
             location: 0, selectionLength: 0, body: "",
             for: ProjectDocumentKey(
-                projectID: WritingProjectID(), documentID: WritingDocumentID()))
+                projectID: WritingProjectID(), documentID: WritingDocumentID()
+            )
+        )
 
         let remainingLegacy = legacyIDs.filter { store.position(for: $0) != nil }.count
         let remainingProject = projectKeys.filter { store.restore(in: "", for: $0) != nil }.count

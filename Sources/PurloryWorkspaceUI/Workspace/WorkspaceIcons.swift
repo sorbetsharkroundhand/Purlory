@@ -59,13 +59,13 @@ import SwiftUI
         "moon",
         "arrow.counterclockwise",
         "book.closed",
-        "sidebar.right",
+        "sidebar.right"
     ]
 
     /// Legacy Lucide aliases retained only as safe fallbacks to native macOS SF Symbols.
     private static let legacyAliases: [String: String] = [
         "grip-vertical": "line.3.horizontal",
-        "file-symlink": "doc.badge.arrow.up",
+        "file-symlink": "doc.badge.arrow.up"
     ]
 
     private struct CacheKey: Hashable {

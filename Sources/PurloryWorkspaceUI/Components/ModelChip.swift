@@ -1,6 +1,6 @@
-import SwiftUI
 import PurloryDocumentEngine
 import PurloryInference
+import SwiftUI
 
 /// Shared local completion controls for the editor toolbar and spatial document headers.
 struct ModelChip: View {
@@ -9,7 +9,7 @@ struct ModelChip: View {
     let theme: PurloryTheme
     var compact = false
     var embedded = false
-    var onOpen: (() -> Void)? = nil
+    var onOpen: (() -> Void)?
 
     @Environment(\.openSettings) private var openSettings
     @State private var menuOpen = false
@@ -34,7 +34,7 @@ struct ModelChip: View {
                     Circle()
                         .fill(dotColor)
                         .frame(width: 6, height: 6)
-                        .accessibilityHidden(true)  // 의미는 아래 AX 값이 말한다 (#59-3).
+                        .accessibilityHidden(true) // 의미는 아래 AX 값이 말한다 (#59-3).
                 }
                 if compact {
                     Image(systemName: "sparkles")
@@ -231,7 +231,7 @@ struct ModelChip: View {
         .accessibilityHint(Text("이 모델로 전환"))
         .overlay(alignment: .trailing) {
             downloadAccessory(choice)
-                .padding(.trailing, 30)   // ✓ 칼럼 폭만큼 비켜난다
+                .padding(.trailing, 30) // ✓ 칼럼 폭만큼 비켜난다
                 .padding(.leading, 8)
         }
     }
@@ -268,8 +268,7 @@ struct ModelChip: View {
             return "네트워크 상태를 확인한 뒤 다시 시도해 주세요."
         }
         if lowered.contains("disk") || lowered.contains("space") || lowered.contains("공간")
-            || lowered.contains("no space")
-        {
+            || lowered.contains("no space") {
             return "디스크 여유 공간을 확보한 뒤 다시 시도해 주세요."
         }
         if lowered.contains("404") || lowered.contains("not found") || lowered.contains("찾을 수 없") {
@@ -300,13 +299,13 @@ struct ModelChip: View {
             }
             .buttonStyle(.plain)
             .help("다운로드 중 — 누르면 취소")
-                .accessibilityLabel(Text("다운로드 취소"))
+            .accessibilityLabel(Text("다운로드 취소"))
         case .downloaded:
             Image(systemName: "checkmark.circle.fill")
                 .font(.system(size: 12))
                 .foregroundStyle(theme.ink3C)
                 .help("다운로드됨 — 전환 시 바로 로드")
-                    .accessibilityLabel(Text("다운로드됨 — 이 모델로 전환"))
+                .accessibilityLabel(Text("다운로드됨 — 이 모델로 전환"))
         case .failed(let message):
             Button {
                 downloads.download(choice.id)
@@ -317,8 +316,8 @@ struct ModelChip: View {
             }
             .buttonStyle(.plain)
             .help("실패 — 다시 시도 (\(message))")
-                    .accessibilityLabel(Text("모델 다운로드 실패 — 다시 시도"))
-                    .accessibilityValue(Text(message))
+            .accessibilityLabel(Text("모델 다운로드 실패 — 다시 시도"))
+            .accessibilityValue(Text(message))
         case .notDownloaded, .none:
             Button {
                 downloads.download(choice.id)
@@ -329,7 +328,7 @@ struct ModelChip: View {
             }
             .buttonStyle(.plain)
             .help("모델 미리 받기 (\(choice.sizeLabel))")
-                    .accessibilityLabel(Text("\(choice.name) 모델 미리 받기"))
+            .accessibilityLabel(Text("\(choice.name) 모델 미리 받기"))
         }
     }
 
@@ -452,7 +451,8 @@ private struct StepIconButton: View {
         HoverIconButton(
             theme: theme, help: help,
             contentWidth: 22, contentHeight: 22, cornerRadius: PurloryRadius.sm,
-            action: action) {
+            action: action
+        ) {
             Image(systemName: systemName)
                 .font(.system(size: 10, weight: .semibold))
         }

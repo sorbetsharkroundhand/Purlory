@@ -1,9 +1,9 @@
-@testable import PurloryIntelligence
-@testable import PurloryInference
 import AppKit
-import XCTest
 @testable import PurloryCore
+@testable import PurloryInference
+@testable import PurloryIntelligence
 @testable import PurloryWorkspaceUI
+import XCTest
 
 @MainActor final class GhostAcceptanceUndoTests: XCTestCase {
     func testTabAcceptanceUndoPreservesTheLastTypedHangulCharacter() async throws {
@@ -28,14 +28,16 @@ import XCTest
         let before = "도경은 문을 열었다. 방 안에는"
         XCTAssertEqual(editor.serialize(), before)
         h.completion.publishCompletion(.init(text: " 아무도 없었다.", timeToFirstChunk: nil,
-            totalTime: 0, promptTokensPerSecond: nil, generationTokensPerSecond: nil,
-            stoppedAtSentenceBoundary: true, promptTokenCount: 0, reusedPromptTokens: 0),
-            caretLocation: editor.selectedRange().location, mode: "fast")
+                                             totalTime: 0, promptTokensPerSecond: nil, generationTokensPerSecond: nil,
+                                             stoppedAtSentenceBoundary: true, promptTokenCount: 0,
+                                             reusedPromptTokens: 0),
+                                       caretLocation: editor.selectedRange().location, mode: "fast")
         XCTAssertEqual(editor.ghostText, " 아무도 없었다.")
         let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero,
-            modifierFlags: [], timestamp: 0, windowNumber: h.window.windowNumber,
-            context: nil, characters: characters, charactersIgnoringModifiers: characters,
-            isARepeat: false, keyCode: keyCode))
+                                                   modifierFlags: [], timestamp: 0, windowNumber: h.window.windowNumber,
+                                                   context: nil, characters: characters,
+                                                   charactersIgnoringModifiers: characters,
+                                                   isARepeat: false, keyCode: keyCode))
         editor.keyDown(with: event)
         await h.layout()
         try await Task.sleep(for: .milliseconds(30))

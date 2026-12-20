@@ -47,16 +47,17 @@ public struct ManuscriptResumeBrief: Equatable, Sendable {
         let branchState = ManuscriptBranchState.load(in: project.userData, documentID: documentID)
         let versions = (try? ManuscriptVersion.list(in: project.userData, documentID: documentID)) ?? []
         var branchNames = branchState.branches.map(\.name)
-        for v in versions where !branchNames.contains(v.branchName) { branchNames.append(v.branchName) }
+        for v in versions where !branchNames.contains(v.branchName) {
+            branchNames.append(v.branchName)
+        }
         if branchNames.isEmpty { branchNames.append(ManuscriptVersion.defaultBranchName) }
 
         let source = document.source
         let activeHead = branchState.resolveDocumentHead(for: branchState.activeBranch, in: versions)
-        let hasUnsaved: Bool
-        if let activeHead {
-            hasUnsaved = !source.utf8Equals(activeHead.text)
+        let hasUnsaved: Bool = if let activeHead {
+            !source.utf8Equals(activeHead.text)
         } else {
-            hasUnsaved = Self.containsNonWhitespace(in: source)
+            Self.containsNonWhitespace(in: source)
         }
 
         let clampedOffset = cursorOffset.map { max(0, min($0, source.utf16Length)) }
@@ -71,7 +72,8 @@ public struct ManuscriptResumeBrief: Equatable, Sendable {
 
         let tagPrefix = "[\(document.title)]"
         var extractedNotes: [String] = []
-        for noteDoc in project.documents where noteDoc.kind == .note && !project.trashedDocumentIDs.contains(noteDoc.id) {
+        for noteDoc in project.documents
+            where noteDoc.kind == .note && !project.trashedDocumentIDs.contains(noteDoc.id) {
             extractedNotes.append(contentsOf: noteDoc.source.extractTaggedNoteLines(tagPrefix: tagPrefix))
         }
 
@@ -98,12 +100,13 @@ public struct ManuscriptResumeBrief: Equatable, Sendable {
             if let before = scanHeadingBackward(in: source, maxStartOffset: clampedOffset) {
                 return before
             }
-            let prefix = source.clampedSlice(in: NSRange(location: 0, length: min(source.utf16Length, 8_192)))
+            let prefix = source.clampedSlice(in: NSRange(location: 0, length: min(source.utf16Length, 8192)))
             var lineStart = prefix.startIndex
             var hasNonWhitespaceBeforeFirstHeading = false
             while lineStart < prefix.endIndex {
-                let lineEnd = prefix[lineStart...].firstIndex(of: "\n").map { prefix.index(after: $0) } ?? prefix.endIndex
-                let line = prefix[lineStart..<lineEnd]
+                let lineEnd = prefix[lineStart...].firstIndex(of: "\n").map { prefix.index(after: $0) } ?? prefix
+                    .endIndex
+                let line = prefix[lineStart ..< lineEnd]
                 if DocumentOutline.headingLine(line) != nil { break }
                 if !line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     hasNonWhitespaceBeforeFirstHeading = true
@@ -121,7 +124,7 @@ public struct ManuscriptResumeBrief: Equatable, Sendable {
     private static func scanHeadingBackward(in source: DocumentSource, maxStartOffset: Int?) -> String? {
         let total = source.utf16Length
         guard total > 0 else { return nil }
-        let step = 16_384
+        let step = 16384
         let overlap = 512
         var windowEnd = min(total, (maxStartOffset ?? total) + overlap)
         while windowEnd > 0 {
@@ -138,7 +141,7 @@ public struct ManuscriptResumeBrief: Equatable, Sendable {
             while lineStart < slice.endIndex {
                 let lineEnd = slice[lineStart...].firstIndex(of: "\n").map { slice.index(after: $0) } ?? slice.endIndex
                 if let maxStartOffset, utf16Pos > maxStartOffset { break }
-                let line = slice[lineStart..<lineEnd]
+                let line = slice[lineStart ..< lineEnd]
                 if let (_, title) = DocumentOutline.headingLine(line) {
                     found = title
                 }
@@ -155,8 +158,8 @@ public struct ManuscriptResumeBrief: Equatable, Sendable {
     private static func lastRelevantParagraph(in source: DocumentSource, maxStartOffset: Int?) -> String? {
         let total = source.utf16Length
         guard total > 0 else { return nil }
-        let step = 16_384
-        let overlap = 2_048
+        let step = 16384
+        let overlap = 2048
         var windowEnd = min(total, (maxStartOffset ?? total) + overlap)
         while windowEnd > 0 {
             let rawStart = max(0, windowEnd - step)

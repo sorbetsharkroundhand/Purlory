@@ -1,12 +1,12 @@
 import AppKit
 import os
 import PurloryDocumentEngine
+import PurloryIntelligence
 import SwiftMath
 import SwiftUI
 import UniformTypeIdentifiers
-import PurloryIntelligence
 
-// Attributed presentation and TextKit block drawing.
+/// Attributed presentation and TextKit block drawing.
 extension BlockTextView {
     /// Horizontal step per nested quote level, shared between paragraph indent and bar drawing.
     nonisolated static let quoteIndentStep: CGFloat = 14
@@ -19,7 +19,8 @@ extension BlockTextView {
     /// Vertical gap between the bottom of the unified math source box and the live preview slot.
     nonisolated static let mathPreviewGap: CGFloat = 8
 
-    /// Inline formatting and object attributes that must survive `storage.setAttributes` during restyle/block decoration.
+    /// Inline formatting and object attributes that must survive `storage.setAttributes` during restyle/block
+    /// decoration.
     private static let preservedInlineKeys: Set<NSAttributedString.Key> =
         Set(InlineMarkdown.inlineKeys + [.attachment, .purloryMath])
 
@@ -50,7 +51,8 @@ extension BlockTextView {
             resolvedMathDelim = nil
         }
         var attrs = styleAttributes(
-            for: block, checked: checked, indent: clampedIndent, mathDelim: resolvedMathDelim)
+            for: block, checked: checked, indent: clampedIndent, mathDelim: resolvedMathDelim
+        )
         attrs[.purloryBlock] = block.rawValue
         if checked { attrs[.purloryChecked] = true }
         if let marker { attrs[.purloryMarker] = marker }
@@ -154,7 +156,8 @@ extension BlockTextView {
             applyBlock(
                 info.block, checked: info.checked, marker: info.marker,
                 indent: info.indent, codeLang: info.codeLang,
-                to: para, registerUndo: false)
+                to: para, registerUndo: false
+            )
             location = para.upperBound
         }
         // The final empty paragraph has no storage attributes. Do not inherit the preceding
@@ -164,7 +167,8 @@ extension BlockTextView {
                 emptyTail.block, checked: emptyTail.checked, marker: emptyTail.marker,
                 indent: emptyTail.indent, codeLang: emptyTail.codeLang,
                 mathDelim: typingAttributes[.purloryMathDelim] as? String,
-                to: caretParagraph, registerUndo: false)
+                to: caretParagraph, registerUndo: false
+            )
             typingAttributes.merge(emptyTailInline) { _, inherited in inherited }
             typingAttributes.merge(inlineDecoration(for: typingAttributes)) { _, decorated in decorated }
             if let ps = typingAttributes[.paragraphStyle] as? NSMutableParagraphStyle {
@@ -207,7 +211,8 @@ extension BlockTextView {
             // 굵게 같은 인라인 서식이 커서 앞 글자에서 이어지도록 caret-1 기준 —
             // 블록 속성은 문단 안에서 균일해 어디를 읽어도 같다.
             let anchor = min(
-                max(para.location, min(caret, ns.length) - 1), storage.length - 1)
+                max(para.location, min(caret, ns.length) - 1), storage.length - 1
+            )
             var next = storage.attributes(at: anchor, effectiveRange: nil)
             // Never inherit inline math atom attachments onto newly typed characters.
             next.removeValue(forKey: .attachment)
@@ -259,7 +264,11 @@ extension BlockTextView {
         defer { storage.endEditing() }
         var loc = clamped.location
         while loc < clamped.upperBound {
-            let match = ns.range(of: "](", options: .literal, range: NSRange(location: loc, length: clamped.upperBound - loc))
+            let match = ns.range(
+                of: "](",
+                options: .literal,
+                range: NSRange(location: loc, length: clamped.upperBound - loc)
+            )
             guard match.location != NSNotFound else { break }
             let para = ns.paragraphRange(for: NSRange(location: match.location, length: 0))
             defer { loc = max(para.upperBound, match.upperBound) }
@@ -269,8 +278,14 @@ extension BlockTextView {
             for link in inlineLinks(in: para, content: text) where !link.image {
                 let fullRange = NSRange(location: para.location + link.source.location, length: link.source.length)
                 let labelRange = NSRange(location: para.location + link.label.location, length: link.label.length)
-                let openBracket = NSRange(location: fullRange.location, length: max(0, labelRange.location - fullRange.location))
-                let tailSyntax = NSRange(location: labelRange.upperBound, length: max(0, fullRange.upperBound - labelRange.upperBound))
+                let openBracket = NSRange(
+                    location: fullRange.location,
+                    length: max(0, labelRange.location - fullRange.location)
+                )
+                let tailSyntax = NSRange(
+                    location: labelRange.upperBound,
+                    length: max(0, fullRange.upperBound - labelRange.upperBound)
+                )
                 let highContrast = resolvedIncreaseContrast
                 let syntaxColor = palette.linkSyntaxColor(increaseContrast: highContrast)
                 let labelColor = palette.linkLabelColor(increaseContrast: highContrast)
@@ -284,7 +299,7 @@ extension BlockTextView {
                     storage.addAttributes([
                         .foregroundColor: labelColor,
                         .underlineStyle: NSUnderlineStyle.single.rawValue,
-                        .underlineColor: labelColor.withAlphaComponent(highContrast ? 0.85 : 0.55),
+                        .underlineColor: labelColor.withAlphaComponent(highContrast ? 0.85 : 0.55)
                     ], range: labelRange)
                 }
             }
@@ -297,13 +312,14 @@ extension BlockTextView {
         var base = attrs[.font] as? NSFont ?? bodyFont
         // 크기 조절은 블록 기본 폰트를 리사이즈한 것 위에 굵게·기울임을 쌓는다.
         if let size = attrs[.purloryFontSize] as? Double,
-            abs(base.pointSize - CGFloat(size)) > 0.1 {
+           abs(base.pointSize - CGFloat(size)) > 0.1 {
             base = NSFontManager.shared.convert(base, toSize: CGFloat(size))
             addition[.font] = base
         }
         if attrs[.purloryCode] as? Bool == true {
             addition[.font] = NSFont.monospacedSystemFont(
-                ofSize: base.pointSize * 0.78, weight: .regular)
+                ofSize: base.pointSize * 0.78, weight: .regular
+            )
             addition[.backgroundColor] = palette.codeBg
         } else {
             if attrs[.purloryBold] as? Bool == true {
@@ -314,8 +330,7 @@ extension BlockTextView {
                 if converted != base { addition[.font] = converted }
                 // 시스템 serif(New York) 폴백은 볼드가 한글 글리프에
                 // 적용되지 않는다 — 커버하지 못하면 스트로크로 가짜 볼드.
-                if !converted.coveredCharacterSet.contains(
-                    UnicodeScalar(0xAC00)!) {
+                if let hangul = UnicodeScalar(0xAC00), !converted.coveredCharacterSet.contains(hangul) {
                     addition[.strokeWidth] = -2.5
                 }
             }
@@ -344,10 +359,11 @@ extension BlockTextView {
         base attrs: [NSAttributedString.Key: Any], in paragraph: NSRange
     ) {
         guard let storage = textStorage, paragraph.location < storage.length,
-            let align = storage.attribute(
-                .purloryAlign, at: paragraph.location, effectiveRange: nil) as? String,
-            let ps = (attrs[.paragraphStyle] as? NSParagraphStyle)?.mutableCopy()
-                as? NSMutableParagraphStyle
+              let align = storage.attribute(
+                  .purloryAlign, at: paragraph.location, effectiveRange: nil
+              ) as? String,
+              let ps = (attrs[.paragraphStyle] as? NSParagraphStyle)?.mutableCopy()
+              as? NSMutableParagraphStyle
         else { return }
         ps.alignment = align == "right" ? .right : .center
         storage.addAttribute(.paragraphStyle, value: ps, range: paragraph)
@@ -383,7 +399,10 @@ extension BlockTextView {
             ps.paragraphSpacingBefore = editorialWorkspaceStyle ? round(baseFontSize * 1.35) : 16
             ps.paragraphSpacing = editorialWorkspaceStyle ? round(baseFontSize * 0.55) : 4
         case .h2:
-            font = PurloryFonts.serif(editorialWorkspaceStyle ? baseFontSize * 1.12 : 25 * fontScale, weight: editorialWorkspaceStyle ? .medium : .semibold)
+            font = PurloryFonts.serif(
+                editorialWorkspaceStyle ? baseFontSize * 1.12 : 25 * fontScale,
+                weight: editorialWorkspaceStyle ? .medium : .semibold
+            )
             if editorialWorkspaceStyle { color = t.workspaceMuted }
             ps.paragraphSpacingBefore = editorialWorkspaceStyle ? round(baseFontSize * 1.15) : 12
             ps.paragraphSpacing = editorialWorkspaceStyle ? round(baseFontSize * 0.45) : 2
@@ -459,7 +478,7 @@ extension BlockTextView {
         var attrs: [NSAttributedString.Key: Any] = [
             .font: font,
             .foregroundColor: color,
-            .paragraphStyle: ps,
+            .paragraphStyle: ps
         ]
         if block == .p || block == .quote { attrs[.kern] = CGFloat.zero }
         if editorialWorkspaceStyle, [.h1, .h2].contains(block) {
@@ -476,7 +495,9 @@ extension BlockTextView {
 
 final class PurloryLayoutManager: NSLayoutManager {
     private let processingEditState = OSAllocatedUnfairLock(initialState: false)
-    var processingStorageEdit: Bool { processingEditState.withLock { $0 } }
+    var processingStorageEdit: Bool {
+        processingEditState.withLock { $0 }
+    }
 
     override func processEditing(
         for textStorage: NSTextStorage,
@@ -622,9 +643,11 @@ final class PurloryLayoutManager: NSLayoutManager {
 
         let shown = characterRange(forGlyphRange: glyphsToShow, actualGlyphRange: nil)
         let firstPara = ns.paragraphRange(
-            for: NSRange(location: min(shown.location, ns.length - 1), length: 0))
+            for: NSRange(location: min(shown.location, ns.length - 1), length: 0)
+        )
         let lastPara = ns.paragraphRange(
-            for: NSRange(location: min(shown.upperBound, ns.length - 1), length: 0))
+            for: NSRange(location: min(shown.upperBound, ns.length - 1), length: 0)
+        )
 
         var start = firstPara.location
         let firstBlock = blockInfo(storage, in: firstPara, view: view).block
@@ -657,7 +680,8 @@ final class PurloryLayoutManager: NSLayoutManager {
                 if let runStart = codeStart {
                     drawGroupBackground(
                         charRange: NSRange(location: runStart, length: para.location - runStart),
-                        origin: origin, color: theme.codeBg)
+                        origin: origin, color: theme.codeBg
+                    )
                     codeStart = nil
                 }
                 if block == .math {
@@ -669,7 +693,8 @@ final class PurloryLayoutManager: NSLayoutManager {
         if let runStart = codeStart {
             drawGroupBackground(
                 charRange: NSRange(location: runStart, length: end - runStart),
-                origin: origin, color: theme.codeBg)
+                origin: origin, color: theme.codeBg
+            )
         }
         if sawMath {
             let groups = mathVisualGroups(
@@ -717,7 +742,7 @@ final class PurloryLayoutManager: NSLayoutManager {
             case .quote:
                 (editorialStyle ? theme.blue.withAlphaComponent(0.65) : theme.ink2).setFill()
                 let barWidth: CGFloat = editorialStyle ? 2 : 3
-                for level in 0...max(0, info.indent) {
+                for level in 0 ... max(0, info.indent) {
                     let barX = rect.minX + CGFloat(level) * BlockTextView.quoteIndentStep
                     NSRect(x: barX, y: rect.minY + 2, width: barWidth, height: rect.height - 4)
                         .fill()
@@ -739,7 +764,8 @@ final class PurloryLayoutManager: NSLayoutManager {
                     .map { $0 - PurloryFonts.serif(markerSize).capHeight / 2 } ?? firstLine.midY
                 drawCheckbox(
                     checked: info.checked, theme: theme,
-                    at: NSPoint(x: leftEdge(origin) + 4 + indentOffset, y: centerY - 8))
+                    at: NSPoint(x: leftEdge(origin) + 4 + indentOffset, y: centerY - 8)
+                )
             case .code:
                 if let lang = info.codeLang, !lang.isEmpty {
                     let isFirstInRun: Bool = {
@@ -752,8 +778,9 @@ final class PurloryLayoutManager: NSLayoutManager {
                             string: lang,
                             attributes: [
                                 .font: PurloryFonts.mono(10), .foregroundColor: theme.workspaceMuted,
-                                .kern: 0.4,
-                            ])
+                                .kern: 0.4
+                            ]
+                        )
                         tag.draw(at: NSPoint(x: rect.maxX - tag.size().width - 12, y: rect.minY + 2))
                     }
                 }
@@ -794,8 +821,9 @@ final class PurloryLayoutManager: NSLayoutManager {
                             string: "수식",
                             attributes: [
                                 .font: PurloryFonts.ui(10), .foregroundColor: theme.workspaceMuted,
-                                .kern: 0.6,
-                            ])
+                                .kern: 0.6
+                            ]
+                        )
                         tag.draw(at: NSPoint(x: rect.maxX - tag.size().width - 12, y: contentRect.minY + 2))
                     }
                 }
@@ -803,10 +831,12 @@ final class PurloryLayoutManager: NSLayoutManager {
                 let paraLocation = para.location
                 let drewImage = MainActor.assumeIsolated { () -> Bool in
                     guard let render = view.mediaState.imageRenders.first(
-                        where: { $0.range.location == paraLocation }) else { return false }
+                        where: { $0.range.location == paraLocation }
+                    ) else { return false }
                     Self.drawImage(
                         render.image, in: rect, display: render.size,
-                        align: render.align, selected: render.selected, theme: theme)
+                        align: render.align, selected: render.selected, theme: theme
+                    )
                     return true
                 }
                 if !drewImage {
@@ -814,8 +844,9 @@ final class PurloryLayoutManager: NSLayoutManager {
                         string: "이미지",
                         attributes: [
                             .font: PurloryFonts.ui(10), .foregroundColor: theme.workspaceMuted,
-                            .kern: 0.6,
-                        ])
+                            .kern: 0.6
+                        ]
+                    )
                     tag.draw(at: NSPoint(x: rect.maxX - tag.size().width - 12, y: rect.minY + 6))
                 }
             default:
@@ -884,7 +915,8 @@ final class PurloryLayoutManager: NSLayoutManager {
         let font = PurloryFonts.serif(size)
         let attr = NSAttributedString(
             string: marker,
-            attributes: [.font: font, .foregroundColor: color])
+            attributes: [.font: font, .foregroundColor: color]
+        )
         let y = baseline.map { $0 - font.ascender }
             ?? line.minY + (line.height - attr.size().height) / 2
         attr.draw(at: NSPoint(x: x, y: y))
@@ -903,14 +935,17 @@ final class PurloryLayoutManager: NSLayoutManager {
         }
         let target = NSRect(
             x: rect.midX - size.width / 2, y: rect.midY - size.height / 2,
-            width: size.width, height: size.height)
+            width: size.width, height: size.height
+        )
         let box = target.insetBy(
-            dx: -BlockTextView.mathBoxMargin, dy: -BlockTextView.mathBoxMargin)
+            dx: -BlockTextView.mathBoxMargin, dy: -BlockTextView.mathBoxMargin
+        )
         theme.codeBg.setFill()
         NSBezierPath(roundedRect: box, xRadius: 12, yRadius: 12).fill()
         image.draw(
             in: target, from: .zero, operation: .sourceOver, fraction: 1,
-            respectFlipped: true, hints: nil)
+            respectFlipped: true, hints: nil
+        )
     }
 
     /// 렌더된 이미지를 지정 크기(`display`)·정렬(`align`)로 그린다. 객체 선택 시엔
@@ -925,17 +960,18 @@ final class PurloryLayoutManager: NSLayoutManager {
         let scale = min(box.width / display.width, box.height / display.height, 1)
         let size = NSSize(width: display.width * scale, height: display.height * scale)
         // 가로 정렬 — 좌/우는 살짝 안쪽(8pt)에서 시작한다.
-        let x: CGFloat
-        switch align {
-        case "left": x = box.minX
-        case "right": x = box.maxX - size.width
-        default: x = rect.midX - size.width / 2
+        let x: CGFloat = switch align {
+        case "left": box.minX
+        case "right": box.maxX - size.width
+        default: rect.midX - size.width / 2
         }
         let target = NSRect(
-            x: x, y: rect.midY - size.height / 2, width: size.width, height: size.height)
+            x: x, y: rect.midY - size.height / 2, width: size.width, height: size.height
+        )
         image.draw(
             in: target, from: .zero, operation: .sourceOver, fraction: 1,
-            respectFlipped: true, hints: nil)
+            respectFlipped: true, hints: nil
+        )
         // 선택 테두리·핸들은 ImageBoxOverlay(별도 뷰)가 그린다.
     }
 
@@ -952,8 +988,8 @@ final class PurloryLayoutManager: NSLayoutManager {
                 .withSymbolConfiguration(configuration) else { return }
             let size = check.size
             check.draw(in: NSRect(x: box.midX - size.width / 2, y: box.midY - size.height / 2,
-                width: size.width, height: size.height), from: .zero,
-                operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+                                  width: size.width, height: size.height), from: .zero,
+                       operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
         } else {
             theme.ink3.setStroke()
             path.stroke()
@@ -1013,5 +1049,4 @@ final class PurloryLayoutManager: NSLayoutManager {
         color.setFill()
         NSBezierPath(roundedRect: rect, xRadius: 12, yRadius: 12).fill()
     }
-
 }

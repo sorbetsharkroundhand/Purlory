@@ -1,15 +1,15 @@
-@testable import PurloryIntelligence
-@testable import PurloryDocumentEngine
 import AppKit
-import XCTest
 @testable import PurloryCore
+@testable import PurloryDocumentEngine
+@testable import PurloryIntelligence
 @testable import PurloryWorkspaceUI
+import XCTest
 
 @MainActor
 final class EditorRenderIndexTests: XCTestCase {
-    func testOrdinaryCharacterAndBlockAttributeEditsUpdateLocalParagraphs() throws {
+    func testOrdinaryCharacterAndBlockAttributeEditsUpdateLocalParagraphs() {
         let view = makeEditor()
-        view.load(markdown: (0..<2_000).map { "한글🙂 paragraph \($0)." }.joined(separator: "\n"))
+        view.load(markdown: (0 ..< 2000).map { "한글🙂 paragraph \($0)." }.joined(separator: "\n"))
         assertMatchesStorage(view)
         let builds = view.mediaIndexBuildCount
         _ = view.takeMediaDirtyRanges()
@@ -19,18 +19,21 @@ final class EditorRenderIndexTests: XCTestCase {
         assertMatchesStorage(view)
         XCTAssertLessThan(view.takeMediaDirtyRanges().reduce(0) { $0 + $1.length }, 200)
         let first = (view.string as NSString).paragraphRange(for: NSRange(location: 0, length: 0))
-        view.textStorage?.addAttributes([.purloryBlock: PurloryBlock.math.rawValue, .purloryMathDelim: "open"], range: first)
+        view.textStorage?.addAttributes(
+            [.purloryBlock: PurloryBlock.math.rawValue, .purloryMathDelim: "open"],
+            range: first
+        )
         XCTAssertEqual(view.indexedMediaParagraphs(in: first).first?.record.block, .math)
         XCTAssertTrue(view.indexedMediaParagraphs(in: first).first?.record.open == true)
         XCTAssertEqual(view.mediaIndexBuildCount, builds)
         XCTAssertLessThan(view.lastMediaIndexUpdateParagraphs, 8)
     }
 
-    func testBatchedMergeDeleteMoveAndReloadCannotKeepOldLocations() {
+    func testBatchedMergeDeleteMoveAndReloadCannotKeepOldLocations() throws {
         let view = makeEditor()
         view.load(markdown: "First\n$$x^2$$\nMiddle\nLast")
         assertMatchesStorage(view)
-        let storage = view.textStorage!
+        let storage = try XCTUnwrap(view.textStorage)
         storage.beginEditing()
         storage.replaceCharacters(in: NSRange(location: 0, length: 6), with: "")
         storage.replaceCharacters(in: NSRange(location: storage.length, length: 0), with: "\nFirst")
@@ -49,7 +52,10 @@ final class EditorRenderIndexTests: XCTestCase {
         let view = makeEditor(), window = RenderIndexUndoWindow()
         window.isReleasedWhenClosed = false
         window.contentView = view
-        defer { window.testUndo.removeAllActions(); window.contentView = nil; window.close() }
+        defer { window.testUndo.removeAllActions()
+            window.contentView = nil
+            window.close()
+        }
         view.allowsUndo = true
         view.load(markdown: "First\nSecond")
         assertMatchesStorage(view)
@@ -72,14 +78,21 @@ final class EditorRenderIndexTests: XCTestCase {
         var expected: [NSRange] = [], location = 0
         while location < ns.length {
             let range = ns.paragraphRange(for: NSRange(location: location, length: 0))
-            expected.append(range); location = range.upperBound
+            expected.append(range)
+            location = range.upperBound
         }
         XCTAssertEqual(indexed.map(\.range), expected, file: file, line: line)
         for paragraph in indexed {
             let attrs = view.textStorage!.attributes(at: paragraph.range.location, effectiveRange: nil)
-            XCTAssertEqual(paragraph.record.block.rawValue, attrs[.purloryBlock] as? String ?? "p", file: file, line: line)
+            XCTAssertEqual(
+                paragraph.record.block.rawValue,
+                attrs[.purloryBlock] as? String ?? "p",
+                file: file,
+                line: line
+            )
         }
     }
+
     private func makeEditor() -> BlockTextView {
         let view = BlockTextView(frame: NSRect(x: 0, y: 0, width: 600, height: 800))
         view.textStorage?.delegate = view
@@ -90,5 +103,7 @@ final class EditorRenderIndexTests: XCTestCase {
 @MainActor
 private final class RenderIndexUndoWindow: NSWindow {
     let testUndo = UndoManager()
-    override var undoManager: UndoManager? { testUndo }
+    override var undoManager: UndoManager? {
+        testUndo
+    }
 }

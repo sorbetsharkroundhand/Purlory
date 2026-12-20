@@ -21,11 +21,25 @@ struct LocalTokenizerBridge: MLXLMCommon.Tokenizer {
         upstream.decode(tokens: tokenIds, skipSpecialTokens: skipSpecialTokens)
     }
 
-    func convertTokenToId(_ token: String) -> Int? { upstream.convertTokenToId(token) }
-    func convertIdToToken(_ id: Int) -> String? { upstream.convertIdToToken(id) }
-    var bosToken: String? { upstream.bosToken }
-    var eosToken: String? { upstream.eosToken }
-    var unknownToken: String? { upstream.unknownToken }
+    func convertTokenToId(_ token: String) -> Int? {
+        upstream.convertTokenToId(token)
+    }
+
+    func convertIdToToken(_ id: Int) -> String? {
+        upstream.convertIdToToken(id)
+    }
+
+    var bosToken: String? {
+        upstream.bosToken
+    }
+
+    var eosToken: String? {
+        upstream.eosToken
+    }
+
+    var unknownToken: String? {
+        upstream.unknownToken
+    }
 
     func applyChatTemplate(messages: [[String: any Sendable]], tools: [[String: any Sendable]]?,
                            additionalContext: [String: any Sendable]?) throws -> [Int] {

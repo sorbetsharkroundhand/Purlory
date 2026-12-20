@@ -32,12 +32,14 @@ public final class ProjectCreationCoordinator {
             id: WritingDocumentID(),
             title: mode == .fiction ? "Chapter 1" : "Untitled",
             body: "",
-            kind: .manuscript)
+            kind: .manuscript
+        )
         let project = WritingProject(
             id: WritingProjectID(),
             title: projectTitle,
             mode: mode,
-            documents: [document])
+            documents: [document]
+        )
 
         // ProjectSession publishes only after ProjectStore save/activate/load verification.
         try await session.saveAndActivate(project)

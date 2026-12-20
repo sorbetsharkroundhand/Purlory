@@ -1,9 +1,9 @@
 import AppKit
-import SwiftUI
 import PurloryDocumentEngine
 import PurloryFoundation
 import PurloryInference
 import PurloryStorage
+import SwiftUI
 
 /// Continuous scrollable container hosting stacked, lazily materialized `ScriveningsSceneHostView` instances.
 ///
@@ -15,8 +15,13 @@ public final class ScriveningsScrollView: NSScrollView {
     public let controller: ScriveningsController
 
     private final class FlippedStreamCanvas: NSView {
-        override var isFlipped: Bool { true }
-        override var isOpaque: Bool { true }
+        override var isFlipped: Bool {
+            true
+        }
+
+        override var isOpaque: Bool {
+            true
+        }
     }
 
     private let streamCanvas = FlippedStreamCanvas(frame: .zero)
@@ -28,30 +33,35 @@ public final class ScriveningsScrollView: NSScrollView {
             applyPresentationToMaterializedHosts()
         }
     }
+
     public var increaseContrast: Bool = false {
         didSet {
             guard increaseContrast != oldValue else { return }
             applyPresentationToMaterializedHosts()
         }
     }
+
     public var lineSpacing: CGFloat = CGFloat(CompletionSettings.defaultLineSpacing) {
         didSet {
             guard abs(lineSpacing - oldValue) > 0.1 else { return }
             updateTypographyMetrics()
         }
     }
+
     public var baseFontSize: CGFloat = CGFloat(CompletionSettings.defaultFontSize) {
         didSet {
             guard abs(baseFontSize - oldValue) > 0.1 else { return }
             updateTypographyMetrics()
         }
     }
+
     public var proseLayout: EditorProseLayout = .spaced {
         didSet {
             guard proseLayout != oldValue else { return }
             applyPresentationToMaterializedHosts()
         }
     }
+
     public var isEditable: Bool = true {
         didSet {
             guard isEditable != oldValue else { return }
@@ -239,7 +249,7 @@ public final class ScriveningsScrollView: NSScrollView {
         reconcileVisibleHosts()
     }
 
-    public override func layout() {
+    override public func layout() {
         super.layout()
         let width = effectiveStreamWidth
         if abs(width - lastLaidOutWidth) > 0.5 {
@@ -363,11 +373,11 @@ public final class ScriveningsScrollView: NSScrollView {
 
     private func materializeHost(for slot: ScriveningsController.SceneSlot) -> ScriveningsSceneHostView {
         let sceneIndex = controller.index(of: slot.id) ?? 0
-        let identity: EditorDocumentIdentity
-        if let projectID = controller.projectID ?? projectSession?.activeProject?.id {
-            identity = .project(ProjectDocumentKey(projectID: projectID, documentID: slot.id))
+        let identity: EditorDocumentIdentity = if let projectID = controller.projectID ?? projectSession?.activeProject?
+            .id {
+            .project(ProjectDocumentKey(projectID: projectID, documentID: slot.id))
         } else {
-            identity = .legacy(slot.id.rawValue)
+            .legacy(slot.id.rawValue)
         }
 
         let host = ScriveningsSceneHostView(
@@ -396,11 +406,11 @@ public final class ScriveningsScrollView: NSScrollView {
         }
         host.onComposingDidChange = { [weak self] id, composing, editor in
             guard let self else { return }
-            self.controller.setComposing(composing, for: id)
+            controller.setComposing(composing, for: id)
             if composing {
                 if editor.ghostText != nil { editor.ghostText = nil }
-                if self.completionController?.hasSuggestion == true {
-                    self.completionController?.dismissSuggestion()
+                if completionController?.hasSuggestion == true {
+                    completionController?.dismissSuggestion()
                 }
             }
         }
@@ -408,8 +418,8 @@ public final class ScriveningsScrollView: NSScrollView {
             self?.handleHostSelectionDidChange(id, editor: editor)
         }
         host.onDidEndEditing = { [weak self] id, _ in
-            guard let self, self.controller.focusedSceneID == id else { return }
-            self.completionController?.dismissSuggestion()
+            guard let self, controller.focusedSceneID == id else { return }
+            completionController?.dismissSuggestion()
         }
         host.onHeightDidChange = { [weak self] id, height in
             self?.handleHostHeightDidChange(id, newHeight: height)
@@ -524,7 +534,10 @@ public final class ScriveningsScrollView: NSScrollView {
             targetHost.textView.scriveningsPlaceCaretOnFirstVisualLine(preferredX: preferredX)
         }
 
-        let caretInHost = targetHost.convert(targetHost.textView.scriveningsCaretRectInSelf(), from: targetHost.textView)
+        let caretInHost = targetHost.convert(
+            targetHost.textView.scriveningsCaretRectInSelf(),
+            from: targetHost.textView
+        )
         let caretInStream = streamCanvas.convert(caretInHost, from: targetHost)
         streamCanvas.scrollToVisible(caretInStream.insetBy(dx: 0, dy: -36))
         reconcileVisibleHosts()
@@ -593,11 +606,11 @@ public final class ScriveningsScrollView: NSScrollView {
     private func attachCompletionCallbacks(to editor: BlockTextView, sceneID: WritingDocumentID) {
         guard let completion = completionController else { return }
         completion.suggestionDidChange = { [weak self, weak editor] suggestion in
-            guard let self, self.controller.focusedSceneID == sceneID else { return }
+            guard let self, controller.focusedSceneID == sceneID else { return }
             editor?.ghostText = suggestion
         }
         completion.conversationSuggestionDidChange = { [weak self, weak editor] block in
-            guard let self, self.controller.focusedSceneID == sceneID else { return }
+            guard let self, controller.focusedSceneID == sceneID else { return }
             editor?.showConversationPrompt(
                 block.map {
                     NSRange(location: $0.utf16Range.lowerBound, length: $0.utf16Range.count)
@@ -646,8 +659,7 @@ public final class ScriveningsScrollView: NSScrollView {
         }
 
         if selector == #selector(NSStandardKeyBindingResponding.cancelOperation(_:))
-            || selector == #selector(NSStandardKeyBindingResponding.complete(_:))
-        {
+            || selector == #selector(NSStandardKeyBindingResponding.complete(_:)) {
             if completion.hasSuggestion {
                 completion.dismissSuggestion()
                 editor.postGhostAnnouncement("제안을 거절했어요")
@@ -766,7 +778,7 @@ struct ScriveningsEditorSurface: NSViewRepresentable {
     let scope: ScriveningsScope
     let theme: PurloryTheme
     let controller: ScriveningsController
-    var vaultStore: VaultV2Store? = nil
+    var vaultStore: VaultV2Store?
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
     func makeNSView(context: Context) -> ScriveningsScrollView {
@@ -857,7 +869,7 @@ struct SpatialScriveningsTile: View {
     @Bindable var completion: CompletionController
     @Bindable var model: SpatialWorkspaceController
     let theme: PurloryTheme
-    var vaultStore: VaultV2Store? = nil
+    var vaultStore: VaultV2Store?
     @State private var scrivenings = ScriveningsController()
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @AppStorage(PurloryUserDefaultsKeys.chromeHidden) private var chromeHidden = false
@@ -896,7 +908,7 @@ struct SpatialScriveningsTile: View {
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            if !chromeHidden && !model.whisperTyping {
+            if !chromeHidden, !model.whisperTyping {
                 scriveningsFooter
             }
         }

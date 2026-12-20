@@ -1,15 +1,15 @@
 import Foundation
-import XCTest
 @testable import PurloryCore
 @testable import PurloryFoundation
 @testable import PurloryStorage
 @testable import PurloryWorkspaceUI
+import XCTest
 
 final class VaultSyncSeparationTests: XCTestCase {
     // MARK: - Deterministic In-Memory CloudKit Server & Transport
 
     private actor MockCloudKitServer {
-        struct StoredEntry: Sendable {
+        struct StoredEntry {
             var record: VaultCloudKitRecord
             var version: Int
         }
@@ -43,7 +43,7 @@ final class VaultSyncSeparationTests: XCTestCase {
                     if let existing = records[key] {
                         let expectedTag = incoming.serverChangeTag
                         let serverTag = existing.record.serverChangeTag
-                        if expectedTag != serverTag && existing.record.contentHash != incoming.contentHash {
+                        if expectedTag != serverTag, existing.record.contentHash != incoming.contentHash {
                             conflicts.append(VaultCloudKitServerConflict(
                                 localRecord: incoming,
                                 serverRecord: existing.record,
@@ -84,14 +84,13 @@ final class VaultSyncSeparationTests: XCTestCase {
             if isOffline {
                 throw VaultSyncPolicyError.transportError("Simulated offline network")
             }
-            let sinceSeq: Int
-            if let stateData,
-               let text = String(data: stateData, encoding: .utf8),
-               text.hasPrefix("token-"),
-               let parsed = Int(text.dropFirst("token-".count)) {
-                sinceSeq = parsed
+            let sinceSeq: Int = if let stateData,
+                                   let text = String(bytes: stateData, encoding: .utf8),
+                                   text.hasPrefix("token-"),
+                                   let parsed = Int(text.dropFirst("token-".count)) {
+                parsed
             } else {
-                sinceSeq = 0
+                0
             }
 
             var changedNames = Set<String>()
@@ -152,7 +151,12 @@ final class VaultSyncSeparationTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
 
         let store = VaultV2Store(vaultRoot: root)
-        let doc1 = WritingDocument(id: WritingDocumentID(), title: "Chapter 1", body: "# Chapter 1\n\nOriginal opening.\n", kind: .manuscript)
+        let doc1 = WritingDocument(
+            id: WritingDocumentID(),
+            title: "Chapter 1",
+            body: "# Chapter 1\n\nOriginal opening.\n",
+            kind: .manuscript
+        )
         let note = WritingDocument(id: WritingDocumentID(), title: "Setting", body: "- Rainy harbor\n", kind: .note)
         let project = WritingProject(
             id: WritingProjectID(),
@@ -192,7 +196,12 @@ final class VaultSyncSeparationTests: XCTestCase {
 
         // Mutate manuscript + add Chapter 2 + mutate derived cache
         _ = try await store.updateDocument(id: doc1.id, body: "# Chapter 1\n\nRevised dramatic opening.\n")
-        let doc2 = WritingDocument(id: WritingDocumentID(), title: "Chapter 2", body: "# Chapter 2\n\nNew chapter.\n", kind: .manuscript)
+        let doc2 = WritingDocument(
+            id: WritingDocumentID(),
+            title: "Chapter 2",
+            body: "# Chapter 2\n\nNew chapter.\n",
+            kind: .manuscript
+        )
         _ = try await store.createDocument(doc2, inFolder: "Act 1")
         try await store.writeIntelligence(Data("{\"derived\":2}".utf8), documentID: doc1.id)
 
@@ -222,7 +231,10 @@ final class VaultSyncSeparationTests: XCTestCase {
 
         let restoredProject = try await store.loadStrict()
         XCTAssertEqual(restoredProject.documents.count, 2)
-        XCTAssertEqual(restoredProject.documents.first(where: { $0.id == doc1.id })?.body, "# Chapter 1\n\nOriginal opening.\n")
+        XCTAssertEqual(
+            restoredProject.documents.first(where: { $0.id == doc1.id })?.body,
+            "# Chapter 1\n\nOriginal opening.\n"
+        )
         // Derived cache remains untouched (not wiped by Git restore)
         XCTAssertTrue(FileManager.default.fileExists(atPath: dbURL.path))
 
@@ -252,8 +264,18 @@ final class VaultSyncSeparationTests: XCTestCase {
         let root = try makeTemporaryDirectory(prefix: "purlory-local-only-")
         defer { try? FileManager.default.removeItem(at: root) }
         let store = VaultV2Store(vaultRoot: root)
-        let doc = WritingDocument(id: WritingDocumentID(), title: "Offline Draft", body: "100% local prose.\n", kind: .manuscript)
-        try await store.save(WritingProject(id: WritingProjectID(), title: "Offline Book", mode: .fiction, documents: [doc]))
+        let doc = WritingDocument(
+            id: WritingDocumentID(),
+            title: "Offline Draft",
+            body: "100% local prose.\n",
+            kind: .manuscript
+        )
+        try await store.save(WritingProject(
+            id: WritingProjectID(),
+            title: "Offline Book",
+            mode: .fiction,
+            documents: [doc]
+        ))
 
         final class Counter: @unchecked Sendable {
             let lock = NSLock()
@@ -310,10 +332,13 @@ final class VaultSyncSeparationTests: XCTestCase {
             ".purlory/knowledge.sqlite3-journal",
             ".purlory/cache/doc-1.knowledge.json",
             ".purlory/.vault.lock",
-            ".purlory/sync/cloudkit-state.json",
+            ".purlory/sync/cloudkit-state.json"
         ]
         for path in forbiddenPaths {
-            XCTAssertTrue(VaultSyncExclusionRules.isExcludedFromCloudKit(path), "Expected CloudKit exclusion for \(path)")
+            XCTAssertTrue(
+                VaultSyncExclusionRules.isExcludedFromCloudKit(path),
+                "Expected CloudKit exclusion for \(path)"
+            )
             XCTAssertTrue(VaultSyncExclusionRules.isExcludedFromGit(path), "Expected Git exclusion for \(path)")
             XCTAssertThrowsError(try VaultSyncExclusionRules.validateCloudKitSyncPath(path)) { error in
                 XCTAssertEqual(error as? VaultSyncPolicyError, .excludedSyncPath(path))
@@ -323,7 +348,12 @@ final class VaultSyncSeparationTests: XCTestCase {
         let root = try makeTemporaryDirectory(prefix: "purlory-ck-filter-")
         defer { try? FileManager.default.removeItem(at: root) }
         let store = VaultV2Store(vaultRoot: root)
-        let doc = WritingDocument(id: WritingDocumentID(), title: "Prologue", body: "Durable prose.\n", kind: .manuscript)
+        let doc = WritingDocument(
+            id: WritingDocumentID(),
+            title: "Prologue",
+            body: "Durable prose.\n",
+            kind: .manuscript
+        )
         let project = WritingProject(
             id: WritingProjectID(),
             title: "Filtered Sync",
@@ -378,8 +408,18 @@ final class VaultSyncSeparationTests: XCTestCase {
         let storeA = VaultV2Store(vaultRoot: rootA)
         let projectID = WritingProjectID()
         let docID = WritingDocumentID()
-        let doc = WritingDocument(id: docID, title: "Chapter 1", body: "Written while offline on Mac A.\n", kind: .manuscript)
-        try await storeA.save(WritingProject(id: projectID, title: "Multi-Device Book", mode: .fiction, documents: [doc]))
+        let doc = WritingDocument(
+            id: docID,
+            title: "Chapter 1",
+            body: "Written while offline on Mac A.\n",
+            kind: .manuscript
+        )
+        try await storeA.save(WritingProject(
+            id: projectID,
+            title: "Multi-Device Book",
+            mode: .fiction,
+            documents: [doc]
+        ))
 
         let server = MockCloudKitServer()
         await server.setOffline(true)
@@ -453,7 +493,7 @@ final class VaultSyncSeparationTests: XCTestCase {
         for strategy in [
             VaultCloudKitConflictResolution.keepLocal,
             VaultCloudKitConflictResolution.acceptRemote,
-            VaultCloudKitConflictResolution.saveBothAsCopy(copyTitle: "Chapter 1 (Mac B 사본)"),
+            VaultCloudKitConflictResolution.saveBothAsCopy(copyTitle: "Chapter 1 (Mac B 사본)")
         ] {
             let rootA = try makeTemporaryDirectory(prefix: "purlory-ck-conflictA-")
             let rootB = try makeTemporaryDirectory(prefix: "purlory-ck-conflictB-")
@@ -702,7 +742,7 @@ final class VaultSyncSeparationTests: XCTestCase {
 
         for resolution in [
             VaultCloudKitConflictResolution.acceptRemote,
-            VaultCloudKitConflictResolution.saveBothAsCopy(copyTitle: "Should Not Be Created"),
+            VaultCloudKitConflictResolution.saveBothAsCopy(copyTitle: "Should Not Be Created")
         ] {
             let rootA = try makeTemporaryDirectory(prefix: "purlory-ck-delA-")
             let rootB = try makeTemporaryDirectory(prefix: "purlory-ck-delB-")
@@ -720,7 +760,7 @@ final class VaultSyncSeparationTests: XCTestCase {
                 mode: .fiction,
                 documents: [
                     WritingDocument(id: docID, title: "Ephemeral Scene", body: "Base text.\n", kind: .manuscript),
-                    WritingDocument(id: keepDocID, title: "Main Chapter", body: "Always stays.\n", kind: .manuscript),
+                    WritingDocument(id: keepDocID, title: "Main Chapter", body: "Always stays.\n", kind: .manuscript)
                 ]
             )
 
@@ -843,7 +883,12 @@ final class VaultSyncSeparationTests: XCTestCase {
         let store = VaultV2Store(vaultRoot: root)
         let doc1 = WritingDocument(id: WritingDocumentID(), title: "First", body: "Base 1\n", kind: .manuscript)
         let doc2 = WritingDocument(id: WritingDocumentID(), title: "Second", body: "Base 2\n", kind: .manuscript)
-        let project = WritingProject(id: WritingProjectID(), title: "Ext Conflict", mode: .fiction, documents: [doc1, doc2])
+        let project = WritingProject(
+            id: WritingProjectID(),
+            title: "Ext Conflict",
+            mode: .fiction,
+            documents: [doc1, doc2]
+        )
         try await store.save(project)
 
         let coordinator = VaultSyncCoordinator(store: store, policy: .externalFolder())
@@ -901,11 +946,13 @@ final class VaultSyncSeparationTests: XCTestCase {
         process.standardError = errPipe
         try process.run()
         process.waitUntilExit()
-        let stdout = String(data: outPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-        let stderr = String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        let stdout = String(bytes: outPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        let stderr = String(bytes: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
         guard process.terminationStatus == 0 else {
             throw NSError(domain: "GitCLI", code: Int(process.terminationStatus),
-                          userInfo: [NSLocalizedDescriptionKey: "git \(arguments.joined(separator: " ")) failed: \(stderr)"])
+                          userInfo: [
+                              NSLocalizedDescriptionKey: "git \(arguments.joined(separator: " ")) failed: \(stderr)"
+                          ])
         }
         return stdout
     }

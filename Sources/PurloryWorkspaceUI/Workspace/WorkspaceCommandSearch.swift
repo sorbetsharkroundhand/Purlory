@@ -1,16 +1,17 @@
-import Foundation
 import CryptoKit
+import Foundation
 import os
-import PurloryFoundation
 import PurloryDocumentEngine
+import PurloryFoundation
 import PurloryIntelligence
 
-struct WorkspaceCommandItem: Identifiable, Sendable {
-    enum Kind: String, Sendable { case command = "명령", file = "파일", character = "인물", source = "원문" }
-    enum Action: Sendable {
+struct WorkspaceCommandItem: Identifiable {
+    enum Kind: String { case command = "명령", file = "파일", character = "인물", source = "원문" }
+    enum Action {
         case typewriter, focus, openAll, theme, document(WritingDocumentID), tool(WorkspaceTileID)
         case character(WritingDocumentID, UUID), source(OriginalSourceReference)
     }
+
     let id: String
     let title: String
     let detail: String
@@ -19,13 +20,13 @@ struct WorkspaceCommandItem: Identifiable, Sendable {
 }
 
 enum WorkspaceCommandSearch {
-    private struct CachedSourceMetadata: Sendable {
+    private struct CachedSourceMetadata {
         let source: DocumentSource
         let revision: String
         let excludedRanges: [NSRange]
     }
 
-    private struct CacheState: Sendable {
+    private struct CacheState {
         var sourceCache: [WritingDocumentID: CachedSourceMetadata] = [:]
         var revisionHashCount = 0
     }
@@ -55,50 +56,88 @@ enum WorkspaceCommandSearch {
     }
 
     static func items(in project: WritingProject, query: String, typewriter: Bool, focus: Bool,
-                      includeSources: Bool = true, limit: Int = 9, allowCancellation: Bool = false) -> [WorkspaceCommandItem] {
+                      includeSources: Bool = true, limit: Int = 9,
+                      allowCancellation: Bool = false) -> [WorkspaceCommandItem] {
         guard limit > 0 else { return [] }
         var items: [WorkspaceCommandItem] = [
-            .init(id: "typewriter", title: "타자기 중앙 스크롤 \(typewriter ? "끄기" : "켜기")", detail: "현재 문단을 화면 눈높이 중앙에 유지", kind: .command, action: .typewriter),
-            .init(id: "focus", title: "문단 집중 디밍 \(focus ? "끄기" : "켜기")", detail: "집필 중인 문단 외 주변 문단 흐리게", kind: .command, action: .focus),
+            .init(
+                id: "typewriter",
+                title: "타자기 중앙 스크롤 \(typewriter ? "끄기" : "켜기")",
+                detail: "현재 문단을 화면 눈높이 중앙에 유지",
+                kind: .command,
+                action: .typewriter
+            ),
+            .init(
+                id: "focus",
+                title: "문단 집중 디밍 \(focus ? "끄기" : "켜기")",
+                detail: "집필 중인 문단 외 주변 문단 흐리게",
+                kind: .command,
+                action: .focus
+            ),
             .init(id: "all", title: "모든 파일 나란히 펼치기", detail: "프로젝트의 모든 문서를 나란히 비교", kind: .command, action: .openAll),
             .init(id: "theme", title: "라이트 / 다크 테마 전환", detail: "에디토리얼 양피지 · 흑연 테마 전환", kind: .command, action: .theme)
         ]
         if !includeSources {
-            for (tile, title) in [(WorkspaceTileID.navigator, "문서 목록"), (.characters, "인물·작품 정보"),
-                                  (.narrative, "서사 흐름"), (.margin, "마진 노트"),
-                                  (.context, "제안에 쓰인 내용"), (.inspector, "주머니 서식·기능 펼치기")] {
+            for (tile, title) in [
+                (WorkspaceTileID.navigator, "문서 목록"),
+                (.characters, "인물·작품 정보"),
+                (.narrative, "서사 흐름"),
+                (.margin, "마진 노트"),
+                (.context, "제안에 쓰인 내용"),
+                (.inspector, "주머니 서식·기능 펼치기")
+            ] {
                 items.append(.init(id: "tool.\(tile.id)", title: title, detail: "주머니에서 도구 열기",
-                    kind: .command, action: .tool(tile)))
+                                   kind: .command, action: .tool(tile)))
             }
         }
         let documents = project.documents.filter { !project.trashedDocumentIDs.contains($0.id) }
         for document in documents {
-            items.append(.init(id: "file.\(document.id)", title: document.title, detail: "\(WorkspaceWritingStatistics(source: document.source, goal: 500).paragraphs)개 문단 · 나란히 열기 또는 이동", kind: .file, action: .document(document.id)))
+            items.append(.init(
+                id: "file.\(document.id)",
+                title: document.title,
+                detail: "\(WorkspaceWritingStatistics(source: document.source, goal: 500).paragraphs)개 문단 · 나란히 열기 또는 이동",
+                kind: .file,
+                action: .document(document.id)
+            ))
         }
         var seen: Set<UUID> = []
         for document in documents {
-            if let data = try? WriterDocumentData.decode(project.userData[WriterDocumentData.key(for: document.id)], documentID: document.id) {
-                for card in data.characters where !card.name.isEmpty && card.autoRegistered != true && seen.insert(card.id).inserted {
-                    items.append(.init(id: "character.\(card.id)", title: card.name + ((card.role?.isEmpty == false) ? " (\(card.role!))" : ""), detail: card.note, kind: .character, action: .character(document.id, card.id)))
+            if let data = try? WriterDocumentData.decode(
+                project.userData[WriterDocumentData.key(for: document.id)],
+                documentID: document.id
+            ) {
+                for card in data.characters
+                    where !card.name.isEmpty && card.autoRegistered != true && seen.insert(card.id).inserted {
+                    let roleSuffix = card.role.flatMap { $0.isEmpty ? nil : " (\($0))" } ?? ""
+                    items.append(.init(
+                        id: "character.\(card.id)",
+                        title: card.name + roleSuffix,
+                        detail: card.note,
+                        kind: .character,
+                        action: .character(document.id, card.id)
+                    ))
                 }
             }
         }
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
         items = items.filter {
-            needle.isEmpty || ($0.title + " " + $0.detail + " " + $0.kind.rawValue).localizedCaseInsensitiveContains(needle)
+            needle.isEmpty || ($0.title + " " + $0.detail + " " + $0.kind.rawValue)
+                .localizedCaseInsensitiveContains(needle)
         }
         if !includeSources || items.count >= limit {
             return Array(items.prefix(limit))
         }
         let maxSourceItems = min(9, limit - items.count)
         var sourceCount = 0
-        let kindMatchesNeedle = !needle.isEmpty && WorkspaceCommandItem.Kind.source.rawValue.localizedCaseInsensitiveContains(needle)
+        let kindMatchesNeedle = !needle.isEmpty && WorkspaceCommandItem.Kind.source.rawValue
+            .localizedCaseInsensitiveContains(needle)
         // Original offsets are constructed from the original, never from rendered or trimmed text.
         for document in documents where sourceCount < maxSourceItems {
             if allowCancellation && Task.isCancelled { return [] }
             let meta = metadata(for: document)
             let body = document.body as NSString
-            let broadDocumentMatch = needle.isEmpty || kindMatchesNeedle || document.title.localizedCaseInsensitiveContains(needle)
+            let broadDocumentMatch = needle.isEmpty || kindMatchesNeedle || document.title
+                .localizedCaseInsensitiveContains(needle)
             if broadDocumentMatch {
                 var cursor = 0
                 while cursor < body.length {
@@ -130,7 +169,7 @@ enum WorkspaceCommandSearch {
             } else {
                 var cursor = 0
                 while cursor < body.length {
-                    if allowCancellation && Task.isCancelled { return [] }
+                    if allowCancellation, Task.isCancelled { return [] }
                     let match = body.range(
                         of: needle,
                         options: .caseInsensitive,
@@ -211,7 +250,7 @@ enum WorkspaceCommandSearch {
         let prefix = String(display.prefix(46))
         guard !needle.isEmpty, !prefix.localizedCaseInsensitiveContains(needle),
               let match = display.range(of: needle, options: [.caseInsensitive, .diacriticInsensitive])
-                  ?? display.range(of: needle, options: .caseInsensitive) else {
+              ?? display.range(of: needle, options: .caseInsensitive) else {
             return prefix + "…"
         }
         let matchStart = display.distance(from: display.startIndex, to: match.lowerBound)
@@ -221,7 +260,7 @@ enum WorkspaceCommandSearch {
         let startOffset = max(0, min(matchStart - leadingContext, max(0, display.count - windowLength)))
         let startIndex = display.index(display.startIndex, offsetBy: startOffset)
         let endIndex = display.index(startIndex, offsetBy: min(windowLength, display.count - startOffset))
-        let excerpt = String(display[startIndex..<endIndex])
+        let excerpt = String(display[startIndex ..< endIndex])
         return (startOffset > 0 ? "…" : "") + excerpt + (endIndex < display.endIndex ? "…" : "")
     }
 
@@ -274,7 +313,8 @@ enum WorkspaceCommandSearch {
         let built = CachedSourceMetadata(source: document.source, revision: revision, excludedRanges: excludedRanges)
         cacheState.withLock { state in
             state.revisionHashCount += 1
-            if state.sourceCache.count >= 64, state.sourceCache[document.id] == nil, let firstKey = state.sourceCache.keys.first {
+            if state.sourceCache.count >= 64, state.sourceCache[document.id] == nil,
+               let firstKey = state.sourceCache.keys.first {
                 state.sourceCache.removeValue(forKey: firstKey)
             }
             state.sourceCache[document.id] = built
@@ -293,7 +333,7 @@ enum WorkspaceCommandSearch {
     private static func excludedRange(atOrContaining location: Int, in ranges: [NSRange]) -> NSRange? {
         for range in ranges {
             if range.upperBound <= location { continue }
-            if range.location <= location && location < range.upperBound { return range }
+            if range.location <= location, location < range.upperBound { return range }
             if range.location > location { break }
         }
         return nil

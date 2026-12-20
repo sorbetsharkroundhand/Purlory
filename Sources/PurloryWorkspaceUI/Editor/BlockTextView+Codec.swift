@@ -1,14 +1,13 @@
 import AppKit
+import PurloryDocumentEngine
+import PurloryFoundation
+import PurloryIntelligence
 import SwiftMath
 import SwiftUI
 import UniformTypeIdentifiers
-import PurloryFoundation
-import PurloryDocumentEngine
-import PurloryIntelligence
 
-// Markdown round-trip, source coordinates and serialization cache.
+/// Markdown round-trip, source coordinates and serialization cache.
 extension BlockTextView {
-
     /// True only when the caret sits (with empty selection) on an actual empty trailing paragraph.
     var isCaretOnEmptyTrailingParagraph: Bool {
         let ns = string as NSString
@@ -101,7 +100,7 @@ extension BlockTextView {
         } else if rest.hasPrefix("- ") || rest.hasPrefix("* ") {
             return (.bullet, false, nil, indent, String(rest.dropFirst(2)))
         } else if let match = rest.range(of: #"^(\d+)\.\s"#, options: .regularExpression) {
-            let marker = String(rest[rest.startIndex..<match.upperBound])
+            let marker = String(rest[rest.startIndex ..< match.upperBound])
                 .trimmingCharacters(in: .whitespaces)
             return (.number, false, marker, indent, String(rest[match.upperBound...]))
         }
@@ -182,26 +181,39 @@ extension BlockTextView {
                         mathDelim = "mid"
                     }
                 } else if line.hasPrefix("###### ") {
-                    block = .h6; line = String(line.dropFirst(7))
+                    block = .h6
+                    line = String(line.dropFirst(7))
                 } else if line.hasPrefix("##### ") {
-                    block = .h5; line = String(line.dropFirst(6))
+                    block = .h5
+                    line = String(line.dropFirst(6))
                 } else if line.hasPrefix("#### ") {
-                    block = .h4; line = String(line.dropFirst(5))
+                    block = .h4
+                    line = String(line.dropFirst(5))
                 } else if line.hasPrefix("### ") {
-                    block = .h3; line = String(line.dropFirst(4))
+                    block = .h3
+                    line = String(line.dropFirst(4))
                 } else if line.hasPrefix("## ") {
-                    block = .h2; line = String(line.dropFirst(3))
+                    block = .h2
+                    line = String(line.dropFirst(3))
                 } else if line.hasPrefix("# ") {
-                    block = .h1; line = String(line.dropFirst(2))
+                    block = .h1
+                    line = String(line.dropFirst(2))
                 } else if let quoteMatch = Self.parseQuotePrefix(line) {
-                    block = .quote; indent = quoteMatch.indent; line = quoteMatch.body
+                    block = .quote
+                    indent = quoteMatch.indent
+                    line = quoteMatch.body
                 } else if let listMatch = Self.parseListPrefix(line) {
-                    block = listMatch.block; checked = listMatch.checked
-                    marker = listMatch.marker; indent = listMatch.indent; line = listMatch.body
+                    block = listMatch.block
+                    checked = listMatch.checked
+                    marker = listMatch.marker
+                    indent = listMatch.indent
+                    line = listMatch.body
                 } else if line.hasPrefix("---"), line.range(of: #"^---+\s*$"#, options: .regularExpression) != nil {
-                    block = .divider; line = ""
+                    block = .divider
+                    line = ""
                 } else if Self.isSingleLineDisplayMathLine(line) {
-                    block = .math; line = String(line.dropFirst(2).dropLast(2))
+                    block = .math
+                    line = String(line.dropFirst(2).dropLast(2))
                 } else if Self.isMultilineMathOpenerLine(line) {
                     // "$$" 단독 또는 "$$내용…" — 여러 줄 display의 열기 (이슈 #20).
                     // 텍스트는 원문 그대로 — 벗기는 일은 렌더·직렬화가 한다.
@@ -209,7 +221,7 @@ extension BlockTextView {
                     mathDelim = "open"
                     inMathGroup = true
                 } else if line.trimmingCharacters(in: .whitespaces).hasPrefix("!["),
-                    Self.imageAttrs(from: line, definitions: definitions) != nil {
+                          Self.imageAttrs(from: line, definitions: definitions) != nil {
                     // 한 줄 전체가 이미지 마크다운(인라인·angle·title·참조형·{옵션} 포함) —
                     // 원문을 소스로 보관하고 커서가 밖이면 렌더 이미지로 덮어 그린다 (F19).
                     block = .image
@@ -237,7 +249,9 @@ extension BlockTextView {
                 default:
                     for segment in InlineMarkdown.parse(line) {
                         var merged = attrs
-                        for (key, value) in segment.attrs { merged[key] = value }
+                        for (key, value) in segment.attrs {
+                            merged[key] = value
+                        }
                         result.append(NSAttributedString(string: segment.text, attributes: merged))
                     }
                     result.append(NSAttributedString(string: suffix, attributes: attrs))
@@ -290,7 +304,8 @@ extension BlockTextView {
         if let layoutManager, let textContainer {
             layoutManager.ensureLayout(for: textContainer)
             let glyphs = layoutManager.glyphRange(
-                forCharacterRange: match, actualCharacterRange: nil)
+                forCharacterRange: match, actualCharacterRange: nil
+            )
             let rect = layoutManager.boundingRect(forGlyphRange: glyphs, in: textContainer)
                 .offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
             _ = scrollToVisible(rect.insetBy(dx: 0, dy: -140))
@@ -332,7 +347,9 @@ extension BlockTextView {
                 location: resolved,
                 selectionLength: position.selectionLength,
                 before: position.before,
-                after: position.after))
+                after: position.after
+            )
+        )
         return true
     }
 
@@ -362,7 +379,9 @@ extension BlockTextView {
     /// Explicit string consumers share the immutable source's cached materialization.
     /// Ordinary project edits publish serializedSource() without joining the document.
     /// Uncertain native mappings still use the full load/rebuild oracle.
-    func serialize() -> String { serializedSource().string }
+    func serialize() -> String {
+        serializedSource().string
+    }
 
     func serializedSource() -> DocumentSource {
         if isSourceMode { return DocumentSource(string) }
@@ -446,27 +465,26 @@ extension BlockTextView {
         let info = storageBlockInfo(in: para), plain = paragraphContent(para)
         let length = min(max(0, caret - para.location), plain.utf16.count)
         let indentCount = info.indent * 2
-        let blockPrefix: Int
-        switch info.block {
-        case .h1: blockPrefix = 2
-        case .h2: blockPrefix = 3
-        case .h3: blockPrefix = 4
-        case .h4: blockPrefix = 5
-        case .h5: blockPrefix = 6
-        case .h6: blockPrefix = 7
-        case .quote: blockPrefix = (info.indent + 1) * 2
-        case .bullet: blockPrefix = indentCount + 2
-        case .number: blockPrefix = indentCount + (info.marker ?? "1.").utf16.count + 1
-        case .todo: blockPrefix = indentCount + 6
+        let blockPrefix: Int = switch info.block {
+        case .h1: 2
+        case .h2: 3
+        case .h3: 4
+        case .h4: 5
+        case .h5: 6
+        case .h6: 7
+        case .quote: (info.indent + 1) * 2
+        case .bullet: indentCount + 2
+        case .number: indentCount + (info.marker ?? "1.").utf16.count + 1
+        case .todo: indentCount + 6
         case .math:
-            blockPrefix = serializedLineText == plain ? 0 : 2
+            serializedLineText == plain ? 0 : 2
         default:
             if let align = alignValue(at: para), info.block == .p {
-                blockPrefix = "<p align=\"\(align)\">".utf16.count
-            } else { blockPrefix = 0 }
+                "<p align=\"\(align)\">".utf16.count
+            } else { 0 }
         }
         guard let storage = textStorage,
-            info.block.supportsInlineFormatting else {
+              info.block.supportsInlineFormatting else {
             return baseSourceOffset + blockPrefix + length
         }
         guard length > 0 else { return baseSourceOffset + blockPrefix }
@@ -514,23 +532,27 @@ extension BlockTextView {
             }
             let firstLine = serializationCache.lines[startRank]
             let wasCodeBeforeFirst = startRank > 0 && serializationCache.lines[startRank - 1].isCode
-            let beforeFirstFence = serializationCache.markdownCodec.source.chunkOffset(at: startRank) + (startRank > 0 ? 1 : 0)
+            let beforeFirstFence = serializationCache.markdownCodec.source
+                .chunkOffset(at: startRank) + (startRank > 0 ? 1 : 0)
             let firstFenceDelta = firstLine.isCode != wasCodeBeforeFirst
                 ? (firstLine.isCode ? 4 + (firstLine.codeLang?.utf16.count ?? 0) : 4)
                 : 0
-            let start = firstLine.isCode && !wasCodeBeforeFirst ? beforeFirstFence : (beforeFirstFence + firstFenceDelta)
+            let start = firstLine
+                .isCode && !wasCodeBeforeFirst ? beforeFirstFence : (beforeFirstFence + firstFenceDelta)
 
             let lastRank = endRank - 1
             let lastLine = serializationCache.lines[lastRank]
             let wasCodeBeforeLast = lastRank > 0 && serializationCache.lines[lastRank - 1].isCode
-            let beforeLastFence = serializationCache.markdownCodec.source.chunkOffset(at: lastRank) + (lastRank > 0 ? 1 : 0)
+            let beforeLastFence = serializationCache.markdownCodec.source
+                .chunkOffset(at: lastRank) + (lastRank > 0 ? 1 : 0)
             let lastFenceDelta = lastLine.isCode != wasCodeBeforeLast
                 ? (lastLine.isCode ? 4 + (lastLine.codeLang?.utf16.count ?? 0) : 4)
                 : 0
             var endSource = beforeLastFence + lastFenceDelta + lastLine.text.utf16.count
                 + (ns.character(at: range.upperBound - 1) == 10 ? 1 : 0)
             if lastLine.isCode {
-                let nextCode = endRank < serializationCache.lines.count ? serializationCache.lines[endRank].isCode : false
+                let nextCode = endRank < serializationCache.lines.count ? serializationCache.lines[endRank]
+                    .isCode : false
                 if !nextCode { endSource += 4 }
             }
             return NSRange(location: start, length: endSource - start)
@@ -567,14 +589,15 @@ extension BlockTextView {
         // Trust stored block attributes, never typing attributes from an empty caret paragraph.
         let info = storageBlockInfo(in: para)
         let native = string as NSString
-        let hasFeed = para.length > 0 && para.upperBound <= native.length && native.character(at: para.upperBound - 1) == 0x0A
+        let hasFeed = para.length > 0 && para.upperBound <= native.length && native
+            .character(at: para.upperBound - 1) == 0x0A
         writingProjectionCapture.beginLine(para, hasLineFeed: hasFeed)
         let content = serializedContent(of: para, block: info.block)
         func result(prefix: String = "", suffix: String = "", code: Bool = false,
                     codeLang: String? = nil, literal: Bool = false) -> (text: String, isCode: Bool, codeLang: String?) {
             let text = prefix + (literal ? "" : content) + suffix
             writingProjectionCapture.finishLine(text: text, prefix: prefix, suffix: suffix, isCode: code,
-                eligible: info.block.supportsInlineFormatting, literal: literal)
+                                                eligible: info.block.supportsInlineFormatting, literal: literal)
             return (text, code, codeLang)
         }
         let indentPrefix = info.indent > 0 ? String(repeating: "  ", count: info.indent) : ""
@@ -635,7 +658,10 @@ extension BlockTextView {
             location = para.upperBound
         } while location < ns.length
         serializationCache.lines = lines
-        serializationCache.markdownCodec.reset(lines, trailingLineFeed: ns.length > 0 && ns.character(at: ns.length - 1) == 0x0A)
+        serializationCache.markdownCodec.reset(
+            lines,
+            trailingLineFeed: ns.length > 0 && ns.character(at: ns.length - 1) == 0x0A
+        )
         serializationCache.isValid = true
         serializationCache.isFastDirty = false
         serializationCache.dirtyRange = nil
@@ -670,8 +696,12 @@ extension BlockTextView {
         line.text.makeContiguousUTF8()
         let codeBoundaryChanged = serializationCache.lines[idx].isCode != line.isCode
         serializationCache.lines[idx] = line
-        serializationCache.markdownCodec.update(serializationCache.lines, at: idx, codeBoundaryChanged: codeBoundaryChanged,
-            trailingLineFeed: ns.length > 0 && ns.character(at: ns.length - 1) == 0x0A)
+        serializationCache.markdownCodec.update(
+            serializationCache.lines,
+            at: idx,
+            codeBoundaryChanged: codeBoundaryChanged,
+            trailingLineFeed: ns.length > 0 && ns.character(at: ns.length - 1) == 0x0A
+        )
         serializationCache.syncedLength = ns.length
     }
 
@@ -694,7 +724,8 @@ extension BlockTextView {
         let queryStart = min(max(0, effectiveDirty.location - 1), ns.length)
         let queryEnd = min(max(queryStart, effectiveDirty.upperBound + 1), ns.length)
         let newParaRange = ns.paragraphRange(
-            for: NSRange(location: queryStart, length: queryEnd - queryStart))
+            for: NSRange(location: queryStart, length: queryEnd - queryStart)
+        )
         guard let startRank = index.paragraphRank(forParagraphAt: newParaRange.location),
               let newEndRank = index.paragraphRank(forParagraphAt: newParaRange.upperBound) else {
             rebuildSerialCache()
@@ -733,17 +764,19 @@ extension BlockTextView {
             return
         }
         let trailingLineFeed = ns.length > 0 && ns.character(at: ns.length - 1) == 0x0A
-        serializationCache.lines.replaceSubrange(startRank..<oldEndRank, with: updatedLines)
+        serializationCache.lines.replaceSubrange(startRank ..< oldEndRank, with: updatedLines)
         serializationCache.markdownCodec.replaceSubrange(
-            startRank..<oldEndRank, with: updatedLines.count,
-            in: serializationCache.lines, trailingLineFeed: trailingLineFeed)
+            startRank ..< oldEndRank, with: updatedLines.count,
+            in: serializationCache.lines, trailingLineFeed: trailingLineFeed
+        )
         serializationCache.syncedLength = ns.length
         if let fastIdx {
             serializationCache.fastIndex = fastIdx
             serializationCache.fastStart = fastStart
         } else {
             let caretPara = ns.paragraphRange(for: NSRange(location: selLoc, length: 0))
-            if let rank = index.paragraphRank(forParagraphAt: caretPara.location), rank < serializationCache.lines.count {
+            if let rank = index.paragraphRank(forParagraphAt: caretPara.location),
+               rank < serializationCache.lines.count {
                 serializationCache.fastIndex = rank
                 serializationCache.fastStart = caretPara.location
             } else {
@@ -766,8 +799,7 @@ extension BlockTextView {
         while location < ns.length {
             let para = ns.paragraphRange(for: NSRange(location: location, length: 0))
             if para.length > ParagraphSplitter.trigger,
-                storageBlockInfo(in: para).block == .p
-            {
+               storageBlockInfo(in: para).block == .p {
                 count += 1
                 maxLength = max(maxLength, para.length)
             }
@@ -786,8 +818,7 @@ extension BlockTextView {
             let para = ns.paragraphRange(for: NSRange(location: location, length: 0))
             let len = para.length
             if len > 20, len <= ParagraphSplitter.trigger,
-                storageBlockInfo(in: para).block == .p
-            {
+               storageBlockInfo(in: para).block == .p {
                 lengths.append(len)
             }
             location = para.upperBound
@@ -813,8 +844,7 @@ extension BlockTextView {
         while location < ns.length {
             let para = ns.paragraphRange(for: NSRange(location: location, length: 0))
             if para.length > ParagraphSplitter.trigger,
-                storageBlockInfo(in: para).block == .p
-            {
+               storageBlockInfo(in: para).block == .p {
                 targets.append(para)
             }
             location = para.upperBound
@@ -835,10 +865,11 @@ extension BlockTextView {
             for offset in offsets.reversed() {
                 let at = para.location + offset
                 if shouldChangeText(
-                    in: NSRange(location: at, length: 0), replacementString: "\n\n")
-                {
+                    in: NSRange(location: at, length: 0), replacementString: "\n\n"
+                ) {
                     textStorage?.replaceCharacters(
-                        in: NSRange(location: at, length: 0), with: "\n\n")
+                        in: NSRange(location: at, length: 0), with: "\n\n"
+                    )
                     didChangeText()
                 }
             }
@@ -877,7 +908,8 @@ extension BlockTextView {
         let ns = string as NSString
         let clamped = NSRange(
             location: min(editedRange.location, ns.length),
-            length: min(editedRange.length, max(0, ns.length - editedRange.location)))
+            length: min(editedRange.length, max(0, ns.length - editedRange.location))
+        )
 
         if !hasCharacterEdit, let storage = textStorage,
            writingProjectionCapture.hasUnchangedAuthorMetadata(storage, range: clamped) {
@@ -886,9 +918,11 @@ extension BlockTextView {
 
         // 단일 문단 내 문자 편집이고 기존 범위 더티가 없을 때:
         if serializationCache.dirtyRange == nil, editedMask.contains(.editedCharacters), tracked, removedNewlines == 0,
-           clamped.length == 0 || ns.rangeOfCharacter(from: .newlines, options: [], range: clamped).location == NSNotFound {
+           clamped.length == 0 || ns.rangeOfCharacter(from: .newlines, options: [], range: clamped)
+           .location == NSNotFound {
             let para = ns.paragraphRange(
-                for: NSRange(location: min(editedRange.location, max(0, ns.length)), length: 0))
+                for: NSRange(location: min(editedRange.location, max(0, ns.length)), length: 0)
+            )
             // 기존 문단(편집 전 길이 > 0) 내 편집이고 프로젝션 더티도 같은 문단 안이면 단일 문단 빠른 경로를 탄다.
             let withinParagraph = clamped.location >= para.location
                 && (clamped.upperBound < para.upperBound || para.upperBound == ns.length)
@@ -899,7 +933,8 @@ extension BlockTextView {
             if withinParagraph, captureWithinParagraph, ns.length > 0,
                let index = mediaState.paragraphIndex, index.utf16Length == ns.length,
                index.paragraphCount == serializationCache.lines.count {
-                if para.location == serializationCache.fastStart, let fastIdx = serializationCache.fastIndex, fastIdx < serializationCache.lines.count {
+                if para.location == serializationCache.fastStart, let fastIdx = serializationCache.fastIndex,
+                   fastIdx < serializationCache.lines.count {
                     serializationCache.isFastDirty = true
                     return
                 }
@@ -917,11 +952,15 @@ extension BlockTextView {
         // 다중 문단/경계/개행/속성 편집: 더티 범위를 누적해 부분 문단 splice로 처리한다.
         let oldRange = NSRange(
             location: editedRange.location,
-            length: max(0, editedRange.length - delta))
+            length: max(0, editedRange.length - delta)
+        )
         var baseDirty = serializationCache.dirtyRange
         if baseDirty == nil, serializationCache.isFastDirty {
             let fastEnd = min(ns.length, max(serializationCache.fastStart, editedRange.location))
-            baseDirty = NSRange(location: min(serializationCache.fastStart, fastEnd), length: max(0, fastEnd - serializationCache.fastStart))
+            baseDirty = NSRange(
+                location: min(serializationCache.fastStart, fastEnd),
+                length: max(0, fastEnd - serializationCache.fastStart)
+            )
             serializationCache.isFastDirty = false
         }
         if let previous = baseDirty {
@@ -1007,8 +1046,7 @@ extension BlockTextView {
 
     /// storage 속성만으로 읽는 블록 정보 — 직렬화 전용 (문자 없는 문단은 항상 p).
     func storageBlockInfo(in paragraph: NSRange)
-        -> (block: PurloryBlock, checked: Bool, marker: String?, indent: Int, codeLang: String?)
-    {
+        -> (block: PurloryBlock, checked: Bool, marker: String?, indent: Int, codeLang: String?) {
         guard let storage = textStorage, paragraph.location < storage.length else {
             return (.p, false, nil, 0, nil)
         }
@@ -1025,8 +1063,7 @@ extension BlockTextView {
 
     /// 문단의 블록 정보. 빈 마지막 문단에 커서가 있을 때만 typingAttributes에서 읽는다 (편집 규칙용).
     func blockInfo(in paragraph: NSRange)
-        -> (block: PurloryBlock, checked: Bool, marker: String?, indent: Int, codeLang: String?)
-    {
+        -> (block: PurloryBlock, checked: Bool, marker: String?, indent: Int, codeLang: String?) {
         let attrs: [NSAttributedString.Key: Any]
         if let storage = textStorage, paragraph.location < storage.length {
             attrs = storage.attributes(at: paragraph.location, effectiveRange: nil)
@@ -1057,17 +1094,19 @@ extension BlockTextView {
     func serializedContent(of paragraph: NSRange, block: PurloryBlock) -> String {
         let plain = paragraphContent(paragraph)
         guard let storage = textStorage,
-            block.supportsInlineFormatting
+              block.supportsInlineFormatting
         else {
             writingProjectionCapture.recordRawBody()
             return plain
         }
         let contentRange = NSRange(
-            location: paragraph.location, length: (plain as NSString).length)
+            location: paragraph.location, length: (plain as NSString).length
+        )
         return InlineMarkdown.serialize(storage, in: contentRange,
-            capture: writingProjectionCapture.capturesCurrentLine ? { [writingProjectionCapture] span in
-                writingProjectionCapture.recordSpan(span)
-            } : nil)
+                                        capture: writingProjectionCapture
+                                            .capturesCurrentLine ? { [writingProjectionCapture] span in
+                                                writingProjectionCapture.recordSpan(span)
+                                            } : nil)
     }
 
     /// 문단의 저장된 정렬 값 ("center"/"right") — 직렬화용.

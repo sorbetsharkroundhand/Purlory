@@ -1,17 +1,17 @@
+import AppKit
+@testable import PurloryCore
 @testable import PurloryIntelligence
 @testable import PurloryStorage
-import AppKit
-import XCTest
-@testable import PurloryCore
 @testable import PurloryWorkspaceUI
+import XCTest
 
 @MainActor
 final class ProjectRecoveryFlowTests: XCTestCase {
     func testNativePreviewRemainsBoundedForLargeMultilineWriterMetadata() throws {
         var project = projectFixture()
-        project.title = String(repeating: "Long title\n", count: 2_000)
+        project.title = String(repeating: "Long title\n", count: 2000)
         project.documents[0].title = project.title
-        project.documents[0].body = String(repeating: "\n", count: 10_000)
+        project.documents[0].body = String(repeating: "\n", count: 10000)
         let preview = ProjectBackupPreview(project: project, assetCount: 1, manifestFingerprint: "UI fixture")
         let alert = ProjectRecoveryPanel.makePreviewAlert(preview)
         XCTAssertLessThan(alert.informativeText.count, 400)
@@ -19,6 +19,7 @@ final class ProjectRecoveryFlowTests: XCTestCase {
         XCTAssertLessThanOrEqual(scroll.frame.height, 140)
         XCTAssertFalse(try XCTUnwrap(scroll.documentView as? NSTextView).isEditable)
     }
+
     func testFailedInitialOpenCanPreviewCancelThenReopenVerifiedRecoveryCopy() async throws {
         let root = try temporaryProjectRoot()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -27,7 +28,9 @@ final class ProjectRecoveryFlowTests: XCTestCase {
         try Data("broken current manifest".utf8).write(to: folder.appendingPathComponent("project.json"))
         let source = try directorySnapshot(folder)
         let session = ProjectSession(store: store, defaults: defaults())
-        do { try await session.bootstrap(); XCTFail("Broken current opened") } catch {}
+        do { try await session.bootstrap()
+            XCTFail("Broken current opened")
+        } catch {}
         XCTAssertEqual(session.phase, .failed)
         let flow = ProjectRecoveryFlow(session: session)
         let cancelled = try await flow.run { preview in
@@ -76,12 +79,17 @@ final class ProjectRecoveryFlowTests: XCTestCase {
         let root = try temporaryProjectRoot()
         defer { try? FileManager.default.removeItem(at: root) }
         let (store, original, current) = try await seed(root)
-        try Data("invalid previous manifest".utf8).write(to: root.appendingPathComponent("\(original.id.rawValue.uuidString)/previous-project.json"))
+        try Data("invalid previous manifest".utf8)
+            .write(to: root.appendingPathComponent("\(original.id.rawValue.uuidString)/previous-project.json"))
         let session = ProjectSession(store: store, defaults: defaults())
         try await session.bootstrap()
         let source = try directorySnapshot(root), identity = session.runtimeIdentity
         var shown = false
-        do { _ = try await ProjectRecoveryFlow(session: session).run { _ in shown = true; return true }; XCTFail() } catch {}
+        do { _ = try await ProjectRecoveryFlow(session: session).run { _ in shown = true
+            return true
+        }
+        XCTFail("Expected recovery flow to fail with invalid previous manifest")
+        } catch {}
         XCTAssertFalse(shown)
         XCTAssertEqual(session.activeProject, current)
         XCTAssertEqual(session.runtimeIdentity, identity)
@@ -96,10 +104,12 @@ final class ProjectRecoveryFlowTests: XCTestCase {
             let files = ProjectFaultFiles(phase: phase, target: "active-project.json")
             let session = ProjectSession(store: ProjectStore(root: root, fileSystem: files), defaults: defaults())
             try await session.bootstrap()
-            let identity = session.runtimeIdentity, folder = root.appendingPathComponent(original.id.rawValue.uuidString)
+            let identity = session.runtimeIdentity,
+                folder = root.appendingPathComponent(original.id.rawValue.uuidString)
             let source = try directorySnapshot(folder)
-            do { _ = try await ProjectRecoveryFlow(session: session).run { _ in true }; XCTFail() }
-            catch let error as ProjectFaultFiles.Failure { XCTAssertEqual(error, .interrupted) }
+            do { _ = try await ProjectRecoveryFlow(session: session).run { _ in true }
+                XCTFail("Expected recovery flow to fail during \(phase)")
+            } catch let error as ProjectFaultFiles.Failure { XCTAssertEqual(error, .interrupted) }
             XCTAssertEqual(files.hits.count, 1)
             XCTAssertEqual(session.activeProject, current)
             XCTAssertEqual(session.runtimeIdentity, identity)
@@ -127,7 +137,9 @@ final class ProjectRecoveryFlowTests: XCTestCase {
         try await session.bootstrap()
         let identity = session.runtimeIdentity, folder = root.appendingPathComponent(original.id.rawValue.uuidString)
         let source = try directorySnapshot(folder)
-        do { _ = try await ProjectRecoveryFlow(session: session).run { _ in true }; XCTFail() } catch {}
+        do { _ = try await ProjectRecoveryFlow(session: session).run { _ in true }
+            XCTFail("Expected recovery flow to fail when prepareProject throws")
+        } catch {}
         XCTAssertEqual(session.activeProject, current)
         XCTAssertEqual(session.runtimeIdentity, identity)
         XCTAssertEqual(try directorySnapshot(folder), source)
@@ -157,15 +169,20 @@ final class ProjectRecoveryFlowTests: XCTestCase {
     func testFailedDirtyFlushKeepsUnsavedManuscriptAndOriginalBackup() async throws {
         let root = try temporaryProjectRoot()
         defer { try? FileManager.default.removeItem(at: root) }
-        let (store, original, _) = try await seed(root)
+        let (_, original, _) = try await seed(root)
         let files = ProjectFaultFiles(phase: .beforeWrite, target: "Documents/")
-        let session = ProjectSession(store: ProjectStore(root: root, fileSystem: files), defaults: defaults(), autosaveDelay: .seconds(30))
+        let session = ProjectSession(
+            store: ProjectStore(root: root, fileSystem: files),
+            defaults: defaults(),
+            autosaveDelay: .seconds(30)
+        )
         try await session.bootstrap()
         session.updateSelectedDocumentBody("Unsaved synthetic manuscript")
         let identity = session.runtimeIdentity, folder = root.appendingPathComponent(original.id.rawValue.uuidString)
         let source = try directorySnapshot(folder)
-        do { _ = try await ProjectRecoveryFlow(session: session).run { _ in true }; XCTFail() }
-        catch let error as ProjectFaultFiles.Failure { XCTAssertEqual(error, .interrupted) }
+        do { _ = try await ProjectRecoveryFlow(session: session).run { _ in true }
+            XCTFail("Expected recovery flow to fail when dirty flush fails")
+        } catch let error as ProjectFaultFiles.Failure { XCTAssertEqual(error, .interrupted) }
         XCTAssertEqual(session.selectedDocument?.body, "Unsaved synthetic manuscript")
         XCTAssertEqual(session.runtimeIdentity, identity)
         XCTAssertEqual(session.savePhase, .failed)
@@ -180,8 +197,9 @@ final class ProjectRecoveryFlowTests: XCTestCase {
         try await session.bootstrap()
         session.updateSelectedDocumentBody("Latest synthetic writing")
         let identity = session.runtimeIdentity
-        do { _ = try await ProjectRecoveryFlow(session: session).run { _ in true }; XCTFail("Changed backup silently restored") }
-        catch let error as ProjectStoreError {
+        do { _ = try await ProjectRecoveryFlow(session: session).run { _ in true }
+            XCTFail("Changed backup silently restored")
+        } catch let error as ProjectStoreError {
             guard case .changedDuringSave = error else { return XCTFail("Unexpected: \(error)") }
         }
         XCTAssertEqual(session.activeProject?.id, original.id)
@@ -197,11 +215,14 @@ final class ProjectRecoveryFlowTests: XCTestCase {
         original.userData["decision"] = Data("Original durable decision".utf8)
         try await store.save(original)
         try await store.addAsset(Data([1, 2, 3]), reference: "images/a.png", to: original.id)
-        var current = original; current.documents[0].body = "Current synthetic manuscript"
+        var current = original
+        current.documents[0].body = "Current synthetic manuscript"
         current.userData["decision"] = Data("Current durable decision".utf8)
-        try await store.save(current); try await store.activate(id: current.id)
+        try await store.save(current)
+        try await store.activate(id: current.id)
         return (store, original, current)
     }
+
     private func defaults() -> UserDefaults {
         let suite = "ProjectRecovery-\(UUID())"
         addTeardownBlock { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }

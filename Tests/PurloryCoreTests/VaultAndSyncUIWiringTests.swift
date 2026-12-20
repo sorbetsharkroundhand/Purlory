@@ -1,11 +1,11 @@
 import AppKit
 import Foundation
-import SwiftUI
-import XCTest
 @testable import PurloryCore
 @testable import PurloryFoundation
 @testable import PurloryStorage
 @testable import PurloryWorkspaceUI
+import SwiftUI
+import XCTest
 
 @MainActor
 final class VaultAndSyncUIWiringTests: XCTestCase {
@@ -27,18 +27,20 @@ final class VaultAndSyncUIWiringTests: XCTestCase {
         return dir
     }
 
+    private struct Fixture {
+        let root: URL
+        let location: PurloryStorageLocation
+        let store: ProjectStore
+        let session: ProjectSession
+        let project: WritingProject
+        let defaults: UserDefaults
+        let suite: String
+    }
+
     private func makeFixture(
         projectTitle: String = "항구의 겨울",
         body: String = "# 1장\n\n찬 바람이 부두를 스쳤다.\n"
-    ) async throws -> (
-        root: URL,
-        location: PurloryStorageLocation,
-        store: ProjectStore,
-        session: ProjectSession,
-        project: WritingProject,
-        defaults: UserDefaults,
-        suite: String
-    ) {
+    ) async throws -> Fixture {
         let root = try makeTempDir("fixture")
         let location = PurloryStorageLocation(rootDirectory: root)
         let store = ProjectStore(root: location.projectsDirectory)
@@ -48,7 +50,15 @@ final class VaultAndSyncUIWiringTests: XCTestCase {
         let doc = WritingDocument(id: WritingDocumentID(), title: "1장", body: body, kind: .manuscript)
         let project = WritingProject(id: WritingProjectID(), title: projectTitle, mode: .fiction, documents: [doc])
         try await session.saveAndActivate(project)
-        return (root, location, store, session, project, defaults, suite)
+        return Fixture(
+            root: root,
+            location: location,
+            store: store,
+            session: session,
+            project: project,
+            defaults: defaults,
+            suite: suite
+        )
     }
 
     func testMigrateActiveProjectToVaultV2VerifiesNonDestructivelyAndDefaultsToLocalOnly() async throws {
@@ -111,8 +121,18 @@ final class VaultAndSyncUIWiringTests: XCTestCase {
         defer { fixture.defaults.removePersistentDomain(forName: fixture.suite) }
 
         let externalDir = try makeTempDir("external-vault").appendingPathComponent("ObsidianNovel", isDirectory: true)
-        let externalDoc = WritingDocument(id: WritingDocumentID(), title: "외부초고", body: "외부에서 시작한 문장\n", kind: .manuscript)
-        let externalProject = WritingProject(id: WritingProjectID(), title: "외부 소설", mode: .fiction, documents: [externalDoc])
+        let externalDoc = WritingDocument(
+            id: WritingDocumentID(),
+            title: "외부초고",
+            body: "외부에서 시작한 문장\n",
+            kind: .manuscript
+        )
+        let externalProject = WritingProject(
+            id: WritingProjectID(),
+            title: "외부 소설",
+            mode: .fiction,
+            documents: [externalDoc]
+        )
         let seedStore = VaultV2Store(vaultRoot: externalDir)
         _ = try await seedStore.save(externalProject)
 
@@ -132,7 +152,7 @@ final class VaultAndSyncUIWiringTests: XCTestCase {
         // Simulate dirty editor + external disk edit conflict via coordinator.
         let key = ProjectDocumentKey(projectID: externalProject.id, documentID: externalDoc.id)
         try fixture.session.applyDocumentEdits([
-            ProjectDocumentEdit(key: key, expectedBody: nil, body: "앱에서 수정 중인 문장\n"),
+            ProjectDocumentEdit(key: key, expectedBody: nil, body: "앱에서 수정 중인 문장\n")
         ])
         let externalEditedBody = "외부 에디터에서 수정한 문장\n"
         let externalMD = externalDir.appendingPathComponent("외부초고.md")
@@ -224,12 +244,15 @@ final class VaultAndSyncUIWiringTests: XCTestCase {
 
         let runtime = VaultWorkspaceRuntime(storageLocation: fixture.location)
         let managedDest = fixture.location.vaultsDirectory.appendingPathComponent("MirrorVault", isDirectory: true)
-        let report = try await runtime.migrateActiveProjectToVaultV2(session: fixture.session, destinationURL: managedDest)
+        let report = try await runtime.migrateActiveProjectToVaultV2(
+            session: fixture.session,
+            destinationURL: managedDest
+        )
 
         let docID = try XCTUnwrap(fixture.project.documents.first?.id)
         let key = ProjectDocumentKey(projectID: fixture.project.id, documentID: docID)
         try fixture.session.applyDocumentEdits([
-            ProjectDocumentEdit(key: key, expectedBody: nil, body: "# 1장\n\n등대에 불이 켜졌다.\n"),
+            ProjectDocumentEdit(key: key, expectedBody: nil, body: "# 1장\n\n등대에 불이 켜졌다.\n")
         ])
         try await fixture.session.saveNow()
         await runtime.mirrorSavedProjectIfAttached(session: fixture.session)
@@ -277,7 +300,7 @@ final class VaultAndSyncUIWiringTests: XCTestCase {
             window.close()
         }
 
-        for _ in 0..<25 {
+        for _ in 0 ..< 25 {
             controller.view.layoutSubtreeIfNeeded()
             await Task.yield()
         }
@@ -295,7 +318,7 @@ final class VaultAndSyncUIWiringTests: XCTestCase {
 
         let syncTab = try XCTUnwrap(tabView.tabViewItems.first { $0.label == "보관함·백업" })
         tabView.selectTabViewItem(syncTab)
-        for _ in 0..<20 {
+        for _ in 0 ..< 20 {
             controller.view.layoutSubtreeIfNeeded()
             await Task.yield()
         }

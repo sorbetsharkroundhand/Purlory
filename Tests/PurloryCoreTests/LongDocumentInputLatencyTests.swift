@@ -1,10 +1,10 @@
 import AppKit
+@testable import PurloryCore
+@testable import PurloryDocumentEngine
+@testable import PurloryStorage
+@testable import PurloryWorkspaceUI
 import SwiftUI
 import XCTest
-@testable import PurloryCore
-@testable import PurloryWorkspaceUI
-@testable import PurloryStorage
-@testable import PurloryDocumentEngine
 
 /// Synthetic native input comparison, not a claim about hardware IME event latency.
 @MainActor
@@ -17,7 +17,7 @@ final class LongDocumentInputLatencyTests: XCTestCase {
         let container = NSTextContainer(size: NSSize(width: 650, height: CGFloat.greatestFiniteMagnitude))
         manager.addTextContainer(container)
         let editor = BlockTextView(frame: NSRect(x: 0, y: 0, width: 650, height: 500), textContainer: container)
-        editor.load(markdown: String(repeating: "한글 문단입니다.\n", count: 30_000))
+        editor.load(markdown: String(repeating: "한글 문단입니다.\n", count: 30000))
         editor.setSelectedRange(NSRange(location: 3, length: 0))
         manager.invalidateGlyphs(forCharacterRange: NSRange(location: 0, length: storage.length),
                                  changeInLength: 0, actualCharacterRange: nil)
@@ -31,7 +31,7 @@ final class LongDocumentInputLatencyTests: XCTestCase {
         let geometry = try XCTUnwrap(editor.caretLineGeometry())
         XCTAssertGreaterThan(geometry.fragment.height, 0)
         XCTAssertLessThanOrEqual(counter.generated, nativeWork,
-                          "A caret needs its local line, not glyph generation for the entire manuscript")
+                                 "A caret needs its local line, not glyph generation for the entire manuscript")
     }
 
     func testEditingLargeNoteDoesNotMaterializeTheDocumentForEntityCards() async throws {
@@ -44,7 +44,11 @@ final class LongDocumentInputLatencyTests: XCTestCase {
         h.window.makeFirstResponder(editor)
         editor.setSelectedRange(NSRange(location: 500, length: 0))
         h.window.testUndo.beginUndoGrouping()
-        editor.setMarkedText("ㅎ", selectedRange: NSRange(location: 1, length: 0), replacementRange: editor.selectedRange())
+        editor.setMarkedText(
+            "ㅎ",
+            selectedRange: NSRange(location: 1, length: 0),
+            replacementRange: editor.selectedRange()
+        )
         XCTAssertTrue(editor.hasMarkedText())
         editor.insertText("한", replacementRange: editor.markedRange())
         h.window.testUndo.endUndoGrouping()
@@ -60,8 +64,8 @@ final class LongDocumentInputLatencyTests: XCTestCase {
     }
 
     func testResumeBriefDoesNotMaterializeEqualLengthEditedManuscriptOrLargeNotes() throws {
-        let manuscriptBody = "# 1장\n\n" + String(repeating: "여름밤 내내 이웃집에서 음악이 흘러나왔다.\n\n", count: 6_000)
-        let noteBody = "[본편] 첫 번째 메모\n" + String(repeating: "참고 설정 문단입니다.\n", count: 6_000) + "- [본편] 마지막 메모\n"
+        let manuscriptBody = "# 1장\n\n" + String(repeating: "여름밤 내내 이웃집에서 음악이 흘러나왔다.\n\n", count: 6000)
+        let noteBody = "[본편] 첫 번째 메모\n" + String(repeating: "참고 설정 문단입니다.\n", count: 6000) + "- [본편] 마지막 메모\n"
         var manuscript = WritingDocument(id: WritingDocumentID(), title: "본편", body: manuscriptBody, kind: .manuscript)
         var note = WritingDocument(id: WritingDocumentID(), title: "설정집", body: noteBody, kind: .note)
         var project = WritingProject(id: WritingProjectID(), title: "장편", mode: .fiction, documents: [manuscript, note])
@@ -95,7 +99,7 @@ final class LongDocumentInputLatencyTests: XCTestCase {
     func testRestyleAndResizeDoNotPoisonIncrementalTypingFastPath() async throws {
         let h = try await FramedWorkspaceHarness(mode: .fiction)
         defer { h.close() }
-        let body = "# 1장\n\n" + String(repeating: "여름밤 내내 이웃집에서 음악이 흘러나왔다. 정원에서 사람들은 이야기를 나누었다.\n\n", count: 2_500)
+        let body = "# 1장\n\n" + String(repeating: "여름밤 내내 이웃집에서 음악이 흘러나왔다. 정원에서 사람들은 이야기를 나누었다.\n\n", count: 2500)
         h.fixture.session.updateSelectedDocumentBody(body)
         let editor = try await h.editor()
         h.window.makeFirstResponder(editor)
@@ -114,10 +118,18 @@ final class LongDocumentInputLatencyTests: XCTestCase {
         editor.setFrameSize(NSSize(width: 840, height: 640))
 
         // Now type Hangul at a distant paragraph and verify incremental O(1) path stays active
-        editor.setSelectedRange(NSRange(location: 50_000, length: 0))
+        editor.setSelectedRange(NSRange(location: 50000, length: 0))
         h.window.testUndo.beginUndoGrouping()
-        editor.setMarkedText("ㅎ", selectedRange: NSRange(location: 1, length: 0), replacementRange: editor.selectedRange())
-        editor.setMarkedText("하", selectedRange: NSRange(location: 1, length: 0), replacementRange: editor.markedRange())
+        editor.setMarkedText(
+            "ㅎ",
+            selectedRange: NSRange(location: 1, length: 0),
+            replacementRange: editor.selectedRange()
+        )
+        editor.setMarkedText(
+            "하",
+            selectedRange: NSRange(location: 1, length: 0),
+            replacementRange: editor.markedRange()
+        )
         editor.insertText("한", replacementRange: editor.markedRange())
         h.window.testUndo.endUndoGrouping()
 
@@ -134,23 +146,26 @@ final class LongDocumentInputLatencyTests: XCTestCase {
         let h = try await FramedWorkspaceHarness(mode: .fiction)
         defer { h.close() }
         _ = try XCTUnwrap(h.fixture.session.createDocument(title: "Synthetic long note", kind: .note))
-        for size in [10_000, 237_000, 1_000_000] {
+        for size in [10000, 237_000, 1_000_000] {
             let line = "여름밤 내내 이웃집에서 음악이 흘러나왔다. 정원에서 사람들은 이야기를 나누었다.\n\n"
-            h.fixture.session.updateSelectedDocumentBody("# 합성 자료\n" + String(String(repeating: line, count: size / line.count + 1).prefix(size)))
+            h.fixture.session.updateSelectedDocumentBody("# 합성 자료\n" + String(String(
+                repeating: line,
+                count: size / line.count + 1
+            ).prefix(size)))
             let editor = try await h.editor()
             h.window.makeFirstResponder(editor)
             editor.setSelectedRange(NSRange(location: size / 2, length: 0))
             editor.scrollRangeToVisible(editor.selectedRange())
             await h.layout()
             var input: [Double] = [], settled: [Double] = []
-            for i in 0..<40 {
+            for i in 0 ..< 40 {
                 let start = DispatchTime.now().uptimeNanoseconds
                 h.window.testUndo.beginUndoGrouping()
                 input.append(elapsed {
                     if i % 4 == 0 { editor.insertText("가", replacementRange: editor.selectedRange()) }
                     else { editor.setMarkedText(i % 4 == 1 ? "ㅎ" : i % 4 == 2 ? "하" : "한",
-                                               selectedRange: NSRange(location: 1, length: 0),
-                                               replacementRange: NSRange(location: NSNotFound, length: 0)) }
+                                                selectedRange: NSRange(location: 1, length: 0),
+                                                replacementRange: NSRange(location: NSNotFound, length: 0)) }
                 })
                 h.window.testUndo.endUndoGrouping()
                 await h.layout()
@@ -166,27 +181,29 @@ final class LongDocumentInputLatencyTests: XCTestCase {
         guard ProcessInfo.processInfo.environment["PURLORY_INPUT_BENCHMARK"] == "1" else {
             throw XCTSkip("Opt-in native input measurement")
         }
-        for size in [10_000, 100_000, 300_000] {
+        for size in [10000, 100_000, 300_000] {
             let line = "여름밤 내내 이웃집에서 음악이 흘러나왔다. 정원에서 사람들은 이야기를 나누었다. "
             let body = String(String(repeating: line, count: size / line.count + 1).prefix(size))
-            let block = makeView(block: true) as! BlockTextView
+            let block = try XCTUnwrap(makeView(block: true) as? BlockTextView)
             block.textStorage?.delegate = block
             let key = ProjectDocumentKey(projectID: WritingProjectID(), documentID: WritingDocumentID())
             var generation: UInt64 = 1
             block.writingRuntimeIdentityProvider = { .init(key: key, generation: generation) }
             block.load(markdown: body)
             var source = block.serializedSource()
-            let owner = PurloryBlockEditor(source: Binding(get: { source }, set: { source = $0; generation += 1 }),
-                                          documentIdentity: .project(key))
+            let owner = PurloryBlockEditor(source: Binding(get: { source }, set: { source = $0
+                generation += 1
+            }),
+            documentIdentity: .project(key))
             let coordinator = owner.makeCoordinator()
             block.delegate = coordinator
             let plain = makeView(block: false)
-            plain.textStorage?.setAttributedString(block.textStorage!)
+            plain.textStorage?.setAttributedString(try XCTUnwrap(block.textStorage))
             for (name, view) in [("native", plain), ("purlory", block)] {
                 let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 600),
                                       styleMask: [.titled], backing: .buffered, defer: false)
                 window.isReleasedWhenClosed = false
-                let scroll = NSScrollView(frame: window.contentView!.bounds)
+                let scroll = NSScrollView(frame: try XCTUnwrap(window.contentView?.bounds))
                 view.setFrameSize(NSSize(width: 760, height: 600))
                 view.isVerticallyResizable = true
                 view.isHorizontallyResizable = false
@@ -196,11 +213,11 @@ final class LongDocumentInputLatencyTests: XCTestCase {
                 scroll.documentView = view
                 window.contentView = scroll
                 window.makeFirstResponder(view)
-                view.layoutManager!.ensureLayout(for: view.textContainer!)
+                view.layoutManager?.ensureLayout(for: try XCTUnwrap(view.textContainer))
                 view.setSelectedRange(NSRange(location: size / 2, length: 0))
                 view.scrollRangeToVisible(view.selectedRange())
                 var input: [Double] = [], overlay: [Double] = [], layout: [Double] = []
-                for i in 0..<40 {
+                for i in 0 ..< 40 {
                     input.append(elapsed {
                         if i % 4 == 0 { view.insertText("가", replacementRange: view.selectedRange()) }
                         else {
@@ -212,7 +229,7 @@ final class LongDocumentInputLatencyTests: XCTestCase {
                     overlay.append(elapsed { (view as? BlockTextView)?.refreshActiveLineHighlight() })
                     layout.append(elapsed {
                         view.layoutManager!.ensureLayout(forBoundingRect: scroll.contentView.bounds,
-                                                       in: view.textContainer!)
+                                                         in: view.textContainer!)
                     })
                 }
                 view.unmarkText()
@@ -234,14 +251,20 @@ final class LongDocumentInputLatencyTests: XCTestCase {
         return block ? BlockTextView(frame: .zero, textContainer: container)
             : NSTextView(frame: .zero, textContainer: container)
     }
+
     private func elapsed(_ work: () -> Void) -> Double {
         let start = DispatchTime.now().uptimeNanoseconds
         work()
         return Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000
     }
+
     private func stats(_ values: [Double]) -> String {
         let sorted = values.sorted()
-        return String(format: "p50 %.3f p95 %.3f ms", sorted[sorted.count / 2], sorted[Int(Double(sorted.count) * 0.95)])
+        return String(
+            format: "p50 %.3f p95 %.3f ms",
+            sorted[sorted.count / 2],
+            sorted[Int(Double(sorted.count) * 0.95)]
+        )
     }
 }
 

@@ -1,9 +1,8 @@
+@testable import PurloryCore
 @testable import PurloryIntelligence
 @_spi(Benchmark) @testable import PurloryInference
-import XCTest
-
-@testable import PurloryCore
 @testable import PurloryWorkspaceUI
+import XCTest
 
 /// "지금 읽기" 패스의 단계·취소·게이트 차단 사유 (이슈 #35 / #65 Phase 6).
 ///
@@ -12,32 +11,37 @@ import XCTest
 /// - cancelManualPass는 진행 표시를 끊고 취소 상태를 남긴다(체크포인트 보존 문구).
 @MainActor
 final class ManualPassPhaseTests: XCTestCase {
-
-    func test게이트차단사유는열과저전력을구분한다() {
+    func test게이트차단사유는열과저전력을구분한다() throws {
         // 열 — 깊은 패스든 아니든 차단.
         XCTAssertNotNil(BackgroundIndexer.gateBlockReason(
-            deep: true, thermalState: .serious, lowPowerModeEnabled: false))
+            deep: true, thermalState: .serious, lowPowerModeEnabled: false
+        ))
         XCTAssertNotNil(BackgroundIndexer.gateBlockReason(
-            deep: false, thermalState: .critical, lowPowerModeEnabled: false))
+            deep: false, thermalState: .critical, lowPowerModeEnabled: false
+        ))
         XCTAssertTrue(
-            BackgroundIndexer.gateBlockReason(
+            try XCTUnwrap(BackgroundIndexer.gateBlockReason(
                 deep: true, thermalState: .serious, lowPowerModeEnabled: false
-            )!.contains("뜨거워"))
+            )?.contains("뜨거워"))
+        )
 
         // 저전력 — 깊은 패스만 차단, 사유에 저전력이 명시된다.
         let reason = BackgroundIndexer.gateBlockReason(
-            deep: true, thermalState: .nominal, lowPowerModeEnabled: true)
+            deep: true, thermalState: .nominal, lowPowerModeEnabled: true
+        )
         XCTAssertEqual(reason?.contains("저전력"), true)
 
         // 여유 상태 — 차단 아님.
         XCTAssertNil(BackgroundIndexer.gateBlockReason(
-            deep: true, thermalState: .nominal, lowPowerModeEnabled: false))
+            deep: true, thermalState: .nominal, lowPowerModeEnabled: false
+        ))
         // 슬라이드(저전력+얕은 패스)는 허용.
         XCTAssertNil(BackgroundIndexer.gateBlockReason(
-            deep: false, thermalState: .nominal, lowPowerModeEnabled: true))
+            deep: false, thermalState: .nominal, lowPowerModeEnabled: true
+        ))
     }
 
-    func test취소는토큰을정리하고취소상태를남긴다() throws {
+    func test취소는토큰을정리하고취소상태를남긴다() {
         let projectID = WritingProjectID()
         let documentID = WritingDocumentID()
         let snapshot = ProjectDocumentSnapshot(
@@ -75,6 +79,7 @@ final class ManualPassPhaseTests: XCTestCase {
         XCTAssertTrue(BackgroundIndexer.PassPhase.cancelled.isTransient)
         XCTAssertFalse(BackgroundIndexer.PassPhase.reading(done: 0, total: 5).isTransient)
         XCTAssertFalse(
-            BackgroundIndexer.PassPhase.blocked(reason: "저전력").isTransient)
+            BackgroundIndexer.PassPhase.blocked(reason: "저전력").isTransient
+        )
     }
 }

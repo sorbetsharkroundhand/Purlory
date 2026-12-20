@@ -17,7 +17,8 @@ public final class SystemMemoryPressureSource: MemoryPressureEventSource {
     public func start(_ handler: @escaping @Sendable (MemoryPressureLevel) -> Void) {
         stop()
         let pressure = DispatchSource.makeMemoryPressureSource(
-            eventMask: [.normal, .warning, .critical], queue: .global(qos: .utility))
+            eventMask: [.normal, .warning, .critical], queue: .global(qos: .utility)
+        )
         pressure.setEventHandler { [weak pressure] in
             guard let flags = pressure?.data else { return }
             handler(flags.contains(.critical) ? .critical : flags.contains(.warning) ? .warning : .normal)
@@ -25,7 +26,11 @@ public final class SystemMemoryPressureSource: MemoryPressureEventSource {
         source = pressure
         pressure.resume()
     }
-    public func stop() { source?.cancel(); source = nil }
+
+    public func stop() {
+        source?.cancel()
+        source = nil
+    }
 }
 
 /// Device pressure is independent of project ownership. Foreground admission stays
@@ -49,8 +54,11 @@ public final class MemoryPressureCoordinator {
                 releaseModel: @escaping () async throws -> Void,
                 releaseFailed: @escaping (Error) -> Void = { _ in },
                 pressureDidChange: @escaping (MemoryPressureLevel) -> Void = { _ in }) {
-        self.backgroundPause = backgroundPause; self.completionPause = completionPause
-        self.releaseModel = releaseModel; self.releaseFailed = releaseFailed; self.pressureDidChange = pressureDidChange
+        self.backgroundPause = backgroundPause
+        self.completionPause = completionPause
+        self.releaseModel = releaseModel
+        self.releaseFailed = releaseFailed
+        self.pressureDidChange = pressureDidChange
     }
 
     public func start(source: any MemoryPressureEventSource = SystemMemoryPressureSource()) {
@@ -61,8 +69,8 @@ public final class MemoryPressureCoordinator {
         self.source = source
         source.start { [weak self] level in
             Task { @MainActor [weak self] in
-                guard let self, self.eventGeneration == generation, self.active else { return }
-                self.handle(level)
+                guard let self, eventGeneration == generation, active else { return }
+                handle(level)
             }
         }
     }
@@ -70,12 +78,15 @@ public final class MemoryPressureCoordinator {
     public func stop() {
         active = false
         eventGeneration += 1
-        source?.stop(); source = nil
+        source?.stop()
+        source = nil
         // Allow an admitted unload to drain. Stopped finalizers cannot reopen work.
     }
 
     /// Termination may stop event delivery, but must still drain an admitted release.
-    public func waitForRelease() async { await releaseTask?.value }
+    public func waitForRelease() async {
+        await releaseTask?.value
+    }
 
     public func handle(_ next: MemoryPressureLevel) {
         guard active, next != level else { return }
@@ -87,12 +98,12 @@ public final class MemoryPressureCoordinator {
             guard releaseTask == nil else { return }
             releaseTask = Task { [weak self] in
                 guard let self else { return }
-                do { try await self.releaseModel() }
-                catch { if self.active { self.releaseFailed(error) } }
-                self.releaseTask = nil
-                guard self.active else { return }
-                if self.level == .normal { self.backgroundPause(false) }
-                self.setCompletionPaused(self.level == .critical)
+                do { try await releaseModel() }
+                catch { if active { releaseFailed(error) } }
+                releaseTask = nil
+                guard active else { return }
+                if level == .normal { backgroundPause(false) }
+                setCompletionPaused(level == .critical)
             }
         } else {
             setCompletionPaused(releaseTask != nil)

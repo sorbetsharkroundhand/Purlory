@@ -1,12 +1,12 @@
 import AppKit
-import XCTest
 @testable import PurloryWorkspaceUI
+import XCTest
 
 final class WorkspaceSpringTests: XCTestCase {
     func testCriticalSpringSettlesWithoutOvershootingFromRest() {
         var spring = WorkspaceSpringValue(value: 0)
         var previous: CGFloat = 0
-        for _ in 0..<48 {
+        for _ in 0 ..< 48 {
             spring.advance(to: 1000, elapsed: 1 / 60)
             XCTAssertGreaterThanOrEqual(spring.value, previous)
             XCTAssertLessThanOrEqual(spring.value, 1000)
@@ -20,7 +20,8 @@ final class WorkspaceSpringTests: XCTestCase {
         spring.advance(to: 1000, elapsed: 0.08)
         let value = spring.value, velocity = spring.velocity
         spring.advance(to: -1000, elapsed: 0)
-        XCTAssertEqual(spring.value, value); XCTAssertEqual(spring.velocity, velocity)
+        XCTAssertEqual(spring.value, value)
+        XCTAssertEqual(spring.velocity, velocity)
         spring.advance(to: -1000, elapsed: 0.001)
         XCTAssertGreaterThan(spring.value, value)
         spring.advance(to: -1000, elapsed: 0.8)
@@ -33,8 +34,12 @@ final class WorkspaceSpringTests: XCTestCase {
         var sixty = WorkspaceSpringRect(frame: start)
         var promotion = WorkspaceSpringRect(frame: start)
         var delayed = WorkspaceSpringRect(frame: start)
-        for _ in 0..<6 { sixty.advance(to: target, elapsed: 1 / 60) }
-        for _ in 0..<12 { promotion.advance(to: target, elapsed: 1 / 120) }
+        for _ in 0 ..< 6 {
+            sixty.advance(to: target, elapsed: 1 / 60)
+        }
+        for _ in 0 ..< 12 {
+            promotion.advance(to: target, elapsed: 1 / 120)
+        }
         delayed.advance(to: target, elapsed: 0.1)
         for frame in [promotion.frame, delayed.frame] {
             XCTAssertEqual(frame.minX, sixty.frame.minX, accuracy: 0.000001)

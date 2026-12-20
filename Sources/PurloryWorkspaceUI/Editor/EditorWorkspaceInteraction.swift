@@ -19,5 +19,7 @@ import AppKit
 }
 
 extension EditorWorkspaceInteraction {
-    var ownsEscapeKey: Bool { false }
+    var ownsEscapeKey: Bool {
+        false
+    }
 }

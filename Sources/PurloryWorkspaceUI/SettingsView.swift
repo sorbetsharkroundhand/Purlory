@@ -1,15 +1,12 @@
-import SwiftUI
-import PurloryFoundation
 import PurloryDocumentEngine
+import PurloryFoundation
 import PurloryInference
+import SwiftUI
 
-/// Native Settings panes prioritize writing controls while retaining the existing settings owner.
-/// Each grouped form scrolls within the fixed window, including custom palettes and diagnostics.
+/// Stitch screen 19 three-column Preferences layout replacing native TabView chrome:
+/// left capsule navigation, center borderless settings rows, right live opaque Noto Serif KR preview.
 public struct SettingsView: View {
     @ObservedObject private var settings: CompletionSettings
-    /// 예측 의유 통로 (이슈 #11) — 자동완성 스위치·모델 변경은 settings를 직접
-    /// 고치지 않고 컨트롤러의 무효화(세대 상승·스트림 취소·리포트 폐기)를 함께
-    /// 발화한다. nil이면 프리뷰처럼 값만 바뀐다.
     private let completion: CompletionController?
     private let projectSession: ProjectSession?
     private let writingDiagnostics: WritingDiagnosticsRuntime?
@@ -18,24 +15,64 @@ public struct SettingsView: View {
     @State private var fallbackVaultRuntime = VaultWorkspaceRuntime()
     @State private var externalConflictSheetVisible = false
     @State private var cloudKitConflictSheetVisible = false
-    /// 실사용 품질 지표 집계 (M7) — .task에서 백그라운드 로드.
     @State private var metrics = AcceptanceMetrics.Summary()
-    /// 외형(다크 모드) — 상단바 스위치에서 옮겨 왔다. 키는 그대로 둬서 기존
-    /// 사용자의 선택이 유지된다. ""=시스템 따름 · "light" · "dark".
     @AppStorage(PurloryUserDefaultsKeys.appearance) private var appearance = ""
     @Environment(\.colorScheme) private var colorScheme
-    /// 색상 팔레트 — 고르는 즉시 앱 전체에 반영된다 (ContentView도 관찰).
-    // 앱 수명 싱글턴 — StateObject 소유 의미 (#60).
     @StateObject private var palette = PaletteSettings.shared
     @State private var advancedPredictionSettingsExpanded = false
-    /// 모델 ID 초안 — 커밋(Enter/적용)까지 settings에 쓰지 않는다 (#65 H2).
     @State private var modelIDDraft = ""
-    /// 초안 검증 실패 문구 (고급 설정 입력란 전용) — nil이면 오류 없음.
     @State private var modelIDError: String?
-    /// 모델 교체/삭제 실행 오류 문구 (모델 파일 섹션 전용) — nil이면 오류 없음.
     @State private var modelFileError: String?
     @State private var ownedModelIDs: [String] = []
     @State private var isChangingModel = false
+    @State private var selectedSection: SettingsSection = .writingAndAppearance
+
+    private enum SettingsSection: String, CaseIterable, Identifiable {
+        case writingAndAppearance
+        case predictionAndAdvanced
+        case vaultAndBackup
+        case helpAndShortcuts
+
+        var id: String {
+            rawValue
+        }
+
+        var label: String {
+            switch self {
+            case .writingAndAppearance: "글쓰기 · 모양"
+            case .predictionAndAdvanced: "자동완성 · 고급"
+            case .vaultAndBackup: "보관함 · 백업"
+            case .helpAndShortcuts: "사용 방법 · 단축키"
+            }
+        }
+
+        var eyebrow: String {
+            switch self {
+            case .writingAndAppearance: "WRITING & APPEARANCE"
+            case .predictionAndAdvanced: "LOCAL COMPLETION & ADVANCED"
+            case .vaultAndBackup: "VAULT & BACKUP"
+            case .helpAndShortcuts: "GUIDE & SHORTCUTS"
+            }
+        }
+
+        var heading: String {
+            switch self {
+            case .writingAndAppearance: "글쓰기 설정과 모양"
+            case .predictionAndAdvanced: "자동완성과 고급 설정"
+            case .vaultAndBackup: "보관함과 원격 백업"
+            case .helpAndShortcuts: "단축키와 Markdown"
+            }
+        }
+
+        var symbol: String {
+            switch self {
+            case .writingAndAppearance: "slider.horizontal.3"
+            case .predictionAndAdvanced: "sparkles"
+            case .vaultAndBackup: "externaldrive"
+            case .helpAndShortcuts: "keyboard"
+            }
+        }
+    }
 
     public init(
         settings: CompletionSettings = .shared,
@@ -45,7 +82,7 @@ public struct SettingsView: View {
         editorRequests: ProjectEditorRequests? = nil,
         vaultRuntime: VaultWorkspaceRuntime? = nil
     ) {
-        self._settings = ObservedObject(wrappedValue: settings)
+        _settings = ObservedObject(wrappedValue: settings)
         self.completion = completion
         self.projectSession = projectSession
         self.writingDiagnostics = writingDiagnostics
@@ -58,186 +95,329 @@ public struct SettingsView: View {
     }
 
     public var body: some View {
-        TabView {
-            writingTab
-                .tabItem { Label("글쓰기", systemImage: "pencil") }
-            appearanceTab
-                .tabItem { Label("모양", systemImage: "paintpalette") }
-            predictionTab
-                .tabItem { Label("자동완성", systemImage: "sparkles") }
-            vaultAndBackupTab
-                .tabItem { Label("보관함·백업", systemImage: "icloud.and.arrow.up") }
-            helpTab
-                .tabItem { Label("사용 방법", systemImage: "questionmark.circle") }
-            advancedTab
-                .tabItem { Label("고급", systemImage: "slider.horizontal.3") }
+        let theme = palette.theme(for: colorScheme)
+        VStack(spacing: 0) {
+            // Top bar mirroring Stitch 19.png header.
+            HStack {
+                Text("PURLORY  ·  PREFERENCES  —  \(selectedSection.eyebrow)")
+                    .font(PurloryFonts.monoUI(9.5, .medium))
+                    .foregroundStyle(theme.workspaceMutedC)
+                Spacer()
+                Text("MACOS EDITION")
+                    .font(PurloryFonts.monoUI(9.5, .medium))
+                    .foregroundStyle(theme.workspaceMutedC)
+            }
+            .padding(.horizontal, 22)
+            .padding(.top, 14)
+            .padding(.bottom, 10)
+
+            HStack(spacing: 0) {
+                leftNavigation(theme: theme)
+                    .frame(width: 210)
+                    .padding(.leading, 14)
+                    .padding(.bottom, 14)
+
+                centerContent(theme: theme)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(.horizontal, 22)
+                    .padding(.bottom, 14)
+
+                rightLivePreview(theme: theme)
+                    .frame(width: 274)
+                    .padding(.trailing, 16)
+                    .padding(.bottom, 14)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            // Bottom telemetry-zero footer matching Stitch 19.png.
+            HStack {
+                Text("LOCAL VAULT  ·  ZERO TELEMETRY")
+                    .font(PurloryFonts.monoUI(9.5, .medium))
+                    .foregroundStyle(theme.workspaceMutedC)
+                Spacer()
+                Text("이 Mac에 저장됨  ·  UTF-8")
+                    .font(PurloryFonts.monoUI(9.5))
+                    .foregroundStyle(theme.workspaceMutedC)
+            }
+            .padding(.horizontal, 22)
+            .padding(.vertical, 10)
+            .background(theme.workspaceSurfaceC.opacity(0.6))
         }
-        // Keep every pane scrollable within the existing native Settings window.
-        .frame(width: 500, height: 520)
-        .tint(palette.theme(for: colorScheme).blueC)
+        .frame(width: 920, height: 620)
+        .background(theme.frameSurfaceC)
+        .tint(theme.blueC)
         .onAppear { syncModelIDDraft() }
-        // 프리셋 적용 등 외부 경로로 모델이 바뀌면 초안·오류를 따라 맞춘다.
         .onChange(of: settings.modelID) { _, _ in syncModelIDDraft() }
         .task {
             await AcceptanceMetrics.flush()
-            // 파일 집계는 백그라운드에서 — 설정 창이 뜨는 프레임을 안 막는다.
             metrics = await Task.detached(priority: .utility) {
                 AcceptanceMetrics.summarize()
             }.value
-            guard !Task.isCancelled else { return }  // stale 결과 할당 금지 (#60)
+            guard !Task.isCancelled else { return }
             ownedModelIDs = await ModelInstallationStore.shared.ownedModelIDs()
         }
     }
 
-    // MARK: - Appearance
+    // MARK: - Left Sidebar Navigation (Stitch 19.png)
 
-    private var appearanceTab: some View {
-        let activeTheme = palette.theme(for: colorScheme)
-        return Form {
-            Section("외형") {
-                Picker("모양", selection: appearanceBinding) {
-                    Text("시스템 따름").tag("")
-                    Text("라이트").tag("light")
-                    Text("다크").tag("dark")
+    private func leftNavigation(theme: PurloryTheme) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                Image(systemName: "gearshape.2")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(theme.inkC)
+                    .frame(width: 32, height: 32)
+                    .background(theme.hoverC, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(projectSession?.projectPresentation?.title ?? "Purlory")
+                        .purloryUIFont(12.5, .semibold)
+                        .foregroundStyle(theme.inkC)
+                        .lineLimit(1)
+                    Text("PREFERENCES")
+                        .font(PurloryFonts.monoUI(8.5, .medium))
+                        .foregroundStyle(theme.workspaceMutedC)
                 }
-                .pickerStyle(.segmented)
+            }
+            .padding(.horizontal, 8)
+            .padding(.bottom, 18)
+
+            ForEach(SettingsSection.allCases) { section in
+                let active = selectedSection == section
+                Button {
+                    withAnimation(WorkspaceHTMLStyle.animation(WorkspaceHTMLStyle.railSelectionDuration)) {
+                        selectedSection = section
+                    }
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: section.symbol)
+                            .font(.system(size: 13, weight: active ? .semibold : .regular))
+                            .frame(width: 18)
+                        Text(section.label)
+                            .purloryUIFont(12.5, active ? .semibold : .regular)
+                        Spacer()
+                    }
+                    .foregroundStyle(active ? theme.selectedRowInkC : theme.ink2C)
+                    .padding(.horizontal, 14)
+                    .frame(height: 38)
+                    .background(active ? theme.activeBgC : .clear, in: Capsule())
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(WorkspacePillButtonStyle(theme: theme))
+                .accessibilityIdentifier("purlory.settings.nav.\(section.rawValue)")
             }
 
-            Section("테마") {
-                LazyVGrid(
-                    columns: [
-                        GridItem(.flexible(), spacing: 10),
-                        GridItem(.flexible(), spacing: 10),
-                    ],
-                    spacing: 10
-                ) {
-                    ForEach(PurloryThemePreset.allCases) { preset in
-                        curatedThemeCard(preset, activeTheme: activeTheme)
+            Spacer()
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text("OPEN DOCUMENT")
+                    .font(PurloryFonts.monoUI(8.5, .medium))
+                    .foregroundStyle(theme.workspaceMutedC)
+                Text(projectSession?.selectedDocumentPresentation?.title ?? "열린 원고 없음")
+                    .purloryUIFont(11.5, .medium)
+                    .foregroundStyle(theme.ink2C)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 12)
+        }
+        .padding(.top, 8)
+    }
+
+    // MARK: - Center Content Column
+
+    private func centerContent(theme: PurloryTheme) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(selectedSection.eyebrow)
+                        .font(PurloryFonts.monoUI(9.5, .medium))
+                        .foregroundStyle(theme.workspaceMutedC)
+                    Text(selectedSection.heading)
+                        .purloryUIFont(18, .semibold)
+                        .foregroundStyle(theme.inkC)
+                }
+
+                switch selectedSection {
+                case .writingAndAppearance:
+                    writingAndAppearanceContent(theme: theme)
+                case .predictionAndAdvanced:
+                    predictionAndAdvancedContent(theme: theme)
+                case .vaultAndBackup:
+                    vaultAndBackupContent(theme: theme)
+                case .helpAndShortcuts:
+                    helpAndShortcutsContent(theme: theme)
+                }
+            }
+            .padding(.top, 6)
+            .padding(.bottom, 16)
+            .id(selectedSection)
+            .stitchAppear(offsetY: 4, duration: WorkspaceHTMLStyle.appearDuration)
+        }
+    }
+
+    private func writingAndAppearanceContent(theme: PurloryTheme) -> some View {
+        VStack(alignment: .leading, spacing: 18) {
+            settingsRow("글자 크기", theme: theme) {
+                HStack(spacing: 4) {
+                    ForEach([16.0, 17.0, 20.0], id: \.self) { size in
+                        pillOption("\(Int(size))px", active: abs(settings.editorFontSize - size) < 0.5, theme: theme) {
+                            settings.editorFontSize = size
+                        }
+                    }
+                    Stepper(
+                        "",
+                        value: $settings.editorFontSize,
+                        in: CompletionSettings.minFontSize ... CompletionSettings.maxFontSize,
+                        step: 1
+                    )
+                    .labelsHidden()
+                }
+            }
+
+            settingsRow("줄 간격", theme: theme) {
+                HStack(spacing: 4) {
+                    ForEach([1.6, 1.8, 2.0], id: \.self) { lh in
+                        pillOption(
+                            String(format: "%.1f", lh),
+                            active: abs(settings.lineHeightMultiple - lh) < 0.05,
+                            theme: theme
+                        ) {
+                            settings.lineHeightMultiple = CompletionSettings.stepLineHeightMultiple(lh, delta: 0)
+                        }
+                    }
+                    Button("기본값") { settings.resetLineHeightMultiple() }
+                        .buttonStyle(.plain)
+                        .purloryUIFont(11)
+                        .foregroundStyle(settings.isDefaultLineHeightMultiple ? theme.workspaceMutedC : theme.blueC)
+                        .disabled(settings.isDefaultLineHeightMultiple)
+                        .padding(.leading, 4)
+                        .accessibilityIdentifier("purlory.settings.line-spacing.reset")
+                }
+                .accessibilityIdentifier("purlory.settings.line-spacing.stepper")
+            }
+
+            settingsRow("작가 필명 (EPUB 연동)", theme: theme) {
+                TextField("필명 입력", text: $settings.authorName)
+                    .textFieldStyle(.plain)
+                    .purloryUIFont(12.5)
+                    .foregroundStyle(theme.inkC)
+                    .padding(.horizontal, 12)
+                    .frame(width: 170, height: 32)
+                    .background(theme.hoverC, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .autocorrectionDisabled()
+            }
+
+            if let projectSession, let writingDiagnostics {
+                WritingDiagnosticsSettingsView(session: projectSession, runtime: writingDiagnostics)
+            } else {
+                caption("프로젝트를 열면 실시간 한국어 교정 설정을 바꿀 수 있어요.", theme: theme)
+            }
+
+            Rectangle().fill(theme.sepC).frame(height: 1)
+
+            settingsRow("테마 모양", theme: theme) {
+                HStack(spacing: 3) {
+                    ForEach([("", "시스템"), ("light", "라이트"), ("dark", "다크")], id: \.0) { tag, label in
+                        pillOption(label, active: appearance == tag, theme: theme) {
+                            appearance = tag
+                        }
                     }
                 }
-                .padding(.vertical, 4)
+                .padding(3)
+                .background(theme.hoverC, in: Capsule())
+            }
 
-                caption("라이트·다크 모드에 맞춰 조율된 원고 팔레트가 열려 있는 창과 패널에 즉시 반영돼요.")
-
-                if palette.enabled {
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(spacing: 8) {
-                            Image(systemName: "info.circle")
-                                .foregroundStyle(activeTheme.warningC)
-                            Text("이전 버전에서 설정한 사용자 지정 색상이 유지되고 있어요.")
-                                .purloryUIFont(11.5, .medium)
-                            Spacer()
-                            Button("추천 테마로 전환") {
-                                palette.selectPreset(palette.preset)
-                            }
-                            .controlSize(.small)
-                        }
-                        if let warning = palette.contrastWarning {
-                            Text(warning)
-                                .purloryUIFont(11)
-                                .foregroundStyle(activeTheme.warningC)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .accessibilityLabel(Text("대비 경고: \(warning)"))
-                        }
-                    }
-                    .padding(.top, 4)
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                ForEach(PurloryThemePreset.allCases) { preset in
+                    curatedThemeCard(preset, activeTheme: theme)
                 }
+            }
+
+            if palette.enabled {
+                HStack(spacing: 8) {
+                    Image(systemName: "info.circle").foregroundStyle(theme.warningC)
+                    Text("이전 사용자 지정 색상이 유지되고 있어요.").purloryUIFont(11.5).foregroundStyle(theme.ink2C)
+                    Spacer()
+                    Button("기본 테마로 전환") { palette.selectPreset(palette.preset) }
+                        .buttonStyle(.plain)
+                        .purloryUIFont(11.5, .medium)
+                        .foregroundStyle(theme.blueC)
+                }
+                .padding(10)
+                .background(theme.hoverC, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
         }
-        .formStyle(.grouped)
     }
 
     private func curatedThemeCard(_ preset: PurloryThemePreset, activeTheme: PurloryTheme) -> some View {
         let preview = PurloryTheme.of(colorScheme, preset: preset)
         let isSelected = !palette.enabled && palette.preset == preset
         return Button {
-            palette.selectPreset(preset)
-        } label: {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 0) {
-                    preview.cardSurfaceC
-                        .frame(width: 28)
-                    ZStack(alignment: .leading) {
-                        preview.editorSurfaceC
-                        VStack(alignment: .leading, spacing: 4) {
-                            RoundedRectangle(cornerRadius: 1.5)
-                                .fill(preview.inkC)
-                                .frame(width: 68, height: 3)
-                            RoundedRectangle(cornerRadius: 1.5)
-                                .fill(preview.ink2C.opacity(0.8))
-                                .frame(width: 92, height: 2.5)
-                            HStack(spacing: 4) {
-                                Capsule()
-                                    .fill(preview.blueC)
-                                    .frame(width: 22, height: 4)
-                                RoundedRectangle(cornerRadius: 1.5)
-                                    .fill(preview.ink3C.opacity(0.65))
-                                    .frame(width: 44, height: 2.5)
-                            }
-                        }
-                        .padding(.horizontal, 10)
-                    }
-                }
-                .frame(height: 44)
-                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .strokeBorder(preview.borderHairlineC, lineWidth: 1)
-                )
-
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(preset.label)
-                        .purloryUIFont(12, .semibold)
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                    Spacer(minLength: 4)
-                    if isSelected {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(activeTheme.blueC)
-                    }
-                }
-
-                Text(preset.subtitle)
-                    .purloryUIFont(10.5)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
+            withAnimation(WorkspaceHTMLStyle.animation(WorkspaceHTMLStyle.quickDuration)) {
+                palette.selectPreset(preset)
             }
-            .padding(10)
+        } label: {
+            HStack(spacing: 0) {
+                // Stitch 19.png vertical steel active accent bar.
+                RoundedRectangle(cornerRadius: 1.5)
+                    .fill(isSelected ? activeTheme.blueC : .clear)
+                    .frame(width: 3)
+                    .padding(.vertical, 8)
+                    .padding(.trailing, 8)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(preview.editorSurfaceC)
+                        .frame(height: 28)
+                        .overlay(
+                            HStack(spacing: 6) {
+                                RoundedRectangle(cornerRadius: 2).fill(preview.railSurfaceC).frame(
+                                    width: 10,
+                                    height: 18
+                                )
+                                VStack(alignment: .leading, spacing: 3) {
+                                    RoundedRectangle(cornerRadius: 1).fill(preview.inkC.opacity(0.85)).frame(
+                                        width: 48,
+                                        height: 2.5
+                                    )
+                                    RoundedRectangle(cornerRadius: 1).fill(preview.blueC).frame(width: 28, height: 2.5)
+                                }
+                                Spacer()
+                            }
+                            .padding(.horizontal, 6)
+                        )
+                    Text(preset.label)
+                        .purloryUIFont(11.5, isSelected ? .semibold : .medium)
+                        .foregroundStyle(isSelected ? activeTheme.selectedRowInkC : activeTheme.inkC)
+                        .lineLimit(1)
+                }
+                .padding(.vertical, 8)
+                .padding(.trailing, 10)
+            }
+            .padding(.leading, 4)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(isSelected ? activeTheme.activeBgC : Color.primary.opacity(0.03))
+                RoundedRectangle(cornerRadius: PurloryRadius.paper, style: .continuous)
+                    .fill(isSelected ? activeTheme.activeBgC.opacity(0.65) : activeTheme.hoverC.opacity(0.55))
             )
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(
-                        isSelected ? activeTheme.blueC : Color.primary.opacity(0.10),
-                        lineWidth: isSelected ? 1.5 : 1
-                    )
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: PurloryRadius.paper, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(WorkspacePillButtonStyle(theme: activeTheme))
         .accessibilityIdentifier("purlory.settings.theme.\(preset.rawValue)")
         .accessibilityLabel(preset.label)
         .accessibilityValue(isSelected ? "선택됨" : "")
     }
 
-    // MARK: - 자동완성
+    private func predictionAndAdvancedContent(theme: PurloryTheme) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            settingsRow("자동완성 사용", theme: theme) {
+                Toggle("", isOn: autocompleteBinding).toggleStyle(.switch).labelsHidden().tint(theme.blueC)
+            }
+            caption(settings.autocompleteEnabled
+                ? "글을 멈추면 이 Mac에서 이어질 내용을 제안해요."
+                : "꺼져 있어도 편집·저장·검색·내보내기는 그대로 사용할 수 있어요.", theme: theme)
 
-    private var predictionTab: some View {
-        Form {
-            Section("자동완성") {
-                Toggle("자동완성 사용", isOn: autocompleteBinding)
-                caption(
-                    settings.autocompleteEnabled
-                        ? "글을 멈추면 이 Mac에서 이어질 내용을 제안해요."
-                        : "꺼져 있어도 편집·저장·검색·내보내기는 그대로 사용할 수 있어요."
-                )
-
-                Picker("모델", selection: userFacingModelBinding) {
+            settingsRow("로컬 모델", theme: theme) {
+                Picker("", selection: userFacingModelBinding) {
                     ForEach(ModelChoice.all) { choice in
                         Text(choice.name).tag(choice.id)
                     }
@@ -246,229 +426,142 @@ public struct SettingsView: View {
                             .tag(settings.modelID).disabled(true)
                     }
                 }
+                .labelsHidden()
+                .frame(width: 200)
                 .disabled(isChangingModel || ModelChoice.all.isEmpty)
-                caption(modelSelectionCaption)
+            }
+            caption(modelSelectionCaption, theme: theme)
 
-                Stepper(
-                    "제안 길이: \(settings.maxTokens)",
-                    value: $settings.maxTokens,
-                    in: 4...32,
-                    step: 2
-                )
-                caption("한 번에 보여줄 제안의 최대 길이예요.")
+            settingsRow("제안 길이: \(settings.maxTokens)", theme: theme) {
+                Stepper("", value: $settings.maxTokens, in: 4 ... 32, step: 2).labelsHidden()
             }
 
-            Section("모델 파일") {
-                if isChangingModel { ProgressView("모델 파일 정리 중…") }
-                ForEach(Array(Set(ownedModelIDs + [settings.modelID]).filter { !$0.isEmpty }).sorted(), id: \.self) { id in
-                    HStack {
-                        Text(ModelChoice.matching(id)?.name ?? ModelChip.shortID(id))
-                        Spacer()
-                        Button("파일 삭제", role: .destructive) { removeModelFiles(id) }
-                            .disabled(isChangingModel || completion == nil)
+            if !ownedModelIDs.isEmpty || !settings.modelID.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("모델 파일").purloryUIFont(12, .semibold).foregroundStyle(theme.inkC)
+                    if isChangingModel { ProgressView("모델 파일 정리 중…") }
+                    ForEach(Array(Set(ownedModelIDs + [settings.modelID]).filter { !$0.isEmpty }).sorted(),
+                            id: \.self) { id in
+                        HStack {
+                            Text(ModelChoice.matching(id)?.name ?? ModelChip.shortID(id))
+                                .purloryUIFont(12).foregroundStyle(theme.ink2C)
+                            Spacer()
+                            Button("파일 삭제", role: .destructive) { removeModelFiles(id) }
+                                .buttonStyle(.plain)
+                                .purloryUIFont(11.5, .medium)
+                                .foregroundStyle(theme.dangerC)
+                                .disabled(isChangingModel || completion == nil)
+                        }
+                    }
+                    if let modelFileError {
+                        Text(modelFileError).purloryUIFont(11).foregroundStyle(theme.dangerC)
+                            .accessibilityLabel(Text("모델 파일 오류: \(modelFileError)"))
                     }
                 }
-                caption("모델 파일만 삭제합니다. 원고와 작품 정보는 그대로 유지합니다.")
-                if let modelFileError {
-                    Text(modelFileError)
-                        .purloryUIFont(11)
-                        .foregroundStyle(PurloryTheme.of(colorScheme).dangerC)
-                        .accessibilityLabel(Text("모델 파일 오류: \(modelFileError)"))
-                }
+                .padding(12)
+                .background(theme.hoverC.opacity(0.6), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
 
-            Section {
-                DisclosureGroup(
-                    "고급 설정",
-                    isExpanded: $advancedPredictionSettingsExpanded
-                ) {
-                    VStack(alignment: .leading, spacing: 14) {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("모델 저장소")
-                                .purloryUIFont(12, .semibold)
-                            TextField(
-                                "Hugging Face 저장소 ID (namespace/model)",
-                                text: $modelIDDraft
-                            )
+            DisclosureGroup("고급 설정 · 문맥 범위 · 품질 지표", isExpanded: $advancedPredictionSettingsExpanded) {
+                VStack(alignment: .leading, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("모델 저장소").purloryUIFont(12, .semibold).foregroundStyle(theme.inkC)
+                        TextField("namespace/model", text: $modelIDDraft)
                             .textFieldStyle(.roundedBorder)
                             .autocorrectionDisabled()
                             .onSubmit(commitModelIDDraft)
-                            if let modelIDError {
-                                Text(modelIDError)
-                                    .purloryUIFont(11)
-                                    .foregroundStyle(PurloryTheme.of(colorScheme).dangerC)
-                                    .accessibilityLabel(Text("모델 ID 오류: \(modelIDError)"))
-                            }
-                            HStack {
-                                Menu("저장소 프리셋") {
-                                    ForEach(ModelChoice.all) { choice in
-                                        Button(choice.name) {
-                                            changeModel(choice.id)
-                                        }
-                                    }
+                        if let modelIDError {
+                            Text(modelIDError).purloryUIFont(11).foregroundStyle(theme.dangerC)
+                                .accessibilityLabel(Text("모델 ID 오류: \(modelIDError)"))
+                        }
+                        HStack {
+                            Menu("저장소 프리셋") {
+                                ForEach(ModelChoice.all) { choice in
+                                    Button(choice.name) { changeModel(choice.id) }
                                 }
-                                .disabled(ModelChoice.all.isEmpty)
-                                Spacer()
-                                Button("적용", action: commitModelIDDraft)
-                                    .disabled(
-                                        isChangingModel || modelIDDraft.trimmingCharacters(in: .whitespaces)
-                                            == settings.modelID
-                                    )
                             }
+                            .disabled(ModelChoice.all.isEmpty)
+                            Spacer()
+                            Button("적용", action: commitModelIDDraft)
+                                .disabled(isChangingModel || modelIDDraft
+                                    .trimmingCharacters(in: .whitespaces) == settings.modelID)
                         }
+                    }
+                    settingsRow("제안 문맥 비교", theme: theme) {
+                        Picker("", selection: Binding(get: { settings.ghostContextMode }, set: { mode in
+                            if let completion { completion.changeContextMode(to: mode) }
+                            else { settings.ghostContextMode = mode }
+                        })) {
+                            ForEach(GhostContextMode.allCases, id: \.self) { mode in Text(mode.label).tag(mode) }
+                        }.labelsHidden().frame(width: 140)
+                    }
+                    settingsRow("소설 컨텍스트: \(settings.novelContextCharacters)자", theme: theme) {
+                        Stepper("", value: $settings.novelContextCharacters, in: 1200 ... 12000, step: 400)
+                            .labelsHidden()
+                    }
+                    settingsRow("제안 대기: \(settings.debounceMilliseconds)ms", theme: theme) {
+                        Stepper("", value: $settings.debounceMilliseconds, in: 150 ... 1000, step: 50).labelsHidden()
+                    }
+                    Slider(value: $settings.temperature, in: 0 ... 1) {
+                        Text(String(format: "온도: %.2f", settings.temperature)).purloryUIFont(12)
+                    }
+                    Slider(value: $settings.topP, in: 0.5 ... 1.0) {
+                        Text(String(format: "top-p: %.2f", settings.topP)).purloryUIFont(12)
+                    }
+                    Toggle("KV 캐시 재사용", isOn: $settings.kvCacheEnabled).purloryUIFont(12)
 
-                        Divider()
-
-                        Picker("프롬프트 방식", selection: $settings.promptStyle) {
-                            ForEach(PromptStyle.allCases, id: \.self) { style in
-                                Text(style.label).tag(style)
-                            }
-                        }
-                        .pickerStyle(.radioGroup)
-
-                        Stepper(
-                            "제안 대기: \(settings.debounceMilliseconds)ms",
-                            value: $settings.debounceMilliseconds,
-                            in: 150...1_000,
-                            step: 50
+                    if metrics.shown > 0 {
+                        Text(
+                            "노출 \(metrics.shown) · 전체 수락 \(metrics.acceptedFull) (\(metrics.acceptanceRate)%) · 단어 수락 \(metrics.acceptedWord)"
                         )
-
-                        VStack(alignment: .leading, spacing: 4) {
-                            Slider(value: $settings.temperature, in: 0...1) {
-                                Text(String(format: "온도: %.2f", settings.temperature))
-                            }
-                            caption("낮을수록 일관되고, 높을수록 다양한 제안을 만들어요.")
-                        }
-
-                        VStack(alignment: .leading, spacing: 4) {
-                            Slider(value: $settings.topP, in: 0.5...1.0) {
-                                Text(String(format: "top-p: %.2f", settings.topP))
-                            }
-                            caption("생성 후보의 누적 확률 범위를 조절해요.")
-                        }
-
-                        Toggle("KV 캐시 재사용", isOn: $settings.kvCacheEnabled)
-                        caption("입력 중 프리필을 재사용합니다. 문제가 있을 때만 꺼 보세요.")
+                        .font(PurloryFonts.monoUI(10.5)).foregroundStyle(theme.ink2C)
                     }
-                    .padding(.top, 8)
-                }
-            }
-        }
-        .formStyle(.grouped)
-    }
-
-    private var userFacingModelBinding: Binding<String> {
-        Binding(
-            get: { settings.modelID },
-            set: { id in
-                guard id != settings.modelID else { return }
-                changeModel(id)
-            }
-        )
-    }
-
-    private var modelSelectionCaption: String {
-        if ModelChoice.all.isEmpty { return "사용 가능한 모델이 없습니다. 원고 편집은 계속할 수 있습니다." }
-        guard ModelChoice.all.contains(where: { $0.id == settings.modelID }),
-              let choice = ModelChoice.matching(settings.modelID) else {
-            return "보관된 선택은 이 Mac에서 사용할 수 없습니다. 다른 모델을 선택하세요."
-        }
-        return ModelChip.userFacingSummary(for: choice) + " · 처음 사용할 때 내려받아요."
-    }
-
-    // MARK: - Writing
-
-    private var writingTab: some View {
-        Form {
-            Section("본문") {
-                Stepper(
-                    "글자 크기: \(Int(settings.editorFontSize.rounded()))pt",
-                    value: $settings.editorFontSize,
-                    in: CompletionSettings.minFontSize...CompletionSettings.maxFontSize,
-                    step: 1
-                )
-                caption("본문·제목이 이 크기에 비례해요 (⌘+ / ⌘− / ⌘0).")
-                HStack {
-                    Stepper(
-                        "줄 간격: \(String(format: "%.2f", locale: Locale(identifier: "en_US_POSIX"), settings.lineHeightMultiple))×",
-                        value: Binding(
-                            get: { settings.lineHeightMultiple },
-                            set: { newValue in
-                                let normalized = CompletionSettings.stepLineHeightMultiple(newValue, delta: 0)
-                                guard normalized != settings.lineHeightMultiple else { return }
-                                settings.lineHeightMultiple = normalized
-                            }
-                        ),
-                        in: CompletionSettings.minLineHeightMultiple...CompletionSettings.maxLineHeightMultiple,
-                        step: CompletionSettings.lineHeightMultipleStep
-                    )
-                    .accessibilityIdentifier("purlory.settings.line-spacing.stepper")
-                    Button("기본값") {
-                        settings.resetLineHeightMultiple()
+                    Button("품질 지표 삭제") { AcceptanceMetrics.reset()
+                        metrics = .init()
                     }
-                    .disabled(settings.isDefaultLineHeightMultiple)
-                    .accessibilityIdentifier("purlory.settings.line-spacing.reset")
+                    .buttonStyle(.plain).purloryUIFont(11.5).foregroundStyle(theme.dangerC)
                 }
-                caption("글자 크기에 비례해 줄 간격을 유지해요 (기본 1.62×).")
+                .padding(.top, 10)
             }
-
-            if let projectSession, let writingDiagnostics {
-                WritingDiagnosticsSettingsView(session: projectSession, runtime: writingDiagnostics)
-            } else {
-                Section("문장 교정") {
-                    Text("프로젝트를 열면 교정 설정을 바꿀 수 있어요.").purloryUIFont(11).foregroundStyle(.secondary)
-                }
-            }
-
-            Section("저자") {
-                TextField("저자 이름 (필명)", text: $settings.authorName)
-                    .textFieldStyle(.roundedBorder)
-                    .autocorrectionDisabled()
-                caption("EPUB으로 내보낼 때 저자로 실려요 — 비워 두면 저자 정보 없이 내보내요.")
-            }
+            .purloryUIFont(12.5, .medium)
+            .foregroundStyle(theme.inkC)
         }
-        .formStyle(.grouped)
     }
 
-    // MARK: - Vault v2 & Sync / Remote Backup
-
-    private var vaultAndBackupTab: some View {
-        let activeTheme = palette.theme(for: colorScheme)
+    private func vaultAndBackupContent(theme: PurloryTheme) -> some View {
         let runtime = activeVaultRuntime
-        return Form {
+        return Group {
             if let projectSession {
-                VaultAndSyncSettingsSections(
-                    session: projectSession,
-                    runtime: runtime,
-                    theme: activeTheme,
-                    onOpenExternalConflicts: { externalConflictSheetVisible = true },
-                    onOpenCloudKitConflicts: { cloudKitConflictSheetVisible = true }
-                )
-
-                Section("GitHub 원격 백업 (Git v2)") {
-                    RemoteBackupContentView(
+                Form {
+                    VaultAndSyncSettingsSections(
                         session: projectSession,
-                        requests: editorRequests,
-                        controller: runtime.remoteBackup,
-                        theme: activeTheme
+                        runtime: runtime,
+                        theme: theme,
+                        onOpenExternalConflicts: { externalConflictSheetVisible = true },
+                        onOpenCloudKitConflicts: { cloudKitConflictSheetVisible = true }
                     )
-                    .padding(.vertical, 4)
+                    Section("GitHub 원격 백업 (Git v2)") {
+                        RemoteBackupContentView(
+                            session: projectSession,
+                            requests: editorRequests,
+                            controller: runtime.remoteBackup,
+                            theme: theme
+                        )
+                        .padding(.vertical, 4)
+                    }
                 }
+                .formStyle(.grouped)
+                .scrollContentBackground(.hidden)
+                .frame(minHeight: 420)
             } else {
-                Section("보관함 · 동기화 · 원격 백업") {
-                    caption("프로젝트를 열면 평문 보관함(Vault v2), 다기기 동기화, GitHub 원격 백업을 설정할 수 있어요.")
-                }
+                caption("프로젝트를 열면 평문 보관함(Vault v2), 다기기 동기화, GitHub 원격 백업을 설정할 수 있어요.", theme: theme)
             }
         }
-        .formStyle(.grouped)
         .onAppear {
             if let projectSession {
                 runtime.reconcileActiveProject(session: projectSession)
-                if let editorRequests {
-                    runtime.remoteBackup.bind(session: projectSession, requests: editorRequests)
-                } else {
-                    runtime.remoteBackup.refresh(session: projectSession)
-                }
+                if let editorRequests { runtime.remoteBackup.bind(session: projectSession, requests: editorRequests) }
+                else { runtime.remoteBackup.refresh(session: projectSession) }
             }
         }
         .sheet(isPresented: $externalConflictSheetVisible) {
@@ -476,7 +569,7 @@ public struct SettingsView: View {
                 VaultExternalConflictSheet(
                     runtime: runtime,
                     session: projectSession,
-                    theme: activeTheme,
+                    theme: theme,
                     close: { externalConflictSheetVisible = false }
                 )
             }
@@ -485,13 +578,17 @@ public struct SettingsView: View {
             if let coordinator = runtime.syncCoordinator {
                 VaultCloudKitConflictSheet(
                     coordinator: coordinator,
-                    theme: activeTheme,
+                    theme: theme,
                     close: { cloudKitConflictSheetVisible = false },
                     onResolve: { conflict, resolution in
                         guard let projectSession else {
                             throw VaultSyncPolicyError.invalidSyncState("No active project session.")
                         }
-                        try await runtime.resolveCloudKitConflict(conflict.id, resolution: resolution, session: projectSession)
+                        try await runtime.resolveCloudKitConflict(
+                            conflict.id,
+                            resolution: resolution,
+                            session: projectSession
+                        )
                     },
                     onInspectRebaseline: { id in
                         try await runtime.inspectCloudKitConflictForRebaseline(id: id)
@@ -512,159 +609,231 @@ public struct SettingsView: View {
         }
     }
 
-    // MARK: - 사용 방법 (단축키·마크다운)
-
-    /// 상단바 도움말 버튼을 대신한다. 여기 적는 단축키는 전부 코드에 실제로
-    /// 있는 것만 (AppCommands·BlockTextView 기준).
-    private var helpTab: some View {
-        Form {
-            Section("제안 다루기") {
-                shortcut("Tab", "제안 전체 수락")
-                shortcut("→", "제안을 한 단어만 수락")
-                shortcut("Esc", "제안 무시")
-            }
-
-            Section("글쓰기") {
-                shortcut("⌘B / ⌘I / ⇧⌘C", "굵게 · 기울임 · 인라인 코드")
-                shortcut("⌥⌘1~6 / ⌥⌘0", "제목 1~6 · 본문")
-                shortcut("⇧⌘I", "이미지 삽입 (붙여넣기·드래그 드롭도 돼요)")
-                shortcut("⌘+ / ⌘− / ⌘0", "글자 크게 · 작게 · 기본")
-            }
-
-            Section("찾기·이동") {
-                shortcut("⌘F / ⌘G / ⇧⌘G", "문서에서 찾기 · 다음 · 이전")
-                shortcut("⇧⌘P", "빠른 명령 팔레트")
-                shortcut("⌥⌘K / ⇧⌘K", "원문 확인·질문 · 이전 집필 위치로 돌아가기")
-                shortcut("⇧⌘F", "프로젝트·라이브러리 검색")
-            }
-
-            Section("문서·창") {
-                shortcut("⌘N", "새 문서")
-                shortcut("⇧⌘N / ⌥⌘N", "새 Fiction 프로젝트 · 새 General 프로젝트")
-                shortcut("⌘S", "저장")
-                shortcut("⌃⌘S", "파일 목록 접기/펴기")
-                shortcut("⇧⌘D", "집중 모드")
-                shortcut("⇧⌘E / ⌘P", "Markdown 내보내기 · 인쇄")
-                caption("문서 이름 바꾸기와 EPUB 내보내기는 파일 메뉴에서 할 수 있어요.")
-            }
-
-            Section("마크다운 서식") {
-                MarkdownCheatSheet(theme: palette.theme(for: colorScheme))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
+    private func helpAndShortcutsContent(theme: PurloryTheme) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            shortcutGroup("제안 다루기", rows: [("Tab", "제안 전체 수락"), ("→", "한 단어만 수락"), ("Esc", "제안 무시")], theme: theme)
+            shortcutGroup(
+                "글쓰기",
+                rows: [
+                    ("⌘B / ⌘I / ⇧⌘C", "굵게 · 기울임 · 인라인 코드"),
+                    ("⌥⌘1~6 / ⌥⌘0", "제목 1~6 · 본문"),
+                    ("⇧⌘I", "이미지 삽입"),
+                    ("⌘+ / ⌘− / ⌘0", "글자 크기 조절")
+                ],
+                theme: theme
+            )
+            shortcutGroup(
+                "찾기 · 이동",
+                rows: [
+                    ("⌘F / ⌘G / ⇧⌘G", "문서 찾기 · 다음 · 이전"),
+                    ("⇧⌘P", "빠른 명령 팔레트"),
+                    ("⇧⌘F", "프로젝트 검색"),
+                    ("⇧⌘D", "집중 모드")
+                ],
+                theme: theme
+            )
+            MarkdownCheatSheet(theme: theme)
+                .padding(14)
+                .background(theme.hoverC.opacity(0.5), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
-        .formStyle(.grouped)
     }
 
-    // MARK: - Advanced
+    // MARK: - Right Live Paper Preview (Stitch 19.png)
 
-    /// Experimental context controls and local diagnostics keep their existing bindings and actions.
-    private var advancedTab: some View {
-        Form {
-            Section("이해 범위") {
-                Picker("제안 문맥 비교", selection: Binding(get: { settings.ghostContextMode }, set: { mode in
-                    if let completion { completion.changeContextMode(to: mode) }
-                    else { settings.ghostContextMode = mode }
-                })) {
-                    ForEach(GhostContextMode.allCases, id: \.self) { mode in
-                        Text(mode.label).tag(mode)
-                    }
-                }
-                caption("A/B는 요약을 넣지 않아요. 모델이 준비되면 원문 범위를 넓히되, 모델의 한도 안에서 읽어요. 기본은 C예요.")
-                Stepper(
-                    "소설 컨텍스트: \(settings.novelContextCharacters)자",
-                    value: $settings.novelContextCharacters,
-                    in: 1_200...12_000,
-                    step: 400
-                )
-                caption("소설 종류 문서가 커서 앞에서 읽는 최대 분량 — 넓을수록 멀리 기억하지만 첫 제안이 느려질 수 있어요.")
-            }
+    private func rightLivePreview(theme: PurloryTheme) -> some View {
+        let fontSize = CGFloat(min(22, max(12, settings.editorFontSize)))
+        let lineSpacing = max(2, fontSize * CGFloat(settings.lineHeightMultiple - 1.0))
+        let formattedLineHeight = String(
+            format: "%.2f",
+            locale: Locale(identifier: "en_US_POSIX"),
+            settings.lineHeightMultiple
+        )
+        return VStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("LIVE PAPER PREVIEW · NOTO SERIF KR")
+                    .font(PurloryFonts.monoUI(9, .medium))
+                    .foregroundStyle(theme.ink3C)
+                    .padding(.bottom, 16)
 
-            Section("품질 지표 (로컬 전용)") {
-                if metrics.shown == 0 {
-                    caption("아직 기록이 없어요 — 제안이 뜨고 수락/거절될 때마다 이 Mac에만 기록돼요.")
-                } else {
-                    LabeledContent("제안 노출", value: "\(metrics.shown)회")
-                    LabeledContent(
-                        "전체 수락 (Tab)",
-                        value: "\(metrics.acceptedFull)회 · \(metrics.acceptanceRate)%")
-                    LabeledContent("단어 수락 (→)", value: "\(metrics.acceptedWord)회")
-                    ForEach(metrics.byMode.keys.sorted(), id: \.self) { mode in
-                        let stats = metrics.byMode[mode] ?? (0, 0)
-                        LabeledContent(
-                            "· \(mode)",
-                            value: "노출 \(stats.shown) · 수락 \(stats.accepted)")
-                        .font(.caption)
-                    }
-                    ForEach(GhostContextMode.allCases.filter { metrics.byContextMode[$0] != nil }, id: \.self) { mode in
-                        let stats = metrics.byContextMode[mode]!
-                        LabeledContent(mode.label, value: "노출 \(stats.shown) · 수락 \(stats.acceptedFull) · 거절 \(stats.dismissed)")
-                        if let latency = stats.latencyP50Ms {
-                            LabeledContent("생성 지연 중위값", value: "\(latency)ms").font(.caption)
-                        }
-                    }
-                    caption("수락과 지연을 함께 살펴보세요. 같은 모델의 결과끼리 비교해야 해요. 예전 기록에는 A/B/C 구분이 없어요.")
-                }
-                Button("지표 삭제") {
-                    AcceptanceMetrics.reset()
-                    metrics = .init()
-                }
-                caption("어떤 지표도 기기 밖으로 나가지 않아요 (~/Documents/Purlory/metrics.jsonl).")
+                Text("05. 돌아오지 않는 편지")
+                    .purlorySerifFont(min(26, fontSize + 5), .semibold)
+                    .foregroundStyle(theme.inkC)
+                    .padding(.bottom, 14)
+
+                Text("우체통 안쪽에는 붉은 소인이 찍힌 봉투 하나가 비스듬히 기대어 있었다. 수신인란에는 익숙한 필체가 남아 있었다.")
+                    .purlorySerifFont(fontSize)
+                    .lineSpacing(lineSpacing)
+                    .foregroundStyle(theme.inkC)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Text("눈이 그친 뒤 골목의 공기는 유난히 맑았다.")
+                    .purlorySerifFont(fontSize)
+                    .lineSpacing(lineSpacing)
+                    .foregroundStyle(theme.ink2C)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 12)
+
+                Spacer(minLength: 16)
+
+                Text("\(Int(settings.editorFontSize.rounded()))pt · 행간 \(formattedLineHeight)× · 불투명 원고지")
+                    .font(PurloryFonts.monoUI(9.5))
+                    .foregroundStyle(theme.ink3C)
             }
+            .padding(22)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(
+                RoundedRectangle(cornerRadius: PurloryRadius.paper, style: .continuous)
+                    .fill(theme.editorSurfaceC)
+                    .overlay(RoundedRectangle(cornerRadius: PurloryRadius.paper, style: .continuous).strokeBorder(
+                        theme.rimColorC,
+                        lineWidth: 1
+                    ))
+                    .shadow(color: .black.opacity(theme.isDark ? 0.30 : 0.06), radius: 14, y: 3)
+            )
+            .accessibilityIdentifier("purlory.settings.live-preview")
+
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("QUICK GUIDE")
+                        .font(PurloryFonts.monoUI(8.5, .medium))
+                        .foregroundStyle(theme.ink3C)
+                    Text("단축키 · Markdown 입력 안내")
+                        .purloryUIFont(11.5, .semibold)
+                        .foregroundStyle(theme.inkC)
+                }
+                Spacer(minLength: 4)
+                Button("열기 →") {
+                    withAnimation(WorkspaceHTMLStyle.animation(WorkspaceHTMLStyle.railSelectionDuration)) {
+                        selectedSection = .helpAndShortcuts
+                    }
+                }
+                .buttonStyle(WorkspacePillButtonStyle(theme: theme))
+                .purloryUIFont(11, .semibold)
+                .foregroundStyle(theme.selectedRowInkC)
+                .padding(.horizontal, 12)
+                .frame(height: 28)
+                .background(theme.activeBgC, in: Capsule())
+                .accessibilityIdentifier("purlory.settings.quick-guide")
+            }
+            .padding(14)
+            .background(
+                RoundedRectangle(cornerRadius: PurloryRadius.paper, style: .continuous)
+                    .fill(theme.editorSurfaceC.opacity(0.65))
+            )
         }
-        .formStyle(.grouped)
     }
 
-    // MARK: - 예측 의유 바인딩 (이슈 #11)
+    // MARK: - Helpers
 
-    /// 컨트롤러가 있으면 의유 API로, 없으면(프리뷰) 직접 쓴다.
+    private func settingsRow<Control: View>(_ label: String, theme: PurloryTheme,
+                                            @ViewBuilder control: () -> Control) -> some View {
+        HStack {
+            Text(label)
+                .purloryUIFont(13, .medium)
+                .foregroundStyle(theme.inkC)
+            Spacer(minLength: 12)
+            control()
+        }
+        .frame(minHeight: 34)
+    }
+
+    private func pillOption(_ title: String, active: Bool, theme: PurloryTheme,
+                            action: @escaping () -> Void) -> some View {
+        Button {
+            withAnimation(WorkspaceHTMLStyle.animation(WorkspaceHTMLStyle.quickDuration)) { action() }
+        } label: {
+            Text(title)
+                .purloryUIFont(11.5, active ? .semibold : .regular)
+                .foregroundStyle(active ? theme.selectedRowInkC : theme.ink2C)
+                .padding(.horizontal, 11)
+                .frame(height: 28)
+                .background(active ? theme.activeBgC : .clear, in: Capsule())
+        }
+        .buttonStyle(WorkspacePillButtonStyle(theme: theme))
+    }
+
+    private func shortcutGroup(_ title: String, rows: [(String, String)], theme: PurloryTheme) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).purloryUIFont(12, .semibold).foregroundStyle(theme.inkC)
+            ForEach(rows, id: \.0) { keys, label in
+                HStack {
+                    Text(label).purloryUIFont(12).foregroundStyle(theme.ink2C)
+                    Spacer()
+                    Text(keys).font(PurloryFonts.monoUI(10.5, .medium))
+                        .foregroundStyle(theme.inkC)
+                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .background(theme.hoverC, in: Capsule())
+                }
+            }
+        }
+        .padding(12)
+        .background(theme.hoverC.opacity(0.45), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private func caption(_ text: String, theme: PurloryTheme) -> some View {
+        Text(text).purloryUIFont(11).foregroundStyle(theme.ink3C).fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var userFacingModelBinding: Binding<String> {
+        Binding(get: { settings.modelID }, set: { id in guard id != settings.modelID else { return }
+            changeModel(id)
+        })
+    }
+
+    private var modelSelectionCaption: String {
+        if ModelChoice.all.isEmpty { return "사용 가능한 모델이 없습니다. 원고 편집은 계속할 수 있습니다." }
+        guard ModelChoice.all.contains(where: { $0.id == settings.modelID }),
+              let choice = ModelChoice.matching(settings.modelID) else {
+            return "보관된 선택은 이 Mac에서 사용할 수 없습니다. 다른 모델을 선택하세요."
+        }
+        return ModelChip.userFacingSummary(for: choice) + " · 처음 사용할 때 내려받아요."
+    }
+
     private func changeModel(_ id: String) {
         do {
             guard let manifest = PinnedModelCatalog.manifest(for: id) else { throw ModelInstallError.metadata }
             try ModelMemoryPolicy.current.requireLoad(manifest: manifest)
-        } catch { modelFileError = error.localizedDescription; return }
-        guard let completion else {
-            settings.modelID = id
+        } catch { modelFileError = error.localizedDescription
+            return
+        }
+        guard let completion else { settings.modelID = id
             return
         }
         guard !isChangingModel else { return }
         isChangingModel = true
         Task {
-            do { try await completion.replaceModel(with: id); modelFileError = nil }
-            catch { modelFileError = error.localizedDescription }
+            do { try await completion.replaceModel(with: id)
+                modelFileError = nil
+            } catch { modelFileError = error.localizedDescription }
             ownedModelIDs = await ModelInstallationStore.shared.ownedModelIDs()
             isChangingModel = false
         }
     }
+
     private func removeModelFiles(_ id: String) {
         guard let completion, !isChangingModel else { return }
         isChangingModel = true
         Task {
-            do { try await completion.removeModel(id); modelFileError = nil }
-            catch { modelFileError = error.localizedDescription }
+            do { try await completion.removeModel(id)
+                modelFileError = nil
+            } catch { modelFileError = error.localizedDescription }
             ownedModelIDs = await ModelInstallationStore.shared.ownedModelIDs()
             isChangingModel = false
         }
     }
 
     private var autocompleteBinding: Binding<Bool> {
-        Binding(
-            get: { settings.autocompleteEnabled },
-            set: { enabled in
-                guard let completion else {
-                    settings.setCompletionEnabled(enabled)
-                    return
-                }
-                completion.setAutocompleteEnabled(enabled)
-            })
+        Binding(get: { settings.autocompleteEnabled }, set: { enabled in
+            guard let completion else { settings.setCompletionEnabled(enabled)
+                return
+            }
+            completion.setAutocompleteEnabled(enabled)
+        })
     }
 
-    /// 초안을 검증해 유효한 새 ID일 때만 changeModel을 **한 번** 호출한다 (#65 H2).
-    /// 같은 ID는 무해(무동작), 잘못된 ID는 인라인 오류로 현재 모델을 건드리지 않는다.
     private func commitModelIDDraft() {
         switch ModelIDCommit.validate(modelIDDraft) {
-        case .failure(let error):
-            modelIDError = error.message
+        case .failure(let error): modelIDError = error.message
         case .success(let id):
             modelIDError = nil
             guard id != settings.modelID else { return }
@@ -672,37 +841,10 @@ public struct SettingsView: View {
         }
     }
 
-    /// 프리셋·외부 경로로 모델이 바뀌면 초안을 따라 맞춘다.
     private func syncModelIDDraft() {
         modelIDDraft = settings.modelID
         modelIDError = nil
         modelFileError = nil
-    }
-
-    // MARK: - 공용 조각
-
-    /// 설명 한 줄 — 컨트롤 아래 붙는 보조 문구.
-    private func caption(_ text: String) -> some View {
-        Text(text)
-            .font(.caption)
-            .foregroundStyle(.secondary)
-    }
-
-    /// 단축키 한 줄 — 키는 고정폭으로 읽기 쉽게.
-    private func shortcut(_ keys: String, _ label: String) -> some View {
-        LabeledContent {
-            Text(keys).font(PurloryFonts.monoUI(11, .semibold))
-        } label: {
-            Text(label)
-        }
-    }
-
-    /// 외형 3상태 바인딩 — ""(시스템)/light/dark (#29).
-    private var appearanceBinding: Binding<String> {
-        Binding(
-            get: { appearance },
-            set: { appearance = $0 }
-        )
     }
 }
 

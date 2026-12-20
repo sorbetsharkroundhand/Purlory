@@ -1,10 +1,10 @@
 import Foundation
 import os
-import XCTest
 @testable import PurloryCore
 @testable import PurloryFoundation
 @testable import PurloryStorage
 @testable import PurloryWorkspaceUI
+import XCTest
 
 private final class PR397FaultFS: ProjectFileSystem, @unchecked Sendable {
     private let local = LocalProjectFileSystem()
@@ -22,13 +22,23 @@ private final class PR397FaultFS: ProjectFileSystem, @unchecked Sendable {
         set { lock.withLock { _beforeWrite = newValue } }
     }
 
-    func createDirectory(at url: URL) throws { try local.createDirectory(at: url) }
+    func createDirectory(at url: URL) throws {
+        try local.createDirectory(at: url)
+    }
+
     func read(_ url: URL) throws -> Data {
         if let hook = beforeRead { hook(url) }
         return try local.read(url)
     }
-    func fileExists(at url: URL) -> Bool { local.fileExists(at: url) }
-    func version(of url: URL) throws -> ProjectFileVersion? { try local.version(of: url) }
+
+    func fileExists(at url: URL) -> Bool {
+        local.fileExists(at: url)
+    }
+
+    func version(of url: URL) throws -> ProjectFileVersion? {
+        try local.version(of: url)
+    }
+
     func writeAtomically(_ data: Data, to url: URL) throws {
         if let hook = beforeWrite { try hook(url) }
         try local.writeAtomically(data, to: url)
@@ -39,9 +49,12 @@ private actor PR397CKServer: VaultCloudKitSyncTransport {
     private var rows: [String: VaultCloudKitRecord] = [:]
     private var seq = 0
 
-    func seed(_ record: VaultCloudKitRecord) { rows[record.id.recordName] = record }
+    func seed(_ record: VaultCloudKitRecord) {
+        rows[record.id.recordName] = record
+    }
 
-    func sendChanges(_ pending: [VaultCloudKitPendingChange], stateData: Data?) async throws -> VaultCloudKitSendBatchResult {
+    func sendChanges(_ pending: [VaultCloudKitPendingChange],
+                     stateData: Data?) async throws -> VaultCloudKitSendBatchResult {
         var saved: [VaultCloudKitRecord] = []
         for item in pending {
             if case .save(let rec) = item.kind {
@@ -85,21 +98,25 @@ final class Reaudit395PR2Tests: XCTestCase {
     private var tempDirs: [URL] = []
 
     override func tearDown() async throws {
-        for dir in tempDirs { try? FileManager.default.removeItem(at: dir) }
+        for dir in tempDirs {
+            try? FileManager.default.removeItem(at: dir)
+        }
         tempDirs.removeAll()
         try await super.tearDown()
     }
 
-    private func makeFixture() async throws -> (
-        root: URL,
-        fs: PR397FaultFS,
-        vault: VaultV2Store,
-        session: ProjectSession,
-        engine: VaultCloudKitSyncEngine,
-        project: WritingProject,
-        suite: String,
-        defaults: UserDefaults
-    ) {
+    private struct Fixture {
+        let root: URL
+        let fs: PR397FaultFS
+        let vault: VaultV2Store
+        let session: ProjectSession
+        let engine: VaultCloudKitSyncEngine
+        let project: WritingProject
+        let suite: String
+        let defaults: UserDefaults
+    }
+
+    private func makeFixture() async throws -> Fixture {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("purlory-pr397-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -117,7 +134,7 @@ final class Reaudit395PR2Tests: XCTestCase {
         let docs = [
             WritingDocument(id: WritingDocumentID(), title: "S0", body: "v0", kind: .manuscript),
             WritingDocument(id: WritingDocumentID(), title: "S1", body: "v1", kind: .manuscript),
-            WritingDocument(id: WritingDocumentID(), title: "S2", body: "v2", kind: .manuscript),
+            WritingDocument(id: WritingDocumentID(), title: "S2", body: "v2", kind: .manuscript)
         ]
         let project = WritingProject(id: WritingProjectID(), title: "PR397", mode: .fiction, documents: docs)
         let manifest = try await vault.save(project)
@@ -126,7 +143,16 @@ final class Reaudit395PR2Tests: XCTestCase {
         try await session.adoptPersistence(persistence, project: project, catalog: vault.assetCatalog())
         let server = PR397CKServer()
         let engine = VaultCloudKitSyncEngine(store: vault, policy: .managedCloudKit(), transportFactory: { server })
-        return (root, fs, vault, session, engine, project, suite, defaults)
+        return Fixture(
+            root: root,
+            fs: fs,
+            vault: vault,
+            session: session,
+            engine: engine,
+            project: project,
+            suite: suite,
+            defaults: defaults
+        )
     }
 
     private func injectDocumentConflict(vault: VaultV2Store, doc: WritingDocument) async throws -> UUID {
@@ -156,7 +182,7 @@ final class Reaudit395PR2Tests: XCTestCase {
                     remoteDeviceID: "peer",
                     isRemoteDeletion: false,
                     diskBaselineHash: ProjectDigest.hash(localData)
-                ),
+                )
             ]
         )
         try await vault.updateCloudKitStateAtomically { diskState in
@@ -176,9 +202,14 @@ final class Reaudit395PR2Tests: XCTestCase {
         let readCount = OSAllocatedUnfairLock(initialState: 0)
         let hookHit = OSAllocatedUnfairLock(initialState: false)
         f.fs.beforeRead = { url in
-            if url == s0 && readCount.withLock({ $0 += 1; return $0 == 2 }) {
-                try! Data("newer".utf8).write(to: url, options: .atomic)
-                hookHit.withLock { $0 = true }
+            if url == s0, readCount.withLock({ $0 += 1
+                return $0 == 2 }) {
+                do {
+                    try Data("newer".utf8).write(to: url, options: .atomic)
+                    hookHit.withLock { $0 = true }
+                } catch {
+                    XCTFail("Failed to inject external edit: \(error)")
+                }
             }
         }
         defer { f.fs.beforeRead = nil }
@@ -215,7 +246,11 @@ final class Reaudit395PR2Tests: XCTestCase {
         let s0 = f.vault.vaultRoot.appendingPathComponent("S0.md")
         let s2 = f.vault.vaultRoot.appendingPathComponent("S2.md")
         try f.session.applyDocumentEdits([
-            ProjectDocumentEdit(key: ProjectDocumentKey(projectID: f.project.id, documentID: docA), expectedBody: nil, body: "edited sibling"),
+            ProjectDocumentEdit(
+                key: ProjectDocumentKey(projectID: f.project.id, documentID: docA),
+                expectedBody: nil,
+                body: "edited sibling"
+            )
         ])
         try f.session.applyNavigation(.trash(.document(docC)), projectID: f.project.id)
         try f.session.applyNavigation(.purge(.document(docC)), projectID: f.project.id)

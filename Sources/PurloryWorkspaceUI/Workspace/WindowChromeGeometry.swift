@@ -16,18 +16,8 @@ enum WindowChromeGeometry {
         }
         return max(
             navigatorBaseLeadingPadding,
-            ceil(trafficLightMaxX + trafficLightGap))
-    }
-}
-
-private struct PurloryWindowChromeLeadingInsetKey: EnvironmentKey {
-    static let defaultValue = WindowChromeGeometry.navigatorBaseLeadingPadding
-}
-
-extension EnvironmentValues {
-    var purloryWindowChromeLeadingInset: CGFloat {
-        get { self[PurloryWindowChromeLeadingInsetKey.self] }
-        set { self[PurloryWindowChromeLeadingInsetKey.self] = newValue }
+            ceil(trafficLightMaxX + trafficLightGap)
+        )
     }
 }
 
@@ -59,7 +49,9 @@ struct WindowChromeProbe: NSViewRepresentable {
     final class ProbeView: NSView {
         var onChange: ((CGFloat?) -> Void)?
 
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            nil
+        }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
@@ -81,7 +73,7 @@ struct WindowChromeProbe: NSViewRepresentable {
                 return
             }
             let kinds: [NSWindow.ButtonType] = [
-                .closeButton, .miniaturizeButton, .zoomButton,
+                .closeButton, .miniaturizeButton, .zoomButton
             ]
             let maxX = kinds.compactMap { window.standardWindowButton($0) }
                 .map { button -> CGFloat in

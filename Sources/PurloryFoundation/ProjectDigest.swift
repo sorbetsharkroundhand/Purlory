@@ -7,6 +7,6 @@ package enum ProjectDigest {
     }
 
     package static func isValid(_ hash: String) -> Bool {
-        hash.count == 64 && hash.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+        hash.count == 64 && hash.utf8.allSatisfy { (48 ... 57).contains($0) || (97 ... 102).contains($0) }
     }
 }

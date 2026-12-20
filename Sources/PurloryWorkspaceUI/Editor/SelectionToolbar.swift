@@ -1,7 +1,7 @@
 import AppKit
-import SwiftUI
 import PurloryDocumentEngine
 import PurloryInference
+import SwiftUI
 
 /// 서식 툴바 액션 — `BlockTextView.perform(_:)`이 처리한다.
 enum SelectionToolbarAction {
@@ -30,7 +30,7 @@ struct SelectionToolbarView: View {
     let theme: PurloryTheme
     let state: SelectionStyleState
     let onAction: (SelectionToolbarAction) -> Void
-    var onPolish: (() -> Void)? = nil
+    var onPolish: (() -> Void)?
 
     var body: some View {
         // Keep formatting controls restricted to pure Markdown markers and block conversion.
@@ -65,7 +65,14 @@ struct SelectionToolbarView: View {
                 iconButton("text.quote", active: state.block == .quote, help: "인용", id: "purlory.selection.quote") {
                     onAction(.block(state.block == .quote ? .p : .quote))
                 }
-                iconButton("wand.and.stars", active: false, help: "선택한 문장 다듬기", tint: theme.novelC, id: "purlory.selection.polish", action: onPolish)
+                iconButton(
+                    "wand.and.stars",
+                    active: false,
+                    help: "선택한 문장 다듬기",
+                    tint: theme.novelC,
+                    id: "purlory.selection.polish",
+                    action: onPolish
+                )
             }
         }
         .padding(.horizontal, 6)
@@ -75,7 +82,8 @@ struct SelectionToolbarView: View {
                 .fill(theme.pillC)
                 .background(
                     .ultraThinMaterial,
-                    in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                    in: RoundedRectangle(cornerRadius: 13, style: .continuous)
+                )
         )
         .fixedSize()
     }
@@ -98,7 +106,8 @@ struct SelectionToolbarView: View {
     }
 
     private func iconButton(
-        _ systemName: String, active: Bool, help: String, tint: Color? = nil, id: String = "", action: @escaping () -> Void
+        _ systemName: String, active: Bool, help: String, tint: Color? = nil, id: String = "",
+        action: @escaping () -> Void
     ) -> some View {
         ToolbarButton(theme: theme, active: active, help: help, id: id, tint: tint, action: action) {
             Image(systemName: systemName)
@@ -142,6 +151,11 @@ private struct ToolbarButton<Label: View>: View {
 }
 
 final class WorkspaceSelectionPanel: NSPanel {
-    override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { false }
+    override var canBecomeKey: Bool {
+        true
+    }
+
+    override var canBecomeMain: Bool {
+        false
+    }
 }

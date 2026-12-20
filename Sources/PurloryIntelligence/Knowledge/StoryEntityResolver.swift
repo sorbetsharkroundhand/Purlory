@@ -6,7 +6,9 @@ public struct StoryNamedEntity: Equatable, Sendable {
     public let name: String
     public let aliases: [String]
     public init(id: UUID, name: String, aliases: [String] = []) {
-        self.id = id; self.name = name; self.aliases = aliases
+        self.id = id
+        self.name = name
+        self.aliases = aliases
     }
 }
 
@@ -17,12 +19,24 @@ public struct StoryEntityResolver: Sendable {
         self.characters = Self.index(characters.map {
             .init(id: $0.id, name: $0.name, aliases: $0.aliases.components(separatedBy: ","))
         })
-        self.objects = Self.index(objects); self.rules = Self.index(rules)
-        characterIDs = Set(characters.map(\.id)); objectIDs = Set(objects.map(\.id)); ruleIDs = Set(rules.map(\.id))
+        self.objects = Self.index(objects)
+        self.rules = Self.index(rules)
+        characterIDs = Set(characters.map(\.id))
+        objectIDs = Set(objects.map(\.id))
+        ruleIDs = Set(rules.map(\.id))
     }
-    public func character(named: String) -> UUID? { Self.unique(named, in: characters) }
-    public func object(named: String) -> UUID? { Self.unique(named, in: objects) }
-    public func rule(named: String) -> UUID? { Self.unique(named, in: rules) }
+
+    public func character(named: String) -> UUID? {
+        Self.unique(named, in: characters)
+    }
+
+    public func object(named: String) -> UUID? {
+        Self.unique(named, in: objects)
+    }
+
+    public func rule(named: String) -> UUID? {
+        Self.unique(named, in: rules)
+    }
 
     package func accepts(_ content: StoryFact.Content) -> Bool {
         switch content {
@@ -35,6 +49,7 @@ public struct StoryEntityResolver: Sendable {
         case .worldRule(let value): ruleIDs.contains(value.ruleID)
         }
     }
+
     private static func index(_ registrations: [StoryNamedEntity]) -> [String: Set<UUID>] {
         var result: [String: Set<UUID>] = [:]
         for entity in registrations {
@@ -45,6 +60,7 @@ public struct StoryEntityResolver: Sendable {
         }
         return result
     }
+
     private static func unique(_ raw: String, in index: [String: Set<UUID>]) -> UUID? {
         guard let ids = index[raw.trimmingCharacters(in: .whitespacesAndNewlines)], ids.count == 1 else { return nil }
         return ids.first

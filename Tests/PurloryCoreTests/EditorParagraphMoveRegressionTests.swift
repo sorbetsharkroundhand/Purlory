@@ -1,12 +1,11 @@
 import AppKit
-import XCTest
 @testable import PurloryCore
 @testable import PurloryDocumentEngine
 @testable import PurloryWorkspaceUI
+import XCTest
 
 @MainActor
 final class EditorParagraphMoveRegressionTests: XCTestCase {
-
     private func makeEditor(markdown: String, sourceMode: Bool = false) -> (NSScrollView, BlockTextView, UndoManager) {
         let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 640, height: 480))
         let tv = BlockTextView(frame: NSRect(x: 0, y: 0, width: 640, height: 480))

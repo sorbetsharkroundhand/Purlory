@@ -34,7 +34,9 @@ package enum DocumentRopeIndex<Node: DocumentRopeNode> {
     }
 
     package static func nextPriority(_ state: inout UInt64) -> UInt64 {
-        state ^= state << 13; state ^= state >> 7; state ^= state << 17
+        state ^= state << 13
+        state ^= state >> 7
+        state ^= state << 17
         return state
     }
 }

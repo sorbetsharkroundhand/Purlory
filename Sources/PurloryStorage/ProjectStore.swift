@@ -10,7 +10,7 @@ public actor ProjectStore {
 
     public init(root: URL, fileSystem: any ProjectFileSystem = LocalProjectFileSystem()) {
         self.root = root.standardizedFileURL.resolvingSymlinksInPath()
-        self.files = fileSystem
+        files = fileSystem
     }
 
     public func save(_ project: WritingProject) throws {
@@ -56,7 +56,8 @@ public actor ProjectStore {
     }
 
     /// Reads only manifest metadata without loading or hashing document/asset blobs.
-    public func projectSummary(id: WritingProjectID) throws -> (id: WritingProjectID, title: String, mode: WritingMode) {
+    public func projectSummary(id: WritingProjectID) throws
+        -> (id: WritingProjectID, title: String, mode: WritingMode) {
         try withStoreLock {
             let manifest = try readManifest(id: id)
             return (manifest.id, manifest.title, manifest.mode)
@@ -110,7 +111,7 @@ public actor ProjectStore {
             let oldData = try files.read(manifestURL)
             let hash = ProjectDigest.hash(data)
             let record = ProjectAssetRecord(reference: reference,
-                file: ProjectFileRecord(relativePath: "Assets/\(hash)", contentHash: hash))
+                                            file: ProjectFileRecord(relativePath: "Assets/\(hash)", contentHash: hash))
             try writeImmutable(data, path: record.file.relativePath, id: id)
             if let index = manifest.assets.firstIndex(where: { $0.reference == reference }) {
                 if manifest.assets[index] == record { return }
@@ -206,7 +207,9 @@ public actor ProjectStore {
         return try operation()
     }
 
-    package func rootURL(_ path: String) throws -> URL { try ProjectPaths.checked(path, under: root) }
+    package func rootURL(_ path: String) throws -> URL {
+        try ProjectPaths.checked(path, under: root)
+    }
 
     package func projectURL(_ id: WritingProjectID, _ path: String) throws -> URL {
         try rootURL("\(id.rawValue.uuidString)/\(path)")
@@ -219,13 +222,14 @@ public actor ProjectStore {
         }
         let documentIDs = Set(manifest.documents.map(\.id))
         guard manifest.id == id,
-            documentIDs.count == manifest.documents.count,
-            manifest.trashedDocumentIDs.isSubset(of: documentIDs),
-            Set(manifest.assets.map(\.reference)).count == manifest.assets.count
+              documentIDs.count == manifest.documents.count,
+              manifest.trashedDocumentIDs.isSubset(of: documentIDs),
+              Set(manifest.assets.map(\.reference)).count == manifest.assets.count
         else { throw ProjectStoreError.invalidManifest }
         for record in manifest.documents {
             guard ProjectDigest.isValid(record.contentHash), record.relativePath == documentPath(
-                id: record.id, kind: record.kind, hash: record.contentHash)
+                id: record.id, kind: record.kind, hash: record.contentHash
+            )
             else { throw ProjectStoreError.invalidManifest }
         }
         for asset in manifest.assets {
@@ -235,7 +239,7 @@ public actor ProjectStore {
             }
         }
         if let source = manifest.legacySource,
-            source.relativePath != "UserData/legacy-\(source.contentHash).json" {
+           source.relativePath != "UserData/legacy-\(source.contentHash).json" {
             throw ProjectStoreError.invalidManifest
         }
         for (key, record) in manifest.userData {
@@ -259,12 +263,13 @@ public actor ProjectStore {
         try materialize(manifest, read: { try verified($0, in: manifest.id) })
     }
 
-    package func materialize(_ manifest: ProjectManifest, read: (ProjectFileRecord) throws -> Data) throws -> WritingProject {
+    package func materialize(_ manifest: ProjectManifest,
+                             read: (ProjectFileRecord) throws -> Data) throws -> WritingProject {
         var documents: [WritingDocument] = []
         for record in manifest.documents {
             try Task.checkCancellation()
             let data = try read(ProjectFileRecord(relativePath: record.relativePath, contentHash: record.contentHash))
-            guard let body = String(data: data, encoding: .utf8) else {
+            guard let body = String(bytes: data, encoding: .utf8) else {
                 throw ProjectStoreError.damagedFile(record.relativePath)
             }
             documents.append(WritingDocument(id: record.id, title: record.title, body: body, kind: record.kind))
@@ -285,10 +290,13 @@ public actor ProjectStore {
             mode: manifest.mode,
             documents: documents,
             trashedDocumentIDs: manifest.trashedDocumentIDs,
-            userData: userData)
+            userData: userData
+        )
     }
 
-    package func loadUnlocked(id: WritingProjectID) throws -> WritingProject { try materialize(readManifest(id: id)) }
+    package func loadUnlocked(id: WritingProjectID) throws -> WritingProject {
+        try materialize(readManifest(id: id))
+    }
 
     package func documentPath(id: WritingDocumentID, kind: WritingDocument.Kind, hash: String) -> String {
         "\(kind == .note ? "Notes" : "Documents")/\(id.rawValue.uuidString)/\(hash).md"
@@ -323,13 +331,17 @@ public actor ProjectStore {
         guard try files.read(url) == data else { throw ProjectStoreError.damagedFile(path) }
     }
 
-    package func saveUnlocked(_ project: WritingProject, importedAssets: [String: Data] = [:], source: Data? = nil) throws {
+    package func saveUnlocked(
+        _ project: WritingProject,
+        importedAssets: [String: Data] = [:],
+        source: Data? = nil
+    ) throws {
         let baseline = saveBaseline
         // Any throw leaves no reusable baseline, including a failed manifest commit.
         saveBaseline = nil
         let documentIDs = Set(project.documents.map(\.id))
         guard documentIDs.count == project.documents.count,
-            project.trashedDocumentIDs.isSubset(of: documentIDs)
+              project.trashedDocumentIDs.isSubset(of: documentIDs)
         else {
             throw ProjectStoreError.invalidManifest
         }
@@ -339,7 +351,8 @@ public actor ProjectStore {
         var versions: [String: ProjectFileVersion] = [:]
         let previous: WritingProject?
         if let old {
-            if let baseline, baseline.project.id == project.id, baseline.manifestBytes == oldData, baseline.manifest == old {
+            if let baseline, baseline.project.id == project.id, baseline.manifestBytes == oldData,
+               baseline.manifest == old {
                 versions = baseline.versions
                 try verifyForSave(old, versions: &versions)
                 previous = baseline.project
@@ -357,7 +370,8 @@ public actor ProjectStore {
             title: project.title,
             mode: project.mode,
             documents: [],
-            trashedDocumentIDs: project.trashedDocumentIDs)
+            trashedDocumentIDs: project.trashedDocumentIDs
+        )
         manifest.assets = old?.assets ?? []
         manifest.legacySource = old?.legacySource
         for (key, data) in project.userData.sorted(by: { $0.key < $1.key }) {
@@ -384,7 +398,8 @@ public actor ProjectStore {
             let path = documentPath(id: document.id, kind: document.kind, hash: hash)
             try writeImmutable(data, path: path, id: project.id)
             manifest.documents.append(ProjectDocumentRecord(
-                id: document.id, title: document.title, kind: document.kind, relativePath: path, contentHash: hash))
+                id: document.id, title: document.title, kind: document.kind, relativePath: path, contentHash: hash
+            ))
         }
         for (reference, data) in importedAssets.sorted(by: { $0.key < $1.key }) {
             try ProjectPaths.validateRelative(reference)
@@ -413,7 +428,7 @@ public actor ProjectStore {
         }
         let livePaths = Set(manifest.durableFiles.map(\.relativePath))
         saveBaseline = ProjectSaveBaseline(project: project, manifest: manifest, manifestBytes: data,
-            versions: versions.filter { livePaths.contains($0.key) })
+                                           versions: versions.filter { livePaths.contains($0.key) })
     }
 
     package func activateUnlocked(id: WritingProjectID, expected: WritingProject? = nil) throws -> WritingProject {

@@ -9,7 +9,7 @@ import PurloryStorage
 @Observable
 @MainActor
 final class ProjectRemoteBackupController {
-    struct DivergedConflict: Equatable, Sendable {
+    struct DivergedConflict: Equatable {
         let branch: String
         let remoteSHA: String
         let webURL: URL?
@@ -43,10 +43,6 @@ final class ProjectRemoteBackupController {
 
     var shortRepositoryName: String {
         config?.shortRepositoryName ?? "원격 저장소"
-    }
-
-    var displayRepositoryName: String {
-        config?.displayRepositoryName ?? ""
     }
 
     func bind(session: ProjectSession, requests: ProjectEditorRequests) {
@@ -93,14 +89,14 @@ final class ProjectRemoteBackupController {
             let stored = await ManuscriptVersionActions.hasRemoteToken(for: projectID)
             guard !Task.isCancelled,
                   let self,
-                  self.observedProjectID == projectID,
-                  self.configProjectID == projectID,
-                  self.configActivationEpoch == expectedEpoch,
+                  observedProjectID == projectID,
+                  configProjectID == projectID,
+                  configActivationEpoch == expectedEpoch,
                   session?.activeProject?.id == projectID,
                   session?.activationEpoch == expectedEpoch
             else { return }
-            self.hasStoredToken = stored
-            self.rescheduleAutoBackup()
+            hasStoredToken = stored
+            rescheduleAutoBackup()
         }
     }
 
@@ -458,7 +454,7 @@ final class ProjectRemoteBackupController {
         else { return }
 
         stopAutoBackup()
-        if session.savePhase != .saved && !session.isTransitioning {
+        if session.savePhase != .saved, !session.isTransitioning {
             try? await session.saveNow()
         }
 
@@ -571,16 +567,16 @@ final class ProjectRemoteBackupController {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(interval))
                 guard !Task.isCancelled, let self else { break }
-                guard self.observedProjectID == projectID,
-                      self.isConfigured,
-                      !self.isSyncing,
-                      self.divergedConflict == nil,
-                      let session = self.boundSession,
-                      let requests = self.boundRequests,
+                guard observedProjectID == projectID,
+                      isConfigured,
+                      !isSyncing,
+                      divergedConflict == nil,
+                      let session = boundSession,
+                      let requests = boundRequests,
                       session.isEditorEditable,
                       requests.nativeEditor?.hasMarkedText() != true
                 else { continue }
-                _ = await self.backupNow(session: session, requests: requests)
+                _ = await backupNow(session: session, requests: requests)
             }
         }
     }

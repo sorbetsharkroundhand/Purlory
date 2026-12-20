@@ -14,12 +14,13 @@ public struct WritingDocument: Codable, Equatable, Sendable, Identifiable {
         get { source.string }
         set { source = DocumentSource(newValue) }
     }
+
     public var kind: Kind
 
     public init(id: WritingDocumentID, title: String, body: String, kind: Kind) {
         self.id = id
         self.title = title
-        self.source = DocumentSource(body)
+        source = DocumentSource(body)
         self.kind = kind
     }
 
@@ -31,6 +32,7 @@ public struct WritingDocument: Codable, Equatable, Sendable, Identifiable {
         source = DocumentSource(try values.decode(String.self, forKey: .body))
         kind = try values.decode(Kind.self, forKey: .kind)
     }
+
     public func encode(to encoder: any Encoder) throws {
         var values = encoder.container(keyedBy: CodingKeys.self)
         try values.encode(id, forKey: .id)

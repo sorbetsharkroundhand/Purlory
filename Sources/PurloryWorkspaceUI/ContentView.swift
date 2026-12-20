@@ -1,10 +1,10 @@
 import AppKit
-import SwiftUI
-import PurloryFoundation
-import PurloryStorage
 import PurloryDocumentEngine
+import PurloryFoundation
 import PurloryInference
 import PurloryIntelligence
+import PurloryStorage
+import SwiftUI
 
 enum ContentViewRoute: Equatable {
     case progress
@@ -87,7 +87,8 @@ public struct ContentView: View {
                     editorBridge: projectEditorBridge,
                     positionStore: positionStore,
                     writingDiagnostics: writingDiagnostics,
-                    vaultRuntime: vaultRuntime)
+                    vaultRuntime: vaultRuntime
+                )
             case .error:
                 VStack(spacing: 12) {
                     Text("프로젝트를 열지 못했습니다")
@@ -111,7 +112,8 @@ public struct ContentView: View {
                     .disabled(projectSession.isTransitioning)
                     Button("이전 저장본 확인…") {
                         Task {
-                            if await ProjectRecoveryPanel.present(session: projectSession) { editorRequests.focusEditor() }
+                            if await ProjectRecoveryPanel
+                                .present(session: projectSession) { editorRequests.focusEditor() }
                         }
                     }
                     .disabled(projectSession.isTransitioning)
@@ -121,43 +123,49 @@ public struct ContentView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-            .frame(minWidth: 860, minHeight: 540)
-            .preferredColorScheme(preferredScheme)
-            .onAppear {
-                // The controller itself enforces explicit completion authorization.
-                editorRequests.askSupport = completion.makeAskPurlorySupport()
-                editorRequests.judgeSupport = completion.makeContinuityJudgeSupport()
-                completion.preloadEngine()
-                Self.connectProjectConsumers(session: projectSession, completion: completion, indexer: indexer,
-                    writingDiagnostics: writingDiagnostics, editorBridge: projectEditorBridge, livingMargin: livingMargin)
-                indexer.caretProvider = { [weak completion] in completion?.lastCaretLocation }
-                projectSession.willTransition = { [weak projectEditorBridge, weak completion, weak indexer, weak writingDiagnostics] in
-                    if let textView = projectEditorBridge?.editor {
-                        if textView.hasMarkedText() {
-                            textView.unmarkText()
-                            // Publish accepted composition before the session closes its mutation gate.
-                            textView.didChangeText()
-                        }
-                        textView.isEditable = false
+        .frame(minWidth: 860, minHeight: 540)
+        .preferredColorScheme(preferredScheme)
+        .onAppear {
+            // The controller itself enforces explicit completion authorization.
+            editorRequests.askSupport = completion.makeAskPurlorySupport()
+            editorRequests.judgeSupport = completion.makeContinuityJudgeSupport()
+            completion.preloadEngine()
+            Self.connectProjectConsumers(session: projectSession, completion: completion, indexer: indexer,
+                                         writingDiagnostics: writingDiagnostics, editorBridge: projectEditorBridge,
+                                         livingMargin: livingMargin)
+            indexer.caretProvider = { [weak completion] in completion?.lastCaretLocation }
+            projectSession.willTransition = { [
+                weak projectEditorBridge,
+                weak completion,
+                weak indexer,
+                weak writingDiagnostics
+            ] in
+                if let textView = projectEditorBridge?.editor {
+                    if textView.hasMarkedText() {
+                        textView.unmarkText()
+                        // Publish accepted composition before the session closes its mutation gate.
+                        textView.didChangeText()
                     }
-                    writingDiagnostics?.prepareForProjectTransition()
-                    completion?.prepareForProjectTransition()
-                    indexer?.prepareForProjectTransition()
+                    textView.isEditable = false
                 }
-                projectSession.documentDidChange = { [weak completion, weak indexer, weak projectEditorBridge] snapshot in
-                    projectEditorBridge?.noteSnapshot(snapshot)
-                    completion?.noteDocumentChange(snapshot)
-                    indexer?.noteDocumentChange(snapshot)
-                }
-                if let snapshot = projectSession.selectedDocumentSnapshot {
-                    projectSession.documentDidChange?(snapshot)
-                }
+                writingDiagnostics?.prepareForProjectTransition()
+                completion?.prepareForProjectTransition()
+                indexer?.prepareForProjectTransition()
             }
-            .task {
-                guard !projectSession.hasLoadedActiveProject else { return }
-                try? await startup.bootstrap()
-                await vaultRuntime?.attachIfAdopted(session: projectSession)
+            projectSession.documentDidChange = { [weak completion, weak indexer, weak projectEditorBridge] snapshot in
+                projectEditorBridge?.noteSnapshot(snapshot)
+                completion?.noteDocumentChange(snapshot)
+                indexer?.noteDocumentChange(snapshot)
             }
+            if let snapshot = projectSession.selectedDocumentSnapshot {
+                projectSession.documentDidChange?(snapshot)
+            }
+        }
+        .task {
+            guard !projectSession.hasLoadedActiveProject else { return }
+            try? await startup.bootstrap()
+            await vaultRuntime?.attachIfAdopted(session: projectSession)
+        }
     }
 
     static func connectProjectConsumers(
@@ -167,7 +175,7 @@ public struct ContentView: View {
     ) {
         if let writingDiagnostics, let editorBridge, let livingMargin {
             writingDiagnostics.connect(session: session, editorBridge: editorBridge, livingMargin: livingMargin,
-                settings: completion.settings)
+                                       settings: completion.settings)
         }
         writingDiagnostics?.configure(currentSnapshot: { [weak session] in session?.selectedDocumentSnapshot })
         completion.documentContextProvider = nil
@@ -176,7 +184,7 @@ public struct ContentView: View {
         connectGhostContext(completion: completion, indexer: indexer, writingDiagnostics: writingDiagnostics)
         completion.knowledgeProvider = { [weak session, weak indexer] in
             guard let identity = session?.runtimeIdentity,
-                indexer?.snapshotRuntimeIdentity == identity else { return nil }
+                  indexer?.snapshotRuntimeIdentity == identity else { return nil }
             return indexer?.snapshot
         }
         completion.onRecordConversation = { [weak session] record in
@@ -186,7 +194,7 @@ public struct ContentView: View {
         var writerReader = WriterDocumentReader()
         completion.recordedConversationHashesProvider = { [weak session] in
             guard let snapshot = session?.selectedDocumentSnapshot,
-                let writer = try? writerReader.read(snapshot) else { return [] }
+                  let writer = try? writerReader.read(snapshot) else { return [] }
             return Set(writer.recordedConversations.map(\.contentHash))
         }
     }
@@ -215,7 +223,6 @@ public struct ContentView: View {
         default: nil
         }
     }
-
 }
 
 // MARK: - 에디터 컬럼
@@ -237,8 +244,12 @@ final class ProjectEditorBridge {
     func connect(_ editor: BlockTextView, currentSnapshot: @escaping () -> ProjectDocumentSnapshot?) {
         let changed = self.editor !== editor
         if let previous = self.editor, changed { disconnect(previous) }
-        self.editor = editor; self.currentSnapshot = currentSnapshot
-        if changed { acceptedIdentity = nil; acceptedRevision = nil; editorDidChange?(editor) }
+        self.editor = editor
+        self.currentSnapshot = currentSnapshot
+        if changed { acceptedIdentity = nil
+            acceptedRevision = nil
+            editorDidChange?(editor)
+        }
         editor.writingProjectionCapture.sourceDidLoad = { [weak self] in self?.didLoadSource() }
         editor.writingCommitDidChange = { [weak self] in self?.receive($0) }
         editor.writingCompositionDidChange = { [weak self] in self?.compositionDidChange?($0) }
@@ -252,22 +263,33 @@ final class ProjectEditorBridge {
         }
         if (changed || pendingSnapshot == nil), let snapshot = currentSnapshot() { noteSnapshot(snapshot) }
     }
+
     func disconnect(_ editor: BlockTextView) {
         guard self.editor === editor else { return }
         editor.writingProjectionCapture.sourceDidLoad = nil
         editor.writingRuntimeIdentityProvider = nil
-        editor.writingCommitDidChange = nil; editor.writingCompositionDidChange = nil
-        self.editor = nil; currentSnapshot = nil; pendingSnapshot = nil
-        acceptedIdentity = nil; acceptedRevision = nil; editorDidChange?(nil)
+        editor.writingCommitDidChange = nil
+        editor.writingCompositionDidChange = nil
+        self.editor = nil
+        currentSnapshot = nil
+        pendingSnapshot = nil
+        acceptedIdentity = nil
+        acceptedRevision = nil
+        editorDidChange?(nil)
     }
+
     func replayPreparedAuthority(baseIdentity: ProjectRuntimeIdentity?) {
-        acceptedIdentity = baseIdentity; acceptedRevision = nil
+        acceptedIdentity = baseIdentity
+        acceptedRevision = nil
         if let snapshot = currentSnapshot?() { noteSnapshot(snapshot) }
     }
+
     private func didLoadSource() {
         guard let snapshot = currentSnapshot?() else { return }
-        acceptedIdentity = nil; acceptedRevision = nil
-        pendingSnapshot = snapshot; snapshotDidChange?(snapshot)
+        acceptedIdentity = nil
+        acceptedRevision = nil
+        pendingSnapshot = snapshot
+        snapshotDidChange?(snapshot)
         nativeLoadDidChange?(snapshot)
         // A queued native load can outlive its binding. Identical bodies do not prove ownership.
         guard let editor, editor.writingDocumentIdentity == .project(snapshot.identity.key) else {
@@ -282,6 +304,7 @@ final class ProjectEditorBridge {
         }
         noteSnapshot(snapshot)
     }
+
     func noteSnapshot(_ snapshot: ProjectDocumentSnapshot) {
         guard currentSnapshot?()?.identity == snapshot.identity else { return }
         pendingSnapshot = snapshot
@@ -289,6 +312,7 @@ final class ProjectEditorBridge {
         editor?.writingProjectionCapture.noteSnapshot(snapshot)
         adoptPreparedMap(snapshot)
     }
+
     private func adoptPreparedMap(_ snapshot: ProjectDocumentSnapshot) {
         guard let editor, editor.writingDocumentIdentity == .project(snapshot.identity.key),
               !editor.hasMarkedText(), editor.writingProjectionCapture.compositionDepth == 0,
@@ -296,11 +320,13 @@ final class ProjectEditorBridge {
               editor.writingProjectionCapture.mappedRevision == editor.writingNativeRevision,
               editor.writingProjectionCapture.nativeLookup != nil,
               acceptedIdentity != snapshot.identity || acceptedRevision != editor.writingNativeRevision else { return }
-        let base = acceptedIdentity?.key == snapshot.identity.key ? acceptedIdentity! : snapshot.identity
+        let base = acceptedIdentity.flatMap { $0.key == snapshot.identity.key ? $0 : nil } ?? snapshot.identity
         let commit = WritingEditorCommit(baseIdentity: base, nativeRevision: editor.writingNativeRevision,
-            patch: .init(oldSourceRange: .init(location: 0, length: 0), replacement: []), markedRange: nil)
+                                         patch: .init(oldSourceRange: .init(location: 0, length: 0), replacement: []),
+                                         markedRange: nil)
         receive(commit)
     }
+
     func receive(_ commit: WritingEditorCommit) {
         guard let editor, let snapshot = currentSnapshot?(), snapshot.identity == pendingSnapshot?.identity,
               editor.writingDocumentIdentity == .project(snapshot.identity.key),
@@ -308,7 +334,8 @@ final class ProjectEditorBridge {
               editor.writingProjectionCapture.mappedIdentity == snapshot.identity,
               editor.writingProjectionCapture.mappedRevision == commit.nativeRevision,
               editor.writingNativeRevision == commit.nativeRevision, !editor.hasMarkedText() else { return }
-        acceptedIdentity = snapshot.identity; acceptedRevision = commit.nativeRevision
+        acceptedIdentity = snapshot.identity
+        acceptedRevision = commit.nativeRevision
         commitDidChange?(commit, snapshot)
     }
 }
@@ -319,38 +346,40 @@ struct EditorPane: View {
     @Bindable var completion: CompletionController
     @ObservedObject var settings: CompletionSettings
     let theme: PurloryTheme
-    var editorBridge: ProjectEditorBridge? = nil
+    var editorBridge: ProjectEditorBridge?
     var positionStore: WritingPositionStore = .shared
-    var documentID: WritingDocumentID? = nil
+    var documentID: WritingDocumentID?
     var showsChrome = true
-    var canvasSurface: Color? = nil
+    var canvasSurface: Color?
     /// 집중 모드 — 툴바·상태 바를 숨겨 글에만 집중 (L10). 본문 상단 inset(44pt)이
     /// 신호등 아래에서 시작하므로 타이틀바 없이도 첫 줄이 신호등과 겹치지 않는다.
     @AppStorage(PurloryUserDefaultsKeys.chromeHidden) private var chromeHidden = false
 
     var body: some View {
         VStack(spacing: 0) {
-            if showsChrome && !chromeHidden {
+            if showsChrome, !chromeHidden {
                 EditorToolbar(
                     projectSession: projectSession,
                     editorRequests: editorRequests,
                     completion: completion,
                     settings: settings,
-                    theme: theme)
+                    theme: theme
+                )
             }
             editor
-            if showsChrome && !chromeHidden {
+            if showsChrome, !chromeHidden {
                 EditorStatusBar(
                     projectSession: projectSession,
                     completion: completion,
                     settings: settings,
-                    theme: theme)
+                    theme: theme
+                )
             }
         }
     }
 
     private var editor: some View {
-        let _ = projectSession.externalSourceRevision
+        _ = projectSession.externalSourceRevision
         let fadeColor = canvasSurface ?? theme.editorSurfaceC
         return Group {
             if let identity = editorIdentity {
@@ -372,7 +401,8 @@ struct EditorPane: View {
                     assetImporter: { [key = editorIdentity, epoch = projectSession.activationEpoch] data, reference in
                         guard case .project(let documentKey) = key,
                               projectSession.activationEpoch == epoch,
-                              let runtime = projectSession.runtimeIdentity, runtime.key == documentKey else { throw ProjectSessionError.staleRuntime }
+                              let runtime = projectSession.runtimeIdentity,
+                              runtime.key == documentKey else { throw ProjectSessionError.staleRuntime }
                         _ = try await projectSession.importAsset(data: data, reference: reference, for: runtime)
                         guard let catalog = projectSession.assetCatalog else { throw ProjectSessionError.staleRuntime }
                         return catalog
@@ -381,9 +411,14 @@ struct EditorPane: View {
                         guard let editor = view as? BlockTextView else { return }
                         if view.window != nil {
                             if case .project(let key) = editor.writingDocumentIdentity {
-                                if let projectSession { editorRequests?.register(editor, for: key, session: projectSession) }
+                                if let projectSession { editorRequests?.register(
+                                    editor,
+                                    for: key,
+                                    session: projectSession
+                                ) }
                             }
-                            guard editor.writingDocumentIdentity?.documentID == projectSession?.selectedDocumentID else { return }
+                            guard editor.writingDocumentIdentity?.documentID == projectSession?.selectedDocumentID
+                            else { return }
                             editorBridge?.connect(editor, currentSnapshot: { [weak projectSession] in
                                 projectSession?.selectedDocumentSnapshot
                             })
@@ -405,11 +440,16 @@ struct EditorPane: View {
                               key.projectID == projectSession?.activeProject?.id else { return }
                         projectSession?.selectDocument(key.documentID)
                         editorRequests?.spatialWorkspace?.selectTile(.document(key.documentID))
-                        editorBridge?.connect(editor, currentSnapshot: { [weak projectSession] in projectSession?.selectedDocumentSnapshot })
-                        editorRequests?.nativeEditor = editor; editorRequests?.nativeEditorKey = key
+                        editorBridge?.connect(
+                            editor,
+                            currentSnapshot: { [weak projectSession] in projectSession?.selectedDocumentSnapshot }
+                        )
+                        editorRequests?.nativeEditor = editor
+                        editorRequests?.nativeEditorKey = key
                         editor.isEditable = projectSession?.isEditorEditable == true
                         editorRequests?.scheduleSpatialNavigation()
-                    })
+                    }
+                )
                 .overlay(alignment: .top) {
                     LinearGradient(
                         colors: [fadeColor, fadeColor.opacity(0)],
@@ -435,26 +475,33 @@ struct EditorPane: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-            .overlay(alignment: .bottomLeading) {
-                if let message = editorRequests.sourceNavigationError {
-                    HStack {
-                        Text(message).purloryUIFont(11)
-                        Button("닫기") { editorRequests.sourceNavigationError = nil }
-                    }
-                    .padding(8).background(theme.editorSurfaceC)
-                    .accessibilityIdentifier("purlory.source-navigation.status")
+        .overlay(alignment: .bottomLeading) {
+            if let message = editorRequests.sourceNavigationError {
+                HStack {
+                    Text(message).purloryUIFont(11)
+                    Button("닫기") { editorRequests.sourceNavigationError = nil }
                 }
+                .padding(8).background(theme.editorSurfaceC)
+                .accessibilityIdentifier("purlory.source-navigation.status")
             }
+        }
     }
 
     private var sourceBinding: Binding<DocumentSource> {
         let id = displayedDocument?.id
         let projectID = projectSession.projectPresentation?.id
         let epoch = projectSession.activationEpoch
-        return Binding(get: { id.flatMap { projectSession.document($0)?.source } ?? DocumentSource("") }, set: { source in
-            guard let id, let projectID else { return }
-            projectSession.updateDocumentSource(source, for: .init(projectID: projectID, documentID: id), activationEpoch: epoch)
-        })
+        return Binding(
+            get: { id.flatMap { projectSession.document($0)?.source } ?? DocumentSource("") },
+            set: { source in
+                guard let id, let projectID else { return }
+                projectSession.updateDocumentSource(
+                    source,
+                    for: .init(projectID: projectID, documentID: id),
+                    activationEpoch: epoch
+                )
+            }
+        )
     }
 
     private var sourceProvider: () -> DocumentSource? {
@@ -473,7 +520,7 @@ struct EditorPane: View {
 
     private var editorIdentity: EditorDocumentIdentity? {
         guard let projectID = projectSession.projectPresentation?.id,
-            let documentID = displayedDocument?.id
+              let documentID = displayedDocument?.id
         else { return nil }
         return .project(ProjectDocumentKey(projectID: projectID, documentID: documentID))
     }
@@ -524,7 +571,7 @@ struct EditorToolbar: View {
             }
             // 긴 문단 표시 (docs/editor-paragraph-split.md) — 대상이 있을 때만
             // 조용히 나타난다. 누르면 설명·확인. 원문 수정은 사용자 확인이 필수.
-            if completion.longParagraph.count > 0 {
+            if completion.longParagraph.count > 0 { // swiftlint:disable:this empty_count
                 Button {
                     longParagraphOpen.toggle()
                 } label: {
@@ -550,7 +597,8 @@ struct EditorToolbar: View {
                 .popover(isPresented: $longParagraphOpen, arrowEdge: .bottom) {
                     LongParagraphNotice(
                         completion: completion, theme: theme,
-                        onDismiss: { longParagraphOpen = false })
+                        onDismiss: { longParagraphOpen = false }
+                    )
                 }
             }
             Spacer(minLength: 8)
@@ -563,15 +611,19 @@ struct EditorToolbar: View {
     private var workspaceModeBinding: Binding<WorkspaceMode> {
         Binding(
             get: {
-                let options = WorkspaceModePresentation.options(for: projectSession.projectPresentation?.mode ?? .general)
-                return options.contains(where: { $0.mode == projectSession.workspaceMode }) ? projectSession.workspaceMode : .write
+                let options = WorkspaceModePresentation
+                    .options(for: projectSession.projectPresentation?.mode ?? .general)
+                return options.contains(where: { $0.mode == projectSession.workspaceMode }) ? projectSession
+                    .workspaceMode : .write
             },
             set: { mode in
                 WorkspaceModeSelection.select(
                     mode,
                     session: projectSession,
-                    requestEditorFocus: editorRequests.focusEditor)
-            })
+                    requestEditorFocus: editorRequests.focusEditor
+                )
+            }
+        )
     }
 }
 
@@ -589,11 +641,19 @@ struct GlassSwitch: View {
                 .fill(isOn ? theme.blueC.opacity(0.85) : theme.chipC)
                 .background(.ultraThinMaterial, in: Capsule())
                 .overlay(Capsule().strokeBorder(theme.chipBorderC))
-                .shadow(color: .black.opacity(PurloryElevation.flat.opacity), radius: PurloryElevation.flat.radius, y: PurloryElevation.flat.y)
+                .shadow(
+                    color: .black.opacity(PurloryElevation.flat.opacity),
+                    radius: PurloryElevation.flat.radius,
+                    y: PurloryElevation.flat.y
+                )
             Circle()
                 .fill(theme.knobC)
                 .frame(width: 21, height: 21)
-                .shadow(color: .black.opacity(PurloryElevation.raised.opacity), radius: PurloryElevation.raised.radius, y: PurloryElevation.raised.y)
+                .shadow(
+                    color: .black.opacity(PurloryElevation.raised.opacity),
+                    radius: PurloryElevation.raised.radius,
+                    y: PurloryElevation.raised.y
+                )
                 .offset(x: isOn ? 19 : 2)
         }
         .frame(width: 42, height: 25)
@@ -626,7 +686,7 @@ struct PulsingDots: View {
 
     var body: some View {
         HStack(spacing: 3) {
-            ForEach(0..<3, id: \.self) { index in
+            ForEach(0 ..< 3, id: \.self) { index in
                 Circle()
                     .fill(color)
                     .frame(width: 4, height: 4)
@@ -664,7 +724,7 @@ struct MarkdownCheatSheet: View {
         Item(syntax: "> ", label: "인용 (Tab 중첩 인용)"),
         Item(syntax: "```언어", label: "코드 블록"),
         Item(syntax: "$$ ", label: "수식 (LaTeX)"),
-        Item(syntax: "---", label: "구분선"),
+        Item(syntax: "---", label: "구분선")
     ]
 
     private static let inlines: [Item] = [
@@ -673,7 +733,7 @@ struct MarkdownCheatSheet: View {
         Item(syntax: "~~취소선~~", label: "취소선"),
         Item(syntax: "==형광펜==", label: "하이라이트"),
         Item(syntax: "`코드`", label: "인라인 코드"),
-        Item(syntax: "[말](주소)", label: "링크 (⌘클릭 이동)"),
+        Item(syntax: "[말](주소)", label: "링크 (⌘클릭 이동)")
     ]
 
     var body: some View {
@@ -772,8 +832,8 @@ struct EditorStatusBar: View {
                 Button("다시 시도") {
                     Task { try? await projectSession.flush() }
                 }
-                    .buttonStyle(.link)
-                    .font(PurloryFonts.monoUI(11))
+                .buttonStyle(.link)
+                .font(PurloryFonts.monoUI(11))
             } else if projectSession.savePhase == .saving {
                 Text("저장 중…")
             } else if projectSession.savePhase == .saved {
@@ -798,7 +858,7 @@ struct EditorStatusBar: View {
             stats = await Task.detached(priority: .utility) {
                 TextStats.compute(text)
             }.value
-            guard !Task.isCancelled else { return }  // stale 결과 할당 금지 (#60)
+            guard !Task.isCancelled else { return } // stale 결과 할당 금지 (#60)
         }
     }
 
@@ -896,16 +956,16 @@ struct LongParagraphNotice: View {
         let ratio = info.ratio
         let ratioText = ratio > 1 ? "보통 문단의 \(ratio)배가 넘어요" : "아주 길어요"
         return """
-            에디터는 문단 하나를 통째로 다시 배치하기 때문에, 문단이 길수록 글자 하나 \
-            입력에 드는 비용이 커져요. 이 문서에서 가장 긴 문단은 약 \
-            \(info.maxLength.formatted())자로, \(ratioText).
+        에디터는 문단 하나를 통째로 다시 배치하기 때문에, 문단이 길수록 글자 하나 \
+        입력에 드는 비용이 커져요. 이 문서에서 가장 긴 문단은 약 \
+        \(info.maxLength.formatted())자로, \(ratioText).
 
-            문장 경계에서 이 문단을 몇 개로 나누면 입력이 다시 매끄러워져요. 글자는 \
-            하나도 바뀌지 않고, 문단 사이에 빈 줄만 들어가요. 마음에 안 들면 ⌘Z 한 \
-            번으로 되돌릴 수 있어요.
+        문장 경계에서 이 문단을 몇 개로 나누면 입력이 다시 매끄러워져요. 글자는 \
+        하나도 바뀌지 않고, 문단 사이에 빈 줄만 들어가요. 마음에 안 들면 ⌘Z 한 \
+        번으로 되돌릴 수 있어요.
 
-            나눌 문단: \(info.count)개 · 문장 중간은 자르지 않아요.
-            """
+        나눌 문단: \(info.count)개 · 문장 중간은 자르지 않아요.
+        """
     }
 }
 
@@ -913,13 +973,15 @@ struct LongParagraphNotice: View {
 #Preview {
     let store = ProjectStore(
         root: FileManager.default.temporaryDirectory
-            .appendingPathComponent("Purlory-Preview-Projects", isDirectory: true))
+            .appendingPathComponent("Purlory-Preview-Projects", isDirectory: true)
+    )
     let session = ProjectSession(store: store)
     let editorRequests = ProjectEditorRequests()
     ContentView(
         projectSession: session,
         startup: ProjectStartupCoordinator(session: session, store: store,
-            storageLocation: .init(rootDirectory: FileManager.default.temporaryDirectory.appendingPathComponent("Purlory-Preview"))),
+                                           storageLocation: .init(rootDirectory: FileManager.default.temporaryDirectory
+                                               .appendingPathComponent("Purlory-Preview"))),
         editorRequests: editorRequests,
         completion: CompletionController(),
         indexer: BackgroundIndexer(engine: CompletionEngine()),
@@ -927,7 +989,9 @@ struct LongParagraphNotice: View {
         firstRunFlow: FirstRunFlow(
             session: session,
             store: store,
-            editorRequests: editorRequests))
-        .frame(width: 1180, height: 760)
+            editorRequests: editorRequests
+        )
+    )
+    .frame(width: 1180, height: 760)
 }
 #endif

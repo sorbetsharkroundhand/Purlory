@@ -1,6 +1,6 @@
 import Foundation
-import XCTest
 @testable import PurloryFoundation
+import XCTest
 @_spi(Benchmark) @testable import PurloryInference
 
 final class MLXRuntimeResourcesTests: XCTestCase {
@@ -65,14 +65,24 @@ final class MLXRuntimeResourcesTests: XCTestCase {
         let resources = app.appendingPathComponent("Contents/Resources/mlx-swift_Cmlx.bundle/Contents/Resources")
         try FileManager.default.createDirectory(at: resources, withIntermediateDirectories: true)
         let binary = app.appendingPathComponent("Contents/MacOS/Purlory")
-        try FileManager.default.createDirectory(at: binary.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(
+            at: binary.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
         try Data().write(to: binary)
-        let appInfo: [String: Any] = ["CFBundleIdentifier": "app.purlory.fixture.\(UUID())",
-            "CFBundlePackageType": "APPL", "CFBundleExecutable": "Purlory"]
-        let packageInfo: [String: Any] = ["CFBundleIdentifier": "app.purlory.package.\(UUID())",
-            "CFBundlePackageType": "BNDL"]
-        for (info, url) in [(appInfo, app.appendingPathComponent("Contents/Info.plist")),
-                           (packageInfo, resources.deletingLastPathComponent().appendingPathComponent("Info.plist"))] {
+        let appInfo: [String: Any] = [
+            "CFBundleIdentifier": "app.purlory.fixture.\(UUID())",
+            "CFBundlePackageType": "APPL",
+            "CFBundleExecutable": "Purlory"
+        ]
+        let packageInfo: [String: Any] = [
+            "CFBundleIdentifier": "app.purlory.package.\(UUID())",
+            "CFBundlePackageType": "BNDL"
+        ]
+        for (info, url) in [
+            (appInfo, app.appendingPathComponent("Contents/Info.plist")),
+            (packageInfo, resources.deletingLastPathComponent().appendingPathComponent("Info.plist"))
+        ] {
             try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0).write(to: url)
         }
         return (root, try XCTUnwrap(Bundle(url: app)), resources.appendingPathComponent("default.metallib"))

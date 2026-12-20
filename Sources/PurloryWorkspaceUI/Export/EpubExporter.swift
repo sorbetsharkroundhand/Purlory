@@ -1,11 +1,11 @@
 import AppKit
 import ImageIO
 import PurloryDocumentEngine
+import PurloryFoundation
+import PurloryIntelligence
+import PurloryStorage
 import SwiftMath
 import UniformTypeIdentifiers
-import PurloryFoundation
-import PurloryStorage
-import PurloryIntelligence
 
 /// Exports manuscripts and notes through one EPUB 3 package builder.
 ///
@@ -13,7 +13,6 @@ import PurloryIntelligence
 /// The package includes navigation, a spine, styles, and local image resources.
 /// System zip runs twice so the first member is the uncompressed `mimetype`.
 public enum EpubExporter {
-
     public enum ExportError: LocalizedError {
         case zipFailed(String)
         case missingAssets([String])
@@ -21,9 +20,9 @@ public enum EpubExporter {
         public var errorDescription: String? {
             switch self {
             case .zipFailed(let message):
-                return "EPUB 압축에 실패했어요 — \(message)"
+                "EPUB 압축에 실패했어요 — \(message)"
             case .missingAssets(let references):
-                return "이미지 파일을 찾을 수 없어 내보내지 못했어요: \(references.joined(separator: ", "))"
+                "이미지 파일을 찾을 수 없어 내보내지 못했어요: \(references.joined(separator: ", "))"
             }
         }
     }
@@ -54,7 +53,7 @@ public enum EpubExporter {
                 done.alertStyle = .informational
                 done.runModal()
             } catch is CancellationError {
-                return  // 사용자 취소 — 조용히.
+                return // 사용자 취소 — 조용히.
             } catch {
                 let alert = NSAlert()
                 alert.messageText = "EPUB 내보내기 실패"
@@ -76,7 +75,8 @@ public enum EpubExporter {
     ) throws {
         try buildEPUB(
             document(from: entry), assetURLs: resolveAssetURLs(in: entry.body),
-            to: destination, author: author)
+            to: destination, author: author
+        )
     }
 
     /// 백그라운드 내보내기 — 자산 해석만 메인, 나머지는 유틸리티 우선순위
@@ -91,7 +91,8 @@ public enum EpubExporter {
         let work = Task.detached(priority: .userInitiated) {
             try Self.buildEPUB(
                 document(from: entry), assetURLs: assetURLs, to: destination, author: author,
-                progress: progress)
+                progress: progress
+            )
         }
         return try await withTaskCancellationHandler(operation: {
             try await work.value
@@ -114,7 +115,7 @@ public enum EpubExporter {
     ) async throws {
         let work = Task.detached(priority: .userInitiated) {
             try buildEPUB(document, assetURLs: [:], assets: assets,
-                to: destination, author: author, progress: progress)
+                          to: destination, author: author, progress: progress)
         }
         try await withTaskCancellationHandler(operation: {
             try await work.value
@@ -123,7 +124,7 @@ public enum EpubExporter {
 
     private static func document(from entry: JournalEntry) -> WritingDocument {
         WritingDocument(id: WritingDocumentID(rawValue: entry.id),
-            title: entry.title, body: entry.body, kind: .manuscript)
+                        title: entry.title, body: entry.body, kind: .manuscript)
     }
 
     /// 본문의 로컬 이미지 src를 실제 파일 URL로 풀어 둔다 — 메인 격리
@@ -137,7 +138,8 @@ public enum EpubExporter {
             if fence.consumeLine(rawLine) { continue }
             guard let attrs = BlockTextView.imageAttrs(
                 from: rawLine.trimmingCharacters(in: .whitespaces),
-                definitions: definitions)
+                definitions: definitions
+            )
             else { continue }
             switch ImageReferenceParser.classify(attrs.src) {
             case .managedRelative, .externalFile:
@@ -172,7 +174,8 @@ public enum EpubExporter {
             .write(to: staging.appendingPathComponent("mimetype"))
         try containerXML.write(
             to: metaInf.appendingPathComponent("container.xml"),
-            atomically: true, encoding: .utf8)
+            atomically: true, encoding: .utf8
+        )
 
         var images: [String] = []
         // 누락 asset은 exportWithPanel에서 미리 검증됐지만, API 직접 호출 경로에서도
@@ -181,21 +184,26 @@ public enum EpubExporter {
         let chapters = makeChapters(
             from: entry, copyingImagesInto: oebps, collected: &images,
             missing: &missingAssets, assetURLs: assetURLs, assets: assets,
-            progress: progress)
+            progress: progress
+        )
         if assets != nil, !missingAssets.isEmpty { throw ExportError.missingAssets(missingAssets) }
         for (index, chapter) in chapters.enumerated() {
             try Task.checkCancellation()
             try chapterXHTML(chapter).write(
                 to: oebps.appendingPathComponent(chapterFile(index)),
-                atomically: true, encoding: .utf8)
+                atomically: true, encoding: .utf8
+            )
             progress?(0.3 + 0.4 * Double(index + 1) / Double(max(chapters.count, 1)))
         }
         try styleCSS.write(
-            to: oebps.appendingPathComponent("style.css"), atomically: true, encoding: .utf8)
+            to: oebps.appendingPathComponent("style.css"), atomically: true, encoding: .utf8
+        )
         try navXHTML(bookTitle: entry.title, chapters: chapters).write(
-            to: oebps.appendingPathComponent("nav.xhtml"), atomically: true, encoding: .utf8)
+            to: oebps.appendingPathComponent("nav.xhtml"), atomically: true, encoding: .utf8
+        )
         try packageOPF(entry: entry, chapters: chapters, images: images, author: author).write(
-            to: oebps.appendingPathComponent("content.opf"), atomically: true, encoding: .utf8)
+            to: oebps.appendingPathComponent("content.opf"), atomically: true, encoding: .utf8
+        )
 
         try Task.checkCancellation()
         progress?(0.75)
@@ -226,7 +234,7 @@ public enum EpubExporter {
         progress: (@Sendable (Double) -> Void)? = nil
     ) -> [Chapter] {
         makeChapters(from: document(from: entry), copyingImagesInto: oebps,
-            collected: &images, missing: &missing, assetURLs: assetURLs, progress: progress)
+                     collected: &images, missing: &missing, assetURLs: assetURLs, progress: progress)
     }
 
     private static func makeChapters(
@@ -269,7 +277,7 @@ public enum EpubExporter {
             let result = Self.mathHTML(source, into: oebps)
             html += result.html
             if let asset = result.asset, !images.contains(asset) {
-                images.append(asset)  // OPF manifest 등록 (#22)
+                images.append(asset) // OPF manifest 등록 (#22)
             }
             mathLines = []
             progress?(0.1)
@@ -362,7 +370,8 @@ public enum EpubExporter {
             // 정렬 래퍼는 스타일로 옮긴다.
             var align: String?
             if let match = alignWrapper.firstMatch(
-                in: line, range: NSRange(location: 0, length: (line as NSString).length)) {
+                in: line, range: NSRange(location: 0, length: (line as NSString).length)
+            ) {
                 align = (line as NSString).substring(with: match.range(at: 1))
                 line = (line as NSString).substring(with: match.range(at: 2))
             }
@@ -433,11 +442,12 @@ public enum EpubExporter {
                 }
             } else if let attrs = BlockTextView.imageAttrs(
                 from: line.trimmingCharacters(in: .whitespaces),
-                definitions: definitions) {
+                definitions: definitions
+            ) {
                 closeList()
                 if let relative = copyImage(
-                    attrs.src, into: oebps, missing: &missing, assetURLs: assetURLs, assets: assets)
-                {
+                    attrs.src, into: oebps, missing: &missing, assetURLs: assetURLs, assets: assets
+                ) {
                     if !images.contains(relative) { images.append(relative) }
                     html += imageTag(src: relative, attrs: attrs)
                 }
@@ -446,7 +456,8 @@ public enum EpubExporter {
                 // 사라진 것이 아니다.
             } else if let ref = ImageReferenceParser.parse(
                 line.trimmingCharacters(in: .whitespaces),
-                definitions: definitions),
+                definitions: definitions
+            ),
                 case .remote(let url) = ref.destinationKind {
                 // 원격 이미지는 로컬 복사 대상이 아니지만 주소 그대로 남긴다 —
                 // 콘텐츠가 경고 없이 사라지지 않게 (#12·#15).
@@ -485,7 +496,7 @@ public enum EpubExporter {
     ) -> (html: String, asset: String?) {
         _ = oebps
         guard !source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-            let math = Self.mathML(source, display: true)
+              let math = mathML(source, display: true)
         else {
             // 렌더 실패 — 소스를 남겨 의미가 완전히 사라지지 않게 한다 (#15 승계).
             return ("<p class=\"math\"><code>\(escape(source))</code></p>\n", nil)
@@ -496,8 +507,9 @@ public enum EpubExporter {
     /// LaTeX → EPUB 3 MathML 문자열 (`<math xmlns="http://www.w3.org/1998/Math/MathML">`).
     static func mathML(_ source: String, display: Bool = true) -> String? {
         guard !source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-            let list = MathRenderer.parsedMathList(
-                latex: source, labelMode: display ? .display : .text)
+              let list = MathRenderer.parsedMathList(
+                  latex: source, labelMode: display ? .display : .text
+              )
         else { return nil }
         let body = renderMathList(list)
         guard !body.isEmpty else { return nil }
@@ -604,16 +616,17 @@ public enum EpubExporter {
             let box = atom as? MTMathColorbox
             base = "<mstyle mathbackground=\"\(attrEscape(box?.colorString ?? ""))\">\(renderMathList(box?.innerList))</mstyle>"
         case .table:
-            guard let table = atom as? MTMathTable else { base = ""; break }
+            guard let table = atom as? MTMathTable else { base = ""
+                break
+            }
             var rows = ""
             for row in table.cells {
                 var cols = ""
                 for (colIdx, cell) in row.enumerated() {
-                    let align: String
-                    switch table.get(alignmentForColumn: colIdx) {
-                    case .left: align = " columnalign=\"left\""
-                    case .right: align = " columnalign=\"right\""
-                    case .center: align = ""
+                    let align: String = switch table.get(alignmentForColumn: colIdx) {
+                    case .left: " columnalign=\"left\""
+                    case .right: " columnalign=\"right\""
+                    case .center: ""
                     }
                     cols += "<mtd\(align)>\(renderMathList(cell))</mtd>"
                 }
@@ -643,17 +656,17 @@ public enum EpubExporter {
     static func mathPNG(_ source: String) -> Data? {
         let (error, nsImage) = MathRenderer.uncachedImage(latex: source, color: .black, fontSize: 16)
         guard error == nil, let nsImage, nsImage.size.width > 0,
-            let tiff = nsImage.tiffRepresentation,
-            let rep = NSBitmapImageRep(data: tiff)
+              let tiff = nsImage.tiffRepresentation,
+              let rep = NSBitmapImageRep(data: tiff)
         else { return nil }
         return rep.representation(using: .png, properties: [:])
     }
 
     /// 실행마다 달라지는 HashValue 대신 안정 해시 — 같은 수식은 같은 파일명.
     static func stableHash(_ source: String) -> String {
-        var h: UInt64 = 0xcbf2_9ce4_8422_2325
+        var h: UInt64 = 0xCBF2_9CE4_8422_2325
         for byte in source.utf8 {
-            h = (h ^ UInt64(byte)) &* 0x1000_0000_01b3
+            h = (h ^ UInt64(byte)) &* 0x1000_0000_01B3
         }
         return String(h, radix: 16)
     }
@@ -693,9 +706,11 @@ public enum EpubExporter {
             // Recover the managed root from the trusted, pre-resolved map. A
             // background export must not follow links introduced after resolution.
             var root = sourceURL
-            for _ in path.split(separator: "/") { root.deleteLastPathComponent() }
+            for _ in path.split(separator: "/") {
+                root.deleteLastPathComponent()
+            }
             guard let checked = PurloryImageStore.resolveURL(for: path, under: root),
-                checked == sourceURL
+                  checked == sourceURL
             else {
                 if !missing.contains(src) { missing.append(src) }
                 return nil
@@ -767,7 +782,8 @@ public enum EpubExporter {
         }
     }
 
-    /// Thread-safe PNG transcoding via ImageIO so background EPUB export never touches AppKit image classes off main thread.
+    /// Thread-safe PNG transcoding via ImageIO so background EPUB export never touches AppKit image classes off main
+    /// thread.
     private static func transcodeToPNG(_ data: Data) -> Data? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil)
@@ -794,7 +810,8 @@ public enum EpubExporter {
               trimmedLine[trimmedLine.index(after: close)] == ":"
         else { return false }
         let label = ImageReferenceParser.normalizeLabel(
-            String(trimmedLine[trimmedLine.index(after: trimmedLine.startIndex)..<close]))
+            String(trimmedLine[trimmedLine.index(after: trimmedLine.startIndex) ..< close])
+        )
         return definitions[label] != nil
     }
 
@@ -831,7 +848,8 @@ public enum EpubExporter {
         return String(filtered)
     }
 
-    /// Escapes `&`, `<`, `>` (preserving quotes for subsequent `<font>` inline parsing) after removing illegal XML 1.0 scalars.
+    /// Escapes `&`, `<`, `>` (preserving quotes for subsequent `<font>` inline parsing) after removing illegal XML 1.0
+    /// scalars.
     private static func escape(_ text: String) -> String {
         stripIllegalXMLCharacters(text)
             .replacingOccurrences(of: "&", with: "&amp;")
@@ -887,11 +905,10 @@ public enum EpubExporter {
         for match in inlineLink.matches(in: working, range: fullRange(working)).reversed() {
             let label = source.substring(with: match.range(at: 1))
             let destination = source.substring(with: match.range(at: 2))
-            let html: String
-            if isSafeLinkDestination(destination) {
-                html = "<a href=\"" + attrEscape(destination) + "\">" + inline(label) + "</a>"
+            let html: String = if isSafeLinkDestination(destination) {
+                "<a href=\"" + attrEscape(destination) + "\">" + inline(label) + "</a>"
             } else {
-                html = inline(label)
+                inline(label)
             }
             working = (working as NSString).replacingCharacters(in: match.range, with: reserve(html))
         }
@@ -907,7 +924,8 @@ public enum EpubExporter {
                         continue
                     }
                     rebuilt += nsWorking.substring(
-                        with: NSRange(location: cursor, length: region.range.location - cursor))
+                        with: NSRange(location: cursor, length: region.range.location - cursor)
+                    )
                     rebuilt += reserve(math)
                     cursor = region.range.upperBound
                 }
@@ -922,7 +940,8 @@ public enum EpubExporter {
         var cursor = 0
         for match in fontTag.matches(in: s, range: NSRange(location: 0, length: ns.length)) {
             result += ns.substring(with: NSRange(
-                location: cursor, length: match.range.location - cursor))
+                location: cursor, length: match.range.location - cursor
+            ))
             let attrs = ns.substring(with: match.range(at: 1))
             let content = ns.substring(with: match.range(at: 2))
             var styles: [String] = []
@@ -939,15 +958,20 @@ public enum EpubExporter {
         s = result
         // 마커 → 태그. 순서 중요: *** > ** > *.
         s = boldItalic.stringByReplacingMatches(
-            in: s, range: fullRange(s), withTemplate: "<strong><em>$1</em></strong>")
+            in: s, range: fullRange(s), withTemplate: "<strong><em>$1</em></strong>"
+        )
         s = bold.stringByReplacingMatches(
-            in: s, range: fullRange(s), withTemplate: "<strong>$1</strong>")
+            in: s, range: fullRange(s), withTemplate: "<strong>$1</strong>"
+        )
         s = italic.stringByReplacingMatches(
-            in: s, range: fullRange(s), withTemplate: "<em>$1</em>")
+            in: s, range: fullRange(s), withTemplate: "<em>$1</em>"
+        )
         s = strikethrough.stringByReplacingMatches(
-            in: s, range: fullRange(s), withTemplate: "<del>$1</del>")
+            in: s, range: fullRange(s), withTemplate: "<del>$1</del>"
+        )
         s = highlight.stringByReplacingMatches(
-            in: s, range: fullRange(s), withTemplate: "<mark>$1</mark>")
+            in: s, range: fullRange(s), withTemplate: "<mark>$1</mark>"
+        )
         for (index, fragment) in fragments.enumerated().reversed() {
             s = s.replacingOccurrences(of: tokenPrefix + String(index) + "\u{E001}", with: fragment)
         }
@@ -972,60 +996,59 @@ public enum EpubExporter {
         return (text as NSString).substring(with: match.range(at: 1))
     }
 
-    private static let alignWrapper = try! NSRegularExpression(
-        pattern: #"^<p align="(center|right)">([^\n]*)</p>$"#)
-    private static let fontTag = try! NSRegularExpression(
-        pattern: #"&lt;font ([^&]*)&gt;([^\n]*?)&lt;/font&gt;"#)
-    private static let fontColorAttr = try! NSRegularExpression(
-        pattern: ##"color="#([0-9A-Fa-f]{6})""##)
-    private static let fontSizeAttr = try! NSRegularExpression(
-        pattern: #"size="([0-9.]+)""#)
-    private static let boldItalic = try! NSRegularExpression(
-        pattern: #"(?<!\*)\*\*\*([^*\n]+)\*\*\*(?!\*)"#)
-    private static let bold = try! NSRegularExpression(
-        pattern: #"(?<!\*)\*\*([^*\n]+)\*\*(?!\*)"#)
-    private static let italic = try! NSRegularExpression(
-        pattern: #"(?<!\*)\*([^*\n]+)\*(?!\*)"#)
-    private static let strikethrough = try! NSRegularExpression(
-        pattern: #"(?<!~)~~([^~\n]+)~~(?!~)"#)
-    private static let highlight = try! NSRegularExpression(
-        pattern: #"(?<!=)==([^=\n]+)==(?!=)"#)
-    private static let codeSpan = try! NSRegularExpression(
-        pattern: #"`([^`\n]+)`"#)
-    private static let inlineLink = try! NSRegularExpression(
-        pattern: #"(?<!\!)\[([^\[\]\n]+)\]\(([^)\s]+)\)"#)
+    private static func staticRegex(_ pattern: String) -> NSRegularExpression {
+        do {
+            return try NSRegularExpression(pattern: pattern)
+        } catch {
+            preconditionFailure("Invalid static regex '\(pattern)': \(error)")
+        }
+    }
+
+    private static let alignWrapper = staticRegex(#"^<p align="(center|right)">([^\n]*)</p>$"#)
+    private static let fontTag = staticRegex(#"&lt;font ([^&]*)&gt;([^\n]*?)&lt;/font&gt;"#)
+    private static let fontColorAttr = staticRegex(##"color="#([0-9A-Fa-f]{6})""##)
+    private static let fontSizeAttr = staticRegex(#"size="([0-9.]+)""#)
+    private static let boldItalic = staticRegex(#"(?<!\*)\*\*\*([^*\n]+)\*\*\*(?!\*)"#)
+    private static let bold = staticRegex(#"(?<!\*)\*\*([^*\n]+)\*\*(?!\*)"#)
+    private static let italic = staticRegex(#"(?<!\*)\*([^*\n]+)\*(?!\*)"#)
+    private static let strikethrough = staticRegex(#"(?<!~)~~([^~\n]+)~~(?!~)"#)
+    private static let highlight = staticRegex(#"(?<!=)==([^=\n]+)==(?!=)"#)
+    private static let codeSpan = staticRegex(#"`([^`\n]+)`"#)
+    private static let inlineLink = staticRegex(#"(?<!\!)\[([^\[\]\n]+)\]\(([^)\s]+)\)"#)
 
     // MARK: - 패키지 문서들
 
     private static let containerXML = """
-        <?xml version="1.0" encoding="UTF-8"?>
-        <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
-          <rootfiles>
-            <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
-          </rootfiles>
-        </container>
-        """
+    <?xml version="1.0" encoding="UTF-8"?>
+    <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+      <rootfiles>
+        <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+      </rootfiles>
+    </container>
+    """
 
     /// 소설다운 기본 조판 — 세리프·넉넉한 행간·들여쓰기 없는 문단 간격.
     private static let styleCSS = """
-        html, body { margin: 0; padding: 0; }
-        body { font-family: "Noto Serif KR", serif; line-height: 1.75; margin: 1em; overflow-wrap: break-word; }
-        section { margin: 0; padding: 0; }
-        h1 { font-size: 1.5em; margin: 0 0 1em; }
-        h2 { font-size: 1.25em; margin: 1.4em 0 0.8em; }
-        h3 { font-size: 1.1em; margin: 1.2em 0 0.6em; }
-        h4, h5, h6 { font-size: 1em; margin: 1em 0 0.5em; }
-        p { margin: 0 0 0.75em; }
-        blockquote { color: #666; border-left: 3px solid #999; margin: 1em 0; padding-left: 1em; }
-        pre, code { font-family: ui-monospace, Menlo, monospace; font-size: 0.85em; }
-        pre { background: #f2f2f2; padding: 0.8em; border-radius: 8px; overflow-x: auto; }
-        hr { border: none; border-top: 1px solid #ccc; margin: 2em auto; width: 40%; }
-        .math { text-align: center; margin: 1.2em 0; overflow-x: auto; }
-        .image { text-align: center; margin: 1.2em 0; }
-        img { max-width: 100%; height: auto; }
-        """
+    html, body { margin: 0; padding: 0; }
+    body { font-family: "Noto Serif KR", serif; line-height: 1.75; margin: 1em; overflow-wrap: break-word; }
+    section { margin: 0; padding: 0; }
+    h1 { font-size: 1.5em; margin: 0 0 1em; }
+    h2 { font-size: 1.25em; margin: 1.4em 0 0.8em; }
+    h3 { font-size: 1.1em; margin: 1.2em 0 0.6em; }
+    h4, h5, h6 { font-size: 1em; margin: 1em 0 0.5em; }
+    p { margin: 0 0 0.75em; }
+    blockquote { color: #666; border-left: 3px solid #999; margin: 1em 0; padding-left: 1em; }
+    pre, code { font-family: ui-monospace, Menlo, monospace; font-size: 0.85em; }
+    pre { background: #f2f2f2; padding: 0.8em; border-radius: 8px; overflow-x: auto; }
+    hr { border: none; border-top: 1px solid #ccc; margin: 2em auto; width: 40%; }
+    .math { text-align: center; margin: 1.2em 0; overflow-x: auto; }
+    .image { text-align: center; margin: 1.2em 0; }
+    img { max-width: 100%; height: auto; }
+    """
 
-    private static func chapterFile(_ index: Int) -> String { "chapter\(index).xhtml" }
+    private static func chapterFile(_ index: Int) -> String {
+        "chapter\(index).xhtml"
+    }
 
     private static func chapterXHTML(_ chapter: Chapter) -> String {
         """
@@ -1051,20 +1074,20 @@ public enum EpubExporter {
             .map { "      <li><a href=\"\(chapterFile($0.offset))\">\(escape($0.element.title))</a></li>" }
             .joined(separator: "\n")
         return """
-            <?xml version="1.0" encoding="UTF-8"?>
-            <!DOCTYPE html>
-            <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="ko" lang="ko">
-            <head><title>\(escape(bookTitle))</title></head>
-            <body>
-              <nav epub:type="toc">
-                <h1>목차</h1>
-                <ol>
-            \(items)
-                </ol>
-              </nav>
-            </body>
-            </html>
-            """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE html>
+        <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="ko" lang="ko">
+        <head><title>\(escape(bookTitle))</title></head>
+        <body>
+          <nav epub:type="toc">
+            <h1>목차</h1>
+            <ol>
+        \(items)
+            </ol>
+          </nav>
+        </body>
+        </html>
+        """
     }
 
     /// OPF 패키지 문서. `private`가 아닌 이유는 저자 메타데이터를 zip 없이
@@ -1096,36 +1119,38 @@ public enum EpubExporter {
         }()
         var manifest = [
             #"<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>"#,
-            #"<item id="css" href="style.css" media-type="text/css"/>"#,
+            #"<item id="css" href="style.css" media-type="text/css"/>"#
         ]
         var spine: [String] = []
         for index in chapters.indices {
             let properties = chapters[index].html.contains("<math") ? " properties=\"mathml\"" : ""
             manifest.append(
-                "<item id=\"ch\(index)\" href=\"\(chapterFile(index))\" media-type=\"application/xhtml+xml\"\(properties)/>")
+                "<item id=\"ch\(index)\" href=\"\(chapterFile(index))\" media-type=\"application/xhtml+xml\"\(properties)/>"
+            )
             spine.append("<itemref idref=\"ch\(index)\"/>")
         }
         for (index, image) in images.enumerated() {
             manifest.append(
-                "<item id=\"img\(index)\" href=\"\(attrEscape(image))\" media-type=\"\(mediaType(of: image))\"/>")
+                "<item id=\"img\(index)\" href=\"\(attrEscape(image))\" media-type=\"\(mediaType(of: image))\"/>"
+            )
         }
         return """
-            <?xml version="1.0" encoding="UTF-8"?>
-            <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="pub-id" xml:lang="ko">
-              <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
-                <dc:identifier id="pub-id">urn:uuid:\(entry.id.rawValue.uuidString.lowercased())</dc:identifier>
-                <dc:title>\(escape(plainTitle(entry.title)))</dc:title>\(creatorXML)
-                <dc:language>ko</dc:language>
-                <meta property="dcterms:modified">\(modified)</meta>
-              </metadata>
-              <manifest>
-                \(manifest.joined(separator: "\n    "))
-              </manifest>
-              <spine>
-                \(spine.joined(separator: "\n    "))
-              </spine>
-            </package>
-            """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="pub-id" xml:lang="ko">
+          <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+            <dc:identifier id="pub-id">urn:uuid:\(entry.id.rawValue.uuidString.lowercased())</dc:identifier>
+            <dc:title>\(escape(plainTitle(entry.title)))</dc:title>\(creatorXML)
+            <dc:language>ko</dc:language>
+            <meta property="dcterms:modified">\(modified)</meta>
+          </metadata>
+          <manifest>
+            \(manifest.joined(separator: "\n    "))
+          </manifest>
+          <spine>
+            \(spine.joined(separator: "\n    "))
+          </spine>
+        </package>
+        """
     }
 
     private static func mediaType(of path: String) -> String {

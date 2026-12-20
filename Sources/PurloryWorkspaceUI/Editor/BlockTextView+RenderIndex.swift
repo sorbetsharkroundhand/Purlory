@@ -13,7 +13,10 @@ extension BlockTextView {
         guard let storage = textStorage else { return [] }
         if storage.delegate == nil { storage.delegate = self }
         if mediaState.paragraphIndex?.utf16Length != storage.length {
-            mediaState.paragraphIndex = ParagraphRenderIndex(records: mediaRecords(in: NSRange(location: 0, length: storage.length)))
+            mediaState.paragraphIndex = ParagraphRenderIndex(records: mediaRecords(in: NSRange(
+                location: 0,
+                length: storage.length
+            )))
             mediaState.indexBuildCount += 1
             mediaState.dirtyRanges = [NSRange(location: 0, length: storage.length)]
         }
@@ -31,28 +34,43 @@ extension BlockTextView {
     func updateMediaRenderIndex(mask: NSTextStorageEditActions, range edited: NSRange, delta: Int) {
         guard let storage = textStorage, let index = mediaState.paragraphIndex else { return }
         guard index.utf16Length + delta == storage.length,
-              edited.location <= index.utf16Length, edited.length >= delta else { invalidateMediaIndex(); return }
+              edited.location <= index.utf16Length, edited.length >= delta else { invalidateMediaIndex()
+            return
+        }
         let oldEdit = NSRange(location: edited.location, length: edited.length - delta)
-        guard oldEdit.upperBound <= index.utf16Length else { invalidateMediaIndex(); return }
+        guard oldEdit.upperBound <= index.utf16Length else { invalidateMediaIndex()
+            return
+        }
         let touched = index.paragraphs(in: oldEdit)
         var start = touched.first?.range.location ?? 0
         var end = touched.last?.range.upperBound ?? 0
-        if start > 0 { start = index.paragraphs(in: NSRange(location: start - 1, length: 0)).first?.range.location ?? start }
-        if end < index.utf16Length { end = index.paragraphs(in: NSRange(location: end, length: 0)).first?.range.upperBound ?? end }
+        if start >
+            0 { start = index.paragraphs(in: NSRange(location: start - 1, length: 0)).first?.range.location ?? start }
+        if end < index
+            .utf16Length { end = index.paragraphs(in: NSRange(location: end, length: 0)).first?.range.upperBound ?? end
+        }
         let ns = storage.string as NSString
         let postStart = min(start, ns.length), postLength = max(0, min(end - start + delta, ns.length - postStart))
         let newRange = ns.length == 0 ? NSRange(location: 0, length: 0)
             : ns.paragraphRange(for: NSRange(location: postStart, length: postLength))
-        guard newRange.length >= delta else { invalidateMediaIndex(); return }
+        guard newRange.length >= delta else { invalidateMediaIndex()
+            return
+        }
         let oldRange = NSRange(location: newRange.location, length: newRange.length - delta)
         let records = mediaRecords(in: newRange)
         mediaState.lastIndexUpdateParagraphs = records.count
         let charactersChanged = mask.contains(.editedCharacters)
         if !charactersChanged, index.paragraphs(in: oldRange).map(\.record) == records { return }
-        guard index.replace(oldRange, with: records), index.utf16Length == ns.length else { invalidateMediaIndex(); return }
+        guard index.replace(oldRange, with: records), index.utf16Length == ns.length else { invalidateMediaIndex()
+            return
+        }
         if charactersChanged {
             rebaseRenderedMedia(replacing: oldEdit, withLength: edited.length)
-            mediaState.dirtyRanges = mediaState.dirtyRanges.map { rebaseMediaRange($0, replacing: oldEdit, withLength: edited.length) }
+            mediaState.dirtyRanges = mediaState.dirtyRanges.map { rebaseMediaRange(
+                $0,
+                replacing: oldEdit,
+                withLength: edited.length
+            ) }
         }
         mediaState.dirtyRanges = mergedMediaRanges(mediaState.dirtyRanges + [newRange])
         mediaState.lastRefreshKey = nil
@@ -96,14 +114,12 @@ extension BlockTextView {
     /// Map an outstanding dirty scope through the next character edit before merging.
     func rebaseMediaRange(_ range: NSRange, replacing edit: NSRange, withLength length: Int) -> NSRange {
         let delta = length - edit.length, total = textStorage?.length ?? 0
-        let start: Int
-        if range.location < edit.location { start = range.location }
-        else if range.location >= edit.upperBound { start = range.location + delta }
-        else { start = edit.location }
-        let end: Int
-        if range.upperBound <= edit.location { end = range.upperBound }
-        else if range.upperBound >= edit.upperBound { end = range.upperBound + delta }
-        else { end = edit.location + length }
+        let start: Int = if range.location < edit.location { range.location }
+        else if range.location >= edit.upperBound { range.location + delta }
+        else { edit.location }
+        let end: Int = if range.upperBound <= edit.location { range.upperBound }
+        else if range.upperBound >= edit.upperBound { range.upperBound + delta }
+        else { edit.location + length }
         let clampedStart = min(max(0, start), total), clampedEnd = min(max(clampedStart, end), total)
         return NSRange(location: clampedStart, length: clampedEnd - clampedStart)
     }

@@ -23,7 +23,10 @@ public struct ManuscriptVersion: Codable, Equatable, Identifiable, Sendable {
     public var branchName: String
     public var gitCommitSHA: String?
 
-    public var userDataKey: String { Self.keyPrefix + id.uuidString.lowercased() }
+    public var userDataKey: String {
+        Self.keyPrefix + id.uuidString.lowercased()
+    }
+
     private static let keyPrefix = "manuscript-version-"
 
     public init(
@@ -102,11 +105,17 @@ public struct ManuscriptVersion: Codable, Equatable, Identifiable, Sendable {
         var range = NSRange(location: 0, length: ns.length), path: [String] = [], heading: EvidenceAnchor?
         if let sceneAt {
             guard sceneAt >= 0, sceneAt <= ns.length,
-                  let section = sections(in: body).last(where: { $0.range.location <= sceneAt }) else { throw ManuscriptVersionError.staleTarget }
-            range = section.range; path = section.path
+                  let section = sections(in: body).last(where: { $0.range.location <= sceneAt })
+            else { throw ManuscriptVersionError.staleTarget }
+            range = section.range
+            path = section.path
             if !path.isEmpty {
                 let line = ns.lineRange(for: NSRange(location: range.location, length: 0))
-                heading = .init(documentID: source.identity.key.documentID, quote: ns.substring(with: line), utf16Hint: line.location)
+                heading = .init(
+                    documentID: source.identity.key.documentID,
+                    quote: ns.substring(with: line),
+                    utf16Hint: line.location
+                )
             }
         }
         let text = ns.substring(with: range)
@@ -143,10 +152,10 @@ public struct ManuscriptVersion: Codable, Equatable, Identifiable, Sendable {
         init(from decoder: Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
             if let id = try? container.decode(WritingDocumentID.self, forKey: .documentID) {
-                self.documentID = id
+                documentID = id
             } else {
                 let raw = try container.decode(UUID.self, forKey: .documentID)
-                self.documentID = WritingDocumentID(rawValue: raw)
+                documentID = WritingDocumentID(rawValue: raw)
             }
         }
     }
@@ -242,9 +251,14 @@ public struct ManuscriptVersion: Codable, Equatable, Identifiable, Sendable {
                let exact = matches.first(where: { $0.range.location == sourceStart }),
                ns.substring(with: exact.range).utf8.elementsEqual(text.utf8) { range = exact.range }
             else if let heading,
-                    let anchor = SourceAnchor.uniqueOriginalRange(for: heading.quote, in: body, within: NSRange(location: 0, length: ns.length)),
+                    let anchor = SourceAnchor.uniqueOriginalRange(
+                        for: heading.quote,
+                        in: body,
+                        within: NSRange(location: 0, length: ns.length)
+                    ),
                     matches.count == 1, matches[0].range.location == anchor.location { range = matches[0].range }
-            else if heading == nil, headingPath.isEmpty, sections.count == 1, matches.count == 1 { range = matches[0].range }
+            else if heading == nil, headingPath.isEmpty, sections.count == 1,
+                    matches.count == 1 { range = matches[0].range }
             else { throw ManuscriptVersionError.staleTarget }
         }
         return ManuscriptComparison(version: self, source: source, range: range)
@@ -256,13 +270,20 @@ public struct ManuscriptVersion: Codable, Equatable, Identifiable, Sendable {
             && !branchName.isEmpty
             && (heading == nil || (heading?.documentID == documentID && heading?.quote.isEmpty == false))
     }
-    private struct Section { var range: NSRange; let path: [String] }
+
+    private struct Section { var range: NSRange
+        let path: [String]
+    }
+
     private static func sections(in body: String) -> [Section] {
         var result: [Section] = []
         for scene in DocumentOutline.parse(body).scenes {
             if scene.segmentIndex > 0, let last = result.indices.last {
                 result[last].range.length = scene.utf16Range.upperBound - result[last].range.location
-            } else { result.append(.init(range: NSRange(location: scene.utf16Range.lowerBound, length: scene.utf16Range.count), path: scene.headingPath)) }
+            } else { result.append(.init(
+                range: NSRange(location: scene.utf16Range.lowerBound, length: scene.utf16Range.count),
+                path: scene.headingPath
+            )) }
         }
         return result
     }
@@ -272,7 +293,10 @@ public struct ManuscriptBranchState: Codable, Equatable, Sendable {
     public static let currentFormatVersion = 1
 
     public struct BranchHead: Codable, Equatable, Identifiable, Sendable {
-        public var id: String { name }
+        public var id: String {
+            name
+        }
+
         public let name: String
         public var headVersionID: UUID
         public var updatedAt: Date
@@ -374,18 +398,17 @@ public struct ManuscriptBranchState: Codable, Equatable, Sendable {
                     }
                 }
                 if !candidates.isEmpty {
-                    return candidates.sorted {
+                    return candidates.min {
                         $0.createdAt == $1.createdAt ? $0.id.uuidString < $1.id.uuidString : $0.createdAt > $1.createdAt
-                    }.first
+                    }
                 }
             }
         }
         return versions
             .filter { $0.branchName == branch && $0.scope == .document }
-            .sorted {
+            .min {
                 $0.createdAt == $1.createdAt ? $0.id.uuidString < $1.id.uuidString : $0.createdAt > $1.createdAt
             }
-            .first
     }
 }
 

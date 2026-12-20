@@ -1,9 +1,9 @@
 import Foundation
-import PurloryFoundation
 import PurloryDocumentEngine
+import PurloryFoundation
 
-struct DocumentOutlineProjection: Equatable, Sendable {
-    struct Heading: Equatable, Sendable, Identifiable {
+struct DocumentOutlineProjection: Equatable {
+    struct Heading: Equatable, Identifiable {
         let id: Int
         let level: Int
         let title: String
@@ -30,6 +30,7 @@ struct DocumentOutlineProjection: Equatable, Sendable {
             self.synopsisPreview = synopsisPreview
         }
     }
+
     let revision: String
     let headings: [Heading]
     /// Source preparation only. Scene segmentation and persistent identities are unrelated.
@@ -40,14 +41,17 @@ struct DocumentOutlineProjection: Equatable, Sendable {
         var math = false
         var lineStart = source.startIndex, lineOffset = 0, offset = 0, budget = 0
         func finishLine(at end: String.Index, offset endOffset: Int) async throws {
-            let line = source[lineStart..<end]
+            let line = source[lineStart ..< end]
             let trimmed = try await trimWhitespace(line)
             let marker = trimmed.unicodeScalars.first
             var fenceEnd = trimmed.unicodeScalars.startIndex, fenceCount = 0
             if let marker, marker == "`" || marker == "~" {
                 while fenceEnd < trimmed.unicodeScalars.endIndex, trimmed.unicodeScalars[fenceEnd] == marker {
-                    if fenceCount > 0, fenceCount.isMultiple(of: 2048) { await Task.yield(); try Task.checkCancellation() }
-                    fenceCount += 1; fenceEnd = trimmed.unicodeScalars.index(after: fenceEnd)
+                    if fenceCount > 0, fenceCount.isMultiple(of: 2048) { await Task.yield()
+                        try Task.checkCancellation()
+                    }
+                    fenceCount += 1
+                    fenceEnd = trimmed.unicodeScalars.index(after: fenceEnd)
                 }
             }
             if let open = fence {
@@ -62,7 +66,8 @@ struct DocumentOutlineProjection: Equatable, Sendable {
                 return
             }
             if let marker, marker == "`" || marker == "~", fenceCount >= 3 {
-                fence = (marker, fenceCount); return
+                fence = (marker, fenceCount)
+                return
             }
             if trimmed.hasPrefix("$$"), !trimmed.dropFirst(2).hasPrefix("$") {
                 math = trimmed == "$$" || !trimmed.hasSuffix("$$")
@@ -74,7 +79,7 @@ struct DocumentOutlineProjection: Equatable, Sendable {
                 let title = boundedPrefix(try await trimWhitespace(line[titleStart...]))
                 guard !title.isEmpty else { return }
                 headings.append(Heading(id: lineOffset, level: level, title: title,
-                    quote: quote, sourceRange: lineOffset..<endOffset))
+                                        quote: quote, sourceRange: lineOffset ..< endOffset))
                 return
             }
             if let lastIndex = headings.indices.last,
@@ -100,14 +105,19 @@ struct DocumentOutlineProjection: Equatable, Sendable {
         while index < scalars.endIndex {
             let scalar = scalars[index], width = scalar.utf16.count
             if budget + width > 2048 {
-                await Task.yield(); try Task.checkCancellation(); budget = 0
+                await Task.yield()
+                try Task.checkCancellation()
+                budget = 0
             }
             let next = scalars.index(after: index)
             if scalar == "\n" {
                 try await finishLine(at: index, offset: offset)
-                lineStart = next; lineOffset = offset + width
+                lineStart = next
+                lineOffset = offset + width
             }
-            offset += width; budget += width; index = next
+            offset += width
+            budget += width
+            index = next
         }
         try await finishLine(at: source.endIndex, offset: offset)
         try Task.checkCancellation()
@@ -116,11 +126,9 @@ struct DocumentOutlineProjection: Equatable, Sendable {
             for i in headings.indices {
                 let current = headings[i]
                 var sectionEnd = totalUTF16
-                for j in (i + 1)..<headings.count {
-                    if headings[j].level <= current.level {
-                        sectionEnd = headings[j].sourceRange.lowerBound
-                        break
-                    }
+                for j in (i + 1) ..< headings.count where headings[j].level <= current.level {
+                    sectionEnd = headings[j].sourceRange.lowerBound
+                    break
                 }
                 headings[i] = Heading(
                     id: current.id,
@@ -128,40 +136,51 @@ struct DocumentOutlineProjection: Equatable, Sendable {
                     title: current.title,
                     quote: current.quote,
                     sourceRange: current.sourceRange,
-                    sectionRange: current.sourceRange.lowerBound..<max(current.sourceRange.upperBound, sectionEnd),
+                    sectionRange: current.sourceRange.lowerBound ..< max(current.sourceRange.upperBound, sectionEnd),
                     synopsisPreview: current.synopsisPreview
                 )
             }
         }
         return Self(revision: revision ?? DocumentOutline.stableHash(source), headings: headings)
     }
+
     /// Keep the original slice and yield even for a giant run of heading/fence whitespace.
     private static func trimWhitespace(_ text: Substring) async throws -> Substring {
         try Task.checkCancellation()
         let scalars = text.unicodeScalars
         var start = scalars.startIndex, end = scalars.endIndex, budget = 0
         func checkpoint() async throws {
-            if budget == 2048 { await Task.yield(); try Task.checkCancellation(); budget = 0 }
+            if budget == 2048 { await Task.yield()
+                try Task.checkCancellation()
+                budget = 0
+            }
         }
         while start < end, CharacterSet.whitespacesAndNewlines.contains(scalars[start]) {
-            try await checkpoint(); start = scalars.index(after: start); budget += 1
+            try await checkpoint()
+            start = scalars.index(after: start)
+            budget += 1
         }
         while start < end {
             let previous = scalars.index(before: end)
             guard CharacterSet.whitespacesAndNewlines.contains(scalars[previous]) else { break }
-            try await checkpoint(); end = previous; budget += 1
+            try await checkpoint()
+            end = previous
+            budget += 1
         }
-        return text[start..<end]
+        return text[start ..< end]
     }
+
     private static func boundedPrefix(_ text: some StringProtocol) -> String {
         var result = "", length = 0
         for scalar in text.unicodeScalars {
             let width = scalar.utf16.count
             guard length + width <= 256 else { break }
-            result.unicodeScalars.append(scalar); length += width
+            result.unicodeScalars.append(scalar)
+            length += width
         }
         return result
     }
+
     func currentHeading(at sourceOffset: Int) -> Heading? {
         var low = 0, high = headings.count
         while low < high {
@@ -179,9 +198,13 @@ actor DocumentOutlineProjector {
         let source: String
         let projection: DocumentOutlineProjection
     }
+
     private var cache: [Cached] = []
     private(set) var buildCount = 0
-    var retainedCount: Int { cache.count }
+    var retainedCount: Int {
+        cache.count
+    }
+
     func project(_ snapshot: ProjectDocumentSnapshot) async throws -> DocumentOutlineProjection {
         try Task.checkCancellation()
         let revision = DocumentOutline.stableHash(snapshot.body)
@@ -189,7 +212,9 @@ actor DocumentOutlineProjector {
             $0.key == snapshot.identity.key && $0.projection.revision == revision
                 && $0.source.utf16.elementsEqual(snapshot.body.utf16)
         }) {
-            let hit = cache.remove(at: index); cache.append(hit); return hit.projection
+            let hit = cache.remove(at: index)
+            cache.append(hit)
+            return hit.projection
         }
         buildCount += 1
         let projection = try await DocumentOutlineProjection.build(snapshot.body, revision: revision)

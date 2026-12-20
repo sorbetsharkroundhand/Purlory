@@ -1,10 +1,10 @@
+import Combine
+@testable import PurloryCore
 @testable import PurloryIntelligence
 @_spi(Benchmark) @testable import PurloryInference
 @testable import PurloryStorage
-import Combine
-import XCTest
-@testable import PurloryCore
 @testable import PurloryWorkspaceUI
+import XCTest
 
 @MainActor
 final class MemoryPressureRuntimeTests: XCTestCase {
@@ -24,7 +24,9 @@ final class MemoryPressureRuntimeTests: XCTestCase {
         runtime.stop()
         let early = expectation(description: "Stop must not skip in-flight release")
         early.isInverted = true
-        let draining = Task { await runtime.drain(); early.fulfill() }
+        let draining = Task { await runtime.drain()
+            early.fulfill()
+        }
         await fulfillment(of: [early], timeout: 0.1)
         await lifetime.releaseOperation()
         await draining.value
@@ -33,7 +35,8 @@ final class MemoryPressureRuntimeTests: XCTestCase {
         let admission = try await lifetime.acquire(modelID: "fixture/resident", reservingOperation: false)
         XCTAssertEqual(admission, .switchOwner, "The original engine's resident identity was released")
         await lifetime.finishSwitch(to: "fixture/resident", succeeded: false, reservingOperation: false)
-        completion.shutdown(); reader.shutdown()
+        completion.shutdown()
+        reader.shutdown()
         withExtendedLifetime(state) {}
     }
 
@@ -42,7 +45,10 @@ final class MemoryPressureRuntimeTests: XCTestCase {
         let completion = CompletionController(settings: settings, engine: engine)
         let reader = BackgroundIndexer(engine: engine, settings: settings)
         let runtime = MemoryPressureRuntime(completion: completion, indexer: reader, engine: engine, source: source)
-        defer { runtime.stop(); completion.shutdown(); reader.shutdown() }
+        defer { runtime.stop()
+            completion.shutdown()
+            reader.shutdown()
+        }
         let paused = expectation(description: "Background is paused first")
         let state = reader.manualPhaseChanges.dropFirst().prefix(1).sink { _ in paused.fulfill() }
         source.handler?(.warning)
@@ -56,31 +62,47 @@ final class MemoryPressureRuntimeTests: XCTestCase {
 
     func testCriticalPreservesNoModelWritingSavingAndOpaqueUserDecisions() async throws {
         let root = try temporaryProjectRoot(), suite = "purlory.pressure-writing.\(UUID())"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { try? FileManager.default.removeItem(at: root); defaults.removePersistentDomain(forName: suite) }
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { try? FileManager.default.removeItem(at: root)
+            defaults.removePersistentDomain(forName: suite)
+        }
         let store = ProjectStore(root: root), session = ProjectSession(store: store, defaults: defaults)
-        var project = projectFixture(); project.userData["future-choice"] = Data([7])
+        var project = projectFixture()
+        project.userData["future-choice"] = Data([7])
         try await session.saveAndActivate(project)
-        let settings = CompletionSettings(defaults: defaults), engine = CompletionEngine(), source = RuntimePressureSource()
+        let settings = CompletionSettings(defaults: defaults), engine = CompletionEngine(),
+            source = RuntimePressureSource()
         let completion = CompletionController(settings: settings, engine: engine)
         let reader = BackgroundIndexer(engine: engine, settings: settings,
-            sidecarPersistence: KnowledgeSidecarRepository(projectStore: store, legacyDirectory: root))
+                                       sidecarPersistence: KnowledgeSidecarRepository(
+                                           projectStore: store,
+                                           legacyDirectory: root
+                                       ))
         ContentView.connectProjectConsumers(session: session, completion: completion, indexer: reader)
         let runtime = MemoryPressureRuntime(completion: completion, indexer: reader, engine: engine, source: source)
-        defer { runtime.stop(); completion.shutdown(); reader.shutdown() }
+        defer { runtime.stop()
+            completion.shutdown()
+            reader.shutdown()
+        }
         let paused = expectation(description: "Critical received in no-model mode")
         let state = completion.isMemoryPressurePausedChanges.filter { $0 }.prefix(1).sink { _ in paused.fulfill() }
         source.handler?(.critical)
         await fulfillment(of: [paused], timeout: 1)
         let documentID = try XCTUnwrap(session.selectedDocument?.id)
         session.updateSelectedDocumentBody("한글 테스트 원고를 계속 쓴다.")
-        try ProjectWriterEditing.perform(.decision(.init(kind: .intentional, targetID: "fixture", statement: "Keep my choice")),
-            in: session, identity: XCTUnwrap(session.runtimeIdentity))
+        try ProjectWriterEditing.perform(
+            .decision(.init(kind: .intentional, targetID: "fixture", statement: "Keep my choice")),
+            in: session,
+            identity: XCTUnwrap(session.runtimeIdentity)
+        )
         try await session.flush()
         let durable = try await store.load(id: project.id)
         XCTAssertEqual(durable.documents.first(where: { $0.id == documentID })?.body, "한글 테스트 원고를 계속 쓴다.")
         XCTAssertEqual(durable.userData["future-choice"], Data([7]))
-        let writer = try WriterDocumentData.decode(durable.userData[WriterDocumentData.key(for: documentID)], documentID: documentID)
+        let writer = try WriterDocumentData.decode(
+            durable.userData[WriterDocumentData.key(for: documentID)],
+            documentID: documentID
+        )
         XCTAssertEqual(writer.decisions.first?.statement, "Keep my choice")
         XCTAssertFalse(settings.autocompleteEnabled)
         XCTAssertEqual(settings.modelID, "")
@@ -93,6 +115,12 @@ final class MemoryPressureRuntimeTests: XCTestCase {
 private final class RuntimePressureSource: MemoryPressureEventSource {
     var handler: (@Sendable (MemoryPressureLevel) -> Void)?
     var stopCount = 0
-    func start(_ handler: @escaping @Sendable (MemoryPressureLevel) -> Void) { self.handler = handler }
-    func stop() { stopCount += 1; handler = nil }
+    func start(_ handler: @escaping @Sendable (MemoryPressureLevel) -> Void) {
+        self.handler = handler
+    }
+
+    func stop() {
+        stopCount += 1
+        handler = nil
+    }
 }

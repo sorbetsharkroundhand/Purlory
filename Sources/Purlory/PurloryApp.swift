@@ -1,29 +1,33 @@
-import SwiftUI
 import AppKit
 import PurloryCore
+import SwiftUI
 
 /// Local writing runtime with one shared inference engine and model-free editing.
 @main
 struct PurloryApp: App {
     private let preparedPreferences: Void = PurloryPreferences.prepareStandard()
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    // Completion, background preparation and pressure release own this same engine.
+    /// Completion, background preparation and pressure release own this same engine.
     static let sharedEngine = CompletionEngine()
-    // Observable runtime owners share the same local inference engine.
+    /// Observable runtime owners share the same local inference engine.
     @State private var completion = CompletionController(
-        settings: .shared, engine: PurloryApp.sharedEngine, metricsStorageLocation: .standard)
+        settings: .shared, engine: PurloryApp.sharedEngine, metricsStorageLocation: .standard
+    )
     @StateObject private var livingMargin = LivingMarginModel()
     @StateObject private var writingDiagnostics = WritingDiagnosticsRuntime()
     private static let projectStore = ProjectStore(root: PurloryStorageLocation.standard.projectsDirectory)
     private static let knowledgeSidecars = KnowledgeSidecarRepository(
-        projectStore: PurloryApp.projectStore)
+        projectStore: PurloryApp.projectStore
+    )
     @State private var indexer = BackgroundIndexer(
         engine: PurloryApp.sharedEngine,
-        sidecarPersistence: PurloryApp.knowledgeSidecars)
+        sidecarPersistence: PurloryApp.knowledgeSidecars
+    )
     @State private var projectSession: ProjectSession
     private var startup: ProjectStartupCoordinator {
         ProjectStartupCoordinator(session: projectSession, store: Self.projectStore)
     }
+
     @StateObject private var editorRequests = ProjectEditorRequests()
     @State private var vaultRuntime = VaultWorkspaceRuntime(knowledgeSidecars: PurloryApp.knowledgeSidecars)
 
@@ -46,19 +50,21 @@ struct PurloryApp: App {
                 firstRunFlow: FirstRunFlow(
                     session: projectSession,
                     store: PurloryApp.projectStore,
-                    editorRequests: editorRequests),
+                    editorRequests: editorRequests
+                ),
                 writingDiagnostics: writingDiagnostics,
-                vaultRuntime: vaultRuntime)
-                .onAppear {
-                    appDelegate.configure(
-                        session: projectSession,
-                        completion: completion,
-                        indexer: indexer,
-                        writingDiagnostics: writingDiagnostics,
-                        vaultRuntime: vaultRuntime,
-                        editorRequests: editorRequests
-                    )
-                }
+                vaultRuntime: vaultRuntime
+            )
+            .onAppear {
+                appDelegate.configure(
+                    session: projectSession,
+                    completion: completion,
+                    indexer: indexer,
+                    writingDiagnostics: writingDiagnostics,
+                    vaultRuntime: vaultRuntime,
+                    editorRequests: editorRequests
+                )
+            }
         }
         // 에디터 v3 — 타이틀 바를 숨기고 사이드바가 창 상단까지 차오르게 한다.
         .windowStyle(.hiddenTitleBar)
@@ -69,7 +75,8 @@ struct PurloryApp: App {
                 startup: startup,
                 projectStore: PurloryApp.projectStore,
                 editorRequests: editorRequests,
-                vaultRuntime: vaultRuntime)
+                vaultRuntime: vaultRuntime
+            )
         }
 
         // ⌘, — 자동완성 설정 (M4): 모델 · 프롬프트 방식 · 디바운스 · 토큰.
@@ -88,7 +95,6 @@ struct PurloryApp: App {
     }
 }
 
-
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     weak var projectSession: ProjectSession?
@@ -104,7 +110,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard termination == nil else { return }
         projectSession = session
         memoryPressure = MemoryPressureRuntime(completion: completion, indexer: indexer,
-            engine: PurloryApp.sharedEngine, writingDiagnostics: writingDiagnostics, projectSession: session)
+                                               engine: PurloryApp.sharedEngine, writingDiagnostics: writingDiagnostics,
+                                               projectSession: session)
         termination = ProjectTerminationCoordinator(
             session: session,
             persistPositions: { WritingPositionStore.shared.persistNow() },
@@ -120,7 +127,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             shutdown: { [weak self] in
                 self?.memoryPressure?.stop()
                 writingDiagnostics?.stop()
-                completion.shutdown(); indexer.shutdown()
+                completion.shutdown()
+                indexer.shutdown()
             },
             drain: { [weak self] in
                 await self?.memoryPressure?.drain()
@@ -130,7 +138,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 while PurloryApp.sharedEngine.pendingOperationCount > 0, ContinuousClock.now < deadline {
                     try? await Task.sleep(for: .milliseconds(50))
                 }
-            })
+            }
+        )
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -147,7 +156,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 } catch { result = "FAIL\n\(error.localizedDescription)\n" }
                 do {
                     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-                    try Data(result.utf8).write(to: root.appendingPathComponent("mlx-runtime-verification.txt"), options: .atomic)
+                    try Data(result.utf8).write(
+                        to: root.appendingPathComponent("mlx-runtime-verification.txt"),
+                        options: .atomic
+                    )
                 } catch { NSLog("MLX archive diagnostic could not save its result: %@", error.localizedDescription) }
             }
         }
@@ -178,7 +190,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidResignActive(_ notification: Notification) {
-        guard backgroundFlush == nil, let projectSession, projectSession.phase == .ready, !projectSession.isTransitioning else { return }
+        guard backgroundFlush == nil, let projectSession, projectSession.phase == .ready,
+              !projectSession.isTransitioning else { return }
         backgroundFlush = Task { @MainActor [weak self, weak projectSession] in
             defer { self?.backgroundFlush = nil }
             try? await projectSession?.saveNow()

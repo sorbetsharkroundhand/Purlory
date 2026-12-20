@@ -1,0 +1,3 @@
+# Tests inherit root rules, relaxing only force_unwrapping for concise fixtures/assertions.
+disabled_rules:
+  - force_unwrapping

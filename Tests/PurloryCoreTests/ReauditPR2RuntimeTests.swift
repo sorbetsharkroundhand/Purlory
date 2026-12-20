@@ -1,9 +1,9 @@
 import Foundation
-import XCTest
 @testable import PurloryCore
 @testable import PurloryFoundation
 @testable import PurloryStorage
 @testable import PurloryWorkspaceUI
+import XCTest
 
 @MainActor
 final class ReauditPR2RuntimeTests: XCTestCase {
@@ -25,17 +25,19 @@ final class ReauditPR2RuntimeTests: XCTestCase {
         return dir
     }
 
+    private struct SessionFixture {
+        let root: URL
+        let location: PurloryStorageLocation
+        let store: ProjectStore
+        let session: ProjectSession
+        let project: WritingProject
+        let defaults: UserDefaults
+        let suite: String
+    }
+
     private func makeSessionFixture(
         documents: [WritingDocument]? = nil
-    ) async throws -> (
-        root: URL,
-        location: PurloryStorageLocation,
-        store: ProjectStore,
-        session: ProjectSession,
-        project: WritingProject,
-        defaults: UserDefaults,
-        suite: String
-    ) {
+    ) async throws -> SessionFixture {
         let root = try makeTempDir("fixture")
         let location = PurloryStorageLocation(rootDirectory: root)
         let store = ProjectStore(root: location.projectsDirectory)
@@ -44,11 +46,19 @@ final class ReauditPR2RuntimeTests: XCTestCase {
         let session = ProjectSession(store: store, defaults: defaults, autosaveDelay: .seconds(3600))
         let docs = documents ?? [
             WritingDocument(id: WritingDocumentID(), title: "1장", body: "baseA\n", kind: .manuscript),
-            WritingDocument(id: WritingDocumentID(), title: "2장", body: "baseB\n", kind: .manuscript),
+            WritingDocument(id: WritingDocumentID(), title: "2장", body: "baseB\n", kind: .manuscript)
         ]
         let project = WritingProject(id: WritingProjectID(), title: "재감사 런타임", mode: .fiction, documents: docs)
         try await session.saveAndActivate(project)
-        return (root, location, store, session, project, defaults, suite)
+        return SessionFixture(
+            root: root,
+            location: location,
+            store: store,
+            session: session,
+            project: project,
+            defaults: defaults,
+            suite: suite
+        )
     }
 
     // MARK: - P0-A: Local purge racing with remote edit must never delete remote edit
@@ -73,7 +83,12 @@ final class ReauditPR2RuntimeTests: XCTestCase {
         // Device B modifies docB and pushes.
         let deviceBRoot = try makeTempDir("purge-b").appendingPathComponent("VaultB", isDirectory: true)
         let storeB = VaultV2Store(vaultRoot: deviceBRoot)
-        _ = try await storeB.save(WritingProject(id: fixture.project.id, title: fixture.project.title, mode: .fiction, documents: []))
+        _ = try await storeB.save(WritingProject(
+            id: fixture.project.id,
+            title: fixture.project.title,
+            mode: .fiction,
+            documents: []
+        ))
         let engineB = VaultCloudKitSyncEngine(
             store: storeB,
             policy: .managedCloudKit(),
@@ -95,7 +110,11 @@ final class ReauditPR2RuntimeTests: XCTestCase {
         await fetchGate.release()
         await syncTask.value
 
-        XCTAssertEqual(fixture.session.document(docB.id)?.body, "remote\n", "Remote edit must be preserved on purge-vs-edit race")
+        XCTAssertEqual(
+            fixture.session.document(docB.id)?.body,
+            "remote\n",
+            "Remote edit must be preserved on purge-vs-edit race"
+        )
         XCTAssertTrue(runtime.hasPendingConflicts, "Purge-vs-edit race must raise a non-destructive conflict")
 
         try await fixture.session.saveNow()
@@ -130,7 +149,11 @@ final class ReauditPR2RuntimeTests: XCTestCase {
         let keyB = ProjectDocumentKey(projectID: fixture.project.id, documentID: docB)
 
         await server.simulateRemoteRevision(documentID: docA, body: "peer\n")
-        try fixture.session.applyDocumentEdits([ProjectDocumentEdit(key: keyA, expectedBody: "baseA\n", body: "local\n")])
+        try fixture.session.applyDocumentEdits([ProjectDocumentEdit(
+            key: keyA,
+            expectedBody: "baseA\n",
+            body: "local\n"
+        )])
         await runtime.syncCloudKitNow(session: fixture.session)
         XCTAssertEqual(runtime.pendingCloudKitConflictCount, 1)
         runtime.detach()
@@ -144,17 +167,25 @@ final class ReauditPR2RuntimeTests: XCTestCase {
             cloudKitTransportFactory: { ReauditPR2CKTransport(server: server) }
         )
         await reattached.attachIfAdopted(session: restarted)
-        XCTAssertEqual(reattached.pendingCloudKitConflictCount, 1, "attachIfAdopted must restore CloudKit conflicts from disk")
+        XCTAssertEqual(
+            reattached.pendingCloudKitConflictCount,
+            1,
+            "attachIfAdopted must restore CloudKit conflicts from disk"
+        )
 
         try restarted.applyDocumentEdits([
             ProjectDocumentEdit(key: keyA, expectedBody: "local\n", body: "local-2\n"),
-            ProjectDocumentEdit(key: keyB, expectedBody: "baseB\n", body: "sibling-2\n"),
+            ProjectDocumentEdit(key: keyB, expectedBody: "baseB\n", body: "sibling-2\n")
         ])
         try await restarted.saveNow()
         try await restarted.suspend()
         try await restarted.resume()
 
-        XCTAssertEqual(restarted.document(docA)?.body, "local-2\n", "Conflict edit after attach must survive suspend/resume")
+        XCTAssertEqual(
+            restarted.document(docA)?.body,
+            "local-2\n",
+            "Conflict edit after attach must survive suspend/resume"
+        )
         XCTAssertEqual(restarted.document(docB)?.body, "sibling-2\n")
 
         let verify = ProjectSession(store: fixture.store, defaults: fixture.defaults, autosaveDelay: .seconds(3600))
@@ -220,18 +251,22 @@ final class ReauditPR2RuntimeTests: XCTestCase {
             transitionCount += 1
             if let session {
                 try? session.applyDocumentEdits([
-                    ProjectDocumentEdit(key: keyA, expectedBody: "baseA\n", body: "조합완료\n"),
+                    ProjectDocumentEdit(key: keyA, expectedBody: "baseA\n", body: "조합완료\n")
                 ])
             }
         }
 
         try await runtime.openVaultV2(at: vaultDest, session: fixture.session)
-        XCTAssertEqual(transitionCount, 1, "openVaultV2 must execute exactly ONE willTransition so no stale snapshot gap exists")
+        XCTAssertEqual(
+            transitionCount,
+            1,
+            "openVaultV2 must execute exactly ONE willTransition so no stale snapshot gap exists"
+        )
         XCTAssertEqual(fixture.session.document(docA)?.body, "조합완료\n", "willTransition IME commit must be adopted")
         XCTAssertEqual(try String(contentsOf: vaultDest.appendingPathComponent("1장.md"), encoding: .utf8), "조합완료\n")
 
         try fixture.session.applyDocumentEdits([
-            ProjectDocumentEdit(key: keyA, expectedBody: "조합완료\n", body: "후속\n"),
+            ProjectDocumentEdit(key: keyA, expectedBody: "조합완료\n", body: "후속\n")
         ])
         try await fixture.session.saveNow()
         XCTAssertEqual(try String(contentsOf: vaultDest.appendingPathComponent("1장.md"), encoding: .utf8), "후속\n")
@@ -252,7 +287,10 @@ final class ReauditPR2RuntimeTests: XCTestCase {
             storageLocation: fixture.location,
             cloudKitTransportFactory: { ReauditPR2CKTransport(server: server, fetchGate: fetchGate) }
         )
-        let vaultDest = fixture.location.vaultsDirectory.appendingPathComponent("RestoreVsDeleteVault", isDirectory: true)
+        let vaultDest = fixture.location.vaultsDirectory.appendingPathComponent(
+            "RestoreVsDeleteVault",
+            isDirectory: true
+        )
         _ = try await runtime.migrateActiveProjectToVaultV2(session: fixture.session, destinationURL: vaultDest)
         try runtime.updateSyncPolicy(.managedCloudKit(), session: fixture.session)
 
@@ -263,7 +301,12 @@ final class ReauditPR2RuntimeTests: XCTestCase {
 
         let deviceBRoot = try makeTempDir("restore-b").appendingPathComponent("VaultB", isDirectory: true)
         let storeB = VaultV2Store(vaultRoot: deviceBRoot)
-        _ = try await storeB.save(WritingProject(id: fixture.project.id, title: fixture.project.title, mode: .fiction, documents: []))
+        _ = try await storeB.save(WritingProject(
+            id: fixture.project.id,
+            title: fixture.project.title,
+            mode: .fiction,
+            documents: []
+        ))
         let engineB = VaultCloudKitSyncEngine(
             store: storeB,
             policy: .managedCloudKit(),
@@ -284,7 +327,10 @@ final class ReauditPR2RuntimeTests: XCTestCase {
         await fetchGate.release()
         await syncTask.value
 
-        XCTAssertNotNil(fixture.session.document(docB.id), "Restored document must be preserved on restore-vs-delete race")
+        XCTAssertNotNil(
+            fixture.session.document(docB.id),
+            "Restored document must be preserved on restore-vs-delete race"
+        )
         XCTAssertFalse(fixture.session.activeProject?.trashedDocumentIDs.contains(docB.id) == true)
         XCTAssertTrue(runtime.hasPendingConflicts, "Restore-vs-delete race must emit a deletion conflict")
         runtime.detach()
@@ -309,7 +355,10 @@ final class ReauditPR2RuntimeTests: XCTestCase {
 
             let loadGate = ReauditPR2Gate()
             let credStore = ReauditGatedCredStore(loadGate: loadGate)
-            try await credStore.saveCredentials(ProjectGitRemoteCredentials(username: "x-access-token", token: "old-a"), for: projectA.id)
+            try await credStore.saveCredentials(
+                ProjectGitRemoteCredentials(username: "x-access-token", token: "old-a"),
+                for: projectA.id
+            )
             let transport = ReauditFakeGitHTTPTransport()
             let controller = ProjectRemoteBackupController()
 
@@ -336,7 +385,11 @@ final class ReauditPR2RuntimeTests: XCTestCase {
                 XCTAssertEqual(error, .staleRuntime)
             }
             let sentCount = await transport.requestCount()
-            XCTAssertEqual(sentCount, 0, "Stale connectAndSave must send ZERO HTTP requests after loadCredentials switch")
+            XCTAssertEqual(
+                sentCount,
+                0,
+                "Stale connectAndSave must send ZERO HTTP requests after loadCredentials switch"
+            )
         }
 
         // Case B: Reactivating same project (epoch bump) during saveCredentials rolls back previous token.
@@ -347,7 +400,10 @@ final class ReauditPR2RuntimeTests: XCTestCase {
             let projectA = fixture.project
             let saveGate = ReauditPR2Gate()
             let credStore = ReauditGatedCredStore(saveGate: saveGate)
-            try await credStore.saveCredentials(ProjectGitRemoteCredentials(username: "x-access-token", token: "old-a"), for: projectA.id)
+            try await credStore.saveCredentials(
+                ProjectGitRemoteCredentials(username: "x-access-token", token: "old-a"),
+                for: projectA.id
+            )
             let transport = ReauditFakeGitHTTPTransport()
             let controller = ProjectRemoteBackupController()
 
@@ -404,14 +460,18 @@ private actor ReauditPR2Gate {
         entered = true
         let waiters = enteredWaiters
         enteredWaiters.removeAll()
-        for w in waiters { w.resume() }
+        for w in waiters {
+            w.resume()
+        }
         await withCheckedContinuation { releaseWaiters.append($0) }
     }
 
     func release() {
         let waiters = releaseWaiters
         releaseWaiters.removeAll()
-        for w in waiters { w.resume() }
+        for w in waiters {
+            w.resume()
+        }
     }
 }
 
@@ -503,7 +563,8 @@ private final class ReauditPR2CKTransport: VaultCloudKitSyncTransport, @unchecke
         self.fetchGate = fetchGate
     }
 
-    func sendChanges(_ changes: [VaultCloudKitPendingChange], stateData: Data?) async throws -> VaultCloudKitSendBatchResult {
+    func sendChanges(_ changes: [VaultCloudKitPendingChange],
+                     stateData: Data?) async throws -> VaultCloudKitSendBatchResult {
         await server.sendChanges(changes)
     }
 
@@ -515,9 +576,18 @@ private final class ReauditPR2CKTransport: VaultCloudKitSyncTransport, @unchecke
 
 private actor ReauditInMemoryCredStore: ProjectGitCredentialStore {
     private var storage: [WritingProjectID: ProjectGitRemoteCredentials] = [:]
-    func loadCredentials(for projectID: WritingProjectID) async throws -> ProjectGitRemoteCredentials? { storage[projectID] }
-    func saveCredentials(_ credentials: ProjectGitRemoteCredentials, for projectID: WritingProjectID) async throws { storage[projectID] = credentials }
-    func deleteCredentials(for projectID: WritingProjectID) async throws { storage[projectID] = nil }
+    func loadCredentials(for projectID: WritingProjectID) async throws
+        -> ProjectGitRemoteCredentials? {
+        storage[projectID]
+    }
+
+    func saveCredentials(_ credentials: ProjectGitRemoteCredentials, for projectID: WritingProjectID) async throws {
+        storage[projectID] = credentials
+    }
+
+    func deleteCredentials(for projectID: WritingProjectID) async throws {
+        storage[projectID] = nil
+    }
 }
 
 private actor ReauditGatedCredStore: ProjectGitCredentialStore {
@@ -548,7 +618,9 @@ private actor ReauditGatedCredStore: ProjectGitCredentialStore {
 private actor ReauditFakeGitHTTPTransport: ProjectGitHTTPTransport {
     private var count = 0
 
-    func requestCount() -> Int { count }
+    func requestCount() -> Int {
+        count
+    }
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         count += 1
@@ -557,7 +629,12 @@ private actor ReauditFakeGitHTTPTransport: ProjectGitHTTPTransport {
             let json = #"{"full_name":"author/novel-a","private":true}"#
             return (
                 Data(json.utf8),
-                HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"])!
+                HTTPURLResponse(
+                    url: url,
+                    statusCode: 200,
+                    httpVersion: "HTTP/1.1",
+                    headerFields: ["Content-Type": "application/json"]
+                )!
             )
         }
         var data = Data()
@@ -571,7 +648,12 @@ private actor ReauditFakeGitHTTPTransport: ProjectGitHTTPTransport {
         data.append(Data("0000".utf8))
         return (
             data,
-            HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/x-git-receive-pack-advertisement"])!
+            HTTPURLResponse(
+                url: url,
+                statusCode: 200,
+                httpVersion: "HTTP/1.1",
+                headerFields: ["Content-Type": "application/x-git-receive-pack-advertisement"]
+            )!
         )
     }
 }

@@ -20,7 +20,7 @@ public enum VaultV2Layout {
     public static let knowledgeDatabaseCompanions = [
         ".purlory/knowledge.sqlite3-wal",
         ".purlory/knowledge.sqlite3-shm",
-        ".purlory/knowledge.sqlite3-journal",
+        ".purlory/knowledge.sqlite3-journal"
     ]
 
     public static let defaultNotesFolder = "Notes"
@@ -37,6 +37,7 @@ public enum VaultV2Layout {
             let name: String
             let parentID: UUID?
         }
+
         let version: Int?
         let folders: [Folder]?
         let documentFolders: [WritingDocumentID: UUID]?
@@ -141,15 +142,14 @@ public enum VaultV2Layout {
                 continue
             }
 
-            let folderPath: String
-            if let explicit = explicitFolderPaths?[document.id] {
-                folderPath = sanitizeFolderPath(explicit)
+            let folderPath: String = if let explicit = explicitFolderPaths?[document.id] {
+                sanitizeFolderPath(explicit)
             } else if let navFolder = navigationFolderPaths[document.id] {
-                folderPath = sanitizeFolderPath(navFolder)
+                sanitizeFolderPath(navFolder)
             } else if let prev = previousEntries[document.id], !prev.relativePath.hasPrefix("\(trashDirectory)/") {
-                folderPath = sanitizeFolderPath(prev.folderPath)
+                sanitizeFolderPath(prev.folderPath)
             } else {
-                folderPath = defaultFolderPath(for: document.kind)
+                defaultFolderPath(for: document.kind)
             }
 
             let stem = VaultV2PathSafety.sanitizeFilename(document.title, fallback: "Untitled")

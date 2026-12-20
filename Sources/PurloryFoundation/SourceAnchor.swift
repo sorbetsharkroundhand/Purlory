@@ -10,7 +10,6 @@ import Foundation
 /// ③까지 실패하면 nil — **엉뚱한 위치로 조용히 잇는 것보다 stale이 낫다**
 /// (요구사항 §28). 호출부는 nil이면 점프를 포기하거나 씬 시작으로 폴백한다.
 public enum SourceAnchor {
-
     /// One literal original occurrence in a captured context; ambiguity and invalid bounds refuse.
     public static func uniqueOriginalRange(for quote: String, in body: String, within: NSRange) -> NSRange? {
         let text = body as NSString, units = Array(quote.utf16)
@@ -21,7 +20,8 @@ public enum SourceAnchor {
               units.indices.allSatisfy({ units[$0] == text.character(at: first.location + $0) }) else { return nil }
         // Start one unit after the first match so overlapping occurrences also refuse.
         let next = first.location + 1, end = within.location + within.length
-        guard text.range(of: quote, options: .literal, range: NSRange(location: next, length: end - next)).location == NSNotFound else { return nil }
+        guard text.range(of: quote, options: .literal, range: NSRange(location: next, length: end - next))
+            .location == NSNotFound else { return nil }
         return first
     }
 
@@ -31,15 +31,16 @@ public enum SourceAnchor {
         let ns = body as NSString, quote = anchor.quote as NSString
         guard quote.length > 0 else { return nil }
         if String(ProjectDigest.hash(Data(body.utf8)).prefix(16)) == revision, let hint = anchor.utf16Hint,
-            hint >= 0, hint <= ns.length, quote.length <= ns.length - hint,
-            ns.substring(with: NSRange(location: hint, length: quote.length)) == anchor.quote {
+           hint >= 0, hint <= ns.length, quote.length <= ns.length - hint,
+           ns.substring(with: NSRange(location: hint, length: quote.length)) == anchor.quote {
             return NSRange(location: hint, length: quote.length)
         }
         let first = ns.range(of: anchor.quote)
         guard first.location != NSNotFound else { return nil }
         let remaining = first.location + 1
         guard ns.range(of: anchor.quote, range: NSRange(location: remaining,
-            length: ns.length - remaining)).location == NSNotFound else { return nil }
+                                                        length: ns.length - remaining)).location == NSNotFound
+        else { return nil }
         return first
     }
 
@@ -72,6 +73,7 @@ public enum SourceAnchor {
         let snippet = best.line.trimmingCharacters(in: .whitespaces).prefix(40)
         return snippet.count >= 2 ? String(snippet) : nil
     }
+
     // MARK: - 스니펫 추출기 통합 (이슈 #61 PR1)
 
     /// 오프셋 자리에서 검색 가능한 스니펫 — 마크다운 마커·공백을 건너뛰고 산문
@@ -80,9 +82,8 @@ public enum SourceAnchor {
         let ns = body as NSString
         var start = min(max(0, offset), ns.length)
         while start < ns.length,
-            "#>*- \t\n".unicodeScalars.map({ UInt16($0.value) })
-                .contains(ns.character(at: start))
-        {
+              "#>*- \t\n".unicodeScalars.map({ UInt16($0.value) })
+              .contains(ns.character(at: start)) {
             start += 1
         }
         guard start < ns.length else { return nil }
@@ -99,15 +100,15 @@ public enum SourceAnchor {
     public static func searchSnippet(_ body: String, query: String) -> String? {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty,
-            let range = body.range(of: q, options: .caseInsensitive)
+              let range = body.range(of: q, options: .caseInsensitive)
         else { return nil }
         let start =
             body.index(range.lowerBound, offsetBy: -24, limitedBy: body.startIndex)
-            ?? body.startIndex
+                ?? body.startIndex
         let end =
             body.index(range.upperBound, offsetBy: 24, limitedBy: body.endIndex)
-            ?? body.endIndex
-        var text = String(body[start..<end])
+                ?? body.endIndex
+        var text = String(body[start ..< end])
             .replacingOccurrences(of: "\n", with: " ")
             .trimmingCharacters(in: .whitespaces)
         if start != body.startIndex { text = "…" + text }

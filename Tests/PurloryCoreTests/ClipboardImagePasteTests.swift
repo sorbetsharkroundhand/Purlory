@@ -1,11 +1,11 @@
-@testable import PurloryIntelligence
-@testable import PurloryDocumentEngine
 import AppKit
 import Combine
+@testable import PurloryCore
+@testable import PurloryDocumentEngine
+@testable import PurloryIntelligence
+@testable import PurloryWorkspaceUI
 import UniformTypeIdentifiers
 import XCTest
-@testable import PurloryCore
-@testable import PurloryWorkspaceUI
 
 @MainActor
 final class ClipboardImagePasteTests: XCTestCase {
@@ -37,7 +37,7 @@ final class ClipboardImagePasteTests: XCTestCase {
 
     func testStandardPastePreservesInternalImageMetadata() async throws {
         let object = PurloryImageObject(src: "images/original.png", alt: "Cover", title: "Chapter one",
-                                    width: 60, align: "right")
+                                        width: 60, align: "right")
         let payload = try XCTUnwrap(object.encoded()), bytes = try bitmap(.png)
         try await assertManagedPaste(object: object) { pb in
             pb.setData(payload, forType: .purloryImageObject)
@@ -136,8 +136,9 @@ final class ClipboardImagePasteTests: XCTestCase {
 
     private func bitmap(_ format: NSBitmapImageRep.FileType) throws -> Data {
         let rep = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil,
-            pixelsWide: 2, pixelsHigh: 2, bitsPerSample: 8, samplesPerPixel: 3,
-            hasAlpha: false, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+                                                 pixelsWide: 2, pixelsHigh: 2, bitsPerSample: 8, samplesPerPixel: 3,
+                                                 hasAlpha: false, isPlanar: false, colorSpaceName: .deviceRGB,
+                                                 bytesPerRow: 0, bitsPerPixel: 0))
         try XCTUnwrap(rep.bitmapData).initialize(repeating: 0xCC, count: rep.bytesPerRow * rep.pixelsHigh)
         return try XCTUnwrap(rep.representation(using: format, properties: [:]))
     }

@@ -1,26 +1,26 @@
 import Foundation
 import PurloryKoreanBackend
 
-package struct KoreanToken: Hashable, Sendable {
+package struct KoreanToken: Hashable {
     package let form: String
     package let tag: String
     package let range: WritingDiagnosticRange
 }
 
-package struct KoreanCorrectionCandidate: Sendable {
+package struct KoreanCorrectionCandidate {
     package let originalRange: WritingDiagnosticRange
     package let replacement: String
     package let origin: String
 }
 
-package struct KoreanAnalysisSlice: Sendable {
+package struct KoreanAnalysisSlice {
     package let range: WritingDiagnosticRange
     package let ownership: WritingDiagnosticRange
     package let tokens: [KoreanToken]
     package let candidates: [KoreanCorrectionCandidate]
 }
 
-package struct KoreanAnalysis: Sendable {
+package struct KoreanAnalysis {
     package let text: String
     package let tokens: [KoreanToken]
     package let sentences: [WritingDiagnosticRange]
@@ -28,7 +28,7 @@ package struct KoreanAnalysis: Sendable {
     package let slices: [KoreanAnalysisSlice]
     package let unsupportedRanges: [WritingDiagnosticRange]
     /// Exact nonoverlapping source ownership inside a contextual report window.
-    package var ownedRange: WritingDiagnosticRange? = nil
+    package var ownedRange: WritingDiagnosticRange?
 }
 
 package enum KoreanMorphologyError: Error { case invalidInput, invalidNativeOutput, unsupportedInput }
@@ -36,7 +36,9 @@ package enum KoreanMorphologyError: Error { case invalidInput, invalidNativeOutp
 /// Native calls remain on the worker's utility thread, with bounded contextual admission.
 package actor KoreanMorphology {
     private let worker: KoreanNativeWorker
-    package init(worker: KoreanNativeWorker) { self.worker = worker }
+    package init(worker: KoreanNativeWorker) {
+        self.worker = worker
+    }
 
     package func analyze(_ text: String) async throws -> KoreanAnalysis {
         try Task.checkCancellation()
@@ -47,10 +49,13 @@ package actor KoreanMorphology {
         var unsupported: [WritingDiagnosticRange] = []
         for core in WritingWindowSplitter.pieces(in: text, maximum: 768) {
             try Task.checkCancellation()
-            guard core.length <= KoreanNativeWorker.maximumInputUTF16 else { unsupported.append(core); continue }
+            guard core.length <= KoreanNativeWorker.maximumInputUTF16 else { unsupported.append(core)
+                continue
+            }
             var start = core.location, end = core.location + core.length
             if core.length <= 768 {
-                start = max(0, start - 128); end = min(ns.length, end + 128)
+                start = max(0, start - 128)
+                end = min(ns.length, end + 128)
                 if start > 0 {
                     let cluster = ns.rangeOfComposedCharacterSequence(at: start)
                     if cluster.location < start { start = cluster.upperBound }
@@ -61,9 +66,12 @@ package actor KoreanMorphology {
                 }
             }
             let context = NSRange(location: start, length: end - start)
-            guard context.length <= KoreanNativeWorker.maximumInputUTF16 else { throw KoreanMorphologyError.invalidInput }
+            guard context.length <= KoreanNativeWorker.maximumInputUTF16
+            else { throw KoreanMorphologyError.invalidInput }
             let input = KoreanNormalizedInput(ns.substring(with: context))
-            guard input.lookup.utf16.count <= KoreanNativeWorker.maximumInputUTF16 else { unsupported.append(core); continue }
+            guard input.lookup.utf16.count <= KoreanNativeWorker.maximumInputUTF16 else { unsupported.append(core)
+                continue
+            }
             let native = try await worker.analyze(input.lookup)
             try Task.checkCancellation()
             let converted = try Self.convert(native, text: input.lookup, offset: start, normalization: input)
@@ -76,7 +84,12 @@ package actor KoreanMorphology {
             }
             sentences += converted.sentences.map(\.nsRange)
             candidates += converted.candidates
-            slices.append(.init(range: .init(context), ownership: core, tokens: converted.tokens, candidates: converted.candidates))
+            slices.append(.init(
+                range: .init(context),
+                ownership: core,
+                tokens: converted.tokens,
+                candidates: converted.candidates
+            ))
             await Task.yield()
         }
         var merged: [NSRange] = []
@@ -90,7 +103,12 @@ package actor KoreanMorphology {
     }
 
     /// Validate before the public range initializer can clamp a malformed native offset.
-    package static func convert(_ native: KoreanNativeAnalysis, text: String, offset: Int = 0, normalization: KoreanNormalizedInput? = nil) throws
+    package static func convert(
+        _ native: KoreanNativeAnalysis,
+        text: String,
+        offset: Int = 0,
+        normalization: KoreanNormalizedInput? = nil
+    ) throws
         -> (tokens: [KoreanToken], sentences: [WritingDiagnosticRange], candidates: [KoreanCorrectionCandidate]) {
         let length = text.utf16.count
         let units = text as NSString
@@ -100,16 +118,18 @@ package actor KoreanMorphology {
         func mapped(_ range: NSRange) throws -> WritingDiagnosticRange {
             func scalarBoundary(_ position: Int) -> Bool {
                 guard position > 0 && position < length else { return true }
-                return !(0xDC00...0xDFFF).contains(units.character(at: position))
-                    || !(0xD800...0xDBFF).contains(units.character(at: position - 1))
+                return !(0xDC00 ... 0xDFFF).contains(units.character(at: position))
+                    || !(0xD800 ... 0xDBFF).contains(units.character(at: position - 1))
             }
             guard range.location >= 0, range.location <= length, range.length >= 0,
                   range.length <= length - range.location, Range(range, in: text) != nil,
                   scalarBoundary(range.location), scalarBoundary(range.upperBound),
-                  offset >= 0, offset <= Int.max - range.location else { throw KoreanMorphologyError.invalidNativeOutput }
+                  offset >= 0,
+                  offset <= Int.max - range.location else { throw KoreanMorphologyError.invalidNativeOutput }
             let original: NSRange
             if let normalization {
-                guard let proved = normalization.originalRange(for: range) else { throw KoreanMorphologyError.invalidNativeOutput }
+                guard let proved = normalization.originalRange(for: range)
+                else { throw KoreanMorphologyError.invalidNativeOutput }
                 original = proved
             } else { original = range }
             return .init(location: offset + original.location, length: original.length)
@@ -117,8 +137,13 @@ package actor KoreanMorphology {
         let tokens = try native.tokens.map { KoreanToken(form: $0.form, tag: $0.tag, range: try mapped($0.range)) }
         let sentences = try native.sentences.map(mapped).filter { $0.length > 0 }
         let candidates = try native.candidates.map {
-            guard $0.replacement.utf16.count <= 4096, !$0.replacement.utf16.contains(0) else { throw KoreanMorphologyError.invalidNativeOutput }
-            return KoreanCorrectionCandidate(originalRange: try mapped($0.originalRange), replacement: $0.replacement, origin: $0.origin)
+            guard $0.replacement.utf16.count <= 4096,
+                  !$0.replacement.utf16.contains(0) else { throw KoreanMorphologyError.invalidNativeOutput }
+            return KoreanCorrectionCandidate(
+                originalRange: try mapped($0.originalRange),
+                replacement: $0.replacement,
+                origin: $0.origin
+            )
         }
         return (tokens, sentences, candidates)
     }
@@ -141,7 +166,12 @@ package actor KoreanMorphology {
             guard input.lookup.utf16.count <= KoreanNativeWorker.maximumInputUTF16 else { continue }
             let native = try await worker.analyze(input.lookup)
             try Task.checkCancellation()
-            let mapped = Self.mapSearchTokens(native.tokens, in: rawChunk, chunkOffset: chunk.location, normalization: input)
+            let mapped = Self.mapSearchTokens(
+                native.tokens,
+                in: rawChunk,
+                chunkOffset: chunk.location,
+                normalization: input
+            )
             let lemmas = Self.extractSearchLemmas(from: mapped, in: ns)
             for item in lemmas where seen.insert(item).inserted {
                 output.append(item)
@@ -164,7 +194,7 @@ package actor KoreanMorphology {
 
             while cursor < text.endIndex {
                 let next = text.index(after: cursor)
-                let size = text[cursor..<next].utf16.count
+                let size = text[cursor ..< next].utf16.count
                 if length + size > maximumUTF16 { break }
                 length += size
                 if text[cursor].isWhitespace {
@@ -176,7 +206,7 @@ package actor KoreanMorphology {
 
             if cursor == start {
                 let next = text.index(after: start)
-                let size = text[start..<next].utf16.count
+                let size = text[start ..< next].utf16.count
                 ranges.append(NSRange(location: startOffset, length: size))
                 start = next
                 startOffset += size
@@ -336,7 +366,7 @@ package actor KoreanMorphology {
     }
 }
 
-package struct KoreanLemmaToken: Hashable, Sendable {
+package struct KoreanLemmaToken: Hashable {
     package let lemma: String
     package let surface: String
     package let baseTag: String
@@ -359,8 +389,12 @@ package struct KoreanLemmaToken: Hashable, Sendable {
 }
 
 /// NFC is a lookup view only; exact original offsets remain the manuscript authority.
-package struct KoreanNormalizedInput: Sendable {
-    private struct Part: Sendable { let source: NSRange; let lookup: NSRange; let linear: Bool }
+package struct KoreanNormalizedInput {
+    private struct Part { let source: NSRange
+        let lookup: NSRange
+        let linear: Bool
+    }
+
     package let lookup: String
     package let sourceLength: Int
     private let parts: [Part]
@@ -370,17 +404,25 @@ package struct KoreanNormalizedInput: Sendable {
         for character in source {
             let original = String(character), normalized = original.precomposedStringWithCanonicalMapping
             let a = original.utf16.count, b = normalized.utf16.count
-            parts.append(.init(source: NSRange(location: sourceOffset, length: a), lookup: NSRange(location: lookupOffset, length: b),
-                               linear: original.utf16.elementsEqual(normalized.utf16)))
-            lookup += normalized; sourceOffset += a; lookupOffset += b
+            parts.append(.init(
+                source: NSRange(location: sourceOffset, length: a),
+                lookup: NSRange(location: lookupOffset, length: b),
+                linear: original.utf16.elementsEqual(normalized.utf16)
+            ))
+            lookup += normalized
+            sourceOffset += a
+            lookupOffset += b
         }
-        self.lookup = lookup; sourceLength = sourceOffset; self.parts = parts
+        self.lookup = lookup
+        sourceLength = sourceOffset
+        self.parts = parts
     }
 
     package func originalRange(for range: NSRange) -> NSRange? {
         let length = lookup.utf16.count
-        guard range.location >= 0, range.location <= length, range.length >= 0, range.length <= length - range.location else { return nil }
-        if range.length == 0 && range.location == length { return NSRange(location: sourceLength, length: 0) }
+        guard range.location >= 0, range.location <= length, range.length >= 0,
+              range.length <= length - range.location else { return nil }
+        if range.length == 0, range.location == length { return NSRange(location: sourceLength, length: 0) }
         guard let first = parts.first(where: { NSLocationInRange(range.location, $0.lookup) }) else { return nil }
         let start: Int
         if first.linear { start = first.source.location + range.location - first.lookup.location }

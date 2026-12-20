@@ -138,10 +138,19 @@ public struct WritingStyleProfile: Codable, Equatable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
-        ignoredRuleIDs = values.contains(.ignoredRuleIDs) ? try values.decode(Set<String>.self, forKey: .ignoredRuleIDs) : []
+        ignoredRuleIDs = values.contains(.ignoredRuleIDs) ? try values.decode(
+            Set<String>.self,
+            forKey: .ignoredRuleIDs
+        ) : []
         learnedWords = values.contains(.learnedWords) ? try values.decode(Set<String>.self, forKey: .learnedWords) : []
-        repetitionSensitivity = values.contains(.repetitionSensitivity) ? try values.decode(WritingQualitySensitivity.self, forKey: .repetitionSensitivity) : .standard
-        dialogueSensitivity = values.contains(.dialogueSensitivity) ? try values.decode(WritingQualitySensitivity.self, forKey: .dialogueSensitivity) : .standard
+        repetitionSensitivity = values.contains(.repetitionSensitivity) ? try values.decode(
+            WritingQualitySensitivity.self,
+            forKey: .repetitionSensitivity
+        ) : .standard
+        dialogueSensitivity = values.contains(.dialogueSensitivity) ? try values.decode(
+            WritingQualitySensitivity.self,
+            forKey: .dialogueSensitivity
+        ) : .standard
     }
 }
 
@@ -157,7 +166,11 @@ public struct WritingVoiceSubject: Equatable, Sendable {
     public let id: UUID
     public let name: String
     public let aliases: [String]
-    public init(id: UUID, name: String, aliases: [String] = []) { self.id = id; self.name = name; self.aliases = aliases }
+    public init(id: UUID, name: String, aliases: [String] = []) {
+        self.id = id
+        self.name = name
+        self.aliases = aliases
+    }
 }
 
 public struct WritingDiagnosticsRequest: Sendable {
@@ -235,15 +248,15 @@ public actor WritingDiagnosticsEngine {
     }
 
     public func analyze(_ request: WritingDiagnosticsRequest) async
-        -> WritingDiagnosticsSnapshot?
-    {
+        -> WritingDiagnosticsSnapshot? {
         guard !Task.isCancelled else { return nil }
         generation &+= 1
         let ownedGeneration = generation
         activeTask?.cancel()
-        let providers = self.providers
+        let providers = providers
         let task = Task<WritingDiagnosticsSnapshot?, Never> {
-            let results = await withTaskGroup(of: WritingProviderResult.self, returning: [WritingProviderResult].self) { group in
+            let results = await withTaskGroup(of: WritingProviderResult.self,
+                                              returning: [WritingProviderResult].self) { group in
                 for provider in providers {
                     group.addTask {
                         do {
@@ -252,8 +265,11 @@ public actor WritingDiagnosticsEngine {
                             try Task.checkCancellation()
                             let validated = Self.normalized(raw, request: request)
                             return .init(diagnostics: validated.diagnostics,
-                                outcome: .init(providerID: provider.id, status: validated.invalid ? .failed : .success,
-                                               reason: validated.invalid ? .provider : nil))
+                                         outcome: .init(
+                                             providerID: provider.id,
+                                             status: validated.invalid ? .failed : .success,
+                                             reason: validated.invalid ? .provider : nil
+                                         ))
                         } catch {
                             let outcome = (provider as? any WritingDiagnosticsFailureClassifying)?.failureOutcome(error)
                                 ?? .init(providerID: provider.id, status: .failed, reason: .provider)
@@ -263,7 +279,9 @@ public actor WritingDiagnosticsEngine {
                 }
                 var result: [WritingProviderResult] = []
                 for await value in group {
-                    if Task.isCancelled { group.cancelAll(); return [] }
+                    if Task.isCancelled { group.cancelAll()
+                        return []
+                    }
                     result.append(value)
                 }
                 return result
@@ -275,8 +293,13 @@ public actor WritingDiagnosticsEngine {
                 if $0.range.length != $1.range.length { return $0.range.length < $1.range.length }
                 return $0.id < $1.id
             }
-            return WritingDiagnosticsSnapshot(generation: ownedGeneration, projectID: request.projectID, documentID: request.documentID,
-                diagnostics: diagnostics, providerOutcomes: results.map(\.outcome).sorted { $0.providerID < $1.providerID })
+            return WritingDiagnosticsSnapshot(
+                generation: ownedGeneration,
+                projectID: request.projectID,
+                documentID: request.documentID,
+                diagnostics: diagnostics,
+                providerOutcomes: results.map(\.outcome).sorted { $0.providerID < $1.providerID }
+            )
         }
 
         activeTask = task
@@ -293,7 +316,7 @@ public actor WritingDiagnosticsEngine {
         activeTask = nil
     }
 
-    nonisolated private static func normalized(_ diagnostics: [WritingDiagnostic], request: WritingDiagnosticsRequest)
+    private nonisolated static func normalized(_ diagnostics: [WritingDiagnostic], request: WritingDiagnosticsRequest)
         -> (diagnostics: [WritingDiagnostic], invalid: Bool) {
         let source = request.text as NSString
         func valid(_ range: WritingDiagnosticRange) -> Bool {
@@ -303,14 +326,16 @@ public actor WritingDiagnosticsEngine {
         }
         var result: [WritingDiagnostic] = [], invalid = false
         for finding in diagnostics {
-            guard valid(finding.range), finding.relatedRanges.allSatisfy(valid) else { invalid = true; continue }
+            guard valid(finding.range), finding.relatedRanges.allSatisfy(valid) else { invalid = true
+                continue
+            }
             if !request.styleProfile.ignoredRuleIDs.contains(finding.ruleID) { result.append(finding) }
         }
         return (result, invalid)
     }
 }
 
-private struct WritingProviderResult: Sendable {
+private struct WritingProviderResult {
     package let diagnostics: [WritingDiagnostic]
     package let outcome: WritingProviderOutcome
 }

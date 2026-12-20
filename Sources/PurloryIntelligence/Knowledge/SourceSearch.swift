@@ -1,6 +1,6 @@
 import Foundation
-import PurloryFoundation
 import PurloryDocumentEngine
+import PurloryFoundation
 import PurloryInference
 
 public enum SourceSearchScope: String, CaseIterable, Sendable { case here, chapter, project }
@@ -159,7 +159,7 @@ public enum SourceSearch {
         limit: Int = 100
     ) throws -> [SourceSearchHit] {
         try results(query: raw, in: project, origin: origin, cursor: cursor, scope: scope,
-            purpose: purpose, limit: limit, preparation: nil)
+                    purpose: purpose, limit: limit, preparation: nil)
     }
 
     /// An explicit search may prepare the local index. Failure leaves the complete
@@ -177,7 +177,7 @@ public enum SourceSearch {
         catch { preparation = nil }
         try Task.checkCancellation()
         return try results(query: query, in: project, origin: origin, cursor: cursor, scope: scope,
-            purpose: purpose, limit: limit, preparation: preparation)
+                           purpose: purpose, limit: limit, preparation: preparation)
     }
 
     private static func results(
@@ -213,7 +213,7 @@ public enum SourceSearch {
                     while start < region.upperBound {
                         try Task.checkCancellation()
                         let match = ns.range(of: term, options: .caseInsensitive,
-                            range: NSRange(location: start, length: region.upperBound - start))
+                                             range: NSRange(location: start, length: region.upperBound - start))
                         guard match.location != NSNotFound else { break }
                         start = NSMaxRange(match)
                         let identity = "\(document.id.rawValue)|\(match.location)"
@@ -252,8 +252,8 @@ public enum SourceSearch {
 
     // MARK: - Phase 2 Overhauled Search (Dual FTS5 + Kiwi Lemmatization + BM25 + Query Syntax + Pagination)
 
-    package struct RankedMatchReference: Sendable, Equatable {
-        package enum Kind: Sendable, Equatable {
+    package struct RankedMatchReference: Equatable {
+        package enum Kind: Equatable {
             case occurrence
             case filterOnly(anchorRange: NSRange)
             case titleOrNotes(isTitleHit: Bool, anchorRange: NSRange)
@@ -276,7 +276,7 @@ public enum SourceSearch {
         }
     }
 
-    package struct RankedSearchSession: Sendable {
+    package struct RankedSearchSession {
         package let query: ParsedSearchQuery
         package let rankedReferences: [RankedMatchReference]
         package let uniqueDocumentReferences: [RankedMatchReference]
@@ -465,12 +465,11 @@ public enum SourceSearch {
             let revision = revisions[document.id] ?? DocumentOutline.stableHash(document.body)
             revisions[document.id] = revision
 
-            let metadata: (notes: String, tags: Set<String>)
-            if let notes = preparation?.notesByDocument[document.id],
-               let tags = preparation?.tagsByDocument[document.id] {
-                metadata = (notes, tags)
+            let metadata: (notes: String, tags: Set<String>) = if let notes = preparation?.notesByDocument[document.id],
+                                                                  let tags = preparation?.tagsByDocument[document.id] {
+                (notes, tags)
             } else {
-                metadata = ProjectSourceIndex.extractMetadata(
+                ProjectSourceIndex.extractMetadata(
                     for: document,
                     writerBytes: project.userData[WriterDocumentData.key(for: document.id)]
                 )
@@ -486,13 +485,15 @@ public enum SourceSearch {
             if !sceneFilters.isEmpty {
                 regions = applySceneFilters(sceneFilters, to: regions, outline: outline)
             }
-            guard !regions.isEmpty || (options.scope == .project && sceneFilters.isEmpty && body.isEmpty) else { continue }
+            guard !regions.isEmpty || (options.scope == .project && sceneFilters.isEmpty && body.isEmpty)
+            else { continue }
 
             let bodyTokens = preparation?.bodyTokens[document.id] ?? []
             let titleTokens = preparation?.titleTokens[document.id] ?? []
             let notesTokens = preparation?.notesTokens[document.id] ?? []
 
-            // Negation check (-term, -"phrase") against scoped content (including Kiwi lemmas on title, body, and notes)
+            // Negation check (-term, -"phrase") against scoped content (including Kiwi lemmas on title, body, and
+            // notes)
             if matchesAnyNegation(
                 parsed.negatedTerms,
                 title: document.title,
@@ -515,7 +516,7 @@ public enum SourceSearch {
 
             // Filter-only query (no positive terms): emit an anchored reference per matching document
             if parsed.positiveTerms.isEmpty {
-                let region = regions.first ?? (0..<0)
+                let region = regions.first ?? (0 ..< 0)
                 let anchorRange = openingAnchorRange(in: ns, region: region)
                 let hasBodyAnchor = anchorRange.length > 0
                 allRefs.append(RankedMatchReference(
@@ -644,7 +645,7 @@ public enum SourceSearch {
             let deduped = deduplicateOccurrences(perDocOccurrences)
 
             if deduped.isEmpty {
-                let region = regions.first ?? (0..<0)
+                let region = regions.first ?? (0 ..< 0)
                 let anchorRange = openingAnchorRange(in: ns, region: region)
                 let hasBodyAnchor = anchorRange.length > 0
                 let isTitleHit = titleMatchedAllTerms
@@ -672,7 +673,10 @@ public enum SourceSearch {
                 for occ in deduped {
                     let scene = sceneContaining(occ.range.location, in: outline)
                     let onHeading = isOnHeadingLine(at: occ.range.location, in: ns)
-                    let headingBonus: Double = onHeading ? 50.0 : (sceneHeadingMatches(scene, terms: parsed.positiveTerms) ? 20.0 : 0.0)
+                    let headingBonus: Double = onHeading ? 50.0 : (sceneHeadingMatches(
+                        scene,
+                        terms: parsed.positiveTerms
+                    ) ? 20.0 : 0.0)
                     let matchTier: Double
                     let priority: Int
                     switch occ.reason {
@@ -767,7 +771,7 @@ public enum SourceSearch {
         let startIndex = min(clampedOffset, totalCount)
         let endIndex = startIndex + min(clampedLimit, totalCount - startIndex)
         let pageHits = materializeHits(
-            session.rankedReferences[startIndex..<endIndex],
+            session.rankedReferences[startIndex ..< endIndex],
             from: session,
             in: project,
             origin: origin,
@@ -801,7 +805,7 @@ public enum SourceSearch {
         let start = min(offset, total)
         let end = start + min(limit, total - start)
         return materializeHits(
-            session.uniqueDocumentReferences[start..<end],
+            session.uniqueDocumentReferences[start ..< end],
             from: session,
             in: project,
             origin: origin,
@@ -822,13 +826,12 @@ public enum SourceSearch {
         var hits: [SourceSearchHit] = []
 
         for ref in refs {
-            let doc: WritingDocument?
-            if ref.documentIndex >= 0,
-               ref.documentIndex < project.documents.count,
-               project.documents[ref.documentIndex].id == ref.documentID {
-                doc = project.documents[ref.documentIndex]
+            let doc: WritingDocument? = if ref.documentIndex >= 0,
+                                           ref.documentIndex < project.documents.count,
+                                           project.documents[ref.documentIndex].id == ref.documentID {
+                project.documents[ref.documentIndex]
             } else {
-                doc = project.documents.first { $0.id == ref.documentID }
+                project.documents.first { $0.id == ref.documentID }
             }
             guard let doc else { continue }
 
@@ -996,13 +999,13 @@ public enum SourceSearch {
         scope: SourceSearchScope
     ) -> [Range<Int>] {
         let boundedCursor = min(max(0, cursor), ns.length)
-        if scope == .project { return [0..<ns.length] }
+        if scope == .project { return [0 ..< ns.length] }
         guard let index = outline.sceneIndex(at: boundedCursor) else { return [] }
         let scene = outline.scenes[index]
         if scope == .here { return [scene.utf16Range] }
         let group = HierarchicalMemory.chapterGroups(in: outline).first { $0.scenes.contains(scene) }
         if let first = group?.scenes.first, let last = group?.scenes.last {
-            return [first.utf16Range.lowerBound..<last.utf16Range.upperBound]
+            return [first.utf16Range.lowerBound ..< last.utf16Range.upperBound]
         }
         return []
     }
@@ -1023,12 +1026,12 @@ public enum SourceSearch {
             let matchesNeg = negated.contains { filter in
                 headingJoined.range(of: filter.value, options: .caseInsensitive) != nil
             }
-            guard matchesPos && !matchesNeg else { continue }
+            guard matchesPos, !matchesNeg else { continue }
             for base in baseRegions {
                 let lower = max(base.lowerBound, scene.utf16Range.lowerBound)
                 let upper = min(base.upperBound, scene.utf16Range.upperBound)
                 if lower < upper {
-                    matchedRanges.append(lower..<upper)
+                    matchedRanges.append(lower ..< upper)
                 }
             }
         }
@@ -1053,11 +1056,10 @@ public enum SourceSearch {
     }
 
     private static func matchesKindFilters(_ filters: [ParsedSearchQuery.Filter], kind: WritingDocument.Kind) -> Bool {
-        let labels: [String]
-        switch kind {
-        case .manuscript: labels = ["manuscript", "원고"]
-        case .note: labels = ["note", "메모"]
-        case .reference: labels = ["reference", "참고"]
+        let labels: [String] = switch kind {
+        case .manuscript: ["manuscript", "원고"]
+        case .note: ["note", "메모"]
+        case .reference: ["reference", "참고"]
         }
         for filter in filters {
             let needle = filter.value.lowercased()
@@ -1097,7 +1099,12 @@ public enum SourceSearch {
                 if matchesTextOrLemmas(term: neg, text: title, tokens: titleTokens, queryLemmas: lemmas) {
                     return true
                 }
-                if !notes.isEmpty, matchesTextOrLemmas(term: neg, text: notes, tokens: notesTokens, queryLemmas: lemmas) {
+                if !notes.isEmpty, matchesTextOrLemmas(
+                    term: neg,
+                    text: notes,
+                    tokens: notesTokens,
+                    queryLemmas: lemmas
+                ) {
                     return true
                 }
             }
@@ -1225,7 +1232,7 @@ public enum SourceSearch {
                 let target = Set(lemmas)
                 for token in titleTokens where target.contains(token.lemma) {
                     let tr = token.range.nsRange
-                    if tr.location >= 0 && NSMaxRange(tr) <= titleLength {
+                    if tr.location >= 0, NSMaxRange(tr) <= titleLength {
                         highlights.append(tr)
                     }
                 }
@@ -1275,7 +1282,8 @@ public enum SourceSearch {
         var names: [UUID: Set<String>] = [:]
         for document in project.documents where !project.trashedDocumentIDs.contains(document.id) {
             guard let data = try? WriterDocumentData.decode(
-                project.userData[WriterDocumentData.key(for: document.id)], documentID: document.id) else { continue }
+                project.userData[WriterDocumentData.key(for: document.id)], documentID: document.id
+            ) else { continue }
             for card in data.characters where card.autoRegistered != true {
                 for raw in [card.name] + card.aliases.split(separator: ",").map(String.init) {
                     let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)

@@ -13,11 +13,12 @@ extension ProjectStore {
             }
             let id = WritingProjectID(rawValue: uuid)
             let sourceManifest = try ProjectPaths.checked("project.json", under: source)
-            guard try FileManager.default.attributesOfItem(atPath: sourceManifest.path)[.type] as? FileAttributeType == .typeRegular else {
+            guard try FileManager.default
+                .attributesOfItem(atPath: sourceManifest.path)[.type] as? FileAttributeType == .typeRegular else {
                 throw ProjectStoreError.unsafePath(sourceManifest.path)
             }
             let manifest = try JSONDecoder().decode(ProjectManifest.self,
-                from: files.read(sourceManifest))
+                                                    from: files.read(sourceManifest))
             guard manifest.id == id else { throw ProjectStoreError.invalidManifest }
             guard ProjectManifest.supportsSchema(manifest.schemaVersion) else {
                 throw ProjectStoreError.unsupportedSchema(manifest.schemaVersion)
@@ -34,7 +35,7 @@ extension ProjectStore {
                 for path in inventory.keys.sorted() {
                     try Task.checkCancellation()
                     let destination = try ProjectPaths.checked(path, under: target)
-                    if inventory[path] == "" {
+                    if inventory[path]?.isEmpty == true {
                         try files.createDirectory(at: destination)
                     } else {
                         let bytes = try files.read(ProjectPaths.checked(path, under: source))
@@ -67,7 +68,10 @@ extension ProjectStore {
         while let parent = pending.popLast() {
             try Task.checkCancellation()
             let folder = parent.isEmpty ? directory : try ProjectPaths.checked(parent, under: directory)
-            for child in try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.isDirectoryKey, .isRegularFileKey]) {
+            for child in try FileManager.default.contentsOfDirectory(
+                at: folder,
+                includingPropertiesForKeys: [.isDirectoryKey, .isRegularFileKey]
+            ) {
                 try Task.checkCancellation()
                 let path = parent.isEmpty ? child.lastPathComponent : parent + "/" + child.lastPathComponent
                 let url = try ProjectPaths.checked(path, under: directory)

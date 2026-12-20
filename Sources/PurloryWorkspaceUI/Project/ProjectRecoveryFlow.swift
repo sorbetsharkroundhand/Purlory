@@ -7,7 +7,9 @@ import PurloryStorage
 final class ProjectRecoveryFlow {
     private let session: ProjectSession
     private(set) var isRunning = false
-    init(session: ProjectSession) { self.session = session }
+    init(session: ProjectSession) {
+        self.session = session
+    }
 
     @discardableResult
     func run(confirm: (ProjectBackupPreview) async throws -> Bool) async throws -> Bool {

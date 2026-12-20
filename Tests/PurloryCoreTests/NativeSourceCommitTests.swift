@@ -1,9 +1,9 @@
 import AppKit
+@testable import PurloryCore
+@testable import PurloryFoundation
+@testable import PurloryWorkspaceUI
 import SwiftUI
 import XCTest
-@testable import PurloryFoundation
-@testable import PurloryCore
-@testable import PurloryWorkspaceUI
 
 @MainActor
 final class NativeSourceCommitTests: XCTestCase {
@@ -15,31 +15,53 @@ final class NativeSourceCommitTests: XCTestCase {
         // A SwiftUI update can carry the value captured before the latest native key.
         let queued = Binding<DocumentSource>(get: { original }, set: { live = $0 })
         func view() -> PurloryBlockEditor {
-            PurloryBlockEditor(source: queued, currentSource: { live }, documentIdentity: .project(key), focusRequest: frame)
+            PurloryBlockEditor(
+                source: queued,
+                currentSource: { live },
+                documentIdentity: .project(key),
+                focusRequest: frame
+            )
         }
         let host = NSHostingView(rootView: view())
         let window = FramedWorkspaceWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
-            styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false; window.testUndo.groupsByEvent = false; window.contentView = host
-        defer { window.contentView = nil; window.close() }
-        func layout() async { for _ in 0..<10 { host.layoutSubtreeIfNeeded(); await Task.yield() } }
-        func find(_ view: NSView) -> BlockTextView? { (view as? BlockTextView) ?? view.subviews.compactMap(find).first }
+                                           styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.testUndo.groupsByEvent = false
+        window.contentView = host
+        defer { window.contentView = nil
+            window.close()
+        }
+        func layout() async {
+            for _ in 0 ..< 10 {
+                host.layoutSubtreeIfNeeded()
+                await Task.yield()
+            }
+        }
+        func find(_ view: NSView) -> BlockTextView? {
+            (view as? BlockTextView) ?? view.subviews.compactMap(find).first
+        }
         await layout()
         let editor = try XCTUnwrap(find(host)), resets = editor.writingProjectionCapture.resetCount
         for (index, character) in "abc".enumerated() {
             window.testUndo.beginUndoGrouping()
             editor.insertText(String(character), replacementRange: editor.selectedRange())
             window.testUndo.endUndoGrouping()
-            frame += 1; host.rootView = view(); await layout()
+            frame += 1
+            host.rootView = view()
+            await layout()
             XCTAssertEqual(editor.string, String("abc".prefix(index + 1)) + "Original")
             XCTAssertEqual(editor.selectedRange().location, index + 1)
             XCTAssertEqual(editor.writingProjectionCapture.resetCount, resets)
         }
         live = DocumentSource("External")
-        frame += 1; host.rootView = view(); await layout()
+        frame += 1
+        host.rootView = view()
+        await layout()
         XCTAssertEqual(editor.string, "External", "A proved external replacement must still load")
         live = nil
-        frame += 1; host.rootView = view(); await layout()
+        frame += 1
+        host.rootView = view()
+        await layout()
         XCTAssertEqual(editor.string, "External")
         XCTAssertFalse(editor.isEditable, "Retired authority cannot fall back to a queued binding")
     }
@@ -71,31 +93,58 @@ final class NativeSourceCommitTests: XCTestCase {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let suite = "Purlory-source-mounted-\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { try? FileManager.default.removeItem(at: root); defaults.removePersistentDomain(forName: suite) }
+        defer { try? FileManager.default.removeItem(at: root)
+            defaults.removePersistentDomain(forName: suite)
+        }
         let session = ProjectSession(store: ProjectStore(root: root), defaults: defaults, autosaveDelay: .seconds(3600))
-        let document = WritingDocument(id: WritingDocumentID(), title: "Draft", body: "# Heading\nOriginal prose.", kind: .manuscript)
-        try await session.saveAndActivate(WritingProject(id: WritingProjectID(), title: "Source", mode: .general, documents: [document]))
+        let document = WritingDocument(
+            id: WritingDocumentID(),
+            title: "Draft",
+            body: "# Heading\nOriginal prose.",
+            kind: .manuscript
+        )
+        try await session.saveAndActivate(WritingProject(
+            id: WritingProjectID(),
+            title: "Source",
+            mode: .general,
+            documents: [document]
+        ))
         let settings = CompletionSettings(defaults: defaults)
         settings.autocompleteEnabled = false
         let completion = CompletionController(settings: settings)
         let bridge = ProjectEditorBridge()
         session.documentDidChange = { bridge.noteSnapshot($0) }
         let host = NSHostingView(rootView: EditorPane(projectSession: session, editorRequests: ProjectEditorRequests(),
-            completion: completion, settings: settings, theme: .light, editorBridge: bridge,
-            positionStore: WritingPositionStore(defaults: defaults), showsChrome: false))
+                                                      completion: completion, settings: settings, theme: .light,
+                                                      editorBridge: bridge,
+                                                      positionStore: WritingPositionStore(defaults: defaults),
+                                                      showsChrome: false))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
-            styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false; window.contentView = host
-        defer { window.contentView = nil; window.close() }
-        for _ in 0..<5 { host.layoutSubtreeIfNeeded(); await Task.yield() }
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.contentView = nil
+            window.close()
+        }
+        for _ in 0 ..< 5 {
+            host.layoutSubtreeIfNeeded()
+            await Task.yield()
+        }
         let editor = try XCTUnwrap(bridge.editor)
         let resets = editor.writingProjectionCapture.resetCount
         editor.setSelectedRange(NSRange(location: (editor.string as NSString).length, length: 0))
         editor.insertText(" Added.", replacementRange: editor.selectedRange())
         let source = try XCTUnwrap(session.selectedDocument?.source)
-        for _ in 0..<5 { host.layoutSubtreeIfNeeded(); await Task.yield() }
+        for _ in 0 ..< 5 {
+            host.layoutSubtreeIfNeeded()
+            await Task.yield()
+        }
         XCTAssertEqual(source.materializationCount, 0)
-        XCTAssertEqual(editor.writingProjectionCapture.resetCount, resets, "The source binding reloaded an accepted native edit")
+        XCTAssertEqual(
+            editor.writingProjectionCapture.resetCount,
+            resets,
+            "The source binding reloaded an accepted native edit"
+        )
         XCTAssertEqual(editor.writingProjectionCapture.mappedIdentity, session.runtimeIdentity)
         XCTAssertEqual(source.string, "# Heading\nOriginal prose. Added.")
         editor.undoManager?.undo()
@@ -110,15 +159,18 @@ final class NativeSourceCommitTests: XCTestCase {
         settings.autocompleteEnabled = false
         let key = ProjectDocumentKey(projectID: WritingProjectID(), documentID: WritingDocumentID())
         var snapshot = ProjectDocumentSnapshot(identity: .init(key: key, generation: 1), title: "Draft",
-            body: "# First\nThe door opened.", kind: .manuscript, mode: .fiction)
+                                               body: "# First\nThe door opened.", kind: .manuscript, mode: .fiction)
         let indexer = BackgroundIndexer(engine: CompletionEngine(), settings: settings)
         indexer.attach(documentProvider: { snapshot })
         indexer.originalNameAnchorsEnabled = true
         defer { indexer.shutdown() }
         indexer.noteDocumentChange(snapshot)
-        let source = try snapshot.source.replacing(NSRange(location: snapshot.source.utf16Length, length: 0), with: " Again.")
+        let source = try snapshot.source.replacing(
+            NSRange(location: snapshot.source.utf16Length, length: 0),
+            with: " Again."
+        )
         snapshot = ProjectDocumentSnapshot(identity: .init(key: key, generation: 2), title: "Draft",
-            source: source, kind: .manuscript, mode: .fiction)
+                                           source: source, kind: .manuscript, mode: .fiction)
         indexer.noteDocumentChange(snapshot)
         XCTAssertEqual(source.materializationCount, 0, "The synchronous document callback joined the manuscript")
     }
@@ -127,10 +179,12 @@ final class NativeSourceCommitTests: XCTestCase {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let suite = "Purlory-source-commit-\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { try? FileManager.default.removeItem(at: root); defaults.removePersistentDomain(forName: suite) }
+        defer { try? FileManager.default.removeItem(at: root)
+            defaults.removePersistentDomain(forName: suite)
+        }
         let store = ProjectStore(root: root)
         let session = ProjectSession(store: store, defaults: defaults, autosaveDelay: .seconds(3600))
-        let body = (0..<2000).map { "문단 \($0)" }.joined(separator: "\n")
+        let body = (0 ..< 2000).map { "문단 \($0)" }.joined(separator: "\n")
         let document = WritingDocument(id: WritingDocumentID(), title: "Draft", body: body, kind: .manuscript)
         let project = WritingProject(id: WritingProjectID(), title: "Source", mode: .general, documents: [document])
         try await session.saveAndActivate(project)
@@ -139,7 +193,7 @@ final class NativeSourceCommitTests: XCTestCase {
             session.updateDocumentSource($0, for: key, activationEpoch: epoch)
         })
         let parent = PurloryBlockEditor(source: binding, documentIdentity: .project(key),
-            positionStore: WritingPositionStore(defaults: defaults))
+                                        positionStore: WritingPositionStore(defaults: defaults))
         let coordinator = PurloryBlockEditor.Coordinator(parent)
         coordinator.loadedDocumentIdentity = .project(key)
         let editor = BlockTextView(frame: NSRect(x: 0, y: 0, width: 600, height: 600))
@@ -167,14 +221,19 @@ final class NativeSourceCommitTests: XCTestCase {
         let reopened = try await store.load(id: project.id)
         let expected = (body as NSString).replacingCharacters(in: NSRange(location: 2, length: 0), with: "가나")
         XCTAssertEqual(reopened.documents[0].body, expected)
-        XCTAssertEqual(first.body, (body as NSString).replacingCharacters(in: NSRange(location: 2, length: 0), with: "가"))
+        XCTAssertEqual(
+            first.body,
+            (body as NSString).replacingCharacters(in: NSRange(location: 2, length: 0), with: "가")
+        )
     }
 
     func testSourceCommitRejectsRetiredActivationAndDoesNotMaterializeRejectedSource() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let suite = "Purlory-source-epoch-\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { try? FileManager.default.removeItem(at: root); defaults.removePersistentDomain(forName: suite) }
+        defer { try? FileManager.default.removeItem(at: root)
+            defaults.removePersistentDomain(forName: suite)
+        }
         let session = ProjectSession(store: ProjectStore(root: root), defaults: defaults, autosaveDelay: .seconds(3600))
         let a = WritingDocument(id: WritingDocumentID(), title: "A", body: "A", kind: .manuscript)
         let project = WritingProject(id: WritingProjectID(), title: "Source", mode: .general, documents: [a])

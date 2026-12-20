@@ -1,10 +1,10 @@
+import AppKit
+@testable import PurloryCore
 @testable import PurloryIntelligence
 @_spi(Benchmark) @testable import PurloryInference
-import AppKit
+@testable import PurloryWorkspaceUI
 import SwiftUI
 import XCTest
-@testable import PurloryCore
-@testable import PurloryWorkspaceUI
 
 @MainActor
 final class SourceNavigationTests: XCTestCase {
@@ -31,7 +31,11 @@ final class SourceNavigationTests: XCTestCase {
         let returned = try await h.editor()
         XCTAssertEqual(h.fixture.session.runtimeIdentity?.key, key)
         XCTAssertEqual(returned.selectedRange(), point.selection)
-        XCTAssertEqual(returned.enclosingScrollView?.contentView.bounds.origin.y ?? -1, point.scrollOrigin.y, accuracy: 0.5)
+        XCTAssertEqual(
+            returned.enclosingScrollView?.contentView.bounds.origin.y ?? -1,
+            point.scrollOrigin.y,
+            accuracy: 0.5
+        )
         XCTAssertEqual(returned.serialize(), body)
         XCTAssertTrue(returned.undoManager === undo)
         XCTAssertTrue(h.window.firstResponder === returned)
@@ -48,11 +52,20 @@ final class SourceNavigationTests: XCTestCase {
         await h.layout()
         let point = try XCTUnwrap(h.requests.captureSourcePosition(in: h.fixture.session))
         let p = try XCTUnwrap(h.fixture.session.activeProject)
-        let hits = try SourceSearch.results(query: "needle", in: p, origin: point.key.documentID, cursor: 0, scope: .here)
+        let hits = try SourceSearch.results(
+            query: "needle",
+            in: p,
+            origin: point.key.documentID,
+            cursor: 0,
+            scope: .here
+        )
         XCTAssertEqual(hits.count, 2)
         XCTAssertTrue(h.requests.jump(to: hits[1], in: h.fixture.session))
         await h.layout()
-        XCTAssertEqual(editor.selectedRange().location, (editor.string as NSString).range(of: "needle", options: .backwards).location)
+        XCTAssertEqual(
+            editor.selectedRange().location,
+            (editor.string as NSString).range(of: "needle", options: .backwards).location
+        )
         XCTAssertTrue(h.requests.returnToWriting(in: h.fixture.session))
         await h.layout()
         XCTAssertEqual(editor.selectedRange(), point.selection)
@@ -65,22 +78,37 @@ final class SourceNavigationTests: XCTestCase {
         let h = try await SourceNavigationHarness(short: true)
         defer { h.close() }
         let view = try await h.editor(), p = try XCTUnwrap(h.fixture.session.activeProject)
-        let hit = try XCTUnwrap(SourceSearch.results(query: "needle", in: p, origin: p.documents[0].id, cursor: 0, scope: .here).first)
+        let hit = try XCTUnwrap(SourceSearch.results(
+            query: "needle",
+            in: p,
+            origin: p.documents[0].id,
+            cursor: 0,
+            scope: .here
+        ).first)
         let manager = try XCTUnwrap(view.undoManager)
         manager.beginUndoGrouping()
-        view.setMarkedText("한", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: 0, length: 0))
+        view.setMarkedText(
+            "한",
+            selectedRange: NSRange(location: 1, length: 0),
+            replacementRange: NSRange(location: 0, length: 0)
+        )
         let selection = view.selectedRange()
         XCTAssertNil(h.requests.captureSourcePosition(in: h.fixture.session))
         XCTAssertFalse(view.applySourceNavigation(.passage(hit)))
         XCTAssertTrue(view.hasMarkedText())
         XCTAssertEqual(view.selectedRange(), selection)
-        view.unmarkText(); view.didChangeText(); manager.endUndoGrouping(); await h.layout()
+        view.unmarkText()
+        view.didChangeText()
+        manager.endUndoGrouping()
+        await h.layout()
         let fresh = try XCTUnwrap(SourceSearch.results(query: "needle", in:
             try XCTUnwrap(h.fixture.session.activeProject), origin: p.documents[0].id, cursor: 0, scope: .here).first)
-        XCTAssertTrue(h.requests.jump(to: fresh, in: h.fixture.session)); await h.layout()
+        XCTAssertTrue(h.requests.jump(to: fresh, in: h.fixture.session))
+        await h.layout()
         manager.beginUndoGrouping()
         view.insertText("changed", replacementRange: NSRange(location: 0, length: 0))
-        manager.endUndoGrouping(); await h.layout()
+        manager.endUndoGrouping()
+        await h.layout()
         XCTAssertFalse(h.requests.returnToWriting(in: h.fixture.session))
         XCTAssertNotNil(h.requests.sourceNavigationError)
     }
@@ -92,12 +120,21 @@ final class SourceNavigationTests: XCTestCase {
         let hit = try XCTUnwrap(SourceSearch.results(query: "needle", in:
             try XCTUnwrap(h.fixture.session.activeProject), origin: key.documentID, cursor: 0, scope: .here).first)
         let jump = EditorSearchJump(documentID: hit.documentID, query: "needle", sequence: 1, source: .passage(hit))
-        let other = EditorDocumentIdentity.project(ProjectDocumentKey(projectID: WritingProjectID(), documentID: key.documentID))
+        let other = EditorDocumentIdentity.project(ProjectDocumentKey(
+            projectID: WritingProjectID(),
+            documentID: key.documentID
+        ))
         let coordinator = PurloryBlockEditor(text: .constant(""), documentIdentity: other).makeCoordinator()
         XCTAssertNil(coordinator.consumeSearchJump(jump, for: other))
         let replacement = WritingProject(id: WritingProjectID(), title: "Other", mode: .general,
-            documents: [WritingDocument(id: key.documentID, title: "Same ID", body: "needle", kind: .manuscript)])
-        try await h.fixture.session.saveAndActivate(replacement); await h.layout()
+                                         documents: [WritingDocument(
+                                             id: key.documentID,
+                                             title: "Same ID",
+                                             body: "needle",
+                                             kind: .manuscript
+                                         )])
+        try await h.fixture.session.saveAndActivate(replacement)
+        await h.layout()
         XCTAssertFalse(h.requests.jump(to: hit, in: h.fixture.session))
     }
 
@@ -138,7 +175,8 @@ final class SourceNavigationHarness {
     init(short: Bool = false, mode: WritingMode = .general) async throws {
         fixture = try await LegacyBoundaryFixture(mode: mode)
         fixture.session.updateSelectedDocumentBody(short ? "# Here\nneedle and **needle**." :
-            (0..<150).map { "Paragraph \($0) retains original writing selection and native scroll position." }.joined(separator: "\n"))
+            (0 ..< 150).map { "Paragraph \($0) retains original writing selection and native scroll position." }
+            .joined(separator: "\n"))
         if !short {
             _ = fixture.session.createDocument(title: "Source")
             fixture.session.updateSelectedDocumentBody("# Found\nA needle appears.")
@@ -148,18 +186,34 @@ final class SourceNavigationHarness {
         completion = CompletionController(settings: settings)
         indexer = BackgroundIndexer(engine: CompletionEngine(), settings: settings)
         window = LegacyUndoWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 650),
-            styleMask: [.titled], backing: .buffered, defer: false)
+                                  styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.testUndo.groupsByEvent = false
         host = NSHostingView(rootView: ContentView(projectSession: fixture.session,
-            startup: ProjectStartupCoordinator(session: fixture.session, store: fixture.store, storageLocation: .init(rootDirectory: fixture.legacyRoot)), editorRequests: requests, completion: completion,
-            indexer: indexer, livingMargin: LivingMarginModel(), firstRunFlow: FirstRunFlow(
-                session: fixture.session, store: fixture.store, editorRequests: requests),
-            positionStore: WritingPositionStore(defaults: fixture.defaults)).defaultAppStorage(fixture.defaults))
+                                                   startup: ProjectStartupCoordinator(
+                                                       session: fixture.session,
+                                                       store: fixture.store,
+                                                       storageLocation: .init(rootDirectory: fixture.legacyRoot)
+                                                   ), editorRequests: requests, completion: completion,
+                                                   indexer: indexer, livingMargin: LivingMarginModel(),
+                                                   firstRunFlow: FirstRunFlow(
+                                                       session: fixture.session,
+                                                       store: fixture.store,
+                                                       editorRequests: requests
+                                                   ),
+                                                   positionStore: WritingPositionStore(defaults: fixture.defaults))
+                .defaultAppStorage(fixture.defaults))
         window.contentView = host
         await layout()
     }
-    func layout() async { for _ in 0..<25 { host.layoutSubtreeIfNeeded(); await Task.yield() } }
+
+    func layout() async {
+        for _ in 0 ..< 25 {
+            host.layoutSubtreeIfNeeded()
+            await Task.yield()
+        }
+    }
+
     func editor() async throws -> BlockTextView {
         await layout()
         if let key = fixture.session.runtimeIdentity?.key, let editor = requests.editor(for: key) { return editor }
@@ -168,8 +222,13 @@ final class SourceNavigationHarness {
         }
         return try XCTUnwrap(find(host))
     }
+
     func close() {
-        window.testUndo.removeAllActions(); window.contentView = nil; window.close()
-        completion.shutdown(); indexer.shutdown(); fixture.cleanUp()
+        window.testUndo.removeAllActions()
+        window.contentView = nil
+        window.close()
+        completion.shutdown()
+        indexer.shutdown()
+        fixture.cleanUp()
     }
 }

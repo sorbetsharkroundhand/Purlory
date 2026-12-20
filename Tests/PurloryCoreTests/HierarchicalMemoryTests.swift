@@ -1,8 +1,8 @@
-@testable import PurloryIntelligence
-@testable import PurloryDocumentEngine
-import XCTest
 @testable import PurloryCore
+@testable import PurloryDocumentEngine
+@testable import PurloryIntelligence
 @testable import PurloryWorkspaceUI
+import XCTest
 
 final class HierarchicalMemoryTests: XCTestCase {
     func testScopeResolverNeverFallsBackWhenAProjectIsActive() {
@@ -12,19 +12,26 @@ final class HierarchicalMemoryTests: XCTestCase {
             id: WritingProjectID(), title: "A", mode: .fiction,
             documents: [
                 WritingDocument(id: ownedID, title: "Draft", body: "Text", kind: .manuscript)
-            ])
+            ]
+        )
 
         XCTAssertEqual(
             StoryMemoryScopeResolver.resolve(
-                activeProject: project, entryID: ownedID.rawValue),
-            .project(projectID: project.id, documentID: ownedID))
+                activeProject: project, entryID: ownedID.rawValue
+            ),
+            .project(projectID: project.id, documentID: ownedID)
+        )
         XCTAssertNil(
             StoryMemoryScopeResolver.resolve(
-                activeProject: project, entryID: foreignID.rawValue))
+                activeProject: project, entryID: foreignID.rawValue
+            )
+        )
         XCTAssertEqual(
             StoryMemoryScopeResolver.resolve(
-                activeProject: nil, entryID: foreignID.rawValue),
-            .legacy(documentID: foreignID))
+                activeProject: nil, entryID: foreignID.rawValue
+            ),
+            .legacy(documentID: foreignID)
+        )
     }
 
     func testSceneContentVersionIsSeparateFromDurableScopeIdentity() {
@@ -46,7 +53,8 @@ final class HierarchicalMemoryTests: XCTestCase {
         sidecar.chapterSummaries = chapterSummaries(for: original)
         sidecar.workSummary = .init(
             childrenHash: HierarchicalMemory.workChildrenHash(for: original),
-            summary: "Work summary", updatedAt: .now)
+            summary: "Work summary", updatedAt: .now
+        )
 
         let changes = HierarchicalMemory.changes(previous: sidecar, outline: edited)
 
@@ -64,7 +72,8 @@ final class HierarchicalMemoryTests: XCTestCase {
         sidecar.chapterSummaries = chapterSummaries(for: outline)
         sidecar.workSummary = .init(
             childrenHash: HierarchicalMemory.workChildrenHash(for: outline),
-            summary: "Work summary", updatedAt: .now)
+            summary: "Work summary", updatedAt: .now
+        )
 
         let changes = HierarchicalMemory.changes(previous: sidecar, outline: outline)
 
@@ -83,10 +92,12 @@ final class HierarchicalMemoryTests: XCTestCase {
         sidecar.chapterSummaries = chapterSummaries(for: outline)
         sidecar.chapterSummaries[0].childrenHash = "stale-chapter"
         sidecar.workSummary = .init(
-            childrenHash: "stale-work", summary: "Outdated work", updatedAt: .now)
+            childrenHash: "stale-work", summary: "Outdated work", updatedAt: .now
+        )
 
         let snapshot = StoryMemorySnapshot.make(
-            scope: scope, outline: outline, sidecar: sidecar, body: body)
+            scope: scope, outline: outline, sidecar: sidecar, body: body
+        )
 
         XCTAssertEqual(snapshot.sceneSummaries.count, 3)
         XCTAssertNil(snapshot.sceneSummaries[outline.scenes[1].contentVersion])
@@ -98,7 +109,7 @@ final class HierarchicalMemoryTests: XCTestCase {
         XCTAssertEqual(evidence.count, 2)
         XCTAssertTrue(evidence.allSatisfy { $0.documentID == documentID })
         XCTAssertTrue(evidence.allSatisfy { $0.resolvedQuery(in: body) != nil })
-        XCTAssertEqual(evidence.map(\.sceneHash), Array(outline.scenes[2...3]).map(\.contentHash))
+        XCTAssertEqual(evidence.map(\.sceneHash), Array(outline.scenes[2 ... 3]).map(\.contentHash))
     }
 
     func testSnapshotRejectsSidecarFromAnotherProject() {
@@ -106,13 +117,16 @@ final class HierarchicalMemoryTests: XCTestCase {
         let outline = DocumentOutline.parse(body)
         let documentID = WritingDocumentID()
         let requested = StoryMemoryScope.project(
-            projectID: WritingProjectID(), documentID: documentID)
+            projectID: WritingProjectID(), documentID: documentID
+        )
         let other = StoryMemoryScope.project(
-            projectID: WritingProjectID(), documentID: documentID)
+            projectID: WritingProjectID(), documentID: documentID
+        )
         let sidecar = completeSidecar(for: outline, scope: other)
 
         let snapshot = StoryMemorySnapshot.make(
-            scope: requested, outline: outline, sidecar: sidecar, body: body)
+            scope: requested, outline: outline, sidecar: sidecar, body: body
+        )
 
         XCTAssertTrue(snapshot.sceneSummaries.isEmpty)
         XCTAssertTrue(snapshot.chapterSummaries.isEmpty)
@@ -125,17 +139,21 @@ final class HierarchicalMemoryTests: XCTestCase {
         let outline = DocumentOutline.parse(body)
         let documentID = WritingDocumentID()
         let scope = StoryMemoryScope.project(
-            projectID: WritingProjectID(), documentID: documentID)
+            projectID: WritingProjectID(), documentID: documentID
+        )
         var sidecar = KnowledgeSidecar(scope: scope)
         sidecar.sceneSummaries[outline.scenes[0].contentHash] = .init(
             contentHash: "old-content-version", headingPath: [],
-            summary: "A stale claim that must not reach retrieval.", updatedAt: .now)
+            summary: "A stale claim that must not reach retrieval.", updatedAt: .now
+        )
         sidecar.workSummary = .init(
-            childrenHash: "old-work-version", summary: "Stale work claim", updatedAt: .now)
+            childrenHash: "old-work-version", summary: "Stale work claim", updatedAt: .now
+        )
 
         let snapshot = BackgroundIndexer.makeSnapshot(
             entryID: documentID.rawValue, scope: scope,
-            outline: outline, sidecar: sidecar, utterances: [], body: body)
+            outline: outline, sidecar: sidecar, utterances: [], body: body
+        )
 
         XCTAssertTrue(snapshot.summariesByHash.isEmpty)
         XCTAssertTrue(snapshot.chapterSummariesByPath.isEmpty)
@@ -146,10 +164,10 @@ final class HierarchicalMemoryTests: XCTestCase {
     private func outlineFixture(changedSecondScene: Bool) -> DocumentOutline {
         let hashes = ["one-a", changedSecondScene ? "one-b-edited" : "one-b", "two-a", "two-b"]
         return DocumentOutline(scenes: [
-            .init(level: 3, headingPath: ["Part", "One", "A"], utf16Range: 0..<10, contentHash: hashes[0]),
-            .init(level: 3, headingPath: ["Part", "One", "B"], utf16Range: 10..<20, contentHash: hashes[1]),
-            .init(level: 3, headingPath: ["Part", "Two", "A"], utf16Range: 20..<30, contentHash: hashes[2]),
-            .init(level: 3, headingPath: ["Part", "Two", "B"], utf16Range: 30..<40, contentHash: hashes[3]),
+            .init(level: 3, headingPath: ["Part", "One", "A"], utf16Range: 0 ..< 10, contentHash: hashes[0]),
+            .init(level: 3, headingPath: ["Part", "One", "B"], utf16Range: 10 ..< 20, contentHash: hashes[1]),
+            .init(level: 3, headingPath: ["Part", "Two", "A"], utf16Range: 20 ..< 30, contentHash: hashes[2]),
+            .init(level: 3, headingPath: ["Part", "Two", "B"], utf16Range: 30 ..< 40, contentHash: hashes[3])
         ])
     }
 
@@ -158,15 +176,16 @@ final class HierarchicalMemoryTests: XCTestCase {
         var start = 0
         let paths = [
             ["Part", "One", "A"], ["Part", "One", "B"],
-            ["Part", "Two", "A"], ["Part", "Two", "B"],
+            ["Part", "Two", "A"], ["Part", "Two", "B"]
         ]
         let lines = body.components(separatedBy: "\n")
         let scenes = lines.enumerated().map { index, line -> DocumentOutline.Scene in
             let length = (line as NSString).length
             defer { start += length + (index == lines.count - 1 ? 0 : 1) }
             return .init(
-                level: 3, headingPath: paths[index], utf16Range: start..<(start + length),
-                contentHash: DocumentOutline.stableHash(line))
+                level: 3, headingPath: paths[index], utf16Range: start ..< (start + length),
+                contentHash: DocumentOutline.stableHash(line)
+            )
         }
         XCTAssertEqual(start, text.length)
         return DocumentOutline(scenes: scenes)
@@ -180,7 +199,8 @@ final class HierarchicalMemoryTests: XCTestCase {
         for scene in outline.scenes {
             sidecar.sceneSummaries[scene.contentHash] = .init(
                 contentHash: scene.contentHash, headingPath: scene.headingPath,
-                summary: "Summary for \(scene.contentHash)", updatedAt: .now)
+                summary: "Summary for \(scene.contentHash)", updatedAt: .now
+            )
         }
         return sidecar
     }
@@ -191,7 +211,8 @@ final class HierarchicalMemoryTests: XCTestCase {
         HierarchicalMemory.chapterGroups(in: outline).map { chapter in
             .init(
                 headingPath: chapter.path, childrenHash: chapter.childrenHash,
-                summary: "Summary for \(chapter.path.joined(separator: " / "))", updatedAt: .now)
+                summary: "Summary for \(chapter.path.joined(separator: " / "))", updatedAt: .now
+            )
         }
     }
 }

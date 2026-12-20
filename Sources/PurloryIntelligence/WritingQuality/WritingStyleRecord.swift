@@ -1,15 +1,17 @@
 import Foundation
 import PurloryFoundation
 
-package struct WritingStyleRecord: Codable, Equatable, Sendable {
+package struct WritingStyleRecord: Codable, Equatable {
     package let version: Int
     package var profile: WritingStyleProfile
     package var languageTag: String?
     package var intentionalOccurrences: [WritingIntentionalOccurrence]
 
     package init(profile: WritingStyleProfile = WritingStyleProfile(dialogueSensitivity: .low),
-         languageTag: String? = nil, intentionalOccurrences: [WritingIntentionalOccurrence] = []) {
-        version = 1; self.profile = profile; self.languageTag = languageTag
+                 languageTag: String? = nil, intentionalOccurrences: [WritingIntentionalOccurrence] = []) {
+        version = 1
+        self.profile = profile
+        self.languageTag = languageTag
         self.intentionalOccurrences = intentionalOccurrences
     }
 
@@ -21,7 +23,7 @@ package struct WritingStyleRecord: Codable, Equatable, Sendable {
     }
 }
 
-package struct WritingIntentionalOccurrence: Codable, Equatable, Sendable {
+package struct WritingIntentionalOccurrence: Codable, Equatable {
     package let ruleID: String
     package let evidence: EvidenceAnchor
     package let sourceRevision: String
@@ -36,7 +38,7 @@ package struct WritingIntentionalOccurrence: Codable, Equatable, Sendable {
     }
 }
 
-package enum WritingStyleLoad: Equatable, Sendable {
+package enum WritingStyleLoad: Equatable {
     case ready(WritingStyleRecord)
     case unreadable(original: Data, reason: String)
 }

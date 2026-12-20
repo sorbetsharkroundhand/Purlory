@@ -1,32 +1,36 @@
 import Foundation
-import XCTest
 @testable import PurloryCore
 @testable import PurloryFoundation
 @testable import PurloryStorage
 @testable import PurloryWorkspaceUI
+import XCTest
 
 @MainActor
 final class ReviewPR1JournalTests: XCTestCase {
     private var tempDirs: [URL] = []
 
     override func tearDown() async throws {
-        for dir in tempDirs { try? FileManager.default.removeItem(at: dir) }
+        for dir in tempDirs {
+            try? FileManager.default.removeItem(at: dir)
+        }
         tempDirs.removeAll()
         try await super.tearDown()
     }
 
-    private func makeFixture(fileSystem: (any ProjectFileSystem)? = nil) async throws -> (
-        root: URL,
-        location: PurloryStorageLocation,
-        store: ProjectStore,
-        vault: VaultV2Store,
-        session: ProjectSession,
-        runtime: VaultWorkspaceRuntime,
-        server: PR1CKServer,
-        project: WritingProject,
-        defaults: UserDefaults,
-        suite: String
-    ) {
+    private struct Fixture {
+        let root: URL
+        let location: PurloryStorageLocation
+        let store: ProjectStore
+        let vault: VaultV2Store
+        let session: ProjectSession
+        let runtime: VaultWorkspaceRuntime
+        let server: PR1CKServer
+        let project: WritingProject
+        let defaults: UserDefaults
+        let suite: String
+    }
+
+    private func makeFixture(fileSystem: (any ProjectFileSystem)? = nil) async throws -> Fixture {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("purlory-pr1-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -39,7 +43,7 @@ final class ReviewPR1JournalTests: XCTestCase {
         let docs = [
             WritingDocument(id: WritingDocumentID(), title: "S0", body: "v0", kind: .manuscript),
             WritingDocument(id: WritingDocumentID(), title: "S1", body: "v1", kind: .manuscript),
-            WritingDocument(id: WritingDocumentID(), title: "S2", body: "v2", kind: .manuscript),
+            WritingDocument(id: WritingDocumentID(), title: "S2", body: "v2", kind: .manuscript)
         ]
         let project = WritingProject(id: WritingProjectID(), title: "PR1", mode: .fiction, documents: docs)
         try await session.saveAndActivate(project)
@@ -56,15 +60,32 @@ final class ReviewPR1JournalTests: XCTestCase {
         let persistence = VaultV2ProjectPersistence(store: vault)
         await persistence.seedBaseline(project: project, manifest: manifest)
         try await session.adoptPersistence(persistence, project: project, catalog: vault.assetCatalog())
-        try session.vaultRegistry.recordActiveVault(projectID: project.id, vaultURL: vault.vaultRoot, ownership: .purloryManaged)
+        try session.vaultRegistry.recordActiveVault(
+            projectID: project.id,
+            vaultURL: vault.vaultRoot,
+            ownership: .purloryManaged
+        )
         await runtime.attachIfAdopted(session: session)
-        return (root, loc, store, vault, session, runtime, server, project, defaults, suite)
+        return Fixture(
+            root: root,
+            location: loc,
+            store: store,
+            vault: vault,
+            session: session,
+            runtime: runtime,
+            server: server,
+            project: project,
+            defaults: defaults,
+            suite: suite
+        )
     }
 
     func testP0_01_JournalWriteFailureDuringSaveFirstFalseReloadKeepsDirtyAndRecoversOnRetry() async throws {
         let fs = PR1FaultFS()
         let f = try await makeFixture(fileSystem: fs)
-        defer { f.runtime.detach(); f.defaults.removePersistentDomain(forName: f.suite) }
+        defer { f.runtime.detach()
+            f.defaults.removePersistentDomain(forName: f.suite)
+        }
 
         try f.runtime.updateSyncPolicy(.managedCloudKit(), session: f.session)
         await f.runtime.syncCloudKitNow(session: f.session)
@@ -74,7 +95,11 @@ final class ReviewPR1JournalTests: XCTestCase {
         await f.server.scheduleOnFetch { [weak session = f.session] in
             guard let session else { return }
             try session.applyDocumentEdits([
-                ProjectDocumentEdit(key: ProjectDocumentKey(projectID: f.project.id, documentID: docC), expectedBody: nil, body: "my latest"),
+                ProjectDocumentEdit(
+                    key: ProjectDocumentKey(projectID: f.project.id, documentID: docC),
+                    expectedBody: nil,
+                    body: "my latest"
+                )
             ])
             fs.beforeWrite = { url in
                 if url.lastPathComponent == "external-conflicts.json" {
@@ -85,7 +110,10 @@ final class ReviewPR1JournalTests: XCTestCase {
 
         await f.runtime.syncCloudKitNow(session: f.session)
         let diskBefore = try await f.vault.loadExternalConflicts()
-        XCTAssertFalse(f.session.savePhase == .saved && diskBefore.isEmpty, "Must not report .saved when journal write failed")
+        XCTAssertFalse(
+            f.session.savePhase == .saved && diskBefore.isEmpty,
+            "Must not report .saved when journal write failed"
+        )
         XCTAssertEqual(f.session.savePhase, .failed)
 
         fs.beforeWrite = nil
@@ -102,7 +130,9 @@ final class ReviewPR1JournalTests: XCTestCase {
     func testP0_02_CloudKitKeepLocalAndSaveBothAsCopyApplyLatestLocalDraftOntoDisk() async throws {
         for resolution in [VaultCloudKitConflictResolution.keepLocal, .saveBothAsCopy(copyTitle: "fork")] {
             let f = try await makeFixture()
-            defer { f.runtime.detach(); f.defaults.removePersistentDomain(forName: f.suite) }
+            defer { f.runtime.detach()
+                f.defaults.removePersistentDomain(forName: f.suite)
+            }
 
             try f.runtime.updateSyncPolicy(.managedCloudKit(), session: f.session)
             await f.runtime.syncCloudKitNow(session: f.session)
@@ -110,13 +140,21 @@ final class ReviewPR1JournalTests: XCTestCase {
             let docA = f.project.documents[0].id
             await f.server.revise(documentID: docA, body: "remote", rejectNext: true)
             try f.session.applyDocumentEdits([
-                ProjectDocumentEdit(key: ProjectDocumentKey(projectID: f.project.id, documentID: docA), expectedBody: nil, body: "prior"),
+                ProjectDocumentEdit(
+                    key: ProjectDocumentKey(projectID: f.project.id, documentID: docA),
+                    expectedBody: nil,
+                    body: "prior"
+                )
             ])
             await f.runtime.syncCloudKitNow(session: f.session)
             let conflictID = try XCTUnwrap(f.runtime.syncCoordinator?.cloudKitConflicts.first?.id)
 
             try f.session.applyDocumentEdits([
-                ProjectDocumentEdit(key: ProjectDocumentKey(projectID: f.project.id, documentID: docA), expectedBody: "prior", body: "latest"),
+                ProjectDocumentEdit(
+                    key: ProjectDocumentKey(projectID: f.project.id, documentID: docA),
+                    expectedBody: "prior",
+                    body: "latest"
+                )
             ])
             try await f.session.saveNow()
 
@@ -142,7 +180,9 @@ final class ReviewPR1JournalTests: XCTestCase {
 
     func testP1_08_MissingCloudKitJournalFailsSaveEvenWhenExternalJournalHasSameDocumentID() async throws {
         let f = try await makeFixture()
-        defer { f.runtime.detach(); f.defaults.removePersistentDomain(forName: f.suite) }
+        defer { f.runtime.detach()
+            f.defaults.removePersistentDomain(forName: f.suite)
+        }
 
         try f.runtime.updateSyncPolicy(.managedCloudKit(), session: f.session)
         await f.runtime.syncCloudKitNow(session: f.session)
@@ -150,7 +190,11 @@ final class ReviewPR1JournalTests: XCTestCase {
         let docA = f.project.documents[0].id
         await f.server.revise(documentID: docA, body: "remote", rejectNext: true)
         try f.session.applyDocumentEdits([
-            ProjectDocumentEdit(key: ProjectDocumentKey(projectID: f.project.id, documentID: docA), expectedBody: nil, body: "prior"),
+            ProjectDocumentEdit(
+                key: ProjectDocumentKey(projectID: f.project.id, documentID: docA),
+                expectedBody: nil,
+                body: "prior"
+            )
         ])
         await f.runtime.syncCloudKitNow(session: f.session)
         try Data("external".utf8).write(to: f.vault.vaultRoot.appendingPathComponent("S0.md"), options: .atomic)
@@ -165,9 +209,14 @@ final class ReviewPR1JournalTests: XCTestCase {
         XCTAssertEqual(reattached.pendingExternalConflictCount, 1)
         XCTAssertEqual(reattached.pendingCloudKitConflictCount, 1)
 
-        try FileManager.default.removeItem(at: f.vault.vaultRoot.appendingPathComponent(".purlory/sync/cloudkit-state.json"))
+        try FileManager.default
+            .removeItem(at: f.vault.vaultRoot.appendingPathComponent(".purlory/sync/cloudkit-state.json"))
         try restarted.applyDocumentEdits([
-            ProjectDocumentEdit(key: ProjectDocumentKey(projectID: f.project.id, documentID: docA), expectedBody: nil, body: "newer"),
+            ProjectDocumentEdit(
+                key: ProjectDocumentKey(projectID: f.project.id, documentID: docA),
+                expectedBody: nil,
+                body: "newer"
+            )
         ])
         do {
             try await restarted.saveNow()
@@ -185,10 +234,23 @@ private final class PR1FaultFS: ProjectFileSystem, @unchecked Sendable {
         get { lock.withLock { _beforeWrite } }
         set { lock.withLock { _beforeWrite = newValue } }
     }
-    func createDirectory(at url: URL) throws { try local.createDirectory(at: url) }
-    func read(_ url: URL) throws -> Data { try local.read(url) }
-    func fileExists(at url: URL) -> Bool { local.fileExists(at: url) }
-    func version(of url: URL) throws -> ProjectFileVersion? { try local.version(of: url) }
+
+    func createDirectory(at url: URL) throws {
+        try local.createDirectory(at: url)
+    }
+
+    func read(_ url: URL) throws -> Data {
+        try local.read(url)
+    }
+
+    func fileExists(at url: URL) -> Bool {
+        local.fileExists(at: url)
+    }
+
+    func version(of url: URL) throws -> ProjectFileVersion? {
+        try local.version(of: url)
+    }
+
     func writeAtomically(_ data: Data, to url: URL) throws {
         if let hook = beforeWrite { try hook(url) }
         try local.writeAtomically(data, to: url)
@@ -202,7 +264,9 @@ private actor PR1CKServer: VaultCloudKitSyncTransport {
     private var onFetch: (@MainActor () throws -> Void)?
     private var seq = 0
 
-    func scheduleOnFetch(_ hook: @escaping @MainActor () throws -> Void) { onFetch = hook }
+    func scheduleOnFetch(_ hook: @escaping @MainActor () throws -> Void) {
+        onFetch = hook
+    }
 
     func revise(documentID: WritingDocumentID, body: String?, rejectNext: Bool = false) {
         let name = "doc-\(documentID.rawValue.uuidString.lowercased())"
@@ -236,7 +300,8 @@ private actor PR1CKServer: VaultCloudKitSyncTransport {
         rows["doc-\(documentID.rawValue.uuidString.lowercased())"]
     }
 
-    func sendChanges(_ changes: [VaultCloudKitPendingChange], stateData: Data?) async throws -> VaultCloudKitSendBatchResult {
+    func sendChanges(_ changes: [VaultCloudKitPendingChange],
+                     stateData: Data?) async throws -> VaultCloudKitSendBatchResult {
         var saved: [VaultCloudKitRecord] = []
         var deletedIDs: [VaultCloudKitRecordID] = []
         var conflicts: [VaultCloudKitServerConflict] = []
@@ -244,7 +309,11 @@ private actor PR1CKServer: VaultCloudKitSyncTransport {
             switch change.kind {
             case .save(var rec):
                 if rejectNames.remove(rec.id.recordName) != nil, let remote = rows[rec.id.recordName] {
-                    conflicts.append(VaultCloudKitServerConflict(localRecord: rec, serverRecord: remote, ancestorContentHash: change.baseContentHash))
+                    conflicts.append(VaultCloudKitServerConflict(
+                        localRecord: rec,
+                        serverRecord: remote,
+                        ancestorContentHash: change.baseContentHash
+                    ))
                     continue
                 }
                 seq += 1
@@ -258,7 +327,13 @@ private actor PR1CKServer: VaultCloudKitSyncTransport {
                 deletedIDs.append(id)
             }
         }
-        return VaultCloudKitSendBatchResult(savedRecords: saved, deletedRecordIDs: deletedIDs, conflicts: conflicts, failedRetryable: [], updatedStateData: Data("tok-\(seq)".utf8))
+        return VaultCloudKitSendBatchResult(
+            savedRecords: saved,
+            deletedRecordIDs: deletedIDs,
+            conflicts: conflicts,
+            failedRetryable: [],
+            updatedStateData: Data("tok-\(seq)".utf8)
+        )
     }
 
     func fetchChanges(stateData: Data?) async throws -> VaultCloudKitFetchChangesResult {
@@ -266,6 +341,10 @@ private actor PR1CKServer: VaultCloudKitSyncTransport {
             onFetch = nil
             try await MainActor.run { try hook() }
         }
-        return VaultCloudKitFetchChangesResult(fetchedRecords: Array(rows.values), deletedRecordIDs: Array(deleted.values), updatedStateData: Data("tok-\(seq)".utf8))
+        return VaultCloudKitFetchChangesResult(
+            fetchedRecords: Array(rows.values),
+            deletedRecordIDs: Array(deleted.values),
+            updatedStateData: Data("tok-\(seq)".utf8)
+        )
     }
 }

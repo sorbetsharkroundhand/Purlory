@@ -36,7 +36,7 @@ package actor KoreanSearchTokenizer {
         guard Self.containsHangul(text) else {
             return Self.fallbackTokens(in: text)
         }
-        if respectEnergyPolicy && isEnergyConstrained() {
+        if respectEnergyPolicy, isEnergyConstrained() {
             return Self.fallbackTokens(in: text)
         }
         guard let engine = ensureMorphology() else {
@@ -77,7 +77,8 @@ package actor KoreanSearchTokenizer {
         if !compounds.isEmpty {
             let compoundRanges = compounds.map(\.range.nsRange)
             selected = tokens.filter { token in
-                token.isCompoundPredicate || !compoundRanges.contains { NSIntersectionRange($0, token.range.nsRange).length > 0 }
+                token.isCompoundPredicate || !compoundRanges
+                    .contains { NSIntersectionRange($0, token.range.nsRange).length > 0 }
             }
         } else {
             selected = tokens
@@ -103,19 +104,19 @@ package actor KoreanSearchTokenizer {
         guard let resourcesURL else { return nil }
         let createdWorker = KoreanNativeWorker(resources: resourcesURL)
         let createdMorphology = KoreanMorphology(worker: createdWorker)
-        self.worker = createdWorker
-        self.morphology = createdMorphology
+        worker = createdWorker
+        morphology = createdMorphology
         return createdMorphology
     }
 
     package static func containsHangul(_ text: String) -> Bool {
         text.unicodeScalars.contains { scalar in
             let v = scalar.value
-            return (0xAC00...0xD7A3).contains(v)
-                || (0x1100...0x11FF).contains(v)
-                || (0x3130...0x318F).contains(v)
-                || (0xA960...0xA97F).contains(v)
-                || (0xD7B0...0xD7FF).contains(v)
+            return (0xAC00 ... 0xD7A3).contains(v)
+                || (0x1100 ... 0x11FF).contains(v)
+                || (0x3130 ... 0x318F).contains(v)
+                || (0xA960 ... 0xA97F).contains(v)
+                || (0xD7B0 ... 0xD7FF).contains(v)
         }
     }
 

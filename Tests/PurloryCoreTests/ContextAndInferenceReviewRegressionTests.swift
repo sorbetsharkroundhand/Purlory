@@ -8,7 +8,6 @@ import Foundation
 import XCTest
 
 final class ContextAndInferenceReviewRegressionTests: XCTestCase {
-
     // MARK: - F08: Duplicate scene contentHash in ContextAssembler
 
     func testF08_duplicateSceneHashesDoNotTrapInNormalAndFlashbackAssembly() {
@@ -25,30 +24,35 @@ final class ContextAndInferenceReviewRegressionTests: XCTestCase {
 
         let summaries: [String: String] = [
             dupHash: "비가 내리는 같은 장면 요약.",
-            lastHash: "날이 밝은 결말 요약.",
+            lastHash: "날이 밝은 결말 요약."
         ]
         let normalSceneSummaries: [String: KnowledgeSidecar.SceneSummary] = [
             dupHash: .init(
                 contentHash: dupHash, headingPath: ["장면"],
-                summary: "비가 내리는 같은 장면 요약.", title: "비 오는 창가"),
+                summary: "비가 내리는 같은 장면 요약.", title: "비 오는 창가"
+            ),
             lastHash: .init(
                 contentHash: lastHash, headingPath: ["결말"],
-                summary: "날이 밝은 결말 요약.", title: "새벽"),
+                summary: "날이 밝은 결말 요약.", title: "새벽"
+            )
         ]
         let flashbackSceneSummaries: [String: KnowledgeSidecar.SceneSummary] = [
             dupHash: .init(
                 contentHash: dupHash, headingPath: ["장면"],
-                summary: "비가 내리는 같은 장면 요약.", title: "비 오는 창가"),
+                summary: "비가 내리는 같은 장면 요약.", title: "비 오는 창가"
+            ),
             lastHash: .init(
                 contentHash: lastHash, headingPath: ["결말"],
-                summary: "날이 밝은 결말 요약.", title: "새벽", narrativeType: "회상"),
+                summary: "날이 밝은 결말 요약.", title: "새벽", narrativeType: "회상"
+            )
         ]
         let segments: [String: SceneSegmentation] = [
             lastHash: SceneSegmentation(segments: [
                 NarrativeSegment(
                     sceneHash: lastHash, localStart: 0, localEnd: 200,
                     startQuote: "마지막 장면에 이르렀다",
-                    layer: .flashback, depth: 1, subjectCharacter: "남편")
+                    layer: .flashback, depth: 1, subjectCharacter: "남편"
+                )
             ])
         ]
         let normalSnapshot = KnowledgeSnapshot(
@@ -70,7 +74,8 @@ final class ContextAndInferenceReviewRegressionTests: XCTestCase {
             ])
         )
         let document = DocumentContext(
-            title: "반복 장면 시험", kind: .novel, characters: [husband])
+            title: "반복 장면 시험", kind: .novel, characters: [husband]
+        )
 
         // 1) Normal discourse order assembly with duplicate prior scene hashes
         let normalCursorStart = outline.scenes[2].utf16Range.lowerBound
@@ -114,15 +119,15 @@ final class ContextAndInferenceReviewRegressionTests: XCTestCase {
 
     func testF09_workSummaryExcludedWhenFutureScenesExistUnlessPinned() {
         let body = """
-            # 1장
-            서연은 아침 일찍 도서관을 찾았다.
+        # 1장
+        서연은 아침 일찍 도서관을 찾았다.
 
-            # 2장
-            민준이 서연에게 오래된 편지를 건넸다.
+        # 2장
+        민준이 서연에게 오래된 편지를 건넸다.
 
-            # 3장
-            반전: 편지를 쓴 진범은 집사였다.
-            """
+        # 3장
+        반전: 편지를 쓴 진범은 집사였다.
+        """
         let outline = DocumentOutline.parse(body)
         let h1 = outline.scenes[0].contentHash
         let h2 = outline.scenes[1].contentHash
@@ -133,7 +138,7 @@ final class ContextAndInferenceReviewRegressionTests: XCTestCase {
             summariesByHash: [
                 h1: "서연이 도서관을 찾았다.",
                 h2: "민준이 편지를 건넸다.",
-                h3: "진범이 집사임이 밝혀졌다.",
+                h3: "진범이 집사임이 밝혀졌다."
             ],
             workSummary: "전체 줄거리: 반전으로 진범이 집사임이 밝혀진다."
         )
@@ -193,15 +198,15 @@ final class ContextAndInferenceReviewRegressionTests: XCTestCase {
 
     func testF09_flowEventsFromFutureScenesAreExcluded() {
         let body = """
-            # 1장
-            남편이 어린 시절의 골목을 떠올렸다.
+        # 1장
+        남편이 어린 시절의 골목을 떠올렸다.
 
-            # 2장
-            남편이 옛집 우물가를 회상했다.
+        # 2장
+        남편이 옛집 우물가를 회상했다.
 
-            # 3장
-            미래의 폭로: 남편이 비밀 금고를 열었다.
-            """
+        # 3장
+        미래의 폭로: 남편이 비밀 금고를 열었다.
+        """
         let outline = DocumentOutline.parse(body)
         let h1 = outline.scenes[0].contentHash
         let h2 = outline.scenes[1].contentHash
@@ -211,22 +216,26 @@ final class ContextAndInferenceReviewRegressionTests: XCTestCase {
         let e1 = StoryEvent(
             sceneHash: h1, participants: [husband.id],
             summary: "어린 시절 골목을 걸었다", importance: 3,
-            quote: "어린 시절의 골목을 떠올렸다")
+            quote: "어린 시절의 골목을 떠올렸다"
+        )
         let e2 = StoryEvent(
             sceneHash: h2, participants: [husband.id],
             summary: "우물가에서 물을 길었다", importance: 3,
-            quote: "옛집 우물가를 회상했다")
+            quote: "옛집 우물가를 회상했다"
+        )
         let futureEvent = StoryEvent(
             sceneHash: h3, participants: [husband.id],
             summary: "미래 폭로: 비밀 금고를 열었다", importance: 5,
-            quote: "비밀 금고를 열었다")
+            quote: "비밀 금고를 열었다"
+        )
 
         let segments: [String: SceneSegmentation] = [
             h2: SceneSegmentation(segments: [
                 NarrativeSegment(
                     sceneHash: h2, localStart: 0, localEnd: 200,
                     startQuote: "남편이 옛집 우물가를 회상했다",
-                    layer: .flashback, depth: 1, subjectCharacter: "남편")
+                    layer: .flashback, depth: 1, subjectCharacter: "남편"
+                )
             ])
         ]
         let snapshot = KnowledgeSnapshot(
@@ -238,11 +247,12 @@ final class ContextAndInferenceReviewRegressionTests: XCTestCase {
             characters: [husband],
             overrides: NarrativeOverrides([
                 NarrativeOverride(kind: .sceneType, key: h1, value: "회상"),
-                NarrativeOverride(kind: .sceneType, key: h2, value: "회상"),
+                NarrativeOverride(kind: .sceneType, key: h2, value: "회상")
             ])
         )
         let document = DocumentContext(
-            title: "회상 소설", kind: .novel, characters: [husband])
+            title: "회상 소설", kind: .novel, characters: [husband]
+        )
 
         let scene2Start = outline.scenes[1].utf16Range.lowerBound
         let prefix = "남편이 옛집 우물가를 회상했다."
@@ -265,10 +275,10 @@ final class ContextAndInferenceReviewRegressionTests: XCTestCase {
 
     func testF09_sceneCohabitantsAndCurrentSceneExcludeUnanchoredMidSceneItems() {
         let body = """
-            # 1장
-            서연은 조용한 거실에서 차를 마셨다.
-            한참 뒤 다락방에서 도윤이 갑자기 나타났다.
-            """
+        # 1장
+        서연은 조용한 거실에서 차를 마셨다.
+        한참 뒤 다락방에서 도윤이 갑자기 나타났다.
+        """
         let outline = DocumentOutline.parse(body)
         let h1 = outline.scenes[0].contentHash
         let seoyeon = CharacterCard(name: "서연")
@@ -301,7 +311,8 @@ final class ContextAndInferenceReviewRegressionTests: XCTestCase {
             characters: [seoyeon, doyoon]
         )
         let document = DocumentContext(
-            title: "밀실 소설", kind: .novel, characters: [seoyeon, doyoon])
+            title: "밀실 소설", kind: .novel, characters: [seoyeon, doyoon]
+        )
 
         // Mid-scene cursor right after the first sentence: Doyoon and the attic twist have not appeared yet.
         let prefix = "# 1장\n서연은 조용한 거실에서 차를 마셨다."
@@ -338,7 +349,8 @@ final class ContextAndInferenceReviewRegressionTests: XCTestCase {
     func testF26_wordBoundaryAndRawSuffixTrimmingPreserveEmojiAndHangulBoundaries() {
         let counterexample = "😀😀 a b"
         let trimmedCounterexample = ContextAssembler.wordBoundaryTrimmed(
-            counterexample, keepingFraction: 0.8)
+            counterexample, keepingFraction: 0.8
+        )
         XCTAssertEqual(trimmedCounterexample, "a b")
         XCTAssertFalse(trimmedCounterexample.contains("\u{FFFD}"))
 
@@ -359,7 +371,7 @@ final class ContextAndInferenceReviewRegressionTests: XCTestCase {
 
     // MARK: - F27: prefixStartUTF16 advances forward when front-trimming window
 
-    func testF27_frontTrimmingWindowAdvancesPrefixStartUTF16KeepingCursorInvariant() {
+    func testF27_frontTrimmingWindowAdvancesPrefixStartUTF16KeepingCursorInvariant() throws {
         let scene1 = "# 1장\n" + String(repeating: "앞장면 문장입니다. ", count: 30) + "\n"
         let scene2 = "# 2장\n" + String(repeating: "😀🎉현재장면 어절입니다. ", count: 30)
         let body = scene1 + scene2
@@ -384,7 +396,8 @@ final class ContextAndInferenceReviewRegressionTests: XCTestCase {
             characters: [seoyeon]
         )
         let document = DocumentContext(
-            title: "위치 불변 시험", kind: .novel, characters: [seoyeon])
+            title: "위치 불변 시험", kind: .novel, characters: [seoyeon]
+        )
 
         let prefixStart = 100
         let nsBody = body as NSString
@@ -404,7 +417,7 @@ final class ContextAndInferenceReviewRegressionTests: XCTestCase {
             tokenBudget: budget
         )
 
-        let retainedRange = try! XCTUnwrap(outcome.report.rawUTF16Range)
+        let retainedRange = try XCTUnwrap(outcome.report.rawUTF16Range)
         XCTAssertEqual(
             retainedRange.upperBound,
             expectedCursor,
@@ -470,17 +483,16 @@ final class ContextAndInferenceReviewRegressionTests: XCTestCase {
     // MARK: - F33: .instruct mode token budget enforcement
 
     func testF33_instructModeEnforcesTokenBudgetAndTrimsUnbrokenStrings() async throws {
-        let counter = TokenCounter(
-            { $0.utf16.count },
-            promptCost: { prompt in
-                switch prompt {
-                case .continuation(let text):
-                    return text.utf16.count
-                case .instruct(let system, let user):
-                    return system.utf16.count + user.utf16.count + 40
-                }
+        let counter = TokenCounter {
+            $0.utf16.count
+        } promptCost: { prompt in
+            switch prompt {
+            case .continuation(let text):
+                text.utf16.count
+            case .instruct(let system, let user):
+                system.utf16.count + user.utf16.count + 40
             }
-        )
+        }
 
         let unbrokenPrefix = String(repeating: "공백없는긴한국어문자열", count: 80)
         let document = DocumentContext(

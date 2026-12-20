@@ -1,6 +1,6 @@
 import AppKit
-import PurloryFoundation
 import PurloryDocumentEngine
+import PurloryFoundation
 import PurloryIntelligence
 
 extension BlockTextView {
@@ -17,18 +17,32 @@ extension BlockTextView {
             }
         }
     }
+
     var writingCommitDidChange: ((WritingEditorCommit) -> Void)? {
         get { writingProjectionCapture.commitDidChange }
         set { writingProjectionCapture.commitDidChange = newValue }
     }
+
     var writingCompositionDidChange: ((WritingDiagnosticRange?) -> Void)? {
         get { writingProjectionCapture.compositionDidChange }
         set { writingProjectionCapture.compositionDidChange = newValue }
     }
-    var writingNativeRevision: UInt64 { writingProjectionCapture.revision }
-    var serializationInvocationCount: Int { writingProjectionCapture.serializationInvocationCount }
-    var writingProjectionResetCount: Int { writingProjectionCapture.resetCount }
-    var writingProjectionLastInputUTF16: Int { writingProjectionCapture.lastInputUTF16 }
+
+    var writingNativeRevision: UInt64 {
+        writingProjectionCapture.revision
+    }
+
+    var serializationInvocationCount: Int {
+        writingProjectionCapture.serializationInvocationCount
+    }
+
+    var writingProjectionResetCount: Int {
+        writingProjectionCapture.resetCount
+    }
+
+    var writingProjectionLastInputUTF16: Int {
+        writingProjectionCapture.lastInputUTF16
+    }
 
     func writingDidLoad(_ source: String) {
         writingProjectionCapture.didLoad(source: source)
@@ -36,11 +50,16 @@ extension BlockTextView {
         writingProjectionCapture.beginInitialCollection()
         invalidateSerialCache()
         let canonical = serialize()
-        writingProjectionCapture.finishInitialCollection(original: source, canonical: canonical, nativeLength: textStorage?.length ?? 0)
+        writingProjectionCapture.finishInitialCollection(
+            original: source,
+            canonical: canonical,
+            nativeLength: textStorage?.length ?? 0
+        )
         writingProjectionCapture.sourceDidLoad?()
     }
 
-    func nativeRange(forSource range: WritingDiagnosticRange, revision: UInt64, expectedQuote: String? = nil) -> WritingDiagnosticRange? {
+    func nativeRange(forSource range: WritingDiagnosticRange, revision: UInt64,
+                     expectedQuote: String? = nil) -> WritingDiagnosticRange? {
         guard revision == writingNativeRevision, !hasMarkedText(),
               writingProjectionCapture.compositionDepth == 0,
               writingProjectionCapture.mappedRevision == revision,
@@ -50,7 +69,8 @@ extension BlockTextView {
               mapped.range.location >= 0, mapped.range.location <= storage.length,
               mapped.range.length >= 0, mapped.range.length <= storage.length - mapped.range.location,
               (storage.string as NSString).rangeOfComposedCharacterSequences(for: mapped.range) == mapped.range,
-              (storage.string as NSString).substring(with: mapped.range).utf16.elementsEqual(mapped.original.utf16) else { return nil }
+              (storage.string as NSString).substring(with: mapped.range).utf16.elementsEqual(mapped.original.utf16)
+        else { return nil }
         return WritingDiagnosticRange(mapped.range)
     }
 
@@ -75,15 +95,16 @@ extension BlockTextView {
     }
 }
 
-
 extension BlockTextView {
     /// No anchor search or document reload: the exact captured map is the only authority.
-    func applyWritingCorrection(_ correction: WritingCorrection, identity: ProjectRuntimeIdentity) -> WritingCorrectionResult {
+    func applyWritingCorrection(_ correction: WritingCorrection,
+                                identity: ProjectRuntimeIdentity) -> WritingCorrectionResult {
         if hasMarkedText() || writingProjectionCapture.compositionDepth > 0 { return .refused(reason: .composing) }
         let finding = correction.finding
         guard identity == writingRuntimeIdentityProvider?(), identity == finding.stamp.runtime,
               finding.stamp.nativeRevision == writingNativeRevision else { return .refused(reason: .stale) }
-        guard finding.diagnostic.alternatives.contains(where: { $0.utf16.elementsEqual(correction.replacement.utf16) }) else {
+        guard finding.diagnostic.alternatives.contains(where: { $0.utf16.elementsEqual(correction.replacement.utf16) })
+        else {
             return .refused(reason: .stale)
         }
         guard finding.sourceRanges.count == 1, let source = finding.sourceRanges.first,
@@ -95,17 +116,22 @@ extension BlockTextView {
               correction.hasPlainReplacement else {
             return .refused(reason: .formatting)
         }
-        guard let native = nativeRange(forSource: source, revision: finding.stamp.nativeRevision), let storage = textStorage,
-              (storage.string as NSString).substring(with: native.nsRange).utf16.elementsEqual(correction.expectedNative.utf16) else {
+        guard let native = nativeRange(forSource: source, revision: finding.stamp.nativeRevision),
+              let storage = textStorage,
+              (storage.string as NSString).substring(with: native.nsRange).utf16
+              .elementsEqual(correction.expectedNative.utf16) else {
             return .refused(reason: .unmapped)
         }
         let attributes = storage.attributes(at: native.location, effectiveRange: nil)
-        guard attributes[.attachment] == nil, attributes[.purloryMath] == nil, attributes[.purloryCode] == nil, attributes[.link] == nil else {
+        guard attributes[.attachment] == nil, attributes[.purloryMath] == nil, attributes[.purloryCode] == nil,
+              attributes[.link] == nil else {
             return .refused(reason: .formatting)
         }
         var uniform = true
         storage.enumerateAttributes(in: native.nsRange) { other, _, stop in
-            if !NSDictionary(dictionary: attributes).isEqual(NSDictionary(dictionary: other)) { uniform = false; stop.pointee = true }
+            if !NSDictionary(dictionary: attributes).isEqual(NSDictionary(dictionary: other)) { uniform = false
+                stop.pointee = true
+            }
         }
         guard uniform else { return .refused(reason: .formatting) }
         guard window != nil, allowsUndo, let undo = undoManager else { return .refused(reason: .stale) }
@@ -113,9 +139,13 @@ extension BlockTextView {
         breakUndoCoalescing()
         undo.beginUndoGrouping()
         guard shouldChangeText(in: native.nsRange, replacementString: correction.replacement) else {
-            undo.endUndoGrouping(); return .refused(reason: .unmapped)
+            undo.endUndoGrouping()
+            return .refused(reason: .unmapped)
         }
-        storage.replaceCharacters(in: native.nsRange, with: NSAttributedString(string: correction.replacement, attributes: attributes))
+        storage.replaceCharacters(
+            in: native.nsRange,
+            with: NSAttributedString(string: correction.replacement, attributes: attributes)
+        )
         setSelectedRange(NSRange(location: native.location + correction.replacement.utf16.count, length: 0))
         didChangeText()
         undo.setActionName("교정 적용")

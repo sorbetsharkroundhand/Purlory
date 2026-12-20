@@ -1,10 +1,10 @@
-import Observation
-import Combine
 import AppKit
+import Combine
 import Foundation
+import Observation
 import os
-import PurloryFoundation
 import PurloryDocumentEngine
+import PurloryFoundation
 import PurloryInference
 import PurloryIntelligence
 
@@ -15,23 +15,37 @@ import PurloryIntelligence
 public final class BackgroundIndexer {
     // Native consumers need synchronous value events before ownership changes.
     private let _snapshotEvents = CurrentValueSubject<KnowledgeSnapshot?, Never>(nil)
-    var snapshotChanges: AnyPublisher<KnowledgeSnapshot?, Never> { _snapshotEvents.eraseToAnyPublisher() }
-    private let _snapshotGenerationEvents = CurrentValueSubject<Int, Never>(0)
-    var snapshotGenerationChanges: AnyPublisher<Int, Never> { _snapshotGenerationEvents.eraseToAnyPublisher() }
-    private let _manualPhaseEvents = CurrentValueSubject<PassPhase, Never>(.idle)
-    var manualPhaseChanges: AnyPublisher<PassPhase, Never> { _manualPhaseEvents.eraseToAnyPublisher() }
-    private let _continuityCandidatesEvents = CurrentValueSubject<[ContinuityCandidate], Never>([])
-    var continuityCandidatesChanges: AnyPublisher<[ContinuityCandidate], Never> { _continuityCandidatesEvents.eraseToAnyPublisher() }
+    var snapshotChanges: AnyPublisher<KnowledgeSnapshot?, Never> {
+        _snapshotEvents.eraseToAnyPublisher()
+    }
 
+    private let _snapshotGenerationEvents = CurrentValueSubject<Int, Never>(0)
+    var snapshotGenerationChanges: AnyPublisher<Int, Never> {
+        _snapshotGenerationEvents.eraseToAnyPublisher()
+    }
+
+    private let _manualPhaseEvents = CurrentValueSubject<PassPhase, Never>(.idle)
+    var manualPhaseChanges: AnyPublisher<PassPhase, Never> {
+        _manualPhaseEvents.eraseToAnyPublisher()
+    }
+
+    private let _continuityCandidatesEvents = CurrentValueSubject<[ContinuityCandidate], Never>([])
+    var continuityCandidatesChanges: AnyPublisher<[ContinuityCandidate], Never> {
+        _continuityCandidatesEvents.eraseToAnyPublisher()
+    }
 
     /// 최신 지식 스냅샷 — `CompletionController.knowledgeProvider`가 pull한다.
-    public private(set) var snapshot: KnowledgeSnapshot? { willSet { _snapshotEvents.send(newValue) } }
+    public private(set) var snapshot: KnowledgeSnapshot? {
+        willSet { _snapshotEvents.send(newValue) }
+    }
+
     /// 진행 중 패스 표시 (툴바 칩 등 UI 관찰용 — 조용한 UI 원칙상 필수는 아니다).
     public private(set) var isIndexing = false
     /// Repeated idle preemption must not invalidate presentation readers.
     private func setIsIndexing(_ newValue: Bool) {
         if isIndexing != newValue { isIndexing = newValue }
     }
+
     /// 사용자 요청 패스("지금 읽기")의 단계 (#35) — 큐·진행(결정적 진행률)·취소·
     /// 차단(열/저전력)·완료/무변경을 UI가 구분해 보여준다. 자동 패스(유휴 트리거)
     /// 는 조용한 UI 원칙상 여기에 기록하지 않는다.
@@ -61,7 +75,10 @@ public final class BackgroundIndexer {
         }
     }
 
-    public private(set) var manualPhase: PassPhase = .idle { willSet { _manualPhaseEvents.send(newValue) } }
+    public private(set) var manualPhase: PassPhase = .idle {
+        willSet { _manualPhaseEvents.send(newValue) }
+    }
+
     /// 사용자 요청 패스의 소유권 토큰 — finish/cancel 가드 (#82와 같은 규약).
     @ObservationIgnored private var manualPassToken: Int?
     /// 시작 시점 스냅샷 세대 — "새로 읽은 것이 있나" 판정 기준.
@@ -73,7 +90,10 @@ public final class BackgroundIndexer {
     /// 스냅샷 세대 — 실제 발행마다 증가하는 싸구려 신분증 (#48). 지식 뷰들이
     /// 캐시 키로 쓴다: 스냅샷 전체 동등 비교(사건 수천 개 배열)를 매 패스
     /// 반복하는 대신 정수 비교로 "바뀌었나"를 판정한다.
-    public private(set) var snapshotGeneration = 0 { willSet { _snapshotGenerationEvents.send(newValue) } }
+    public private(set) var snapshotGeneration = 0 {
+        willSet { _snapshotGenerationEvents.send(newValue) }
+    }
+
     /// 인물 감지 후보 (M6, PLAN §7) — 감지는 자동, **등록은 사용자 확인**
     /// (CLAUDE.md §3). 바이블 팝오버가 전부 나열해 검토받는다 (M6-8).
     public private(set) var characterCandidates: [CharacterDetector.Candidate] = []
@@ -82,12 +102,15 @@ public final class BackgroundIndexer {
     /// 일관성 경고 (M7) — 스냅샷과 같은 주기로 갱신. **비침습**: 사이드바
     /// 배지·목록만, 본문엔 아무것도 긋지 않는다 (ConsistencyChecker 참조).
     public private(set) var warnings: [ConsistencyWarning] = []
-    public private(set) var continuityCandidates: [ContinuityCandidate] = [] { willSet { _continuityCandidatesEvents.send(newValue) } }
+    public private(set) var continuityCandidates: [ContinuityCandidate] = [] {
+        willSet { _continuityCandidatesEvents.send(newValue) }
+    }
 
     /// Identical findings do not invalidate warning readers.
     private func setWarnings(_ newValue: [ConsistencyWarning]) {
         if warnings != newValue { warnings = newValue }
     }
+
     private func setContinuityCandidates(_ newValue: [ContinuityCandidate]) {
         if continuityCandidates != newValue { continuityCandidates = newValue }
     }
@@ -120,7 +143,7 @@ public final class BackgroundIndexer {
     /// "타이핑 재개 → 예측이 엔진을 기다리는" 최악 지연을 결정한다 (짧게 유지).
     /// 씬 분할(docs/m6-scene-split.md)이 같은 값을 상한으로 쪼개므로, 이제
     /// `.prefix`는 안전망일 뿐 실제로 자르지 않는다 — 이해 범위 100%.
-    nonisolated public static let maxSceneCharacters = DocumentOutline.maxSegmentUTF16
+    public nonisolated static let maxSceneCharacters = DocumentOutline.maxSegmentUTF16
 
     /// 커서 위치 제공자 (ContentView가 배선) — 씬 분할 후 씬이 수십 개가
     /// 되므로, 깊은 패스는 **커서에서 가까운 씬부터** 이해한다. 6장을 쓰는
@@ -151,7 +174,9 @@ public final class BackgroundIndexer {
 
     private func cancelProfiles() {
         profileGeneration += 1
-        for task in profileTasks.values { task.cancel() }
+        for task in profileTasks.values {
+            task.cancel()
+        }
         profileTasks.removeAll()
     }
 
@@ -172,12 +197,14 @@ public final class BackgroundIndexer {
             prepareOriginalNameAnchors()
         }
     }
+
     public var originalNameAnchors: OriginalNameAnchorIndex? {
         guard let document = currentDocument(),
-            originalNamePreparation.scope == document.scope,
-            originalNamePreparation.runtimeIdentity == document.runtimeIdentity else { return nil }
+              originalNamePreparation.scope == document.scope,
+              originalNamePreparation.runtimeIdentity == document.runtimeIdentity else { return nil }
         return originalNamePreparation.index
     }
+
     @ObservationIgnored private var resignActiveObserver: NSObjectProtocol?
     @ObservationIgnored private var isShutDown = false
     @ObservationIgnored private var foregroundCompletionBusy = false
@@ -236,13 +263,16 @@ public final class BackgroundIndexer {
             armIdleTimers()
         }
     }
+
     private func prepareOriginalNameAnchors() {
-        guard !isShutDown, !memoryPressurePaused, originalNameAnchorsEnabled, let document = currentDocument(), document.isFiction else {
+        guard !isShutDown, !memoryPressurePaused, originalNameAnchorsEnabled, let document = currentDocument(),
+              document.isFiction else {
             originalNamePreparation.shutdown()
             return
         }
         originalNamePreparation.prepare(source: document.source, documentID: document.id,
-            scope: document.scope, runtimeIdentity: document.runtimeIdentity, characters: document.characters)
+                                        scope: document.scope, runtimeIdentity: document.runtimeIdentity,
+                                        characters: document.characters)
     }
 
     /// Knowledge-specific metadata stays in the reader adapter, outside ProjectSession.
@@ -251,7 +281,10 @@ public final class BackgroundIndexer {
         let scope: StoryMemoryScope
         let runtimeIdentity: ProjectRuntimeIdentity?
         let source: DocumentSource
-        var body: String { source.string }
+        var body: String {
+            source.string
+        }
+
         let isFiction: Bool
         let characters: [CharacterCard]
         let overrides: [NarrativeOverride]
@@ -261,7 +294,7 @@ public final class BackgroundIndexer {
 
     private func currentDocument() -> DocumentInput? {
         guard let document = documentProvider?(),
-            let writer = try? writerReader.read(document) else { return nil }
+              let writer = try? writerReader.read(document) else { return nil }
         let key = document.identity.key
         return DocumentInput(
             id: key.documentID.rawValue,
@@ -269,7 +302,8 @@ public final class BackgroundIndexer {
             runtimeIdentity: document.identity, source: document.source,
             isFiction: document.mode == .fiction,
             characters: writer.characters, overrides: writer.narrativeOverrides,
-            recorded: writer.recordedConversations, rejectedNames: writer.rejectedCharacterNames)
+            recorded: writer.recordedConversations, rejectedNames: writer.rejectedCharacterNames
+        )
     }
 
     @ObservationIgnored private var fastTimer: Task<Void, Never>?
@@ -283,6 +317,7 @@ public final class BackgroundIndexer {
         resetTask?.cancel()
         resetTask = nil
     }
+
     /// 패스 소유권 토큰 — 선점(새 noteChange·requestPass·전체 다시 읽기)마다
     /// 올라간다. 늦게 끝난 이전 작업은 자기 토큰이 현재와 같을 때만 상태를
     /// 건드린다 (이슈 #82).
@@ -292,18 +327,18 @@ public final class BackgroundIndexer {
     @ObservationIgnored public private(set) var passBodyHash: String?
     @ObservationIgnored public private(set) var passScope: StoryMemoryScope?
 
-    struct PassIdentity: Equatable, Sendable {
+    struct PassIdentity: Equatable {
         let scope: StoryMemoryScope
         let generation: Int
         let documentVersion: String
-        var runtimeIdentity: ProjectRuntimeIdentity? = nil
+        var runtimeIdentity: ProjectRuntimeIdentity?
     }
 
     /// 본문 지문 — 실행마다 달라지는 HashValue 대신 안정 해시 (이슈 #82).
     nonisolated static func contentFingerprint(_ body: String) -> String {
-        var h: UInt64 = 0xcbf2_9ce4_8422_2325
+        var h: UInt64 = 0xCBF2_9CE4_8422_2325
         for byte in body.utf8 {
-            h = (h ^ UInt64(byte)) &* 0x1000_0000_01b3
+            h = (h ^ UInt64(byte)) &* 0x1000_0000_01B3
         }
         return String(h, radix: 16)
     }
@@ -317,7 +352,8 @@ public final class BackgroundIndexer {
     /// 테스트 전용 — startPass의 소유권 장부(세대·문서·지문)만 재현해 토큰을 돌려준다.
     func _testBeginPassForOwnership(entryID: UUID, body: String) -> Int {
         let scope = StoryMemoryScope.legacy(
-            documentID: WritingDocumentID(rawValue: entryID))
+            documentID: WritingDocumentID(rawValue: entryID)
+        )
         return _testBeginPassForOwnership(scope: scope, body: body).generation
     }
 
@@ -332,7 +368,8 @@ public final class BackgroundIndexer {
         return PassIdentity(
             scope: scope, generation: passGeneration,
             documentVersion: Self.contentFingerprint(body),
-            runtimeIdentity: documentProvider?()?.identity)
+            runtimeIdentity: documentProvider?()?.identity
+        )
     }
 
     /// 테스트 전용 — 사용자 패스 단계를 소유권과 함께 심는다 (#35).
@@ -346,11 +383,11 @@ public final class BackgroundIndexer {
 
     /// 이 토큰의 패스가 아직 현재 소유자인가 — 작업 종료 시 핸들 정리 가드.
     func finishPass(token: Int) {
-        guard passGeneration == token else { return }  // 늦은 이전 작업 — 무시
+        guard passGeneration == token else { return } // 늦은 이전 작업 — 무시
         passTask = nil
         setIsIndexing(false)
         if manualPassToken == token {
-            manualPassToken = nil  // 소유권 해제 — 다음 요청을 받는다 (#35).
+            manualPassToken = nil // 소유권 해제 — 다음 요청을 받는다 (#35).
         }
     }
 
@@ -373,7 +410,7 @@ public final class BackgroundIndexer {
 
     private func owns(_ identity: PassIdentity) -> Bool {
         guard canPublish(identity),
-            let entry = currentDocument(), entry.id == identity.scope.documentID.rawValue
+              let entry = currentDocument(), entry.id == identity.scope.documentID.rawValue
         else { return false }
         return Self.contentFingerprint(entry.body) == identity.documentVersion
     }
@@ -411,7 +448,7 @@ public final class BackgroundIndexer {
         ) { _ in
             Task { @MainActor [weak self] in
                 guard let self, !self.isShutDown else { return }
-                self.startPass(deep: true)
+                startPass(deep: true)
             }
         }
     }
@@ -635,10 +672,10 @@ public final class BackgroundIndexer {
         hydrateTask = Task.detached(priority: .utility) { [weak self] in
             func clearActiveHydrate() async {
                 await MainActor.run { [weak self] in
-                    guard let self, self.hydrateGeneration == token else { return }
-                    self.hydrateTask = nil
-                    self.activeHydrateEntryID = nil
-                    self.activeHydrateForce = false
+                    guard let self, hydrateGeneration == token else { return }
+                    hydrateTask = nil
+                    activeHydrateEntryID = nil
+                    activeHydrateForce = false
                 }
             }
             // Repeated typing cancels preparation before any whole-source read. Load/recovery
@@ -649,7 +686,9 @@ public final class BackgroundIndexer {
                     return
                 }
             }
-            guard !Task.isCancelled else { await clearActiveHydrate(); return }
+            guard !Task.isCancelled else { await clearActiveHydrate()
+                return
+            }
             let body = source.string
             guard !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 await clearActiveHydrate()
@@ -661,11 +700,10 @@ public final class BackgroundIndexer {
                 return
             }
             let loadStart = CFAbsoluteTimeGetCurrent()
-            let sidecar: KnowledgeSidecar
-            if let prepared {
-                sidecar = prepared
+            let sidecar: KnowledgeSidecar = if let prepared {
+                prepared
             } else {
-                sidecar = await persistence.load(scope: scope)
+                await persistence.load(scope: scope)
             }
             guard !Task.isCancelled, sidecar.scope == scope else {
                 await clearActiveHydrate()
@@ -677,42 +715,50 @@ public final class BackgroundIndexer {
             let snapshot = Self.makeSnapshot(
                 entryID: entryID, scope: scope, outline: outline, sidecar: sidecar,
                 utterances: utterances, overrides: overrides, body: body,
-                characters: characters, recordedConversations: recorded)
+                characters: characters, recordedConversations: recorded
+            )
             let deriveMs = (CFAbsoluteTimeGetCurrent() - deriveStart) * 1000
             let metrics = Self.measure(
                 sidecar: sidecar, sceneCount: outline.scenes.count,
-                loadMs: loadMs, deriveMs: deriveMs)
+                loadMs: loadMs, deriveMs: deriveMs
+            )
             let warnings = ConsistencyChecker.check(
-                snapshot: snapshot, characters: characters, source: body)
-            let candidates = ContinuityCandidate.prepare(snapshot: snapshot, warnings: warnings, scope: scope, source: body)
+                snapshot: snapshot, characters: characters, source: body
+            )
+            let candidates = ContinuityCandidate.prepare(
+                snapshot: snapshot,
+                warnings: warnings,
+                scope: scope,
+                source: body
+            )
             await MainActor.run { [weak self] in
                 guard let self, !self.isShutDown else { return }
                 // 늦은 이전 hydrate는 현재 문서에만, 자기 토큰이 유효할 때만 (#82).
-                guard self.hydrateGeneration == token else { return }
-                self.hydrateTask = nil
-                self.activeHydrateEntryID = nil
-                self.activeHydrateForce = false
-                guard let current = self.currentDocument(), current.id == entryID,
-                    current.scope == scope, current.runtimeIdentity == runtimeIdentity,
-                    current.source.isSameVersion(as: source) || current.body == body
+                guard hydrateGeneration == token else { return }
+                hydrateTask = nil
+                activeHydrateEntryID = nil
+                activeHydrateForce = false
+                guard let current = currentDocument(), current.id == entryID,
+                      current.scope == scope, current.runtimeIdentity == runtimeIdentity,
+                      current.source.isSameVersion(as: source) || current.body == body
                 else { return }
                 // 그 사이 진짜 패스가 이 문서 걸 발행했다면 그쪽이 더 최신이다.
                 guard force || self.snapshot?.storyMemory?.scope != scope
-                    || self.snapshotRuntimeIdentity != runtimeIdentity
+                    || snapshotRuntimeIdentity != runtimeIdentity
                 else { return }
-                if runtimeIdentity != nil { self.preparedProjectSidecar = sidecar }
-                self.setContinuityCandidates([])
-                self.snapshotRuntimeIdentity = runtimeIdentity
+                if runtimeIdentity != nil { preparedProjectSidecar = sidecar }
+                setContinuityCandidates([])
+                snapshotRuntimeIdentity = runtimeIdentity
                 self.snapshot = snapshot
-                self.setWarnings(warnings)
-                self.setContinuityCandidates(candidates)
-                self.snapshotGeneration += 1
+                setWarnings(warnings)
+                setContinuityCandidates(candidates)
+                snapshotGeneration += 1
                 if self.metrics != metrics { self.metrics = metrics }
             }
         }
     }
 
-    /// 사이드카 크기·지연 측정 (요구사항 §33) — 발행 주기마다 갱신되는 개발 지표.
+    // 사이드카 크기·지연 측정 (요구사항 §33) — 발행 주기마다 갱신되는 개발 지표.
 
     /// 사용자 수정 반영 재조립 — EntryStore.narrativeOverridesDidChange가 부른다.
     /// LLM 없이 사이드카 + 새 오버라이드로 스냅샷만 다시 만든다.
@@ -741,7 +787,7 @@ public final class BackgroundIndexer {
         beginManualPhase()
         startPass(deep: true, userInitiated: true)
         if passTask != nil {
-            manualPassToken = passGeneration  // startPass가 방금 올린 토큰 (#35)
+            manualPassToken = passGeneration // startPass가 방금 올린 토큰 (#35)
         } else {
             manualPhase = .idle
         }
@@ -777,7 +823,7 @@ public final class BackgroundIndexer {
         guard manualPassToken == identity.generation, owns(identity) else { return }
         switch manualPhase {
         case .blocked, .cancelled:
-            return  // 이미 의미 있는 상태 — 유지.
+            return // 이미 의미 있는 상태 — 유지.
         default:
             break
         }
@@ -845,49 +891,49 @@ public final class BackgroundIndexer {
                     }
                 }
             }
-            let previous = await self.sidecarPersistence.load(scope: scope)
+            let previous = await sidecarPersistence.load(scope: scope)
             guard !Task.isCancelled else { return }
-            guard !self.isShutDown, !self.memoryPressurePaused,
-                self.passGeneration == resetToken,
-                let current = self.currentDocument(), current.scope == scope,
-                current.id == entryID, current.runtimeIdentity == runtimeIdentity,
-                Self.contentFingerprint(current.body) == documentVersion
+            guard !isShutDown, !memoryPressurePaused,
+                  passGeneration == resetToken,
+                  let current = currentDocument(), current.scope == scope,
+                  current.id == entryID, current.runtimeIdentity == runtimeIdentity,
+                  Self.contentFingerprint(current.body) == documentVersion
             else { return }
             do {
-                let fresh = try await self.sidecarPersistence.replaceWithFresh(
-                    scope: scope, generation: previous.generation + 1)
-                if !self.isShutDown, self.passGeneration == resetToken,
-                    self.currentDocument()?.runtimeIdentity == runtimeIdentity,
-                    runtimeIdentity != nil
-                {
-                    self.preparedProjectSidecar = fresh
+                let fresh = try await sidecarPersistence.replaceWithFresh(
+                    scope: scope, generation: previous.generation + 1
+                )
+                if !isShutDown, passGeneration == resetToken,
+                   currentDocument()?.runtimeIdentity == runtimeIdentity,
+                   runtimeIdentity != nil {
+                    preparedProjectSidecar = fresh
                 }
             } catch {
-                guard !Task.isCancelled, !self.isShutDown, !self.memoryPressurePaused,
-                    self.passGeneration == resetToken,
-                    let current = self.currentDocument(), current.scope == scope,
-                    current.runtimeIdentity == runtimeIdentity,
-                    Self.contentFingerprint(current.body) == documentVersion
+                guard !Task.isCancelled, !isShutDown, !memoryPressurePaused,
+                      passGeneration == resetToken,
+                      let current = currentDocument(), current.scope == scope,
+                      current.runtimeIdentity == runtimeIdentity,
+                      Self.contentFingerprint(current.body) == documentVersion
                 else { return }
-                self.resetTask = nil
-                self.manualPassToken = nil
-                self.setTransientPhase(.stalled(message: "파생 지식을 초기화하지 못했어요"))
+                resetTask = nil
+                manualPassToken = nil
+                setTransientPhase(.stalled(message: "파생 지식을 초기화하지 못했어요"))
                 return
             }
             guard !Task.isCancelled else { return }
-            guard !self.isShutDown, !self.memoryPressurePaused,
-                self.passGeneration == resetToken,
-                let current = self.currentDocument(), current.scope == scope,
-                current.id == entryID, current.runtimeIdentity == runtimeIdentity,
-                Self.contentFingerprint(current.body) == documentVersion
+            guard !isShutDown, !memoryPressurePaused,
+                  passGeneration == resetToken,
+                  let current = currentDocument(), current.scope == scope,
+                  current.id == entryID, current.runtimeIdentity == runtimeIdentity,
+                  Self.contentFingerprint(current.body) == documentVersion
             else { return }
-            self.resetTask = nil
-            self.startPass(deep: true, userInitiated: true)
-            if self.passTask != nil {
-                self.manualPassToken = self.passGeneration
+            resetTask = nil
+            startPass(deep: true, userInitiated: true)
+            if passTask != nil {
+                manualPassToken = passGeneration
             } else {
-                self.manualPassToken = nil
-                if case .queued = self.manualPhase { self.manualPhase = .idle }
+                manualPassToken = nil
+                if case .queued = manualPhase { manualPhase = .idle }
             }
         }
     }
@@ -900,7 +946,7 @@ public final class BackgroundIndexer {
             }
             return
         }
-        guard passTask == nil, resetTask == nil else { return }  // 이미 도는 중 — 중복 금지
+        guard passTask == nil, resetTask == nil else { return } // 이미 도는 중 — 중복 금지
         // 자동완성이 꺼져 있으면 지식도 만들지 않는다 — 백그라운드 이해가
         // 대용량 모델 다운로드를 유발해서는 안 된다 (폴더 명명과 같은 규칙).
         // 단 사용자 명시 요청(requestPass)은 예외 — 누른 것이 곧 동의다.
@@ -923,7 +969,8 @@ public final class BackgroundIndexer {
                 [card.name] + card.aliases.split(separator: ",").map {
                     $0.trimmingCharacters(in: .whitespaces)
                 }
-            }.filter { !$0.isEmpty })
+            }.filter { !$0.isEmpty }
+        )
         let rejectedNames = Set(entry.rejectedNames)
         let overrides = entry.overrides
         let recorded = entry.recorded
@@ -938,7 +985,8 @@ public final class BackgroundIndexer {
         passScope = scope
         let identity = PassIdentity(
             scope: scope, generation: token, documentVersion: bodyHash,
-            runtimeIdentity: entry.runtimeIdentity)
+            runtimeIdentity: entry.runtimeIdentity
+        )
         let persistence = sidecarPersistence
         let gateStateProvider = _testGateStateProvider
         // 파싱·디스크 IO·프롬프트 준비를 메인에서 떼어낸다 — 생성 자체는 엔진
@@ -952,11 +1000,14 @@ public final class BackgroundIndexer {
             let outline = DocumentOutline.parse(body)
             let candidates = CharacterDetector.detect(
                 body: body, outline: outline,
-                known: knownNames, rejected: rejectedNames)
+                known: knownNames, rejected: rejectedNames
+            )
             var superseded = false
             await MainActor.run {
                 // 늦은 이전 작업은 후보 발표조차 하지 않는다 (#82).
-                guard owned() else { superseded = true; return }
+                guard owned() else { superseded = true
+                    return
+                }
                 if self.characterCandidates != candidates {
                     self.characterCandidates = candidates
                 }
@@ -979,8 +1030,14 @@ public final class BackgroundIndexer {
             ) { snapshot in
                 // Run consistency checks off the main thread using liveCharacters (including auto-registered cards).
                 let warnings = ConsistencyChecker.check(
-                    snapshot: snapshot, characters: liveCharacters, source: body)
-                let candidates = ContinuityCandidate.prepare(snapshot: snapshot, warnings: warnings, scope: identity.scope, source: body)
+                    snapshot: snapshot, characters: liveCharacters, source: body
+                )
+                let candidates = ContinuityCandidate.prepare(
+                    snapshot: snapshot,
+                    warnings: warnings,
+                    scope: identity.scope,
+                    source: body
+                )
                 await MainActor.run {
                     guard self.owns(identity) else { return }
                     self.setContinuityCandidates([])
@@ -1015,7 +1072,8 @@ public final class BackgroundIndexer {
                 guard await MainActor.run(body: { owned() }) else { return false }
                 do {
                     try await persistence.save(
-                        candidate, pruningTo: liveHashes, scope: scope)
+                        candidate, pruningTo: liveHashes, scope: scope
+                    )
                 } catch {
                     return false
                 }
@@ -1027,9 +1085,8 @@ public final class BackgroundIndexer {
             }
             await MainActor.run {
                 if let reason = blockedReasonBox.withLock({ $0 }),
-                    self.manualPassToken == token, self.owns(identity),
-                    self.manualPhase != .blocked(reason: reason)
-                {
+                   self.manualPassToken == token, self.owns(identity),
+                   self.manualPhase != .blocked(reason: reason) {
                     self.manualPhase = .blocked(reason: reason)
                 }
                 self.finishManualPhase(identity: identity)
@@ -1049,8 +1106,10 @@ public final class BackgroundIndexer {
         guard let snapshot = session.selectedDocumentSnapshot, snapshot.identity == identity else { return }
         let card = CharacterCard(
             name: candidate.name,
-            aliases: candidate.aliasForms.joined(separator: ", "))
-        guard (try? ProjectWriterEditing.perform(.character(card), in: session, identity: identity)) != nil else { return }
+            aliases: candidate.aliasForms.joined(separator: ", ")
+        )
+        guard (try? ProjectWriterEditing.perform(.character(card), in: session, identity: identity)) != nil
+        else { return }
         characterCandidates.removeAll { $0.name == candidate.name }
         profileInBackground(card: card, name: candidate.name, body: snapshot.body, session: session, identity: identity)
     }
@@ -1063,8 +1122,11 @@ public final class BackgroundIndexer {
     ) {
         guard let snapshot = session.selectedDocumentSnapshot, snapshot.identity == identity else { return }
         let docID = identity.key.documentID
-        guard let writer = try? WriterDocumentData.decode(snapshot.userData[WriterDocumentData.key(for: docID)], documentID: docID),
-              var owner = writer.characters.first(where: { $0.name == ownerName }) else { return }
+        guard let writer = try? WriterDocumentData.decode(
+            snapshot.userData[WriterDocumentData.key(for: docID)],
+            documentID: docID
+        ),
+            var owner = writer.characters.first(where: { $0.name == ownerName }) else { return }
         var aliases = owner.aliases.split(separator: ",")
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
@@ -1072,7 +1134,8 @@ public final class BackgroundIndexer {
             aliases.append(form)
         }
         owner.aliases = aliases.joined(separator: ", ")
-        guard (try? ProjectWriterEditing.perform(.character(owner), in: session, identity: identity)) != nil else { return }
+        guard (try? ProjectWriterEditing.perform(.character(owner), in: session, identity: identity)) != nil
+        else { return }
         characterCandidates.removeAll { $0.name == candidate.name }
     }
 
@@ -1081,7 +1144,8 @@ public final class BackgroundIndexer {
         in session: ProjectSession,
         identity: ProjectRuntimeIdentity
     ) {
-        guard (try? ProjectWriterEditing.perform(.rejectName(candidate.name), in: session, identity: identity)) != nil else { return }
+        guard (try? ProjectWriterEditing.perform(.rejectName(candidate.name), in: session, identity: identity)) != nil
+        else { return }
         characterCandidates.removeAll { $0.name == candidate.name }
     }
 
@@ -1100,20 +1164,23 @@ public final class BackgroundIndexer {
             guard !Task.isCancelled else { return }
             let note = await KnowledgeAnalysisPipeline.profileCharacter(
                 named: name, in: body,
-                engine: engine, parameters: parameters)
+                engine: engine, parameters: parameters
+            )
             guard !Task.isCancelled, let note, let session, let self,
-                  !self.isShutDown, !self.memoryPressurePaused, self.profileGeneration == generation,
+                  !self.isShutDown, !self.memoryPressurePaused, profileGeneration == generation,
                   let currentSnapshot = session.selectedDocumentSnapshot,
                   currentSnapshot.identity == identity else { return }
             let docID = identity.key.documentID
-            guard let writer = try? WriterDocumentData.decode(currentSnapshot.userData[WriterDocumentData.key(for: docID)], documentID: docID),
-                  var current = writer.characters.first(where: { $0.id == card.id }),
-                  current.note.isEmpty, current.locked != true else { return }
+            guard let writer = try? WriterDocumentData.decode(
+                currentSnapshot.userData[WriterDocumentData.key(for: docID)],
+                documentID: docID
+            ),
+                var current = writer.characters.first(where: { $0.id == card.id }),
+                current.note.isEmpty, current.locked != true else { return }
             current.note = note
             try? ProjectWriterEditing.perform(.character(current), in: session, identity: identity)
         }
     }
-
 
     // MARK: - Detached Pipeline & Snapshot Facade
 
@@ -1125,8 +1192,8 @@ public final class BackgroundIndexer {
         public var location: String?
     }
 
-    nonisolated public enum RollupLevel { case chapter, work }
-    nonisolated public static let maxSummaryCharacters = 160
+    public nonisolated enum RollupLevel { case chapter, work }
+    public nonisolated static let maxSummaryCharacters = 160
 
     nonisolated static func runPass(
         deep: Bool,
@@ -1159,13 +1226,13 @@ public final class BackgroundIndexer {
         )
     }
 
-    nonisolated public static func analyzeScene(
+    public nonisolated static func analyzeScene(
         _ text: String, engine: CompletionEngine, parameters: CompletionParameters
     ) async -> SceneAnalysis? {
         await KnowledgeAnalysisPipeline.analyzeScene(text, engine: engine, parameters: parameters)
     }
 
-    nonisolated public static func summarizeScene(
+    public nonisolated static func summarizeScene(
         _ text: String, engine: CompletionEngine, parameters: CompletionParameters
     ) async -> String? {
         await KnowledgeAnalysisPipeline.summarizeScene(text, engine: engine, parameters: parameters)
@@ -1175,38 +1242,42 @@ public final class BackgroundIndexer {
         KnowledgeAnalysisPipeline.parseSceneAnalysis(output)
     }
 
-    nonisolated public static func extractInsights(
+    public nonisolated static func extractInsights(
         _ text: String, sceneHash: String, characters: [CharacterCard],
         engine: CompletionEngine, parameters: CompletionParameters
     ) async -> SceneInsights? {
         await KnowledgeAnalysisPipeline.extractInsights(
-            text, sceneHash: sceneHash, characters: characters, engine: engine, parameters: parameters)
+            text, sceneHash: sceneHash, characters: characters, engine: engine, parameters: parameters
+        )
     }
 
-    nonisolated public static func analyzeSegments(
+    public nonisolated static func analyzeSegments(
         _ text: String, sceneHash: String,
         engine: CompletionEngine, parameters: CompletionParameters
     ) async -> [NarrativeSegment]? {
         await KnowledgeAnalysisPipeline.analyzeSegments(
-            text, sceneHash: sceneHash, engine: engine, parameters: parameters)
+            text, sceneHash: sceneHash, engine: engine, parameters: parameters
+        )
     }
 
-    nonisolated public static func analyzeEventGraph(
+    public nonisolated static func analyzeEventGraph(
         events: [StoryEvent], characters: [CharacterCard],
         engine: CompletionEngine, parameters: CompletionParameters
     ) async -> EventGraphParser.Result? {
         await KnowledgeAnalysisPipeline.analyzeEventGraph(
-            events: events, characters: characters, engine: engine, parameters: parameters)
+            events: events, characters: characters, engine: engine, parameters: parameters
+        )
     }
 
-    nonisolated public static func analyzePlotThreads(
+    public nonisolated static func analyzePlotThreads(
         events: [StoryEvent], characters: [CharacterCard],
         causalLinks: [CausalLink],
         engine: CompletionEngine, parameters: CompletionParameters
     ) async -> [PlotThread]? {
         await KnowledgeAnalysisPipeline.analyzePlotThreads(
             events: events, characters: characters, causalLinks: causalLinks,
-            engine: engine, parameters: parameters)
+            engine: engine, parameters: parameters
+        )
     }
 
     nonisolated static func uniqueEventsForAnalysis(
@@ -1219,31 +1290,35 @@ public final class BackgroundIndexer {
         sidecar: inout KnowledgeSidecar, uniqueEventCount: Int
     ) -> Bool {
         KnowledgeAnalysisPipeline.clearAnalysesBelowThreshold(
-            sidecar: &sidecar, uniqueEventCount: uniqueEventCount)
+            sidecar: &sidecar, uniqueEventCount: uniqueEventCount
+        )
     }
 
-    nonisolated public static func analyzeConversation(
+    public nonisolated static func analyzeConversation(
         _ text: String, contentHash: String,
         engine: CompletionEngine, parameters: CompletionParameters
     ) async -> ConversationMeta? {
         await KnowledgeAnalysisPipeline.analyzeConversation(
-            text, contentHash: contentHash, engine: engine, parameters: parameters)
+            text, contentHash: contentHash, engine: engine, parameters: parameters
+        )
     }
 
-    nonisolated public static func extractEvents(
+    public nonisolated static func extractEvents(
         _ text: String, sceneHash: String, characters: [CharacterCard],
         engine: CompletionEngine, parameters: CompletionParameters
     ) async -> [StoryEvent]? {
         await KnowledgeAnalysisPipeline.extractEvents(
-            text, sceneHash: sceneHash, characters: characters, engine: engine, parameters: parameters)
+            text, sceneHash: sceneHash, characters: characters, engine: engine, parameters: parameters
+        )
     }
 
-    nonisolated public static func rollup(
+    public nonisolated static func rollup(
         _ summaries: [String], level: RollupLevel,
         engine: CompletionEngine, parameters: CompletionParameters
     ) async -> String? {
         await KnowledgeAnalysisPipeline.rollup(
-            summaries, level: level, engine: engine, parameters: parameters)
+            summaries, level: level, engine: engine, parameters: parameters
+        )
     }
 
     nonisolated static func measure(
@@ -1252,7 +1327,8 @@ public final class BackgroundIndexer {
     ) -> KnowledgeMetrics {
         KnowledgeSnapshotAssembler.measure(
             sidecar: sidecar, sceneCount: sceneCount,
-            loadMs: loadMs, deriveMs: deriveMs, saveMs: saveMs)
+            loadMs: loadMs, deriveMs: deriveMs, saveMs: saveMs
+        )
     }
 
     nonisolated static func distance(from scene: DocumentOutline.Scene, to caret: Int) -> Int {
@@ -1263,14 +1339,16 @@ public final class BackgroundIndexer {
         deep: Bool, thermalState: ProcessInfo.ThermalState, lowPowerModeEnabled: Bool
     ) -> Bool {
         KnowledgeSnapshotAssembler.gateAllows(
-            deep: deep, thermalState: thermalState, lowPowerModeEnabled: lowPowerModeEnabled)
+            deep: deep, thermalState: thermalState, lowPowerModeEnabled: lowPowerModeEnabled
+        )
     }
 
     nonisolated static func gateBlockReason(
         deep: Bool, thermalState: ProcessInfo.ThermalState, lowPowerModeEnabled: Bool
     ) -> String? {
         KnowledgeSnapshotAssembler.gateBlockReason(
-            deep: deep, thermalState: thermalState, lowPowerModeEnabled: lowPowerModeEnabled)
+            deep: deep, thermalState: thermalState, lowPowerModeEnabled: lowPowerModeEnabled
+        )
     }
 
     nonisolated static func makeSnapshot(
@@ -1283,6 +1361,7 @@ public final class BackgroundIndexer {
         KnowledgeSnapshotAssembler.makeSnapshot(
             entryID: entryID, scope: scope, outline: outline, sidecar: sidecar,
             utterances: utterances, overrides: overrides, body: body,
-            characters: characters, recordedConversations: recordedConversations)
+            characters: characters, recordedConversations: recordedConversations
+        )
     }
 }

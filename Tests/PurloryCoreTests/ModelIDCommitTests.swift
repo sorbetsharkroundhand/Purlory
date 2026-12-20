@@ -1,16 +1,14 @@
+@testable import PurloryCore
 @testable import PurloryIntelligence
 @_spi(Benchmark) @testable import PurloryInference
-import XCTest
-
-@testable import PurloryCore
 @testable import PurloryWorkspaceUI
+import XCTest
 
 /// 모델 ID 커밋 경계 검증 (이슈 #25 / #65 H2).
 ///
 /// 계약: TextField는 초안만 편집하고, `namespace/model` 형식을 통과한 값만
 /// changeModel로 간다 — 불완전한 입력이 취소·다운로드·preload를 시작하지 않는다.
 final class ModelIDCommitTests: XCTestCase {
-
     func test정상ID는공백제거후통과한다() throws {
         let id = try XCTUnwrap(try? ModelIDCommit.validate("  mlx-community/Qwen2.5-1.5B  ").get())
         XCTAssertEqual(id, "mlx-community/Qwen2.5-1.5B")

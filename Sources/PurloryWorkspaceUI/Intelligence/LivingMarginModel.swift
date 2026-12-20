@@ -1,7 +1,7 @@
 import Combine
 import Foundation
-import PurloryFoundation
 import PurloryDocumentEngine
+import PurloryFoundation
 import PurloryIntelligence
 
 /// Pure presentation gate shared by the docked view and future Review consumers.
@@ -34,12 +34,12 @@ public enum LivingMarginPolicy {
     ) -> [MarginInsight] {
         let eligible = insights.enumerated().compactMap { index, insight -> Candidate? in
             guard !dismissedIDs.contains(insight.id),
-                supports(insight.kind, in: mode),
-                !insight.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                !insight.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                !insight.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                confidenceAllowsPresentation(insight.confidence),
-                insight.kind != .continuity || !insight.evidence.isEmpty
+                  supports(insight.kind, in: mode),
+                  !insight.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  !insight.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  !insight.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  confidenceAllowsPresentation(insight.confidence),
+                  insight.kind != .continuity || !insight.evidence.isEmpty
             else { return nil }
             return Candidate(insight: insight, originalIndex: index)
         }
@@ -95,10 +95,12 @@ public enum LivingMarginPolicy {
         var selected = candidateConfidence > existingConfidence ? candidate : existing
         selected.insight.evidence = stableUnique(
             existing.insight.evidence + candidate.insight.evidence,
-            key: { $0 })
+            key: { $0 }
+        )
         selected.insight.actions = stableUnique(
             existing.insight.actions + candidate.insight.actions,
-            key: { $0.id })
+            key: { $0.id }
+        )
         selected.originalIndex = min(candidate.originalIndex, existing.originalIndex)
         return selected
     }
@@ -152,9 +154,9 @@ public final class LivingMarginModel: ObservableObject {
         dismissedIDs: Set<String> = []
     ) {
         self.insights = insights
-        self.otherProducerInsights = insights
+        otherProducerInsights = insights
         self.dismissedIDs = dismissedIDs
-        self.activeDocumentKey = nil
+        activeDocumentKey = nil
     }
 
     public init(
@@ -163,7 +165,7 @@ public final class LivingMarginModel: ObservableObject {
         activeDocumentKey: ProjectDocumentKey?
     ) {
         self.insights = insights
-        self.otherProducerInsights = insights
+        otherProducerInsights = insights
         self.dismissedIDs = dismissedIDs
         self.activeDocumentKey = activeDocumentKey
     }
@@ -175,7 +177,7 @@ public final class LivingMarginModel: ObservableObject {
         guard let documentKey else {
             otherProducerInsights.removeAll()
             writingQualityInsights.removeAll()
-            self.insights = []
+            insights = []
             return
         }
         if previousKey != nil {
@@ -191,7 +193,7 @@ public final class LivingMarginModel: ObservableObject {
                 return docID != documentKey.documentID
             }
         }
-        self.insights = otherProducerInsights + writingQualityInsights
+        insights = otherProducerInsights + writingQualityInsights
     }
 
     public func prepend(_ insight: MarginInsight, for documentKey: ProjectDocumentKey? = nil) {
@@ -202,7 +204,7 @@ public final class LivingMarginModel: ObservableObject {
         guard !qualityIDs.contains(insight.id) else { return }
         otherProducerInsights.removeAll { $0.id == insight.id }
         otherProducerInsights.insert(insight, at: 0)
-        self.insights = otherProducerInsights + writingQualityInsights
+        insights = otherProducerInsights + writingQualityInsights
     }
 
     public func insert(_ insight: MarginInsight, for documentKey: ProjectDocumentKey? = nil) {

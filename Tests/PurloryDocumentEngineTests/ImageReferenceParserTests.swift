@@ -1,13 +1,11 @@
-import XCTest
-@testable import PurloryFoundation
 @testable import PurloryDocumentEngine
-
+@testable import PurloryFoundation
+import XCTest
 
 /// 이미지 참조 파서 회귀 (이슈 #12) — CommonMark spec §592–616의 이미지
 /// 사례를 코퍼스로 쓴다. 옛 한 줄 정규식이 놓치던 angle destination·공백·
 /// 균형 괄호·title 세 형식·reference 정의가 전부 여기 고정된다.
 final class ImageReferenceParserTests: XCTestCase {
-
     private func parse(
         _ line: String, definitions: [String: ImageReferenceParser.Definition] = [:]
     ) -> ImageReference? {
@@ -89,15 +87,15 @@ final class ImageReferenceParserTests: XCTestCase {
         XCTAssertNil(parse("![a][없는라벨]", definitions: defs))
     }
 
-    func test문서에서참조정의를수집한다() throws {
+    func test문서에서참조정의를수집한다() {
         let doc = """
-            # 머리말
+        # 머리말
 
-            [ref1]: images/one.png "하나"
-              [ref-2]: <images/two word.png>
+        [ref1]: images/one.png "하나"
+          [ref-2]: <images/two word.png>
 
-            본문 ![그림][ref1]
-            """
+        본문 ![그림][ref1]
+        """
         let defs = ImageReferenceParser.collectDefinitions(in: doc)
         XCTAssertEqual(defs["ref1"]?.destinationRaw, "images/one.png")
         XCTAssertEqual(defs["ref1"]?.title, "하나")
@@ -106,7 +104,7 @@ final class ImageReferenceParserTests: XCTestCase {
 
     // MARK: - source 유형 분류
 
-    func test소스유형분류() throws {
+    func test소스유형분류() {
         func kind(_ raw: String) -> ImageSourceKind {
             ImageReferenceParser.classify(raw)
         }

@@ -1,6 +1,6 @@
 import Foundation
-import XCTest
 @testable import PurloryFoundation
+import XCTest
 
 final class DocumentSourceTests: XCTestCase {
     func testSnapshotsPreserveExactUnicodeAndLineEndings() throws {
@@ -18,9 +18,13 @@ final class DocumentSourceTests: XCTestCase {
 
     func testInvalidAndSurrogateInteriorEditsAreRejectedWithoutChangingSource() throws {
         let source = DocumentSource("a😀z")
-        for range in [NSRange(location: -1, length: 0), NSRange(location: 9, length: 0),
-                      NSRange(location: 1, length: Int.max), NSRange(location: 2, length: 0),
-                      NSRange(location: 1, length: 1)] {
+        for range in [
+            NSRange(location: -1, length: 0),
+            NSRange(location: 9, length: 0),
+            NSRange(location: 1, length: Int.max),
+            NSRange(location: 2, length: 0),
+            NSRange(location: 1, length: 1)
+        ] {
             XCTAssertThrowsError(try source.replacing(range, with: "x"))
         }
         XCTAssertEqual(source.string, "a😀z")
@@ -28,9 +32,9 @@ final class DocumentSourceTests: XCTestCase {
     }
 
     func testLocalEditsShareSnapshotsWithoutMaterializingTheDocument() throws {
-        let source = DocumentSource(chunks: (0..<20_000).map { "line \($0)\n" })
+        let source = DocumentSource(chunks: (0 ..< 20000).map { "line \($0)\n" })
         let first = try source.replacingChunk(at: 3, with: "changed\n")
-        let second = try first.replacingChunk(at: 19_998, with: "last change\n")
+        let second = try first.replacingChunk(at: 19998, with: "last change\n")
         XCTAssertLessThan(first.lastMutationVisits, 256)
         XCTAssertLessThan(second.lastMutationVisits, 256)
         XCTAssertEqual(source.materializationCount, 0)
@@ -51,11 +55,12 @@ final class DocumentSourceTests: XCTestCase {
         var oracle = source.string
         var seed: UInt64 = 31
         let insertions = ["", "x", "한", "\r\n", "e\u{301}", "😀", "👩🏽‍💻"]
-        for step in 0..<400 {
-            seed = seed &* 6364136223846793005 &+ 1
+        for step in 0 ..< 400 {
+            seed = seed &* 6_364_136_223_846_793_005 &+ 1
             var offsets = [0], length = 0
             for scalar in oracle.unicodeScalars {
-                length += scalar.utf16.count; offsets.append(length)
+                length += scalar.utf16.count
+                offsets.append(length)
             }
             let a = Int(seed % UInt64(offsets.count))
             let b = min(offsets.count - 1, a + step % 7)
@@ -71,12 +76,16 @@ final class DocumentSourceTests: XCTestCase {
     }
 
     func testConcurrentReadersShareOneMaterialization() async throws {
-        let source = try DocumentSource(chunks: Array(repeating: "원고😀\n", count: 10_000))
+        let source = try DocumentSource(chunks: Array(repeating: "원고😀\n", count: 10000))
             .replacingChunk(at: 0, with: "수정\n")
         let lengths = await withTaskGroup(of: Int.self, returning: [Int].self) { group in
-            for _ in 0..<24 { group.addTask { source.string.utf16.count } }
+            for _ in 0 ..< 24 {
+                group.addTask { source.string.utf16.count }
+            }
             var values: [Int] = []
-            for await value in group { values.append(value) }
+            for await value in group {
+                values.append(value)
+            }
             return values
         }
         XCTAssertEqual(Set(lengths), [source.utf16Length])
@@ -86,7 +95,11 @@ final class DocumentSourceTests: XCTestCase {
     func testEqualityComparesExactUTF16UnitsForCanonicallyEquivalentStrings() {
         let latinRingA = DocumentSource("\u{00C5}")
         let angstrom = DocumentSource("\u{212B}")
-        XCTAssertNotEqual(latinRingA, angstrom, "Whole-chunk equality must compare exact UTF-16 code units, not canonical String equality")
+        XCTAssertNotEqual(
+            latinRingA,
+            angstrom,
+            "Whole-chunk equality must compare exact UTF-16 code units, not canonical String equality"
+        )
         XCTAssertEqual(latinRingA.materializationCount, 0)
         XCTAssertEqual(angstrom.materializationCount, 0)
 

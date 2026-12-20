@@ -1,10 +1,10 @@
-@testable import PurloryIntelligence
-@_spi(Benchmark) @testable import PurloryInference
 import AppKit
 import Darwin
-import XCTest
 @testable import PurloryCore
+@testable import PurloryIntelligence
+@_spi(Benchmark) @testable import PurloryInference
 @testable import PurloryWorkspaceUI
+import XCTest
 
 /// Opt-in hardware evidence. Normal CI does not download weights or run Metal inference.
 @MainActor final class RealModelGhostIntegrationTests: XCTestCase {
@@ -18,13 +18,18 @@ import XCTest
         let account = try XCTUnwrap(getpwuid(getuid()))
         let accountHome = String(cString: account.pointee.pw_dir)
         _ = try XCTUnwrap(isolated.path != accountHome ? true : nil,
-            "Real-model UI checks require a separate home")
-        _ = try XCTUnwrap(PurloryStorageLocation.standard.rootDirectory.resolvingSymlinksInPath().path.hasPrefix(isolated.path + "/") ? true : nil,
-            "Purlory storage must resolve inside the isolated home")
+                          "Real-model UI checks require a separate home")
+        _ = try XCTUnwrap(
+            PurloryStorageLocation.standard.rootDirectory.resolvingSymlinksInPath().path
+                .hasPrefix(isolated.path + "/") ? true : nil,
+            "Purlory storage must resolve inside the isolated home"
+        )
         let budget = try XCTUnwrap(ModelMemoryPolicy.current.hardware.budgetBytes)
         let engine = CompletionEngine(memoryPolicy: ModelMemoryPolicy.current.evaluatingCandidates(peakBytes: budget))
         let h = try await FramedWorkspaceHarness(width: 1180, reduceMotion: true, completionEngine: engine)
-        defer { h.completion.shutdown(); h.close() }
+        defer { h.completion.shutdown()
+            h.close()
+        }
         let settings = h.completion.settings
         settings.modelID = modelID
         let style = try XCTUnwrap(PromptStyle(rawValue: environment["PURLORY_REAL_PROMPT_STYLE"] ?? "continuation"))
@@ -48,7 +53,7 @@ import XCTest
         let before = editor.serialize()
         XCTAssertEqual(before, prefix + committed)
         XCTAssertEqual(h.completion.suggestion, ghost)
-        XCTAssertTrue(ghost.unicodeScalars.contains { (0xAC00...0xD7A3).contains($0.value) })
+        XCTAssertTrue(ghost.unicodeScalars.contains { (0xAC00 ... 0xD7A3).contains($0.value) })
         XCTAssertFalse(ghost.contains("<think>"))
         XCTAssertFalse(ghost.contains("<|"))
         if let path = environment["PURLORY_REAL_MODEL_CAPTURE_PATH"] {
@@ -66,8 +71,9 @@ import XCTest
         }
 
         let tab = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero,
-            modifierFlags: [], timestamp: 0, windowNumber: h.window.windowNumber,
-            context: nil, characters: "\t", charactersIgnoringModifiers: "\t", isARepeat: false, keyCode: 48))
+                                                 modifierFlags: [], timestamp: 0, windowNumber: h.window.windowNumber,
+                                                 context: nil, characters: "\t", charactersIgnoringModifiers: "\t",
+                                                 isARepeat: false, keyCode: 48))
         editor.keyDown(with: tab)
         h.completion.setAutocompleteEnabled(false)
         await h.layout()
@@ -80,7 +86,9 @@ import XCTest
         XCTAssertEqual(h.fixture.session.selectedDocument?.body, before)
         try await h.fixture.session.flush()
         if editor.serialize() == before, h.fixture.session.selectedDocument?.body == before {
-            print("REAL_GHOST model=\(modelID) style=\(style.rawValue) prefix=\(before) suggestion=\(ghost) tab=accepted undo=restored")
+            print(
+                "REAL_GHOST model=\(modelID) style=\(style.rawValue) prefix=\(before) suggestion=\(ghost) tab=accepted undo=restored"
+            )
         }
         try await engine.unload()
     }

@@ -1,10 +1,10 @@
-@testable import PurloryIntelligence
-@_spi(Benchmark) @testable import PurloryInference
 import AppKit
 import Combine
-import XCTest
 @testable import PurloryCore
+@testable import PurloryIntelligence
+@_spi(Benchmark) @testable import PurloryInference
 @testable import PurloryWorkspaceUI
+import XCTest
 
 @MainActor
 final class WorkspaceSearchMarginReviewRegressionTests: XCTestCase {
@@ -62,9 +62,9 @@ final class WorkspaceSearchMarginReviewRegressionTests: XCTestCase {
 
     func testCommandSearchMemoizesSourceMetadataAcrossRepeatedQueriesOnLargeManuscript() {
         var lines: [String] = ["# 장편 소설"]
-        lines.reserveCapacity(7_000)
+        lines.reserveCapacity(7000)
         let filler = "마을 앞 넓은 들판에는 차가운 가을 바람이 불고 사람들은 긴 황톳길을 걸어갔다."
-        for index in 0..<3_500 {
+        for index in 0 ..< 3500 {
             lines.append("제\(index + 1)문단 \(filler)")
             lines.append("")
         }
@@ -107,7 +107,8 @@ final class WorkspaceSearchMarginReviewRegressionTests: XCTestCase {
 
     // MARK: - F28
 
-    func testMarginSuggestionInsertionDoesNotDuplicateWritingQualityInsightsAndScopingClearsStaleDocumentInsights() async throws {
+    func testMarginSuggestionInsertionDoesNotDuplicateWritingQualityInsightsAndScopingClearsStaleDocumentInsights(
+    ) async throws {
         let projectID = WritingProjectID()
         let docA = ProjectDocumentKey(projectID: projectID, documentID: WritingDocumentID())
         let docB = ProjectDocumentKey(projectID: projectID, documentID: WritingDocumentID())
@@ -135,7 +136,8 @@ final class WorkspaceSearchMarginReviewRegressionTests: XCTestCase {
         margin.prepend(suggestionInsight, for: docA)
         XCTAssertEqual(margin.insights.map(\.id), ["workspace.suggestion-1", "writing-quality:typo-1"])
 
-        // Clearing writingQuality insights must remove all writingQuality items without leaving a duplicate in otherProducerInsights.
+        // Clearing writingQuality insights must remove all writingQuality items without leaving a duplicate in
+        // otherProducerInsights.
         margin.replace(writingQuality: [])
         XCTAssertEqual(margin.insights.map(\.id), ["workspace.suggestion-1"])
 
@@ -159,7 +161,8 @@ final class WorkspaceSearchMarginReviewRegressionTests: XCTestCase {
                 evidence: [EvidenceAnchor(documentID: activeDocID, quote: "첫 문단입니다.", utf16Hint: 0)]
             )
         ])
-        let assistance = WorkspaceAssistance(session: h.fixture.session, requests: h.requests, margin: workspaceMargin) { _, _ in
+        let assistance = WorkspaceAssistance(session: h.fixture.session, requests: h.requests,
+                                             margin: workspaceMargin) { _, _ in
             AskAnswerGeneration { emit in try emit("호흡 조절 | 문단 사이의 여운을 살려 보세요.") }
         }
         let applied = await assistance.runInline(.margin, editor: editor)
@@ -193,29 +196,37 @@ final class WorkspaceSearchMarginReviewRegressionTests: XCTestCase {
                 return StoryFact(
                     derivedID: "location-\(index)",
                     scope: scope,
-                    content: .characterState(.init(characterID: actor.id, field: .location, value: index == 0 ? "서울" : "부산")),
+                    content: .characterState(.init(
+                        characterID: actor.id,
+                        field: .location,
+                        value: index == 0 ? "서울" : "부산"
+                    )),
                     evidence: .init(documentID: scope.documentID, quote: quote, utf16Hint: start),
-                    discourseRange: start..<(start + quote.utf16.count),
+                    discourseRange: start ..< (start + quote.utf16.count),
                     storyInterval: time,
                     confidence: 0.9,
                     origin: .deterministic(ruleID: "fixture")
                 )
             }
-            let snapshot = StoryKnowledgeSnapshot(scope: scope, source: document.body, facts: facts, entities: .init(characters: [actor]))
-            return try XCTUnwrap(ContinuityCandidate.prepare(snapshot: snapshot, before: document.body.utf16.count).first)
+            let snapshot = StoryKnowledgeSnapshot(
+                scope: scope,
+                source: document.body,
+                facts: facts,
+                entities: .init(characters: [actor])
+            )
+            return try XCTUnwrap(ContinuityCandidate.prepare(snapshot: snapshot, before: document.body.utf16.count)
+                .first)
         }
 
         let support = ContinuityJudgeSupport(available: true) { packet in
-            let raw = String(
-                decoding: try JSONSerialization.data(withJSONObject: [
-                    "packet": packet.id.uuidString,
-                    "verdict": "conflict",
-                    "confidence": 0.92,
-                    "explanation": "동일 시점의 위치가 서로 다릅니다.",
-                    "citations": [1, 2]
-                ]),
-                as: UTF8.self
-            )
+            let rawData = try JSONSerialization.data(withJSONObject: [
+                "packet": packet.id.uuidString,
+                "verdict": "conflict",
+                "confidence": 0.92,
+                "explanation": "동일 시점의 위치가 서로 다릅니다.",
+                "citations": [1, 2]
+            ])
+            let raw = try XCTUnwrap(String(bytes: rawData, encoding: .utf8))
             return AskAnswerGeneration { emit in try emit(raw) }
         }
         defer { support.shutdown() }

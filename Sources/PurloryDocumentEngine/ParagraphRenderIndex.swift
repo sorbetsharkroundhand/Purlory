@@ -7,41 +7,65 @@ import PurloryFoundation
 package final class ParagraphRenderIndex {
     package struct Record: Equatable {
         package init(length: Int, block: PurloryBlock, open: Bool = false, close: Bool = false, newlines: Int = 0) {
-            self.length = length; self.block = block; self.open = open; self.close = close; self.newlines = newlines
+            self.length = length
+            self.block = block
+            self.open = open
+            self.close = close
+            self.newlines = newlines
         }
+
         package var length: Int
         package var block: PurloryBlock
         package var open = false
         package var close = false
         package var newlines = 0
     }
+
     package struct Paragraph: Equatable {
         package let range: NSRange
         package let record: Record
     }
+
     private final class Node: DocumentRopeNode {
         let record: Record
         let priority: UInt64
         let left: Node?, right: Node?
         let count: Int, length: Int, newlines: Int
         init(_ record: Record, priority: UInt64, left: Node? = nil, right: Node? = nil) {
-            self.record = record; self.priority = priority; self.left = left; self.right = right
+            self.record = record
+            self.priority = priority
+            self.left = left
+            self.right = right
             count = 1 + (left?.count ?? 0) + (right?.count ?? 0)
             length = record.length + (left?.length ?? 0) + (right?.length ?? 0)
             newlines = record.newlines + (left?.newlines ?? 0) + (right?.newlines ?? 0)
         }
-        func copy(left: Node?, right: Node?) -> Node { Node(record, priority: priority, left: left, right: right) }
+
+        func copy(left: Node?, right: Node?) -> Node {
+            Node(record, priority: priority, left: left, right: right)
+        }
     }
+
     private var root: Node?
-    private var randomState: UInt64 = 0x6d696e742d72656e
+    private var randomState: UInt64 = 0x6D69_6E74_2D72_656E
     package private(set) var lastLookupVisits = 0
     package private(set) var lastMutationVisits = 0
-    package var utf16Length: Int { root?.length ?? 0 }
-    package var paragraphCount: Int { root?.count ?? 0 }
-    package var newlineCount: Int { root?.newlines ?? 0 }
+    package var utf16Length: Int {
+        root?.length ?? 0
+    }
+
+    package var paragraphCount: Int {
+        root?.count ?? 0
+    }
+
+    package var newlineCount: Int {
+        root?.newlines ?? 0
+    }
 
     package init(records: [Record]) {
-        for record in records where record.length > 0 { root = merge(root, makeNode(record)) }
+        for record in records where record.length > 0 {
+            root = merge(root, makeNode(record))
+        }
         lastMutationVisits = 0
     }
 
@@ -72,7 +96,9 @@ package final class ParagraphRenderIndex {
         let (before, remaining) = split(root, count: first)
         let (_, after) = split(remaining, count: end - first)
         var replacement: Node?
-        for record in records { replacement = merge(replacement, makeNode(record)) }
+        for record in records {
+            replacement = merge(replacement, makeNode(record))
+        }
         root = merge(merge(before, replacement), after)
         return true
     }
@@ -86,10 +112,14 @@ package final class ParagraphRenderIndex {
         var start = paragraph.range.location, end = paragraph.range.upperBound
         while start > 0,
               let previous = paragraphs(in: NSRange(location: start - 1, length: 0)).first,
-              previous.record.block == .math { start = previous.range.location }
+              previous.record.block == .math {
+            start = previous.range.location
+        }
         while end < utf16Length,
               let next = paragraphs(in: NSRange(location: end, length: 0)).first,
-              next.record.block == .math { end = next.range.upperBound }
+              next.record.block == .math {
+            end = next.range.upperBound
+        }
         return NSRange(location: start, length: end - start)
     }
 
@@ -97,9 +127,11 @@ package final class ParagraphRenderIndex {
         range.location >= 0 && range.location <= utf16Length && range.length >= 0
             && range.length <= utf16Length - range.location
     }
+
     private func makeNode(_ record: Record) -> Node {
         Node(record, priority: DocumentRopeIndex<Node>.nextPriority(&randomState))
     }
+
     private func boundaryRank(_ offset: Int) -> Int? {
         if offset == utf16Length { return paragraphCount }
         var node = root, remaining = offset, rank = 0
@@ -117,6 +149,7 @@ package final class ParagraphRenderIndex {
         }
         return nil
     }
+
     private func collect(_ node: Node?, base: Int, start: Int, end: Int, into result: inout [Paragraph]) {
         guard let node else { return }
         lastLookupVisits += 1
@@ -128,9 +161,11 @@ package final class ParagraphRenderIndex {
         }
         collect(node.right, base: location + node.record.length, start: start, end: end, into: &result)
     }
+
     private func split(_ node: Node?, count: Int) -> (Node?, Node?) {
         DocumentRopeIndex<Node>.split(node, count: count, visits: &lastMutationVisits)
     }
+
     private func merge(_ left: Node?, _ right: Node?) -> Node? {
         DocumentRopeIndex<Node>.merge(left, right, visits: &lastMutationVisits)
     }

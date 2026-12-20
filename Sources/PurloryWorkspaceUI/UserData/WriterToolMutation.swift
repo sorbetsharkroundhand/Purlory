@@ -6,7 +6,10 @@ import PurloryFoundation
 @MainActor
 final class WriterToolMutation {
     private var identity: ProjectRuntimeIdentity
-    init(identity: ProjectRuntimeIdentity) { self.identity = identity }
+    init(identity: ProjectRuntimeIdentity) {
+        self.identity = identity
+    }
+
     func perform(_ edit: ProjectWriterEdit, in session: ProjectSession) throws {
         try ProjectWriterEditing.perform(edit, in: session, identity: identity)
         if let next = session.runtimeIdentity { identity = next }

@@ -1,10 +1,10 @@
 import Foundation
-import PurloryFoundation
 import PurloryDocumentEngine
+import PurloryFoundation
 
-/// Pure snapshot-to-row/lane projection; colors and gestures belong to NarrativeView.
-/// The view caches results by snapshot generation, projection and minor-group expansion.
-/// Projection cannot mutate manuscript or runtime ownership.
+// Pure snapshot-to-row/lane projection; colors and gestures belong to NarrativeView.
+// The view caches results by snapshot generation, projection and minor-group expansion.
+// Projection cannot mutate manuscript or runtime ownership.
 
 // MARK: - 행 모델 (두 Projection 공용)
 
@@ -64,7 +64,7 @@ package enum GraphRow: Identifiable {
         case .sceneMarker: 24
         case .minorGroup: 18
         case .branchOpen, .branchClose, .segmentBracket, .perspectiveRef,
-            .truncated, .pending:
+             .truncated, .pending:
             16
         }
     }
@@ -137,26 +137,33 @@ package enum GraphRow: Identifiable {
                         summary: snapshot.summariesByHash[scene.contentHash],
                         type: meta?.type ?? .present,
                         typeUserEdited: meta?.typeUserEdited ?? false,
-                        start: scene.utf16Range.lowerBound)))
+                        start: scene.utf16Range.lowerBound
+                    )
+                )
+            )
 
             // 씬 내부 traversal 구간 — bracket (플롯 branch가 아니다).
             for segment in snapshot.segmentsByScene[scene.contentHash] ?? [] {
                 let edited = [
                     NarrativeOverride.Kind.segmentLayer, .segmentPOV, .segmentNarrator,
                     .segmentFocal, .segmentChrono, .segmentReliability, .segmentSubject,
-                    .segmentStart, .segmentEnd,
+                    .segmentStart, .segmentEnd
                 ].contains { snapshot.overrides.value($0, key: segment.persistentID) != nil }
                 rows.append(
                     .segmentBracket(
                         segment: segment,
                         sceneStart: scene.utf16Range.lowerBound,
-                        userEdited: edited))
+                        userEdited: edited
+                    )
+                )
             }
             if scene.utf16Range.count > DocumentOutline.maxSegmentUTF16 {
                 rows.append(
                     .truncated(
                         id: scene.contentHash, total: scene.utf16Range.count,
-                        read: DocumentOutline.maxSegmentUTF16))
+                        read: DocumentOutline.maxSegmentUTF16
+                    )
+                )
             }
 
             // 사건 — 사소(중요도 ≤2)라도 본줄기 밖 플롯에 속하면 접지 않는다
@@ -179,19 +186,23 @@ package enum GraphRow: Identifiable {
             }
             for (offset, event) in charted.enumerated() {
                 rows.append(
-                    .event(id: "\(scene.contentHash)-\(offset)", event: event, start: start))
+                    .event(id: "\(scene.contentHash)-\(offset)", event: event, start: start)
+                )
             }
             if !minor.isEmpty {
                 let groupID = "\(scene.contentHash)-minor"
                 let expanded = expandedMinors.contains(groupID)
                 rows.append(
-                    .minorGroup(id: groupID, events: minor, start: start, expanded: expanded))
+                    .minorGroup(id: groupID, events: minor, start: start, expanded: expanded)
+                )
                 if expanded {
                     for (offset, event) in minor.enumerated() {
                         rows.append(
                             .event(
                                 id: "\(scene.contentHash)-minor\(offset)", event: event,
-                                start: start))
+                                start: start
+                            )
+                        )
                     }
                 }
             }
@@ -200,11 +211,12 @@ package enum GraphRow: Identifiable {
                     .perspectiveRef(
                         id: "\(scene.contentHash)-ref\(offset)",
                         canonicalKey: ref.canonical.canonicalKey,
-                        perspective: ref.perspective))
+                        perspective: ref.perspective
+                    )
+                )
             }
             if events.isEmpty, refs.isEmpty,
-                snapshot.summariesByHash[scene.contentHash] == nil
-            {
+               snapshot.summariesByHash[scene.contentHash] == nil {
                 rows.append(.pending(id: "\(scene.contentHash)-\(index)"))
             }
 
@@ -221,7 +233,8 @@ package enum GraphRow: Identifiable {
     /// 같은 정본 사건·같은 스레드 identity를 순서만 바꿔 투영한다 (요구사항 §6).
     package static func chronoRows(from snapshot: KnowledgeSnapshot) -> [GraphRow] {
         let byKey = Dictionary(
-            uniqueKeysWithValues: snapshot.canonicalEvents.map { ($0.canonicalKey, $0) })
+            uniqueKeysWithValues: snapshot.canonicalEvents.map { ($0.canonicalKey, $0) }
+        )
         let startByScene = snapshot.outline.unambiguousSceneIndicesByHash.mapValues {
             snapshot.outline.scenes[$0].utf16Range.lowerBound
         }
@@ -229,7 +242,8 @@ package enum GraphRow: Identifiable {
             guard let event = byKey[key], let start = startByScene[event.sceneHash] else { return nil }
             return .event(
                 id: "c-\(offset)", event: event,
-                start: start)
+                start: start
+            )
         }
     }
 }
@@ -269,7 +283,9 @@ package struct ThreadGraphLayout {
         package var opensSlots: [Int]
         /// 이 사건에서 **해결되는** 레인 슬롯 (merge-in 곡선의 근거).
         package var resolvesSlots: [Int]
-        package var isJunction: Bool { laneSlots.count >= 2 }
+        package var isJunction: Bool {
+            laneSlots.count >= 2
+        }
     }
 
     package var lanes: [Lane]
@@ -316,7 +332,9 @@ package struct ThreadGraphLayout {
             lanes.append(
                 Lane(
                     thread: thread, slot: slot, openRow: open,
-                    resolveRow: resolveRow, memberRows: memberRows))
+                    resolveRow: resolveRow, memberRows: memberRows
+                )
+            )
         }
 
         // Index actual memberships once instead of scanning every lane for each node.
@@ -339,14 +357,16 @@ package struct ThreadGraphLayout {
             guard let indices = laneIndicesByEvent[key], !indices.isEmpty else {
                 nodes[key] = Node(
                     key: key, row: row, slot: 0, laneSlots: [],
-                    opensSlots: [], resolvesSlots: [])
+                    opensSlots: [], resolvesSlots: []
+                )
                 continue
             }
             if indices.count == 1 {
                 let slot = lanes[indices[0]].slot
                 nodes[key] = Node(
                     key: key, row: row, slot: slot, laneSlots: [slot],
-                    opensSlots: [], resolvesSlots: [])
+                    opensSlots: [], resolvesSlots: []
+                )
                 continue
             }
             var laneSlots: [Int] = []
@@ -370,12 +390,14 @@ package struct ThreadGraphLayout {
             }
             nodes[key] = Node(
                 key: key, row: row, slot: minSlot, laneSlots: laneSlots,
-                opensSlots: opens, resolvesSlots: resolves)
+                opensSlots: opens, resolvesSlots: resolves
+            )
         }
 
         return ThreadGraphLayout(
             lanes: lanes, nodes: nodes,
-            slotCount: lanes.isEmpty ? 1 : maxSlot + 1)
+            slotCount: lanes.isEmpty ? 1 : maxSlot + 1
+        )
     }
 }
 
@@ -399,6 +421,6 @@ package struct GraphRowGeometry {
             y += row.height
         }
         self.centers = centers
-        self.totalHeight = y
+        totalHeight = y
     }
 }

@@ -38,6 +38,18 @@ jobs:
       - name: Verify implementation module boundaries
         run: python3 scripts/check-module-boundaries.py
 
+      - name: Install SwiftFormat and SwiftLint
+        run: |
+          command -v swiftformat >/dev/null 2>&1 || brew install swiftformat
+          command -v swiftlint >/dev/null 2>&1 || brew install swiftlint
+          swiftformat --version
+          swiftlint version
+
+      - name: Verify Swift formatting and lint rules
+        run: |
+          swiftformat Sources Tests --lint
+          swiftlint lint --strict --quiet
+
       - name: Resolve dependencies
         # Local binary/resource inputs must exist before SwiftPM loads the manifest.
         run: |
@@ -60,6 +72,9 @@ jobs:
 
       - name: Test PurloryCore
         run: swift test
+
+      - name: Verify no unused declarations
+        run: python3 scripts/check-unused-code.py
 
       - name: Build PurloryBench
         run: swift build --product PurloryBench

@@ -1,10 +1,9 @@
-@testable import PurloryIntelligence
-@testable import PurloryDocumentEngine
-@testable import PurloryStorage
-import XCTest
-
 @testable import PurloryCore
+@testable import PurloryDocumentEngine
+@testable import PurloryIntelligence
+@testable import PurloryStorage
 @testable import PurloryWorkspaceUI
+import XCTest
 
 /// Markdown 내보내기의 asset 복사·경로 재작성 회귀 (이슈 #13).
 ///
@@ -12,7 +11,7 @@ import XCTest
 /// 메타데이터(title·{옵션})가 무손실이고, 충돌 없는 상대경로로 재작성되며,
 /// 원격·차단 소스는 로컬 파일로 오해되지 않는다(#12 정책 승계).
 final class MarkdownExporterTests: XCTestCase {
-    // Catches global-root reads, lost literal markup/newlines, and missing copied project bytes.
+    /// Catches global-root reads, lost literal markup/newlines, and missing copied project bytes.
     @MainActor
     func testProjectResolverExportsImageBytes() async throws {
         let root = try temporaryProjectRoot()
@@ -24,6 +23,7 @@ final class MarkdownExporterTests: XCTestCase {
         try await store.addAsset(Data([1, 2, 3]), reference: "images/a.png", to: project.id)
         let catalog = try await store.assetCatalog(id: project.id)
         try seedAsset("a.png", Data([9]))
+        let exportDir = try XCTUnwrap(exportDir)
         let destination = exportDir.appendingPathComponent("project.md")
         let report = try MarkdownExporter.export(project.documents[0], assets: catalog, to: destination)
         XCTAssertEqual(try String(contentsOf: destination, encoding: .utf8), "![그림](images/a.png){width=60}\n")
@@ -31,51 +31,63 @@ final class MarkdownExporterTests: XCTestCase {
         XCTAssertEqual(report.copiedAssets, 1)
     }
 
-    private var purloryRoot: URL!        // Purlory 폴더 대역 (override)
-    private var exportDir: URL!       // 임의 목적지 대역
+    private var purloryRoot: URL? // Purlory 폴더 대역 (override)
+    private var exportDir: URL? // 임의 목적지 대역
 
     /// 내용 비교용 바이트 — asset마다 다르게 쓴다.
     private let pngA = Data([0x89, 0x50, 0x4E, 0x47, 0x01])
     private let pngB = Data([0x89, 0x50, 0x4E, 0x47, 0x02])
 
     override func setUpWithError() throws {
-        purloryRoot = FileManager.default.temporaryDirectory
+        let src = FileManager.default.temporaryDirectory
             .appendingPathComponent("Purlory-mdexp-src-\(UUID().uuidString)", isDirectory: true)
-        exportDir = FileManager.default.temporaryDirectory
+        let dst = FileManager.default.temporaryDirectory
             .appendingPathComponent("Purlory-mdexp-dst-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(
-            at: purloryRoot.appendingPathComponent("images"), withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: exportDir, withIntermediateDirectories: true)
+            at: src.appendingPathComponent("images"), withIntermediateDirectories: true
+        )
+        try FileManager.default.createDirectory(at: dst, withIntermediateDirectories: true)
+        purloryRoot = src
+        exportDir = dst
         // XCTest setup은 메인 스레드에서 실행된다.
-        let isolatedRoot = purloryRoot
-        MainActor.assumeIsolated { PurloryImageStore.setDirectoryOverride(isolatedRoot) }
+        MainActor.assumeIsolated { PurloryImageStore.setDirectoryOverride(src) }
     }
 
     override func tearDownWithError() throws {
         MainActor.assumeIsolated { PurloryImageStore.setDirectoryOverride(nil) }
-        try? FileManager.default.removeItem(at: purloryRoot)
-        try? FileManager.default.removeItem(at: exportDir)
+        if let purloryRoot {
+            try? FileManager.default.removeItem(at: purloryRoot)
+        }
+        if let exportDir {
+            try? FileManager.default.removeItem(at: exportDir)
+        }
+        purloryRoot = nil
+        exportDir = nil
     }
 
     private func seedAsset(_ name: String, _ data: Data) throws {
+        let purloryRoot = try XCTUnwrap(purloryRoot)
         try data.write(to: purloryRoot.appendingPathComponent("images").appendingPathComponent(name))
     }
 
     /// 목적지 쪽에 미리 심어 둘 파일 (충돌 시나리오용).
     private func seedDestAsset(_ name: String, _ data: Data) throws {
+        let exportDir = try XCTUnwrap(exportDir)
         try FileManager.default.createDirectory(
-            at: exportDir.appendingPathComponent("images"), withIntermediateDirectories: true)
+            at: exportDir.appendingPathComponent("images"), withIntermediateDirectories: true
+        )
         try data.write(to: exportDir.appendingPathComponent("images").appendingPathComponent(name))
     }
 
     @MainActor
     private func export(_ body: String, fileName: String = "소설.md") throws ->
         (url: URL, report: MarkdownExporter.Report, text: String) {
-            let entry = JournalEntry(title: "테스트 소설", body: body)
-            let url = exportDir.appendingPathComponent(fileName)
-            let report = try MarkdownExporter.export(entry, to: url)
-            let text = try String(contentsOf: url, encoding: .utf8)
-            return (url, report, text)
+        let exportDir = try XCTUnwrap(exportDir)
+        let entry = JournalEntry(title: "테스트 소설", body: body)
+        let url = exportDir.appendingPathComponent(fileName)
+        let report = try MarkdownExporter.export(entry, to: url)
+        let text = try String(contentsOf: url, encoding: .utf8)
+        return (url, report, text)
     }
 
     // MARK: - 관리 asset 복사
@@ -88,6 +100,7 @@ final class MarkdownExporterTests: XCTestCase {
         XCTAssertEqual(result.report.copiedAssets, 1)
         XCTAssertEqual(result.report.rewrittenReferences, 0)
         // 복사된 바이트가 원본과 동일하다.
+        let exportDir = try XCTUnwrap(exportDir)
         let copied = try Data(contentsOf: exportDir.appendingPathComponent("images/a.png"))
         XCTAssertEqual(copied, pngA)
         // 참조 텍스트는 그대로 — images/ 접두가 이미 목적지 기준 상대경로다.
@@ -106,9 +119,11 @@ final class MarkdownExporterTests: XCTestCase {
         XCTAssertEqual(result.report.rewrittenReferences, 1)
         XCTAssertTrue(result.text.contains("](images/a-1.png)"))
         // 기존 파일은 덮어쓰지 않는다 — 목적지의 원래 자산 보존.
+        let exportDir = try XCTUnwrap(exportDir)
         XCTAssertEqual(try Data(contentsOf: exportDir.appendingPathComponent("images/a.png")), pngB)
         XCTAssertEqual(
-            try Data(contentsOf: exportDir.appendingPathComponent("images/a-1.png")), pngA)
+            try Data(contentsOf: exportDir.appendingPathComponent("images/a-1.png")), pngA
+        )
     }
 
     @MainActor
@@ -134,11 +149,13 @@ final class MarkdownExporterTests: XCTestCase {
 
         ![둘](images/a.png)
         """)
+        let exportDir = try XCTUnwrap(exportDir)
         XCTAssertEqual(result.report.copiedAssets, 1)
         XCTAssertEqual(
             try FileManager.default.contentsOfDirectory(
                 at: exportDir.appendingPathComponent("images"), includingPropertiesForKeys: nil
-            ).count, 1)
+            ).count, 1
+        )
     }
 
     // MARK: - 누락·원격·차단 정책
@@ -147,11 +164,13 @@ final class MarkdownExporterTests: XCTestCase {
     func test누락원본은경고하고참조와목적지를보존한다() throws {
         let result = try export("![유령](images/gone.png)")
 
+        let exportDir = try XCTUnwrap(exportDir)
         XCTAssertEqual(result.report.missingSources, ["images/gone.png"])
         XCTAssertTrue(result.text.contains("![유령](images/gone.png)"))
         // 복사할 게 없으면 images/ 폴더를 만들지 않는다 — 임의 목적지 보호.
         XCTAssertFalse(
-            FileManager.default.fileExists(atPath: exportDir.appendingPathComponent("images").path))
+            FileManager.default.fileExists(atPath: exportDir.appendingPathComponent("images").path)
+        )
     }
 
     @MainActor
@@ -168,7 +187,7 @@ final class MarkdownExporterTests: XCTestCase {
         XCTAssertTrue(result.text.contains("(data:image/png;base64,AAAA)"))
         XCTAssertEqual(result.report.remoteCount, 1)
         XCTAssertEqual(result.report.blockedCount, 1)
-        XCTAssertEqual(result.report.copiedAssets, 1)  // 관리 것만
+        XCTAssertEqual(result.report.copiedAssets, 1) // 관리 것만
     }
 
     @MainActor
@@ -182,10 +201,12 @@ final class MarkdownExporterTests: XCTestCase {
 
         XCTAssertEqual(result.report.copiedAssets, 1)
         XCTAssertEqual(result.report.rewrittenReferences, 1)
+        let exportDir = try XCTUnwrap(exportDir)
         let newName = external.lastPathComponent
         XCTAssertEqual(
             try Data(contentsOf: exportDir.appendingPathComponent("images").appendingPathComponent(newName)),
-            pngB)
+            pngB
+        )
         XCTAssertTrue(result.text.contains("](images/\(newName))"))
     }
 
@@ -201,7 +222,8 @@ final class MarkdownExporterTests: XCTestCase {
         XCTAssertEqual(result.report.rewrittenReferences, 1)
         XCTAssertEqual(
             result.text,
-            #"![표지](<images/spaced y-1.png> "제목"){width=50 align=left}"#)
+            #"![표지](<images/spaced y-1.png> "제목"){width=50 align=left}"#
+        )
     }
 
     @MainActor
@@ -239,11 +261,13 @@ final class MarkdownExporterTests: XCTestCase {
         """
         let result = try export(body)
 
+        let exportDir = try XCTUnwrap(exportDir)
         XCTAssertEqual(result.report.copiedAssets, 0)
         XCTAssertEqual(result.report.missingSources, [])
         XCTAssertTrue(result.text.contains("![펜스](images/fence.png)"))
         XCTAssertFalse(
-            FileManager.default.fileExists(atPath: exportDir.appendingPathComponent("images").path))
+            FileManager.default.fileExists(atPath: exportDir.appendingPathComponent("images").path)
+        )
     }
 
     // MARK: - Gate 3 E2E — 일반 Markdown 도구 해석 규칙 시뮬레이션
@@ -274,6 +298,8 @@ final class MarkdownExporterTests: XCTestCase {
         """
         let result = try export(body, fileName: "novel.md")
 
+        let purloryRoot = try XCTUnwrap(purloryRoot)
+        let exportDir = try XCTUnwrap(exportDir)
         // Typora/VS Code 규칙: md 파일 위치 기준 상대경로 해석.
         let fm = FileManager.default
         let defs = ImageReferenceParser.collectDefinitions(in: result.text)
@@ -285,14 +311,15 @@ final class MarkdownExporterTests: XCTestCase {
                 let resolved = exportDir.appendingPathComponent(path)
                 XCTAssertTrue(
                     fm.fileExists(atPath: resolved.path),
-                    "외부 도구가 \(path)를 못 찾는다 — 재작성 누락")
+                    "외부 도구가 \(path)를 못 찾는다 — 재작성 누락"
+                )
                 // 복사본은 원본과 동일 바이트다 (무손실).
                 if path == "images/scene.png",
-                    let original = try? Data(contentsOf: purloryRoot.appendingPathComponent(path)) {
+                   let original = try? Data(contentsOf: purloryRoot.appendingPathComponent(path)) {
                     XCTAssertEqual(try? Data(contentsOf: resolved), original)
                 }
             case .externalFile, .remote, .blocked:
-                break  // 원격은 주소 그대로 — 해석 대상 아님 (#12 정책)
+                break // 원격은 주소 그대로 — 해석 대상 아님 (#12 정책)
             }
         }
         XCTAssertEqual(result.report.missingSources, [])

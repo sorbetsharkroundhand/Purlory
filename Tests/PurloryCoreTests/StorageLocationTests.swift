@@ -1,12 +1,12 @@
+@testable import PurloryCore
 @testable import PurloryIntelligence
 @testable import PurloryStorage
-import XCTest
-@testable import PurloryCore
 @testable import PurloryWorkspaceUI
+import XCTest
 
 @MainActor
 final class StorageLocationTests: XCTestCase {
-    func testInjectedLocationDoesNotCreateOrRelocateDirectories() throws {
+    func testInjectedLocationDoesNotCreateOrRelocateDirectories() {
         let root = fixtureRoot()
         let location = PurloryStorageLocation(rootDirectory: root)
         XCTAssertEqual(location.projectsDirectory, root.appendingPathComponent("Projects", isDirectory: true))
@@ -27,10 +27,11 @@ final class StorageLocationTests: XCTestCase {
         let loaded = try await projects.load(id: project.id)
         XCTAssertEqual(loaded, project)
         XCTAssertTrue(FileManager.default.fileExists(atPath: root.appendingPathComponent(
-            "Projects/\(project.id.rawValue.uuidString)/project.json").path))
+            "Projects/\(project.id.rawValue.uuidString)/project.json"
+        ).path))
     }
 
-    func testKnowledgeReadWriteAndRemovalStayWithinInjectedRoot() throws {
+    func testKnowledgeReadWriteAndRemovalStayWithinInjectedRoot() {
         let root = fixtureRoot()
         defer { try? FileManager.default.removeItem(at: root) }
         let a = PurloryStorageLocation(rootDirectory: root.appendingPathComponent("a"))
@@ -45,7 +46,8 @@ final class StorageLocationTests: XCTestCase {
         XCTAssertEqual(KnowledgeSidecar.load(entryID: id, storageLocation: b).generation, 9)
         KnowledgeSidecar.remove(entryID: id, storageLocation: a)
         XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent(
-            "a/knowledge/\(id.uuidString).json").path))
+            "a/knowledge/\(id.uuidString).json"
+        ).path))
         XCTAssertEqual(KnowledgeSidecar.load(entryID: id, storageLocation: b).generation, 9)
     }
 
@@ -88,7 +90,9 @@ final class StorageLocationTests: XCTestCase {
 
     func testJanitorUsesExplicitRootInsteadOfAnotherImageStoreOverride() throws {
         let root = fixtureRoot()
-        defer { PurloryImageStore.setDirectoryOverride(nil); try? FileManager.default.removeItem(at: root) }
+        defer { PurloryImageStore.setDirectoryOverride(nil)
+            try? FileManager.default.removeItem(at: root)
+        }
         let a = PurloryStorageLocation(rootDirectory: root.appendingPathComponent("a"))
         let b = PurloryStorageLocation(rootDirectory: root.appendingPathComponent("b"))
         try FileManager.default.createDirectory(at: a.rootDirectory, withIntermediateDirectories: true)
@@ -96,7 +100,8 @@ final class StorageLocationTests: XCTestCase {
         PurloryImageStore.setDirectoryOverride(a.rootDirectory)
         let reference = try XCTUnwrap(PurloryImageStore.save(Data("image-a".utf8), ext: "png"))
         XCTAssertEqual(try Data(contentsOf: XCTUnwrap(PurloryImageStore.resolveURL(
-            for: reference, under: a.rootDirectory))), Data("image-a".utf8))
+            for: reference, under: a.rootDirectory
+        ))), Data("image-a".utf8))
         PurloryImageStore.setDirectoryOverride(b.rootDirectory)
         let other = try XCTUnwrap(PurloryImageStore.save(Data("image-b".utf8), ext: "png"))
         var removed: [String] = []
@@ -114,7 +119,7 @@ final class StorageLocationTests: XCTestCase {
     }
 
     private func waitUntil(_ condition: () -> Bool) async throws {
-        for _ in 0..<200 {
+        for _ in 0 ..< 200 {
             if condition() { return }
             try await Task.sleep(for: .milliseconds(10))
         }

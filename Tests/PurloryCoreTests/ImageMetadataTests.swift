@@ -1,8 +1,7 @@
-@testable import PurloryIntelligence
-import XCTest
-
 @testable import PurloryCore
+@testable import PurloryIntelligence
 @testable import PurloryWorkspaceUI
+import XCTest
 
 /// 이미지 alt·title·확장 속성의 편집·EPUB 왕복 보존 (이슈 #14).
 ///
@@ -10,33 +9,38 @@ import XCTest
 /// 속성을 다시 써도 alt/title/미지 속성이 살아남고, 신규 합성은 CommonMark
 /// 규칙으로 이스케이프되며, EPUB `<img>`에 alt·title이 실린다.
 final class ImageMetadataTests: XCTestCase {
-
-    private var root: URL!
+    private var root: URL?
 
     override func setUpWithError() throws {
-        root = FileManager.default.temporaryDirectory
+        let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("Purlory-meta-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(
-            at: root.appendingPathComponent("images"), withIntermediateDirectories: true)
+            at: dir.appendingPathComponent("images"), withIntermediateDirectories: true
+        )
         try Data([0x89, 0x50]).write(
-            to: root.appendingPathComponent("images").appendingPathComponent("a.png"))
-        let isolatedRoot = root
-        MainActor.assumeIsolated { PurloryImageStore.setDirectoryOverride(isolatedRoot) }
+            to: dir.appendingPathComponent("images").appendingPathComponent("a.png")
+        )
+        root = dir
+        MainActor.assumeIsolated { PurloryImageStore.setDirectoryOverride(dir) }
     }
 
     override func tearDownWithError() throws {
         MainActor.assumeIsolated { PurloryImageStore.setDirectoryOverride(nil) }
-        try? FileManager.default.removeItem(at: root)
+        if let root {
+            try? FileManager.default.removeItem(at: root)
+        }
+        root = nil
     }
 
     // MARK: - 파싱 (미지 확장 속성)
 
     @MainActor
-    func test이슈재현_미지속성줄도이미지로파싱된다() throws {
+    func test이슈재현_미지속성줄도이미지로파싱된다() {
         // 과거 splitOptions는 모르는 토큰이 있으면 옵션 블록째 거부해 이 줄이
         // 아예 일반 문장이 됐다.
         let attrs = BlockTextView.imageAttrs(
-            from: #"![주인공 초상](images/a.png "설명"){width=80 custom=x}"#)
+            from: #"![주인공 초상](images/a.png "설명"){width=80 custom=x}"#
+        )
         XCTAssertNotNil(attrs)
         XCTAssertEqual(attrs?.src, "images/a.png")
         XCTAssertEqual(attrs?.alt, "주인공 초상")
@@ -48,7 +52,8 @@ final class ImageMetadataTests: XCTestCase {
     @MainActor
     func test미지속성여러개는원래순서대로보관된다() {
         let attrs = BlockTextView.imageAttrs(
-            from: "![a](images/a.png){custom=z foo=bar width=50}")
+            from: "![a](images/a.png){custom=z foo=bar width=50}"
+        )
         XCTAssertEqual(attrs?.extraOptions, ["custom=z", "foo=bar"])
     }
 
@@ -83,9 +88,9 @@ final class ImageMetadataTests: XCTestCase {
     func test리사이즈와재작성을거듭해도왕복이무손실이다() throws {
         let original = #"![표지](<images/my photo.png> "첫 장면"){align=left tag=1}"#
         var attrs = try XCTUnwrap(BlockTextView.imageAttrs(from: original))
-        attrs.width = 40  // 리사이즈
+        attrs.width = 40 // 리사이즈
         var second = try XCTUnwrap(BlockTextView.imageAttrs(from: attrs.markdown))
-        second.align = "center"  // 다시 정렬
+        second.align = "center" // 다시 정렬
         let final = second.markdown
 
         let parsed = try XCTUnwrap(BlockTextView.imageAttrs(from: final))
@@ -103,7 +108,7 @@ final class ImageMetadataTests: XCTestCase {
     func test신규합성은특수문자를이스케이프해파서로돌아온다() throws {
         var attrs = ImageAttrs(src: "my x]y.png", alt: "a]b 그림", title: #"he said "hi""#)
         attrs.width = 60
-        let line = attrs.markdown  // optionsPrefix 없음 — 합성 경로
+        let line = attrs.markdown // optionsPrefix 없음 — 합성 경로
 
         let parsed = try XCTUnwrap(BlockTextView.imageAttrs(from: line))
         XCTAssertEqual(parsed.alt, "a]b 그림")
@@ -134,11 +139,14 @@ final class ImageMetadataTests: XCTestCase {
 
         let entry = JournalEntry(
             title: "소설",
-            body: #"![주인공 <초상>](images/a.png "설명"){width=80}"#)
+            body: #"![주인공 <초상>](images/a.png "설명"){width=80}"#
+        )
         var collected: [String] = []
         var missing: [String] = []
         let chapters = EpubExporter.makeChapters(
-            from: entry, copyingImagesInto: oebps, collected: &collected, missing: &missing, assetURLs: EpubExporter.resolveAssetURLs(in: entry.body))
+            from: entry, copyingImagesInto: oebps, collected: &collected, missing: &missing,
+            assetURLs: EpubExporter.resolveAssetURLs(in: entry.body)
+        )
 
         let html = chapters[0].html
         XCTAssertTrue(html.contains(#"alt="주인공 &lt;초상&gt;""#), html)

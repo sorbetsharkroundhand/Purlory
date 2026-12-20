@@ -1,14 +1,12 @@
-@testable import PurloryIntelligence
-import XCTest
-
 @testable import PurloryCore
+@testable import PurloryIntelligence
 @testable import PurloryWorkspaceUI
+import XCTest
 
 /// 대화 캡처 회귀 테스트 (요구사항 §18–§21).
 /// 실시간 감지기는 **결정적·LLM 금지 경로**라 키 입력 예산 안에서 정확해야 한다:
 /// 문단 규칙(짧은 서술 허용·빈 줄 2연속·긴 서술 차단)과 기록의 재앵커를 고정한다.
 final class ConversationCaptureTests: XCTestCase {
-
     private let seoyeon = UUID()
     private let minjun = UUID()
 
@@ -47,7 +45,8 @@ final class ConversationCaptureTests: XCTestCase {
             prefix: dialogueBody,
             caretLocation: (dialogueBody as NSString).length,
             isComposing: false,
-            caretAtParagraphEnd: true)
+            caretAtParagraphEnd: true
+        )
     }
 
     // MARK: - 블록 감지
@@ -57,11 +56,12 @@ final class ConversationCaptureTests: XCTestCase {
         let block = try XCTUnwrap(ConversationDetector.blockEnding(at: body.length, in: body))
 
         XCTAssertEqual(block.utteranceCount, 3)
-        XCTAssertEqual(block.firstLine, "안녕하세요.")   // 따옴표 제외
+        XCTAssertEqual(block.firstLine, "안녕하세요.") // 따옴표 제외
         XCTAssertEqual(block.lastLine, "고마워. 앉을게.")
         XCTAssertEqual(
             block.utf16Range.lowerBound,
-            body.range(of: "\"안녕하세요.").location)      // 첫 발화 문단에서 시작
+            body.range(of: "\"안녕하세요.").location
+        ) // 첫 발화 문단에서 시작
         XCTAssertTrue(block.utf16Range.upperBound <= body.length)
         XCTAssertFalse(block.contentHash.isEmpty)
     }
@@ -98,11 +98,13 @@ final class ConversationCaptureTests: XCTestCase {
         let utterances = [
             Utterance(
                 speakerID: seoyeon, text: "안녕하세요.", utf16Start: block.utf16Range.lowerBound + 1,
-                listenerID: minjun, politeness: nil),
+                listenerID: minjun, politeness: nil
+            ),
             Utterance(
                 speakerID: minjun, text: "어서 와요.",
-                utf16Start: block.utf16Range.upperBound + 10,  // 블록 밖 — 제외 대상
-                listenerID: nil, politeness: nil),
+                utf16Start: block.utf16Range.upperBound + 10, // 블록 밖 — 제외 대상
+                listenerID: nil, politeness: nil
+            )
         ]
 
         let record = ConversationDetector.record(from: block, utterances: utterances)
@@ -120,7 +122,8 @@ final class ConversationCaptureTests: XCTestCase {
             utf16Start: block.utf16Range.lowerBound,
             utf16End: block.utf16Range.upperBound,
             firstLine: block.firstLine, lastLine: block.lastLine,
-            contentHash: block.contentHash)
+            contentHash: block.contentHash
+        )
     }
 
     func test원문이_안_바뀌었으면_그대로_유지한다() throws {
@@ -165,7 +168,7 @@ final class ConversationCaptureTests: XCTestCase {
     }
 
     @MainActor
-    func test기록핸들러를제거하면기존대화제안도즉시비활성화된다() async throws {
+    func test기록핸들러를제거하면기존대화제안도즉시비활성화된다() async {
         var recorded: [RecordedConversation] = []
         let completion = makeNovelController { recorded.append($0) }
         let published = expectation(description: "Conversation suggestion published")
@@ -176,7 +179,8 @@ final class ConversationCaptureTests: XCTestCase {
         await fulfillment(of: [published], timeout: 5)
         XCTAssertTrue(
             completion.hasConversationSuggestion,
-            "대화 캡처는 자동완성 마스터 스위치와 독립적이어야 한다")
+            "대화 캡처는 자동완성 마스터 스위치와 독립적이어야 한다"
+        )
 
         completion.onRecordConversation = nil
 
@@ -186,7 +190,7 @@ final class ConversationCaptureTests: XCTestCase {
     }
 
     @MainActor
-    func test기록핸들러가있으면자동완성이꺼져도대화를승인해기록한다() async throws {
+    func test기록핸들러가있으면자동완성이꺼져도대화를승인해기록한다() async {
         var recorded: [RecordedConversation] = []
         let completion = makeNovelController { recorded.append($0) }
         let published = expectation(description: "Conversation suggestion published")

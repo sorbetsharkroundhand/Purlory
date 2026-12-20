@@ -33,30 +33,46 @@ final class WorkspacePouchIndexView: NSView {
     private var lastPathBounds: CGRect?
     private var lastPathProgress: CGFloat?
     private var lastPathSeparators: [Bool] = []
-    override var isFlipped: Bool { true }
-    override var mouseDownCanMoveWindow: Bool { false }
+    override var isFlipped: Bool {
+        true
+    }
+
+    override var mouseDownCanMoveWindow: Bool {
+        false
+    }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
         layer?.mask = silhouette
-        contour.fillColor = nil; contour.lineWidth = 0.5; contour.zPosition = 1
+        contour.fillColor = nil
+        contour.lineWidth = 0.5
+        contour.zPosition = 1
         layer?.addSublayer(contour)
         material.setAccessibilityIdentifier("purlory.workspace.pouch.index.material")
         addSubview(material)
-        setAccessibilityElement(true); setAccessibilityRole(.group)
-        setAccessibilityIdentifier("purlory.workspace.pouch.index"); setAccessibilityLabel("주머니")
-        grip.target = self; grip.action = #selector(toggle)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        setAccessibilityIdentifier("purlory.workspace.pouch.index")
+        setAccessibilityLabel("주머니")
+        grip.target = self
+        grip.action = #selector(toggle)
         grip.image = WorkspaceIcons.image("line.3.horizontal", size: 15)
         grip.setAccessibilityIdentifier("purlory.writer-tools.compatibility")
         grip.setAccessibilityLabel("주머니 열기")
         grip.toolTip = "주머니 열기 · 드래그하여 펼치기"
         grip.refresh()
         addSubview(grip)
-        scroll.drawsBackground = false; scroll.hasVerticalScroller = false; scroll.hasHorizontalScroller = false
-        scroll.documentView = list; addSubview(scroll)
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = false
+        scroll.hasHorizontalScroller = false
+        scroll.documentView = list
+        addSubview(scroll)
     }
-    required init?(coder: NSCoder) { nil }
+
+    required init?(coder: NSCoder) {
+        nil
+    }
 
     @discardableResult
     func configure(
@@ -102,11 +118,16 @@ final class WorkspacePouchIndexView: NSView {
             updateMaterial()
         }
         if buttons.count != actions.count {
-            while buttons.count > actions.count { buttons.removeLast().removeFromSuperview() }
+            while buttons.count > actions.count {
+                buttons.removeLast().removeFromSuperview()
+            }
             while buttons.count < actions.count {
                 let button = WorkspacePouchIndexButton(frame: .zero)
-                button.target = self; button.action = #selector(invoke(_:)); button.radius = 12
-                list.addSubview(button); buttons.append(button)
+                button.target = self
+                button.action = #selector(invoke(_:))
+                button.radius = 12
+                list.addSubview(button)
+                buttons.append(button)
             }
             layoutChanged = true
             visualsChanged = true
@@ -117,7 +138,8 @@ final class WorkspacePouchIndexView: NSView {
             let snapshot = snapshots[i]
             let previousAction = i < previousActions.count ? previousActions[i] : nil
             button.tag = i
-            if previousAction == nil || styleChanged || previousAction?.id != snapshot.id || previousAction?.label != snapshot.label || previousAction?.symbol != snapshot.symbol {
+            if previousAction == nil || styleChanged || previousAction?.id != snapshot.id || previousAction?
+                .label != snapshot.label || previousAction?.symbol != snapshot.symbol {
                 if previousAction == nil || styleChanged { button.theme = theme }
                 if previousAction?.symbol != snapshot.symbol {
                     button.image = WorkspaceIcons.image(action.symbol, size: 20)?
@@ -136,7 +158,8 @@ final class WorkspacePouchIndexView: NSView {
                 layoutChanged = true
                 visualsChanged = true
             }
-            if previousAction == nil || styleChanged || previousAction?.enabled != snapshot.enabled || previousAction?.selected != snapshot.selected {
+            if previousAction == nil || styleChanged || previousAction?.enabled != snapshot.enabled || previousAction?
+                .selected != snapshot.selected {
                 button.isEnabled = snapshot.enabled
                 button.selected = snapshot.selected
                 button.setAccessibilityValue(NSNumber(value: snapshot.selected))
@@ -153,8 +176,8 @@ final class WorkspacePouchIndexView: NSView {
     func matches(geometry: WorkspacePouchIndexGeometry, progress: CGFloat, expanded: Bool) -> Bool {
         self.geometry == geometry
             && self.progress == progress
-            && self.renderedExpanded == expanded
-            && self.renderedBoundsSize == bounds.size
+            && renderedExpanded == expanded
+            && renderedBoundsSize == bounds.size
     }
 
     func update(geometry: WorkspacePouchIndexGeometry, progress: CGFloat, expanded: Bool) {
@@ -164,8 +187,8 @@ final class WorkspacePouchIndexView: NSView {
         let isHovered = railHovered || geometry.slide > 0.01
         self.geometry = geometry
         self.progress = progress
-        self.renderedExpanded = expanded
-        self.renderedBoundsSize = bounds.size
+        renderedExpanded = expanded
+        renderedBoundsSize = bounds.size
         updateMaterial()
         if expandedChanged {
             grip.setAccessibilityLabel(expanded ? "주머니 접기" : "주머니 열기")
@@ -179,7 +202,9 @@ final class WorkspacePouchIndexView: NSView {
         }
         scroll.isHidden = progress < 0.8
         scroll.alphaValue = min(1, max(0, (progress - 0.8) / 0.2))
-        needsLayout = true; needsDisplay = true; layoutSubtreeIfNeeded()
+        needsLayout = true
+        needsDisplay = true
+        layoutSubtreeIfNeeded()
     }
 
     override func layout() {
@@ -190,7 +215,7 @@ final class WorkspacePouchIndexView: NSView {
         buttonOriginsY.reserveCapacity(buttons.count)
         var separatorYPositions: [CGFloat] = []
         var cursorY: CGFloat = 0
-        for (i, _) in buttons.enumerated() {
+        for i in buttons.indices {
             if i < separators.count, separators[i] {
                 separatorYPositions.append(72 + cursorY + 2)
                 cursorY += 12
@@ -198,10 +223,14 @@ final class WorkspacePouchIndexView: NSView {
             buttonOriginsY.append(cursorY)
             cursorY += 52
         }
-        if lastPathGeometry != geometry || lastPathBounds != bounds || lastPathProgress != progress || lastPathSeparators != separators {
-            CATransaction.begin(); CATransaction.setDisableActions(true)
-            material.frame = geometry.materialFrame; material.layoutSubtreeIfNeeded()
-            silhouette.frame = bounds; silhouette.path = geometry.path.cgPath
+        if lastPathGeometry != geometry || lastPathBounds != bounds || lastPathProgress != progress ||
+            lastPathSeparators != separators {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            material.frame = geometry.materialFrame
+            material.layoutSubtreeIfNeeded()
+            silhouette.frame = bounds
+            silhouette.path = geometry.path.cgPath
             let edge = geometry.outerEdge
             if progress > 0.98 {
                 for separatorY in separatorYPositions {
@@ -209,7 +238,8 @@ final class WorkspacePouchIndexView: NSView {
                     edge.line(to: CGPoint(x: geometry.controlsMidX + 10, y: separatorY))
                 }
             }
-            contour.frame = bounds; contour.path = edge.cgPath
+            contour.frame = bounds
+            contour.path = edge.cgPath
             CATransaction.commit()
             lastPathGeometry = geometry
             lastPathBounds = bounds
@@ -232,51 +262,72 @@ final class WorkspacePouchIndexView: NSView {
         // fallback there instead of stacking glass over paper or window glass.
         let opaque = reduceTransparency || geometry?.opensInward == true
         guard materialTheme != theme || materialOpaque != opaque else { return }
-        materialTheme = theme; materialOpaque = opaque
+        materialTheme = theme
+        materialOpaque = opaque
         material.configure(theme: theme, opaque: opaque)
     }
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         updateContourScale()
     }
+
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
         updateContourScale()
-        for button in buttons { button.refresh() }
+        for button in buttons {
+            button.refresh()
+        }
     }
+
     private func updateContourScale() {
         let scale = max(1, window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2)
         contour.lineWidth = 1 / scale
     }
+
     override func hitTest(_ point: NSPoint) -> NSView? {
         let local = convert(point, from: superview)
         guard geometry?.path.contains(local) == true else { return nil }
         return super.hitTest(point)
     }
+
     override func updateTrackingAreas() {
-        trackingAreas.forEach(removeTrackingArea); super.updateTrackingAreas()
-        addTrackingArea(.init(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+        trackingAreas.forEach(removeTrackingArea)
+        super.updateTrackingAreas()
+        addTrackingArea(.init(
+            rect: .zero,
+            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            owner: self
+        ))
     }
+
     override func mouseEntered(with event: NSEvent) {
         railHovered = true
         grip.railHovered = true
         grip.refresh()
         controller?.setHovered(true)
     }
+
     override func mouseExited(with event: NSEvent) {
         railHovered = false
         grip.railHovered = false
         grip.refresh()
         controller?.setHovered(false)
     }
-    @objc private func toggle() { controller?.toggle() }
+
+    @objc private func toggle() {
+        controller?.toggle()
+    }
+
     @objc private func invoke(_ sender: NSButton) {
         guard actions.indices.contains(sender.tag), actions[sender.tag].enabled() else { return }
         actions[sender.tag].perform()
     }
 }
 
-private final class FlippedList: NSView { override var isFlipped: Bool { true } }
+private final class FlippedList: NSView { override var isFlipped: Bool {
+    true
+} }
 
 private final class WorkspacePouchIndexButton: WorkspaceHTMLButton {
     override func viewDidMoveToWindow() {
@@ -296,15 +347,14 @@ private final class WorkspacePouchIndexButton: WorkspaceHTMLButton {
         layer?.borderWidth = selected ? (1 / scale) : 0
         layer?.borderColor = selected ? theme.glassSelectedBorder.cgColor : nil
 
-        let fill: NSColor
-        if isEnabled && isHighlighted {
-            fill = theme.ink.withAlphaComponent(0.12)
+        let fill: NSColor = if isEnabled, isHighlighted {
+            theme.ink.withAlphaComponent(0.12)
         } else if selected {
-            fill = theme.glassSelectedFill
+            theme.glassSelectedFill
         } else if hovered {
-            fill = theme.ink.withAlphaComponent(theme.isDark ? 0.08 : 0.06)
+            theme.ink.withAlphaComponent(theme.isDark ? 0.08 : 0.06)
         } else {
-            fill = .clear
+            .clear
         }
         layer?.backgroundColor = fill.cgColor
 
@@ -335,10 +385,23 @@ private final class WorkspacePouchIndexGrip: WorkspaceHTMLButton {
         contentTintColor = isHovered ? theme.glassIconHover : theme.glassIconIdle
         alphaValue = (expanded || isHovered || increaseContrast) ? 1.0 : 0.60
     }
-    override func mouseDown(with event: NSEvent) { index?.beginDrag(at: screenX(event)) }
-    override func mouseDragged(with event: NSEvent) { index?.updateDrag(to: screenX(event)) }
-    override func mouseUp(with event: NSEvent) { index?.endDrag(at: screenX(event)) }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func mouseDown(with event: NSEvent) {
+        index?.beginDrag(at: screenX(event))
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        index?.updateDrag(to: screenX(event))
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        index?.endDrag(at: screenX(event))
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        true
+    }
+
     private func screenX(_ event: NSEvent) -> CGFloat {
         window?.convertPoint(toScreen: event.locationInWindow).x ?? event.locationInWindow.x
     }

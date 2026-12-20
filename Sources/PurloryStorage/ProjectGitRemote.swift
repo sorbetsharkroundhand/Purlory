@@ -1,7 +1,7 @@
 import CryptoKit
 import Foundation
-import Security
 import PurloryFoundation
+import Security
 
 public enum ProjectGitAutoBackupPolicy: String, Codable, CaseIterable, Equatable, Sendable {
     case manual
@@ -11,9 +11,9 @@ public enum ProjectGitAutoBackupPolicy: String, Codable, CaseIterable, Equatable
 
     public var intervalSeconds: TimeInterval? {
         switch self {
-        case .manual, .onClose: return nil
-        case .every10Minutes: return 600
-        case .every30Minutes: return 1800
+        case .manual, .onClose: nil
+        case .every10Minutes: 600
+        case .every30Minutes: 1800
         }
     }
 }
@@ -79,18 +79,24 @@ public struct ProjectGitRemoteConfig: Codable, Equatable, Sendable {
         remoteURL = try container.decode(String.self, forKey: .remoteURL)
         branch = try container.decode(String.self, forKey: .branch)
         username = try container.decodeIfPresent(String.self, forKey: .username) ?? "x-access-token"
-        autoBackupPolicy = try container.decodeIfPresent(ProjectGitAutoBackupPolicy.self, forKey: .autoBackupPolicy) ?? .manual
+        autoBackupPolicy = try container
+            .decodeIfPresent(ProjectGitAutoBackupPolicy.self, forKey: .autoBackupPolicy) ?? .manual
         lastPushedCommitSHA = try container.decodeIfPresent(String.self, forKey: .lastPushedCommitSHA)
         lastPushedAt = try container.decodeIfPresent(Date.self, forKey: .lastPushedAt)
-        authMethod = try container.decodeIfPresent(ProjectGitAuthMethod.self, forKey: .authMethod) ?? .personalAccessToken
+        authMethod = try container
+            .decodeIfPresent(ProjectGitAuthMethod.self, forKey: .authMethod) ?? .personalAccessToken
     }
 
     public var displayRepositoryName: String {
         let trimmed = remoteURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let components = URLComponents(string: trimmed) else { return trimmed }
         var path = components.path
-        while path.hasPrefix("/") { path.removeFirst() }
-        while path.hasSuffix("/") { path.removeLast() }
+        while path.hasPrefix("/") {
+            path.removeFirst()
+        }
+        while path.hasSuffix("/") {
+            path.removeLast()
+        }
         if path.hasSuffix(".git") {
             path = String(path.dropLast(4))
         }
@@ -192,7 +198,9 @@ public struct ValidatedProjectGitRemoteConfig: Equatable, Sendable {
     public let branch: String
     public let username: String
 
-    public var fullRefName: String { "refs/heads/\(branch)" }
+    public var fullRefName: String {
+        "refs/heads/\(branch)"
+    }
 }
 
 public struct ProjectGitRemoteCredentials: Equatable, Sendable {
@@ -253,7 +261,10 @@ public struct KeychainGitCredentialStore: ProjectGitCredentialStore {
         return ProjectGitRemoteCredentials(username: payload.username, token: payload.token)
     }
 
-    public func saveCredentials(_ credentials: ProjectGitRemoteCredentials, for projectID: WritingProjectID) async throws {
+    public func saveCredentials(
+        _ credentials: ProjectGitRemoteCredentials,
+        for projectID: WritingProjectID
+    ) async throws {
         let trimmedToken = credentials.token.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedToken.isEmpty else {
             throw ProjectGitRemoteError.missingCredentials
@@ -270,7 +281,9 @@ public struct KeychainGitCredentialStore: ProjectGitCredentialStore {
             kSecAttrAccessible: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         ]
         var addQuery = baseQuery
-        for (k, v) in attributes { addQuery[k] = v }
+        for (k, v) in attributes {
+            addQuery[k] = v
+        }
 
         let addStatus = SecItemAdd(addQuery as CFDictionary, nil)
         if addStatus == errSecDuplicateItem {
@@ -384,7 +397,9 @@ public struct KeychainGitHubAccountStore: GitHubAccountStore {
             kSecAttrAccessible: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         ]
         var addQuery = baseQuery
-        for (k, v) in attributes { addQuery[k] = v }
+        for (k, v) in attributes {
+            addQuery[k] = v
+        }
 
         let addStatus = SecItemAdd(addQuery as CFDictionary, nil)
         if addStatus == errSecDuplicateItem {
@@ -469,37 +484,37 @@ public enum ProjectGitRemoteError: Error, LocalizedError, Equatable, Sendable {
     public var errorDescription: String? {
         switch self {
         case .invalidRemoteURL:
-            return "올바른 원격 저장소 URL이 아닙니다."
+            "올바른 원격 저장소 URL이 아닙니다."
         case .insecureRemoteURL:
-            return "보안을 위해 https:// 형식의 원격 저장소 URL만 지원합니다."
+            "보안을 위해 https:// 형식의 원격 저장소 URL만 지원합니다."
         case .embeddedCredentialsNotAllowed:
-            return "URL에 토큰이나 비밀번호를 직접 넣을 수 없습니다. 토큰 입력란에 입력해 주세요."
+            "URL에 토큰이나 비밀번호를 직접 넣을 수 없습니다. 토큰 입력란에 입력해 주세요."
         case .invalidBranchName:
-            return "사용할 수 없는 브랜치 이름입니다."
+            "사용할 수 없는 브랜치 이름입니다."
         case .missingCredentials:
-            return "원격 저장소 인증 토큰(GitHub PAT)이 설정되지 않았습니다."
+            "원격 저장소 인증 토큰(GitHub PAT)이 설정되지 않았습니다."
         case .noManuscriptsToPush:
-            return "원격 저장소로 보낼 원고 문서가 없습니다."
+            "원격 저장소로 보낼 원고 문서가 없습니다."
         case .publicRepositoryConfirmationRequired(let name):
-            return "‘\(name)’ 저장소는 공개(Public) 저장소입니다. 원고 공개 위험을 확인한 뒤 연결해 주세요."
+            "‘\(name)’ 저장소는 공개(Public) 저장소입니다. 원고 공개 위험을 확인한 뒤 연결해 주세요."
         case .authenticationFailed:
-            return "원격 저장소 인증에 실패했습니다. 토큰이 유효한지 확인해 주세요."
+            "원격 저장소 인증에 실패했습니다. 토큰이 유효한지 확인해 주세요."
         case .permissionDenied:
-            return "원격 저장소에 쓸 권한이 없습니다. 토큰에 저장소 쓰기(Contents: Read and write) 권한이 있는지 확인해 주세요."
+            "원격 저장소에 쓸 권한이 없습니다. 토큰에 저장소 쓰기(Contents: Read and write) 권한이 있는지 확인해 주세요."
         case .repositoryNotFound:
-            return "원격 저장소를 찾을 수 없습니다. URL과 Private 저장소 접근 권한을 확인해 주세요."
+            "원격 저장소를 찾을 수 없습니다. URL과 Private 저장소 접근 권한을 확인해 주세요."
         case .remoteDiverged(let branch, let remoteSHA):
-            return "원격 ‘\(branch)’ 브랜치(\(remoteSHA.prefix(7)))에 로컬에 없는 변경이 있어 안전을 위해 Push를 중단했습니다."
+            "원격 ‘\(branch)’ 브랜치(\(remoteSHA.prefix(7)))에 로컬에 없는 변경이 있어 안전을 위해 Push를 중단했습니다."
         case .remoteRejected(let reason):
-            return "원격 저장소가 Push를 거부했습니다: \(reason)"
+            "원격 저장소가 Push를 거부했습니다: \(reason)"
         case .httpError(let statusCode):
-            return "원격 저장소 요청이 실패했습니다 (HTTP \(statusCode))."
+            "원격 저장소 요청이 실패했습니다 (HTTP \(statusCode))."
         case .invalidServerResponse:
-            return "원격 Git 서버의 응답을 해석할 수 없습니다."
+            "원격 Git 서버의 응답을 해석할 수 없습니다."
         case .networkError(let message):
-            return "네트워크 연결 오류: \(message)"
+            "네트워크 연결 오류: \(message)"
         case .keychainError(let status):
-            return "Keychain 접근에 실패했습니다 (오류 코드 \(status))."
+            "Keychain 접근에 실패했습니다 (오류 코드 \(status))."
         }
     }
 }
@@ -559,7 +574,8 @@ public extension ProjectStore {
         )
     }
 
-    /// Pushes all active manuscripts in the project to the configured HTTPS Git remote via Smart HTTP (`git-receive-pack`).
+    /// Pushes all active manuscripts in the project to the configured HTTPS Git remote via Smart HTTP
+    /// (`git-receive-pack`).
     /// Never holds the local store file lock across network I/O.
     func pushProjectManuscriptsToGitRemote(
         projectID: WritingProjectID,
@@ -624,7 +640,11 @@ public extension ProjectStore {
             let haveSHAs: [String]
 
             if let remoteOldSHA {
-                let hasLocalBase = ProjectGitRepository.commitObjectExists(sha: remoteOldSHA, at: projectRoot, files: files)
+                let hasLocalBase = ProjectGitRepository.commitObjectExists(
+                    sha: remoteOldSHA,
+                    at: projectRoot,
+                    files: files
+                )
                 if hasLocalBase {
                     let builtTree = try ProjectGitRepository.buildProjectManuscriptsTree(
                         at: projectRoot,
@@ -723,16 +743,16 @@ public extension ProjectStore {
 
 // MARK: - ProjectGitRepository Multi-Manuscript Snapshot & Pack v2 Extensions
 
-extension ProjectGitRepository {
+package extension ProjectGitRepository {
     private static let remoteAuthorName = "Purlory Writer"
     private static let remoteAuthorEmail = "writer@purlory.local"
 
-    package struct BuiltManuscriptTree: Sendable {
+    struct BuiltManuscriptTree {
         package let rootTreeSHA: String
         package let files: [String: String]
     }
 
-    package static func defaultCommitMessage(explicit: String, project: WritingProject) -> String {
+    static func defaultCommitMessage(explicit: String, project: WritingProject) -> String {
         let trimmed = explicit.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty { return trimmed }
         let titles = project.documents
@@ -746,7 +766,7 @@ extension ProjectGitRepository {
         return "원고 백업 · \(first) 외 \(titles.count - 1)편"
     }
 
-    package static func buildProjectManuscriptsTree(
+    static func buildProjectManuscriptsTree(
         at projectRoot: URL,
         project: WritingProject,
         files: any ProjectFileSystem
@@ -808,7 +828,7 @@ extension ProjectGitRepository {
         return BuiltManuscriptTree(rootTreeSHA: rootTreeSHA, files: fileMap)
     }
 
-    package static func commitProjectManuscripts(
+    static func commitProjectManuscripts(
         at projectRoot: URL,
         project: WritingProject,
         branch: String,
@@ -861,7 +881,7 @@ extension ProjectGitRepository {
         return ProjectGitSnapshotRecord(commit: record, files: built.files)
     }
 
-    package static func readCommitTreeSHA(
+    static func readCommitTreeSHA(
         sha: String,
         at projectRoot: URL,
         files: any ProjectFileSystem
@@ -869,7 +889,7 @@ extension ProjectGitRepository {
         guard isValidSHA(sha),
               let (type, body) = try? readObject(sha: sha, at: projectRoot, files: files),
               type == "commit",
-              let text = String(data: body, encoding: .utf8)
+              let text = String(bytes: body, encoding: .utf8)
         else { return nil }
         for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
             if line.isEmpty { break }
@@ -881,7 +901,7 @@ extension ProjectGitRepository {
         return nil
     }
 
-    package static func writeRemoteTrackingRef(
+    static func writeRemoteTrackingRef(
         branch: String,
         commitSHA: String,
         at projectRoot: URL,
@@ -893,14 +913,14 @@ extension ProjectGitRepository {
         try files.writeAtomically(Data((commitSHA + "\n").utf8), to: trackingURL)
     }
 
-    package static func recordRemoteOriginConfig(
+    static func recordRemoteOriginConfig(
         remoteURL: String,
         at projectRoot: URL,
         files: any ProjectFileSystem
     ) throws {
         let configURL = try ProjectPaths.checked(".git/config", under: projectRoot)
         let existing = files.fileExists(at: configURL)
-            ? (String(data: try files.read(configURL), encoding: .utf8) ?? "")
+            ? (String(bytes: try files.read(configURL), encoding: .utf8) ?? "")
             : ""
         let updated = upsertOriginSection(in: existing, remoteURL: remoteURL)
         try files.writeAtomically(Data(updated.utf8), to: configURL)
@@ -908,7 +928,7 @@ extension ProjectGitRepository {
 
     /// Builds a Git Pack v2 binary containing all objects reachable from `wantCommitSHAs`
     /// that are not already reachable from `haveCommitSHAs`.
-    package static func buildPackfile(
+    static func buildPackfile(
         at projectRoot: URL,
         wantCommitSHAs: [String],
         haveCommitSHAs: [String],
@@ -1013,7 +1033,7 @@ extension ProjectGitRepository {
     }
 
     private static func parseCommitReferences(in commitBody: Data) -> [String] {
-        guard let text = String(data: commitBody, encoding: .utf8) else { return [] }
+        guard let text = String(bytes: commitBody, encoding: .utf8) else { return [] }
         var refs: [String] = []
         for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
             if line.isEmpty { break }
@@ -1054,7 +1074,7 @@ extension ProjectGitRepository {
         return String(cleaned.prefix(80)).trimmingCharacters(in: CharacterSet(charactersIn: " .-_"))
     }
 
-    package static func formatGitTimezoneOffset(for date: Date) -> String {
+    static func formatGitTimezoneOffset(for date: Date) -> String {
         let seconds = TimeZone.current.secondsFromGMT(for: date)
         let sign = seconds >= 0 ? "+" : "-"
         let absMinutes = abs(seconds) / 60
@@ -1069,7 +1089,7 @@ extension ProjectGitRepository {
         var skippingOrigin = false
         for line in lines {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if trimmed.hasPrefix("[") && trimmed.hasSuffix("]") {
+            if trimmed.hasPrefix("["), trimmed.hasSuffix("]") {
                 skippingOrigin = (trimmed == "[remote \"origin\"]")
             }
             if !skippingOrigin {
@@ -1089,7 +1109,7 @@ extension ProjectGitRepository {
 // MARK: - Git Smart HTTP Wire Protocol Client
 
 package enum ProjectGitSmartHTTPClient {
-    package struct DiscoveryResult: Equatable, Sendable {
+    package struct DiscoveryResult: Equatable {
         package let refs: [String: String]
         package let capabilities: Set<String>
     }
@@ -1162,7 +1182,7 @@ package enum ProjectGitSmartHTTPClient {
 
     private static func validateHTTPStatus(_ statusCode: Int) throws {
         switch statusCode {
-        case 200...299:
+        case 200 ... 299:
             return
         case 401:
             throw ProjectGitRemoteError.authenticationFailed
@@ -1190,7 +1210,7 @@ package enum ProjectGitSmartHTTPClient {
                 throw ProjectGitRemoteError.invalidServerResponse
             }
             let lenEnd = data.index(offset, offsetBy: 4)
-            guard let lenHex = String(data: data[offset..<lenEnd], encoding: .ascii),
+            guard let lenHex = String(data: data[offset ..< lenEnd], encoding: .ascii),
                   let length = Int(lenHex, radix: 16)
             else {
                 throw ProjectGitRemoteError.invalidServerResponse
@@ -1211,7 +1231,7 @@ package enum ProjectGitSmartHTTPClient {
                     throw ProjectGitRemoteError.invalidServerResponse
                 }
                 let payloadEnd = data.index(offset, offsetBy: payloadLength)
-                result.append(.data(Data(data[offset..<payloadEnd])))
+                result.append(.data(Data(data[offset ..< payloadEnd])))
                 offset = payloadEnd
             }
         }
@@ -1225,7 +1245,7 @@ package enum ProjectGitSmartHTTPClient {
         }
         var index = 0
         if case .data(let first) = packets[0],
-           let header = String(data: first, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           let header = String(bytes: first, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
            header == "# service=git-receive-pack" {
             index = 1
             if index < packets.count, packets[index] == .flush {
@@ -1250,7 +1270,7 @@ package enum ProjectGitSmartHTTPClient {
                 parsedFirstRef = true
                 refBytes = Data(payload[..<nulIndex])
                 let capBytes = payload[payload.index(after: nulIndex)...]
-                if let capString = String(data: capBytes, encoding: .utf8) {
+                if let capString = String(bytes: capBytes, encoding: .utf8) {
                     for token in capString.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: " ") {
                         capabilities.insert(String(token))
                     }
@@ -1260,7 +1280,7 @@ package enum ProjectGitSmartHTTPClient {
                 refBytes = payload
             }
 
-            guard let line = String(data: refBytes, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+            guard let line = String(bytes: refBytes, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
                   let spaceIndex = line.firstIndex(of: " ")
             else { continue }
             let sha = String(line[..<spaceIndex])
@@ -1294,8 +1314,9 @@ package enum ProjectGitSmartHTTPClient {
                 case 2:
                     continue
                 case 3:
-                    if let message = String(data: body, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
-                       !message.isEmpty {
+                    if let message = String(bytes: body, encoding: .utf8)?
+                        .trimmingCharacters(in: .whitespacesAndNewlines),
+                        !message.isEmpty {
                         fatalErrors.append(message)
                     }
                 default:
@@ -1315,7 +1336,7 @@ package enum ProjectGitSmartHTTPClient {
 
         for packet in statusPackets {
             guard case .data(let payload) = packet,
-                  let line = String(data: payload, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                  let line = String(bytes: payload, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
             else { continue }
             if line == "unpack ok" {
                 unpackOK = true
@@ -1331,7 +1352,7 @@ package enum ProjectGitSmartHTTPClient {
             }
         }
 
-        guard unpackOK && refAccepted else {
+        guard unpackOK, refAccepted else {
             throw ProjectGitRemoteError.invalidServerResponse
         }
     }

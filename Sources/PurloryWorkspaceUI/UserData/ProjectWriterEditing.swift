@@ -1,11 +1,11 @@
 import Foundation
-import PurloryFoundation
 import PurloryDocumentEngine
+import PurloryFoundation
 import PurloryIntelligence
 
 public enum ProjectWriterEdit {
     case genre(String), character(CharacterCard), removeCharacter(UUID)
-    case `override`(NarrativeOverride), removeOverride(NarrativeOverride.Kind, String)
+    case override(NarrativeOverride), removeOverride(NarrativeOverride.Kind, String)
     case rejectName(String), restoreName(String)
     case record(RecordedConversation), removeRecord(UUID)
     case decision(WriterDecision), removeDecision(UUID)
@@ -33,8 +33,7 @@ public enum ProjectWriterEditing {
                     || card.motivation != existing.motivation
                     || card.goal != existing.goal
                     || card.conflict != existing.conflict
-                    || card.epiphany != existing.epiphany
-                {
+                    || card.epiphany != existing.epiphany {
                     card.locked = true
                 }
                 if card != existing { card.autoRegistered = nil }

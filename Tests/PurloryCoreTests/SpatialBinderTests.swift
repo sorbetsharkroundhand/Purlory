@@ -1,7 +1,7 @@
-@testable import PurloryIntelligence
-import XCTest
 @testable import PurloryCore
+@testable import PurloryIntelligence
 @testable import PurloryWorkspaceUI
+import XCTest
 
 final class SpatialBinderTests: XCTestCase {
     func testOpeningDocumentsStacksInOneSlotAndReopeningSelectsExistingTab() {
@@ -21,7 +21,8 @@ final class SpatialBinderTests: XCTestCase {
     func testClosingActiveTabSelectsNeighborWithoutRemovingBinder() {
         let a = WritingDocumentID(), b = WritingDocumentID(), c = WritingDocumentID()
         var layout = SpatialWorkspaceLayout(documents: [a], selected: a, navigatorVisible: false)
-        layout.openDocument(b); layout.openDocument(c)
+        layout.openDocument(b)
+        layout.openDocument(c)
         XCTAssertTrue(layout.close(.document(b)))
         XCTAssertEqual(layout.tiles, [.document(c)])
         XCTAssertTrue(layout.close(.document(c)))
@@ -30,14 +31,20 @@ final class SpatialBinderTests: XCTestCase {
     }
 
     func testLegacySlotDecodingAndTabRoundTrip() throws {
-        struct LegacySlot: Encodable { let tile: WorkspaceTileID; let weight: Double }
+        struct LegacySlot: Encodable { let tile: WorkspaceTileID
+            let weight: Double
+        }
         let a = WritingDocumentID(), b = WritingDocumentID()
         let old = try JSONEncoder().encode(LegacySlot(tile: .document(a), weight: 0.4))
         let slot = try JSONDecoder().decode(SpatialWorkspaceSlot.self, from: old)
-        XCTAssertEqual(slot.tabs, [a]); XCTAssertEqual(slot.weight, 0.4)
+        XCTAssertEqual(slot.tabs, [a])
+        XCTAssertEqual(slot.weight, 0.4)
         var layout = SpatialWorkspaceLayout(documents: [a, b], selected: b)
         layout.openDocument(a)
-        XCTAssertEqual(try JSONDecoder().decode(SpatialWorkspaceLayout.self, from: JSONEncoder().encode(layout)), layout)
+        XCTAssertEqual(
+            try JSONDecoder().decode(SpatialWorkspaceLayout.self, from: JSONEncoder().encode(layout)),
+            layout
+        )
     }
 
     func testNormalizationKeepsSurvivingHiddenTabsAndDropsDuplicates() {
@@ -45,7 +52,8 @@ final class SpatialBinderTests: XCTestCase {
         var layout = SpatialWorkspaceLayout(documents: [], selected: nil, navigatorVisible: false)
         layout.columns = [
             .init(slots: [.init(tile: .document(a), tabs: [a, b, b]), .init(tile: .characters, tabs: [c])]),
-            .init(slots: [.init(tile: .document(b), tabs: [b, c])])]
+            .init(slots: [.init(tile: .document(b), tabs: [b, c])])
+        ]
         layout.normalize(validDocuments: [b, c])
         XCTAssertEqual(layout.openDocuments, [b, c])
         XCTAssertEqual(layout.tiles, [.document(b), .characters, .document(c)])
@@ -73,11 +81,12 @@ final class SpatialBinderTests: XCTestCase {
 }
 
 @MainActor final class SpatialBinderControllerTests: XCTestCase {
-    func testLeavingDocumentListDropRegionDoesNotCloseTab() {
+    func testLeavingDocumentListDropRegionDoesNotCloseTab() throws {
         let a = WritingDocumentID(), b = WritingDocumentID()
         let project = WritingProject(id: WritingProjectID(), title: "List return", mode: .general,
-            documents: [a, b].map { .init(id: $0, title: "Fixture", body: "", kind: .manuscript) })
-        let suite = "purlory.binder-test.\(UUID())", defaults = UserDefaults(suiteName: suite)!
+                                     documents: [a, b]
+                                         .map { .init(id: $0, title: "Fixture", body: "", kind: .manuscript) })
+        let suite = "purlory.binder-test.\(UUID())", defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let model = SpatialWorkspaceController(defaults: defaults)
         model.configure(project: project, selected: a)
@@ -100,11 +109,12 @@ final class SpatialBinderTests: XCTestCase {
         XCTAssertEqual(reorderCount, 0, "A remembered tab proposal must still only change presentation order")
     }
 
-    func testTrashingADocumentDuringDragCannotRestoreItsTab() {
+    func testTrashingADocumentDuringDragCannotRestoreItsTab() throws {
         let a = WritingDocumentID(), b = WritingDocumentID()
         var project = WritingProject(id: WritingProjectID(), title: "Binders", mode: .general,
-            documents: [a, b].map { .init(id: $0, title: "Fixture", body: "", kind: .manuscript) })
-        let suite = "purlory.binder-test.\(UUID())", defaults = UserDefaults(suiteName: suite)!
+                                     documents: [a, b]
+                                         .map { .init(id: $0, title: "Fixture", body: "", kind: .manuscript) })
+        let suite = "purlory.binder-test.\(UUID())", defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let model = SpatialWorkspaceController(defaults: defaults)
         model.configure(project: project, selected: a)
@@ -112,7 +122,8 @@ final class SpatialBinderTests: XCTestCase {
         model.beginDrag(.document(b), at: .zero)
         model.updateDrag(to: .init(x: 900, y: 300), geometry: geometry)
         project.trashedDocumentIDs.insert(b)
-        model.configure(project: project, selected: a); model.endDrag()
+        model.configure(project: project, selected: a)
+        model.endDrag()
         XCTAssertEqual(model.layout.openDocuments, [a])
         XCTAssertFalse(model.isDragging)
     }
@@ -120,11 +131,17 @@ final class SpatialBinderTests: XCTestCase {
     func testCanceledTabMoveDoesNotPersistAndProjectSwitchRejectsOldDrag() throws {
         let a = WritingDocumentID(), b = WritingDocumentID(), c = WritingDocumentID()
         let project = WritingProject(id: WritingProjectID(), title: "Binders", mode: .general,
-            documents: [a, b, c].map { .init(id: $0, title: "Fixture", body: "", kind: .manuscript) })
-        let suite = "purlory.binder-test.\(UUID())", defaults = UserDefaults(suiteName: suite)!
+                                     documents: [a, b, c].map { .init(
+                                         id: $0,
+                                         title: "Fixture",
+                                         body: "",
+                                         kind: .manuscript
+                                     ) })
+        let suite = "purlory.binder-test.\(UUID())", defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let model = SpatialWorkspaceController(defaults: defaults)
-        model.configure(project: project, selected: a); model.open(c)
+        model.configure(project: project, selected: a)
+        model.open(c)
         let origin = model.layout
         let geometry = SpatialWorkspaceGeometry(layout: origin, viewport: .init(width: 1200, height: 700))
         let saved = defaults.data(forKey: "purlory.spatial-workspace.\(project.id.rawValue.uuidString)")
@@ -134,7 +151,8 @@ final class SpatialBinderTests: XCTestCase {
         model.updateDrag(to: .init(x: 1000, y: 300), geometry: geometry)
         XCTAssertFalse(model.isTabDrop)
         XCTAssertEqual(defaults.data(forKey: "purlory.spatial-workspace.\(project.id.rawValue.uuidString)"), saved)
-        model.cancelDrag(); XCTAssertEqual(model.layout, origin)
+        model.cancelDrag()
+        XCTAssertEqual(model.layout, origin)
         model.beginDrag(.document(c), at: .zero)
         model.updateDrag(to: .init(x: 600, y: 20), geometry: geometry, tabTarget: .tab(.document(a), index: 0))
         model.endDrag()
@@ -146,17 +164,23 @@ final class SpatialBinderTests: XCTestCase {
         model.updateDrag(to: .init(x: 1000, y: 300), geometry: geometry)
         let d = WritingDocumentID()
         let next = WritingProject(id: WritingProjectID(), title: "Next", mode: .general,
-            documents: [.init(id: d, title: "Next", body: "", kind: .manuscript)])
-        model.configure(project: next, selected: d); model.endDrag()
+                                  documents: [.init(id: d, title: "Next", body: "", kind: .manuscript)])
+        model.configure(project: next, selected: d)
+        model.endDrag()
         XCTAssertEqual(model.layout.openDocuments, [d])
         XCTAssertFalse(model.isDragging)
     }
 
-    func testOpeningUsesActiveBinderAndReopeningRevealsHiddenTab() {
+    func testOpeningUsesActiveBinderAndReopeningRevealsHiddenTab() throws {
         let a = WritingDocumentID(), b = WritingDocumentID(), c = WritingDocumentID(), d = WritingDocumentID()
         let project = WritingProject(id: WritingProjectID(), title: "Binders", mode: .general,
-            documents: [a, b, c, d].map { .init(id: $0, title: "Fixture", body: "", kind: .manuscript) })
-        let suite = "purlory.binder-test.\(UUID())", defaults = UserDefaults(suiteName: suite)!
+                                     documents: [a, b, c, d].map { .init(
+                                         id: $0,
+                                         title: "Fixture",
+                                         body: "",
+                                         kind: .manuscript
+                                     ) })
+        let suite = "purlory.binder-test.\(UUID())", defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let model = SpatialWorkspaceController(defaults: defaults)
         model.configure(project: project, selected: a)

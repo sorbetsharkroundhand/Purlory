@@ -1,8 +1,8 @@
 import Foundation
-import SQLite3
 import PurloryFoundation
+import SQLite3
 
-package struct DualFTS5TermQuery: Sendable, Equatable {
+package struct DualFTS5TermQuery: Equatable {
     /// Non-nil when the term is >= 3 Unicode scalars and trigram-safe for `source_fts`.
     package let exactTerm: String?
     /// Normalized Kiwi lemmas for `source_lemma_fts` (empty for quoted exact phrases or when disabled).
@@ -14,10 +14,11 @@ package struct DualFTS5TermQuery: Sendable, Equatable {
     }
 }
 
-package struct DualFTS5SearchResult: Sendable, Equatable {
+package struct DualFTS5SearchResult: Equatable {
     /// Accumulated SQLite FTS5 `bm25()` scores from `source_fts` (trigram). Lower (more negative) = better match.
     package let exactBM25: [WritingDocumentID: Double]
-    /// Accumulated SQLite FTS5 `bm25()` scores from `source_lemma_fts` (`unicode61` over Kiwi lemmas). Lower = better match.
+    /// Accumulated SQLite FTS5 `bm25()` scores from `source_lemma_fts` (`unicode61` over Kiwi lemmas). Lower = better
+    /// match.
     package let lemmaBM25: [WritingDocumentID: Double]
     /// Exact intersection across all trigram-safe positive terms of `(exactDocs(t) ∪ lemmaDocs(t) ∪ fallback)`.
     /// Nil when no positive term can safely prune via FTS5.
@@ -76,7 +77,7 @@ extension IntelligenceDatabase {
                         .text(source.headingsLemmas),
                         .text(source.bodyLemmas),
                         .text(source.notesLemmas),
-                        .integer(source.literalFallback ? 1 : 0),
+                        .integer(source.literalFallback ? 1 : 0)
                     ]
                 )
                 try execute(

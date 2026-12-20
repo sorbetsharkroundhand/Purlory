@@ -37,7 +37,6 @@ public struct ImageReference: Equatable {
 /// 같은 결과를 쓰는 단일 진실 (이슈 #12). 한 줄 정규식이 놓치던 angle
 /// destination·공백·균형 괄호·title 세 형식·reference 정의를 전부 처리한다.
 public enum ImageReferenceParser {
-
     public struct Definition: Equatable {
         public let destinationRaw: String
         public let title: String?
@@ -67,7 +66,7 @@ public enum ImageReferenceParser {
     package static func splitOptions(_ line: String) -> (body: Substring, options: String?)? {
         guard let open = line.lastIndex(of: "{") else { return (line[...], nil) }
         guard line[line.index(before: line.endIndex)] == "}" else { return (line[...], nil) }
-        let inner = line[line.index(after: open)..<line.index(before: line.endIndex)]
+        let inner = line[line.index(after: open) ..< line.index(before: line.endIndex)]
         let body = line[..<open].trimmingCharacters(in: .whitespaces)
         guard !body.isEmpty else { return (line[...], nil) }
         // 옵션 토큰 검증 — `key=value` 모양만 확장으로 인정한다. width·align은
@@ -78,7 +77,7 @@ public enum ImageReferenceParser {
         guard !tokens.isEmpty else { return (line[...], nil) }
         for token in tokens {
             guard let eq = token.firstIndex(of: "="), eq != token.startIndex,
-                !token[token.index(after: eq)...].isEmpty
+                  !token[token.index(after: eq)...].isEmpty
             else { return (line[...], nil) }
             let key = String(token[..<eq])
             let value = String(token[token.index(after: eq)...])
@@ -101,24 +100,24 @@ public enum ImageReferenceParser {
         guard match(body, &index, "!["), var altClose = scanAlt(body, from: index)
         else { return nil }
         // alt 텍스트는 닫는 괄호를 소비하기 **전에** 잘라 둔다 — 아니면 ']('까지 끼어든다.
-        let altText = String(body[index..<altClose])
+        let altText = String(body[index ..< altClose])
         guard match(body, &altClose, "]"), match(body, &altClose, "(")
         else { return nil }
 
         // destination — angle(<…>) 또는 균형 괄호 일반 형태.
         var work = altClose
         skipSpaces(body, &work)
-        let dest: (raw: String, end: Substring.Index, range: Range<Substring.Index>)?
+        let dest: (raw: String, end: Substring.Index, range: Range<Substring.Index>)
         if match(body, &work, "<") {
             guard let close = scanUntilUnescaped(body, from: work, stoppingAt: ">") else { return nil }
-            let raw = String(body[work..<close])
-            dest = (raw, body.index(after: close), work..<close)
+            let raw = String(body[work ..< close])
+            dest = (raw, body.index(after: close), work ..< close)
         } else {
             guard let end = scanPlainDestination(body, from: work) else { return nil }
-            dest = (String(body[work..<end]), end, work..<end)
+            dest = (String(body[work ..< end]), end, work ..< end)
         }
         // title — 세 인용 형식. destination 뒤 공백이 있어야 시작한다.
-        var cursor = dest!.end
+        var cursor = dest.end
         var title: String?
         let sawSpace = skipSpaces(body, &cursor) > 0
         if sawSpace, let (t, after) = scanTitle(body, from: cursor) {
@@ -134,15 +133,16 @@ public enum ImageReferenceParser {
         // 문단이 아니다 (뒤 텍스트는 일반 문장으로 남는다).
         guard body[cursor...].trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
 
-        let raw = dest!.raw
+        let raw = dest.raw
         return ImageReference(
             alt: unescape(altText),
             destinationRaw: unescape(raw),
             destinationKind: classify(raw),
             title: title.map(unescape),
             label: nil,
-            destinationRange: dest!.range,
-            bodyRange: body.startIndex..<cursor)
+            destinationRange: dest.range,
+            bodyRange: body.startIndex ..< cursor
+        )
     }
 
     // MARK: - 참조 형태 `[alt][label]` / `[alt][]` / `[alt]`
@@ -154,7 +154,7 @@ public enum ImageReferenceParser {
         var index = body.startIndex
         guard match(body, &index, "!["), var altClose = scanAlt(body, from: index)
         else { return nil }
-        let altText = String(body[index..<altClose])
+        let altText = String(body[index ..< altClose])
         guard match(body, &altClose, "]")
         else { return nil }
 
@@ -164,7 +164,7 @@ public enum ImageReferenceParser {
         if match(body, &cursor, "[") {
             guard var close = scanAlt(body, from: cursor)
             else { return nil }
-            let labelText = String(body[cursor..<close])
+            let labelText = String(body[cursor ..< close])
             guard match(body, &close, "]")
             else { return nil }
             explicitLabel = labelText
@@ -174,11 +174,10 @@ public enum ImageReferenceParser {
         guard body[cursor...].trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
 
         // 축약 `![alt]` 및 접힘 `![alt][]`는 라벨=alt. 정의가 없으면 이미지가 아니다 (CommonMark).
-        let rawLabel: String
-        if let explicitLabel, !explicitLabel.isEmpty {
-            rawLabel = explicitLabel
+        let rawLabel: String = if let explicitLabel, !explicitLabel.isEmpty {
+            explicitLabel
         } else {
-            rawLabel = altText
+            altText
         }
         guard let def = definitions[normalizeLabel(rawLabel)] else { return nil }
         return ImageReference(
@@ -188,7 +187,8 @@ public enum ImageReferenceParser {
             title: def.title,
             label: normalizeLabel(rawLabel),
             destinationRange: nil,
-            bodyRange: body.startIndex..<cursor)
+            bodyRange: body.startIndex ..< cursor
+        )
     }
 
     // MARK: - 참조 정의 수집
@@ -203,11 +203,11 @@ public enum ImageReferenceParser {
             if hasIndentedCodePrefix(rawLine) { continue }
             let line = rawLine.trimmingCharacters(in: .whitespaces)
             guard line.hasPrefix("["),
-                let close = line.firstIndex(of: "]"),
-                line.index(after: close) < line.endIndex,
-                line[line.index(after: close)] == ":"
+                  let close = line.firstIndex(of: "]"),
+                  line.index(after: close) < line.endIndex,
+                  line[line.index(after: close)] == ":"
             else { continue }
-            let label = normalizeLabel(String(line[line.index(after: line.startIndex)..<close]))
+            let label = normalizeLabel(String(line[line.index(after: line.startIndex) ..< close]))
             guard !label.isEmpty else { continue }
             var rest = line[line.index(close, offsetBy: 2)...]
             rest = rest.drop(while: { $0 == " " || $0 == "\t" })
@@ -215,9 +215,9 @@ public enum ImageReferenceParser {
 
             let dest: String
             if rest.first == "<",
-                let closeAngle = scanUntilUnescaped(rest, from: rest.index(after: rest.startIndex),
-                                                    stoppingAt: ">") {
-                dest = unescape(String(rest[rest.index(after: rest.startIndex)..<closeAngle]))
+               let closeAngle = scanUntilUnescaped(rest, from: rest.index(after: rest.startIndex),
+                                                   stoppingAt: ">") {
+                dest = unescape(String(rest[rest.index(after: rest.startIndex) ..< closeAngle]))
                 rest = rest[rest.index(after: closeAngle)...]
             } else {
                 var i = rest.startIndex
@@ -225,16 +225,15 @@ public enum ImageReferenceParser {
                     if rest[i] == "\\" { i = rest.index(after: i) }
                     if i < rest.endIndex { i = rest.index(after: i) }
                 }
-                dest = unescape(String(rest[rest.startIndex..<i]))
+                dest = unescape(String(rest[rest.startIndex ..< i]))
                 rest = rest[i...]
             }
             guard !dest.isEmpty else { continue }
             let trimmedRest = rest.drop(while: { $0 == " " || $0 == "\t" })
-            let title: String?
-            if let (t, _) = scanTitle(rest, from: trimmedRest.startIndex) {
-                title = unescape(t)
+            let title: String? = if let (t, _) = scanTitle(rest, from: trimmedRest.startIndex) {
+                unescape(t)
             } else {
-                title = nil
+                nil
             }
             if result[label] == nil {
                 result[label] = Definition(destinationRaw: dest, title: title)
@@ -267,7 +266,7 @@ public enum ImageReferenceParser {
 
         // 스킴 판별 — "xxx:" 가 경로 구분자보다 먼저 나오면 스킴이 있다.
         if let colon = trimmed.firstIndex(of: ":") {
-            let scheme = String(trimmed[trimmed.startIndex..<colon]).lowercased()
+            let scheme = String(trimmed[trimmed.startIndex ..< colon]).lowercased()
             let afterColon = trimmed.index(after: colon)
             guard afterColon < trimmed.endIndex else { return .blocked(scheme) }
             let looksLikePathColon = colon > trimmed.startIndex
@@ -320,8 +319,7 @@ public enum ImageReferenceParser {
                 let next = s.index(after: i)
                 guard next < s.endIndex else { return nil }
                 i = next
-            }
-            else if c == "[" { depth += 1 }
+            } else if c == "[" { depth += 1 }
             else if c == "]" {
                 depth -= 1
                 if depth == 0 { return i }
@@ -351,8 +349,7 @@ public enum ImageReferenceParser {
                 let next = s.index(after: i)
                 guard next < s.endIndex else { return nil }
                 i = next
-            }
-            else if c == stop { return i }
+            } else if c == stop { return i }
             i = s.index(after: i)
         }
         return nil
@@ -368,18 +365,18 @@ public enum ImageReferenceParser {
             if c == "\\" {
                 let next = s.index(after: i)
                 guard next < s.endIndex else { return nil }
-                i = next; sawAny = true
-            }
-            else if c == "(" { depth += 1; sawAny = true }
-            else if c == ")" {
+                i = next
+                sawAny = true
+            } else if c == "(" { depth += 1
+                sawAny = true
+            } else if c == ")" {
                 if depth == 0 {
                     // 시작에서 곧장 닫히면 빈 destination — CommonMark 허용 (`![]()`).
                     return i
                 }
                 depth -= 1
                 sawAny = true
-            }
-            else if c == " " || c == "\t" { break }
+            } else if c == " " || c == "\t" { break }
             else { sawAny = true }
             i = s.index(after: i)
         }
@@ -472,8 +469,7 @@ public struct MarkdownFenceTracker: Sendable, Equatable {
         if let currentMarker = openMarker {
             if first == currentMarker,
                count >= openLength,
-               remainder.trimmingCharacters(in: .whitespaces).isEmpty
-            {
+               remainder.trimmingCharacters(in: .whitespaces).isEmpty {
                 openMarker = nil
                 openLength = 0
             }

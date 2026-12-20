@@ -1,6 +1,6 @@
+import PurloryInference
 import SwiftUI
 import UniformTypeIdentifiers
-import PurloryInference
 
 struct DocumentOutlineView: View {
     @ObservedObject var controller: DocumentOutlineController
@@ -43,7 +43,7 @@ struct DocumentOutlineView: View {
                                     .padding(.leading, CGFloat(heading.level - 1) * 12)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .background(current ? theme.activeBgC : .clear,
-                                        in: RoundedRectangle(cornerRadius: PurloryRadius.sm))
+                                                in: RoundedRectangle(cornerRadius: PurloryRadius.sm))
                                     .overlay(alignment: .bottom) {
                                         if isDropTarget {
                                             Rectangle()

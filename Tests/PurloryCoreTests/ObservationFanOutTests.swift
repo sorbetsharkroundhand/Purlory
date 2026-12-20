@@ -1,11 +1,10 @@
 import Observation
-@testable import PurloryIntelligence
-@testable import PurloryDocumentEngine
-@_spi(Benchmark) @testable import PurloryInference
-import XCTest
-
 @testable import PurloryCore
+@testable import PurloryDocumentEngine
+@testable import PurloryIntelligence
+@_spi(Benchmark) @testable import PurloryInference
 @testable import PurloryWorkspaceUI
+import XCTest
 
 /// 관찰 fan-out 분리 (이슈 #48 / #65 Phase 4).
 ///
@@ -14,7 +13,6 @@ import XCTest
 /// 폴딩(바이블), 트리 평탄화(사이드바)는 입력이 실제로 바뀔 때만 실행된다.
 @MainActor
 final class ObservationFanOutTests: XCTestCase {
-
     // MARK: 공통 픽스처
 
     private func makeDocumentSnapshot(documentID: WritingDocumentID = WritingDocumentID()) -> ProjectDocumentSnapshot {
@@ -48,17 +46,19 @@ final class ObservationFanOutTests: XCTestCase {
                 StoryEvent(
                     sceneHash: scene.contentHash,
                     participants: participant.map { [$0] } ?? [],
-                    summary: "사건 요약", importance: 4)
+                    summary: "사건 요약", importance: 4
+                )
             ]
         }
         return KnowledgeSnapshot(
             entryID: entryID, outline: outline, summariesByHash: [:],
-            events: events, characters: [], overrides: NarrativeOverrides([]))
+            events: events, characters: [], overrides: NarrativeOverrides([])
+        )
     }
 
     // MARK: - BackgroundIndexer 동일 값 가드
 
-    func test동일경고_재발행은objectWillChange를울리지않는다() throws {
+    func test동일경고_재발행은objectWillChange를울리지않는다() {
         let doc = makeDocumentSnapshot()
         let settings = CompletionSettings()
         settings.autocompleteEnabled = false
@@ -76,25 +76,29 @@ final class ObservationFanOutTests: XCTestCase {
             snapshot: snapshot,
             warnings: [ConsistencyWarning(
                 kind: .deadSpeaker, characterID: warningCharacter, utf16Position: 10,
-                message: "죽은 인물 등장")],
-            metrics: nil)
+                message: "죽은 인물 등장"
+            )],
+            metrics: nil
+        )
         XCTAssertTrue(firstChange.changed)
         let repeatedChange = ObservationFlag()
         withObservationTracking { _ = indexer.warnings } onChange: { repeatedChange.mark() }
 
         // 같은 값 재적용 — 패스가 같은 결론을 내려도 UI를 흔들지 않는다.
-        for _ in 0..<3 {
+        for _ in 0 ..< 3 {
             indexer._testApplyPassOutputs(
                 snapshot: nil,
                 warnings: [ConsistencyWarning(
                     kind: .deadSpeaker, characterID: warningCharacter, utf16Position: 10,
-                    message: "죽은 인물 등장")],
-                metrics: nil)
+                    message: "죽은 인물 등장"
+                )],
+                metrics: nil
+            )
         }
         XCTAssertFalse(repeatedChange.changed, "Identical warnings invalidated their reader")
     }
 
-    func test스냅샷세대는실제발행에서만증가한다() throws {
+    func test스냅샷세대는실제발행에서만증가한다() {
         let doc = makeDocumentSnapshot()
         let settings = CompletionSettings()
         settings.autocompleteEnabled = false
@@ -105,7 +109,8 @@ final class ObservationFanOutTests: XCTestCase {
         let entryID = doc.identity.key.documentID.rawValue
 
         indexer._testApplyPassOutputs(
-            snapshot: makeSnapshot(entryID: entryID), warnings: [], metrics: nil)
+            snapshot: makeSnapshot(entryID: entryID), warnings: [], metrics: nil
+        )
         XCTAssertEqual(indexer.snapshotGeneration, 1)
 
         // 스냅샷 없는 적용(경고만) — 세대 유지.
@@ -113,7 +118,8 @@ final class ObservationFanOutTests: XCTestCase {
         XCTAssertEqual(indexer.snapshotGeneration, 1)
 
         indexer._testApplyPassOutputs(
-            snapshot: makeSnapshot(entryID: entryID), warnings: [], metrics: nil)
+            snapshot: makeSnapshot(entryID: entryID), warnings: [], metrics: nil
+        )
         XCTAssertEqual(indexer.snapshotGeneration, 2)
     }
 
@@ -135,9 +141,11 @@ final class ObservationFanOutTests: XCTestCase {
 
         _ = CharacterSummarizer.knowledgeLines(of: card.id, snapshot: snapshot)
         _ = CharacterSummarizer.relationLines(
-            of: card.id, snapshot: snapshot, names: [card.id: card.name])
+            of: card.id, snapshot: snapshot, names: [card.id: card.name]
+        )
         _ = CharacterSummarizer.conversationLines(
-            of: card, snapshot: snapshot, names: [card.id: card.name])
+            of: card, snapshot: snapshot, names: [card.id: card.name]
+        )
     }
 
     func test바이블캐시키는본문변화에불변이다() {

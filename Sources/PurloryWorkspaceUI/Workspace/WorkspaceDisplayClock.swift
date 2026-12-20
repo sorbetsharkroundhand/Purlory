@@ -19,5 +19,8 @@ import QuartzCore
         if !tick() { invalidate() }
     }
 
-    func invalidate() { link?.invalidate(); link = nil }
+    func invalidate() {
+        link?.invalidate()
+        link = nil
+    }
 }

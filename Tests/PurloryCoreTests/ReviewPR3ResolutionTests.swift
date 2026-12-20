@@ -1,11 +1,11 @@
 import Darwin
 import Foundation
 import os
-import XCTest
 @testable import PurloryCore
 @testable import PurloryFoundation
 @testable import PurloryStorage
 @testable import PurloryWorkspaceUI
+import XCTest
 
 private final class PR3FaultFS: ProjectFileSystem, @unchecked Sendable {
     private let local = LocalProjectFileSystem()
@@ -15,10 +15,23 @@ private final class PR3FaultFS: ProjectFileSystem, @unchecked Sendable {
         get { lock.withLock { _beforeWrite } }
         set { lock.withLock { _beforeWrite = newValue } }
     }
-    func createDirectory(at url: URL) throws { try local.createDirectory(at: url) }
-    func read(_ url: URL) throws -> Data { try local.read(url) }
-    func fileExists(at url: URL) -> Bool { local.fileExists(at: url) }
-    func version(of url: URL) throws -> ProjectFileVersion? { try local.version(of: url) }
+
+    func createDirectory(at url: URL) throws {
+        try local.createDirectory(at: url)
+    }
+
+    func read(_ url: URL) throws -> Data {
+        try local.read(url)
+    }
+
+    func fileExists(at url: URL) -> Bool {
+        local.fileExists(at: url)
+    }
+
+    func version(of url: URL) throws -> ProjectFileVersion? {
+        try local.version(of: url)
+    }
+
     func writeAtomically(_ data: Data, to url: URL) throws {
         if let hook = beforeWrite { try hook(url) }
         try local.writeAtomically(data, to: url)
@@ -59,7 +72,8 @@ private actor PR3CKServer: VaultCloudKitSyncTransport {
         }
     }
 
-    func sendChanges(_ changes: [VaultCloudKitPendingChange], stateData: Data?) async throws -> VaultCloudKitSendBatchResult {
+    func sendChanges(_ changes: [VaultCloudKitPendingChange],
+                     stateData: Data?) async throws -> VaultCloudKitSendBatchResult {
         var saved: [VaultCloudKitRecord] = []
         var deletedIDs: [VaultCloudKitRecordID] = []
         var conflicts: [VaultCloudKitServerConflict] = []
@@ -110,22 +124,26 @@ final class ReviewPR3ResolutionTests: XCTestCase {
     private var tempDirs: [URL] = []
 
     override func tearDown() async throws {
-        for dir in tempDirs { try? FileManager.default.removeItem(at: dir) }
+        for dir in tempDirs {
+            try? FileManager.default.removeItem(at: dir)
+        }
         tempDirs.removeAll()
         try await super.tearDown()
     }
 
-    private func makeFixture(fileSystem: (any ProjectFileSystem)? = nil) async throws -> (
-        root: URL,
-        vault: VaultV2Store,
-        session: ProjectSession,
-        runtime: VaultWorkspaceRuntime,
-        server: PR3CKServer,
-        engine: VaultCloudKitSyncEngine,
-        project: WritingProject,
-        defaults: UserDefaults,
-        suite: String
-    ) {
+    private struct Fixture {
+        let root: URL
+        let vault: VaultV2Store
+        let session: ProjectSession
+        let runtime: VaultWorkspaceRuntime
+        let server: PR3CKServer
+        let engine: VaultCloudKitSyncEngine
+        let project: WritingProject
+        let defaults: UserDefaults
+        let suite: String
+    }
+
+    private func makeFixture(fileSystem: (any ProjectFileSystem)? = nil) async throws -> Fixture {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("purlory-pr3-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -138,7 +156,7 @@ final class ReviewPR3ResolutionTests: XCTestCase {
         let docs = [
             WritingDocument(id: WritingDocumentID(), title: "S0", body: "v0", kind: .manuscript),
             WritingDocument(id: WritingDocumentID(), title: "S1", body: "v1", kind: .manuscript),
-            WritingDocument(id: WritingDocumentID(), title: "S2", body: "v2", kind: .manuscript),
+            WritingDocument(id: WritingDocumentID(), title: "S2", body: "v2", kind: .manuscript)
         ]
         let project = WritingProject(id: WritingProjectID(), title: "PR3", mode: .fiction, documents: docs)
         try await session.saveAndActivate(project)
@@ -155,7 +173,11 @@ final class ReviewPR3ResolutionTests: XCTestCase {
         let persistence = VaultV2ProjectPersistence(store: vault)
         await persistence.seedBaseline(project: project, manifest: manifest)
         try await session.adoptPersistence(persistence, project: project, catalog: vault.assetCatalog())
-        try session.vaultRegistry.recordActiveVault(projectID: project.id, vaultURL: vault.vaultRoot, ownership: .purloryManaged)
+        try session.vaultRegistry.recordActiveVault(
+            projectID: project.id,
+            vaultURL: vault.vaultRoot,
+            ownership: .purloryManaged
+        )
         await runtime.attachIfAdopted(session: session)
         try runtime.updateSyncPolicy(.managedCloudKit(), session: session)
         let engine = VaultCloudKitSyncEngine(
@@ -163,11 +185,21 @@ final class ReviewPR3ResolutionTests: XCTestCase {
             policy: .managedCloudKit(),
             transportFactory: { server }
         )
-        return (root, vault, session, runtime, server, engine, project, defaults, suite)
+        return Fixture(
+            root: root,
+            vault: vault,
+            session: session,
+            runtime: runtime,
+            server: server,
+            engine: engine,
+            project: project,
+            defaults: defaults,
+            suite: suite
+        )
     }
 
     private func createDocumentConflict(
-        in f: (root: URL, vault: VaultV2Store, session: ProjectSession, runtime: VaultWorkspaceRuntime, server: PR3CKServer, engine: VaultCloudKitSyncEngine, project: WritingProject, defaults: UserDefaults, suite: String),
+        in f: Fixture,
         docIndex: Int = 0,
         remoteBody: String? = "peer edit"
     ) async throws -> UUID {
@@ -184,7 +216,9 @@ final class ReviewPR3ResolutionTests: XCTestCase {
     func testP0_05_AcceptRemoteAndRollbackNeverOverwriteExternalEdit() async throws {
         let fs = PR3FaultFS()
         let f = try await makeFixture(fileSystem: fs)
-        defer { f.runtime.detach(); f.defaults.removePersistentDomain(forName: f.suite) }
+        defer { f.runtime.detach()
+            f.defaults.removePersistentDomain(forName: f.suite)
+        }
 
         let conflictID = try await createDocumentConflict(in: f, docIndex: 0, remoteBody: "peer edit")
         let s0 = f.vault.vaultRoot.appendingPathComponent("S0.md")
@@ -219,7 +253,9 @@ final class ReviewPR3ResolutionTests: XCTestCase {
 
     func testP0_05_LegacyConflictWithoutDiskBaselineIsRejectedSafely() async throws {
         let f = try await makeFixture()
-        defer { f.runtime.detach(); f.defaults.removePersistentDomain(forName: f.suite) }
+        defer { f.runtime.detach()
+            f.defaults.removePersistentDomain(forName: f.suite)
+        }
 
         let conflictID = try await createDocumentConflict(in: f, docIndex: 0)
         let stateURL = f.vault.vaultRoot.appendingPathComponent(".purlory/sync/cloudkit-state.json")
@@ -240,7 +276,9 @@ final class ReviewPR3ResolutionTests: XCTestCase {
     func testP0_05_SaveBothAsCopyRollbackPreservesExternallyEditedCopy() async throws {
         let fs = PR3FaultFS()
         let f = try await makeFixture(fileSystem: fs)
-        defer { f.runtime.detach(); f.defaults.removePersistentDomain(forName: f.suite) }
+        defer { f.runtime.detach()
+            f.defaults.removePersistentDomain(forName: f.suite)
+        }
 
         let conflictID = try await createDocumentConflict(in: f, docIndex: 0)
         let forkURL = f.vault.vaultRoot.appendingPathComponent("fork.md")
@@ -262,7 +300,9 @@ final class ReviewPR3ResolutionTests: XCTestCase {
     func testP0_06_ExternalEditedCopyRollbackPreservesCopyAndOriginal() async throws {
         let fs = PR3FaultFS()
         let f = try await makeFixture(fileSystem: fs)
-        defer { f.runtime.detach(); f.defaults.removePersistentDomain(forName: f.suite) }
+        defer { f.runtime.detach()
+            f.defaults.removePersistentDomain(forName: f.suite)
+        }
 
         let docA = f.project.documents[0].id
         let s0 = f.vault.vaultRoot.appendingPathComponent("S0.md")
@@ -289,7 +329,11 @@ final class ReviewPR3ResolutionTests: XCTestCase {
             }
         }
         do {
-            try await f.runtime.resolveExternalConflict(conflict.id, resolution: .saveBothAsCopy(copyTitle: "fork"), session: f.session)
+            try await f.runtime.resolveExternalConflict(
+                conflict.id,
+                resolution: .saveBothAsCopy(copyTitle: "fork"),
+                session: f.session
+            )
             XCTFail("Expected S0 write failure")
         } catch {
             XCTAssertTrue(error.localizedDescription.contains("Rollback issues"))
@@ -300,7 +344,9 @@ final class ReviewPR3ResolutionTests: XCTestCase {
 
     func testP1_09_SyncFolderReadOnlyPreventsOriginalAndCopyMutation() async throws {
         let f = try await makeFixture()
-        defer { f.runtime.detach(); f.defaults.removePersistentDomain(forName: f.suite) }
+        defer { f.runtime.detach()
+            f.defaults.removePersistentDomain(forName: f.suite)
+        }
 
         let docA = f.project.documents[0].id
         let s0 = f.vault.vaultRoot.appendingPathComponent("S0.md")
@@ -324,7 +370,11 @@ final class ReviewPR3ResolutionTests: XCTestCase {
         defer { chmod(syncDir.path, 0o755) }
 
         do {
-            try await f.runtime.resolveExternalConflict(conflict.id, resolution: .saveBothAsCopy(copyTitle: "fork"), session: f.session)
+            try await f.runtime.resolveExternalConflict(
+                conflict.id,
+                resolution: .saveBothAsCopy(copyTitle: "fork"),
+                session: f.session
+            )
             XCTFail("Expected failure with read-only sync directory")
         } catch {}
         XCTAssertEqual(try String(contentsOf: s0, encoding: .utf8), "peer")
@@ -337,7 +387,9 @@ final class ReviewPR3ResolutionTests: XCTestCase {
     func testP1_10_DeletionRollbackRestoresExactOrderAndTrashMembership() async throws {
         let fs = PR3FaultFS()
         let f = try await makeFixture(fileSystem: fs)
-        defer { f.runtime.detach(); f.defaults.removePersistentDomain(forName: f.suite) }
+        defer { f.runtime.detach()
+            f.defaults.removePersistentDomain(forName: f.suite)
+        }
 
         let docB = f.project.documents[1].id
         try f.session.applyNavigation(.trash(.document(docB)), projectID: f.project.id)
@@ -366,7 +418,9 @@ final class ReviewPR3ResolutionTests: XCTestCase {
     func testP1_11_InterruptedCopyRetryReusesDeterministicCopyWithoutDuplicating() async throws {
         let fs = PR3FaultFS()
         let f = try await makeFixture(fileSystem: fs)
-        defer { f.runtime.detach(); f.defaults.removePersistentDomain(forName: f.suite) }
+        defer { f.runtime.detach()
+            f.defaults.removePersistentDomain(forName: f.suite)
+        }
 
         let conflictID = try await createDocumentConflict(in: f, docIndex: 0, remoteBody: "peer edit")
         let armed = OSAllocatedUnfairLock(initialState: false)
@@ -375,7 +429,7 @@ final class ReviewPR3ResolutionTests: XCTestCase {
                 armed.withLock { $0 = true }
                 throw CocoaError(.fileWriteUnknown)
             }
-            if url.lastPathComponent == "project.json" && armed.withLock({ $0 }) {
+            if url.lastPathComponent == "project.json", armed.withLock({ $0 }) {
                 throw CocoaError(.fileWriteNoPermission)
             }
         }
@@ -393,7 +447,9 @@ final class ReviewPR3ResolutionTests: XCTestCase {
 
     func testP1_12_UserDataCopyKeyCollisionAllocatesUniqueKeyWithoutOverwriting() async throws {
         let f = try await makeFixture()
-        defer { f.runtime.detach(); f.defaults.removePersistentDomain(forName: f.suite) }
+        defer { f.runtime.detach()
+            f.defaults.removePersistentDomain(forName: f.suite)
+        }
 
         _ = try await f.engine.syncNow()
         var project = try await f.vault.load()
@@ -435,7 +491,9 @@ final class ReviewPR3ResolutionTests: XCTestCase {
 
     func testProjectMetadataSaveBothAsCopyIsExplicitlyRejected() async throws {
         let f = try await makeFixture()
-        defer { f.runtime.detach(); f.defaults.removePersistentDomain(forName: f.suite) }
+        defer { f.runtime.detach()
+            f.defaults.removePersistentDomain(forName: f.suite)
+        }
 
         _ = try await f.engine.syncNow()
         let zone = "PurloryVault-\(f.project.id.rawValue.uuidString.lowercased())"

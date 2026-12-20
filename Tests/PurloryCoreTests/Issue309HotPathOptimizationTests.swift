@@ -1,8 +1,6 @@
 import AppKit
 import Combine
 import Foundation
-import SwiftUI
-import XCTest
 @testable import PurloryCore
 @testable import PurloryDocumentEngine
 @testable import PurloryFoundation
@@ -10,6 +8,8 @@ import XCTest
 @testable import PurloryIntelligence
 @testable import PurloryStorage
 @testable import PurloryWorkspaceUI
+import SwiftUI
+import XCTest
 
 @MainActor
 final class Issue309HotPathOptimizationTests: XCTestCase {
@@ -37,7 +37,8 @@ final class Issue309HotPathOptimizationTests: XCTestCase {
         return dir.standardizedFileURL.resolvingSymlinksInPath()
     }
 
-    private func makeHostedBlockTextView(markdown: String) -> (window: NSWindow, scrollView: NSScrollView, editor: BlockTextView) {
+    private func makeHostedBlockTextView(markdown: String)
+        -> (window: NSWindow, scrollView: NSScrollView, editor: BlockTextView) {
         let storage = NSTextStorage()
         let layoutManager = PurloryLayoutManager()
         layoutManager.allowsNonContiguousLayout = true
@@ -123,7 +124,7 @@ final class Issue309HotPathOptimizationTests: XCTestCase {
         let countingFS = CountingProjectFileSystem()
         let store = VaultV2Store(vaultRoot: root, fileSystem: countingFS)
 
-        let docs = (0..<8).map { i in
+        let docs = (0 ..< 8).map { i in
             WritingDocument(
                 id: WritingDocumentID(),
                 title: "Chapter \(i + 1)",
@@ -180,7 +181,7 @@ final class Issue309HotPathOptimizationTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
 
         let session = ProjectSession(store: v1Store, defaults: defaults, autosaveDelay: .seconds(3600))
-        let docs = (0..<5).map { i in
+        let docs = (0 ..< 5).map { i in
             WritingDocument(
                 id: WritingDocumentID(),
                 title: "Scene \(i + 1)",
@@ -201,10 +202,11 @@ final class Issue309HotPathOptimizationTests: XCTestCase {
         let vaultDest = location.vaultsDirectory.appendingPathComponent("MirrorVault", isDirectory: true)
         let report = try await runtime.migrateActiveProjectToVaultV2(session: session, destinationURL: vaultDest)
 
-        let untouchedURLs = (1..<5).map { report.destinationURL.appendingPathComponent("Scene \($0 + 1).md") }
+        let untouchedURLs = (1 ..< 5).map { report.destinationURL.appendingPathComponent("Scene \($0 + 1).md") }
         let beforeIdentities = try untouchedURLs.map { try VaultV2FileIdentity.capture(at: $0) }
 
-        // Body-only edit to Scene 1 -> session.saveNow() must take incremental updateDocument path via VaultV2ProjectPersistence,
+        // Body-only edit to Scene 1 -> session.saveNow() must take incremental updateDocument path via
+        // VaultV2ProjectPersistence,
         // leaving Scene 2..5 untouched while mirrorSavedProjectIfAttached performs zero redundant disk writes.
         let key0 = ProjectDocumentKey(projectID: project.id, documentID: docs[0].id)
         let editedSource0 = try docs[0].source.replacing(NSRange(location: 0, length: 0), with: "Edited ")
@@ -255,13 +257,14 @@ final class Issue309HotPathOptimizationTests: XCTestCase {
             fullBefore + 1,
             "mirrorSavedProjectIfAttached must not duplicate full VaultV2Store.save(project)"
         )
-        XCTAssertTrue(FileManager.default.fileExists(atPath: report.destinationURL.appendingPathComponent("Scene 3 Renamed.md").path))
+        XCTAssertTrue(FileManager.default
+            .fileExists(atPath: report.destinationURL.appendingPathComponent("Scene 3 Renamed.md").path))
     }
 
     // MARK: - 2. [P0] Scrivenings Hot-Path Bottlenecks
 
     func testScriveningsNoteSceneEditedAvoidsRopeMaterializationAndCursorBoundedPrefixSkipsPriorBodies() throws {
-        let documents = (0..<20).map { idx in
+        let documents = (0 ..< 20).map { idx in
             WritingDocument(
                 id: WritingDocumentID(),
                 title: "Scene \(idx + 1)",
@@ -283,7 +286,8 @@ final class Issue309HotPathOptimizationTests: XCTestCase {
             availableWidth: 720
         )
 
-        // 1. noteSceneEdited must use O(1) utf16Length & newlineCount without materializing chunked DocumentSource or running SHA-256.
+        // 1. noteSceneEdited must use O(1) utf16Length & newlineCount without materializing chunked DocumentSource or
+        // running SHA-256.
         let targetDoc = documents[10]
         let unmaterializedEdit = try targetDoc.source.replacing(NSRange(location: 0, length: 0), with: "추가\n")
         XCTAssertEqual(unmaterializedEdit.materializationCount, 0)
@@ -304,12 +308,13 @@ final class Issue309HotPathOptimizationTests: XCTestCase {
         XCTAssertEqual(controller.slot(for: targetDoc.id)?.utf16Length, unmaterializedEdit.utf16Length)
         XCTAssertEqual(controller.slot(for: targetDoc.id)?.newlineCount, unmaterializedEdit.newlineCount)
 
-        // 2. cursorBoundedPrefix must sum slots[priorIndex].utf16Length without calling bodyProvider for all prior scenes.
+        // 2. cursorBoundedPrefix must sum slots[priorIndex].utf16Length without calling bodyProvider for all prior
+        // scenes.
         let lastDoc = documents[19]
         var requestedIDs: [WritingDocumentID] = []
         let context = try XCTUnwrap(controller.cursorBoundedPrefix(
             for: lastDoc.id,
-            caretUTF16: 1_500,
+            caretUTF16: 1500,
             characterLimit: 500,
             bodyProvider: { id in
                 requestedIDs.append(id)
@@ -321,7 +326,7 @@ final class Issue309HotPathOptimizationTests: XCTestCase {
             [lastDoc.id],
             "cursorBoundedPrefix must use cached slot utf16Length for streamCaretUTF16 instead of materializing all 19 prior scenes"
         )
-        let expectedStreamCaret = controller.slots.prefix(19).reduce(0) { $0 + $1.utf16Length + 2 } + 1_500
+        let expectedStreamCaret = controller.slots.prefix(19).reduce(0) { $0 + $1.utf16Length + 2 } + 1500
         XCTAssertEqual(context.streamCaretUTF16, expectedStreamCaret)
 
         // 3. forwardGhostEditIfAllowed must early-return when autocomplete is disabled without calling bodyProvider.
@@ -351,9 +356,19 @@ final class Issue309HotPathOptimizationTests: XCTestCase {
 
     func testScriveningsTypingInLongSceneDoesNotForceFullSceneLayout() throws {
         for scrollerStyle in [NSScroller.Style.overlay, NSScroller.Style.legacy] {
-            let longBody = (0..<800).map { "문단 \($0 + 1): 바람이 차갑게 불어오는 저녁의 골목길을 천천히 걸어갔다." }.joined(separator: "\n")
-            let scene1 = WritingDocument(id: WritingDocumentID(), title: "Long Scene", body: longBody, kind: .manuscript)
-            let scene2 = WritingDocument(id: WritingDocumentID(), title: "Next Scene", body: "Following scene body.", kind: .manuscript)
+            let longBody = (0 ..< 800).map { "문단 \($0 + 1): 바람이 차갑게 불어오는 저녁의 골목길을 천천히 걸어갔다." }.joined(separator: "\n")
+            let scene1 = WritingDocument(
+                id: WritingDocumentID(),
+                title: "Long Scene",
+                body: longBody,
+                kind: .manuscript
+            )
+            let scene2 = WritingDocument(
+                id: WritingDocumentID(),
+                title: "Next Scene",
+                body: "Following scene body.",
+                kind: .manuscript
+            )
             let project = WritingProject(
                 id: WritingProjectID(),
                 title: "Scrivenings Layout Perf",
@@ -461,7 +476,8 @@ final class Issue309HotPathOptimizationTests: XCTestCase {
         coordinator.attach(to: editor)
         editor.delegate = coordinator
 
-        // 1. Autocomplete disabled + general mode + no conversation handler: typing must not spam foregroundCompletionDidChange(false).
+        // 1. Autocomplete disabled + general mode + no conversation handler: typing must not spam
+        // foregroundCompletionDidChange(false).
         editor.setSelectedRange(NSRange(location: (editor.string as NSString).length, length: 0))
         for ch in ["a", "b", "c", "d", "e"] {
             editor.insertText(ch, replacementRange: editor.selectedRange())
@@ -492,7 +508,11 @@ final class Issue309HotPathOptimizationTests: XCTestCase {
 
         let bindingWritesBeforeIME = bindingWrites
         contextReadCount = 0
-        editor.setMarkedText("ㅎ", selectedRange: NSRange(location: 1, length: 0), replacementRange: editor.selectedRange())
+        editor.setMarkedText(
+            "ㅎ",
+            selectedRange: NSRange(location: 1, length: 0),
+            replacementRange: editor.selectedRange()
+        )
         XCTAssertTrue(editor.hasMarkedText())
         // Explicitly invoke Coordinator.textDidChange while marked text is active (defense against AppKit/IME flows).
         coordinator.textDidChange(Notification(name: NSText.didChangeNotification, object: editor))
@@ -536,8 +556,8 @@ final class Issue309HotPathOptimizationTests: XCTestCase {
 
     // MARK: - 5. [P1] Plain-Prose Gate, IME Media Skip & No Spurious needsDisplay on Unchanged Media
 
-    func testPlainProseEditsInDocumentWithInlineDollarDoNotInvalidateDisplayOrScanDuringIME() throws {
-        let body = "가격은 $5 입니다.\n" + (0..<40).map { "평문 문단 \($0): 오늘 날씨는 맑다." }.joined(separator: "\n")
+    func testPlainProseEditsInDocumentWithInlineDollarDoNotInvalidateDisplayOrScanDuringIME() {
+        let body = "가격은 $5 입니다.\n" + (0 ..< 40).map { "평문 문단 \($0): 오늘 날씨는 맑다." }.joined(separator: "\n")
         let (_, _, editor) = makeHostedBlockTextView(markdown: body)
         editor.mayHaveInlineMathForTesting = true
 
@@ -547,7 +567,11 @@ final class Issue309HotPathOptimizationTests: XCTestCase {
         editor.refreshRenderedBlocks()
 
         // 1. Typing during active Hangul IME marked text must skip heavy media scans.
-        editor.setMarkedText("ㅎ", selectedRange: NSRange(location: 1, length: 0), replacementRange: editor.selectedRange())
+        editor.setMarkedText(
+            "ㅎ",
+            selectedRange: NSRange(location: 1, length: 0),
+            replacementRange: editor.selectedRange()
+        )
         editor.didChangeText()
         XCTAssertEqual(
             editor.lastMediaRenderParagraphCount,
@@ -556,7 +580,8 @@ final class Issue309HotPathOptimizationTests: XCTestCase {
         )
         editor.unmarkText()
 
-        // 2. Refreshing after an ordinary prose edit with no math/image changes must NOT force full-view needsDisplay = true.
+        // 2. Refreshing after an ordinary prose edit with no math/image changes must NOT force full-view needsDisplay =
+        // true.
         editor.insertText("가", replacementRange: editor.selectedRange())
         editor.displayIfNeeded()
         editor.needsDisplay = false
@@ -575,7 +600,7 @@ final class Issue309HotPathOptimizationTests: XCTestCase {
     // MARK: - 6. [P1] WritingDiagnosticsDecorationLayer Lazy Rebase & SpatialWorkspaceController whisperTyping
 
     func testWritingDiagnosticsDecorationLayerDefersDictionaryRebuildAcrossKeystrokes() throws {
-        let body = (0..<120).map { "문단 \($0)에서 됬다 표현이 등장한다." }.joined(separator: "\n")
+        let body = (0 ..< 120).map { "문단 \($0)에서 됬다 표현이 등장한다." }.joined(separator: "\n")
         let harness = WritingEditorHarness(body)
         defer { harness.close() }
 
@@ -597,7 +622,7 @@ final class Issue309HotPathOptimizationTests: XCTestCase {
 
         // Perform 15 rapid keystrokes at the start of the document.
         editor.setSelectedRange(NSRange(location: 0, length: 0))
-        for _ in 0..<15 {
+        for _ in 0 ..< 15 {
             harness.edit("가", range: NSRange(location: 0, length: 0))
         }
 
@@ -607,12 +632,16 @@ final class Issue309HotPathOptimizationTests: XCTestCase {
             "Keystrokes must accumulate lightweight pending edit deltas instead of rebuilding the full resolvedRanges dictionary on every character"
         )
 
-        // When findings are republished at the new revision (+15 UTF-16), pending edits flush once and reuse all 80 cached ranges!
+        // When findings are republished at the new revision (+15 UTF-16), pending edits flush once and reuse all 80
+        // cached ranges!
         let identity = try XCTUnwrap(editor.writingRuntimeIdentityProvider?())
         let revision = editor.writingNativeRevision
         let shifted: [WritingDiagnosticsFinding] = findings.map { item in
             var copy = item
-            let shiftedRange = WritingDiagnosticRange(location: item.sourceRanges[0].location + 15, length: item.sourceRanges[0].length)
+            let shiftedRange = WritingDiagnosticRange(
+                location: item.sourceRanges[0].location + 15,
+                length: item.sourceRanges[0].length
+            )
             copy.sourceRanges = [shiftedRange]
             copy.contextRange = shiftedRange
             copy.evidence = EvidenceAnchor(
@@ -639,9 +668,9 @@ final class Issue309HotPathOptimizationTests: XCTestCase {
         )
     }
 
-    func testSpatialWhisperTypingDeduplicatesUnchangedAssignments() {
+    func testSpatialWhisperTypingDeduplicatesUnchangedAssignments() throws {
         let suite = "purlory-309-spatial-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
 
         let controller = SpatialWorkspaceController(defaults: defaults)

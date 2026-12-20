@@ -1,22 +1,28 @@
-@testable import PurloryIntelligence
-import XCTest
 @testable import PurloryCore
+@testable import PurloryIntelligence
 @testable import PurloryWorkspaceUI
+import XCTest
 
 final class WorkspaceLayoutTests: XCTestCase {
     func testExplicitMarginUsesExistingDockAndKeepsStoredEmptyChoiceQuiet() {
         for (navigator, boundary) in [(true, CGFloat(1234)), (false, CGFloat(976))] {
             let closed = WorkspacePresentationState(navigatorVisible: navigator, navigatorWidth: 250,
-                rawToolSection: "margin", rawToolDock: "right", chromeHidden: false)
-            var opened = closed; opened.marginVisible = true
-            XCTAssertFalse(closed.contextVisible); XCTAssertTrue(opened.contextVisible)
+                                                    rawToolSection: "margin", rawToolDock: "right", chromeHidden: false)
+            var opened = closed
+            opened.marginVisible = true
+            XCTAssertFalse(closed.contextVisible)
+            XCTAssertTrue(opened.contextVisible)
             XCTAssertEqual(opened.rawToolSection, closed.rawToolSection)
             XCTAssertEqual(opened.rawToolDock, closed.rawToolDock)
             let narrow = WorkspaceLayoutPolicy.resolve(availableWidth: boundary - 1, presentation: opened)
             let wide = WorkspaceLayoutPolicy.resolve(availableWidth: boundary, presentation: opened)
             XCTAssertEqual(narrow.toolDock, .bottom)
-            XCTAssertEqual(wide.toolDock, .right); XCTAssertEqual(wide.manuscriptWidth, 560)
-            XCTAssertEqual(WorkspaceLayoutPolicy.resolve(availableWidth: boundary, presentation: closed).manuscriptWidth, 908)
+            XCTAssertEqual(wide.toolDock, .right)
+            XCTAssertEqual(wide.manuscriptWidth, 560)
+            XCTAssertEqual(
+                WorkspaceLayoutPolicy.resolve(availableWidth: boundary, presentation: closed).manuscriptWidth,
+                908
+            )
         }
     }
 
@@ -24,13 +30,15 @@ final class WorkspaceLayoutTests: XCTestCase {
         for section in ["files", "bible", "margin", "unknown"] {
             for (visible, boundary) in [(true, CGFloat(1234)), (false, CGFloat(976))] {
                 let state = WorkspacePresentationState(navigatorVisible: visible, navigatorWidth: 250,
-                    rawToolSection: section, rawToolDock: "right", chromeHidden: false, outlineVisible: true)
+                                                       rawToolSection: section, rawToolDock: "right",
+                                                       chromeHidden: false, outlineVisible: true)
                 XCTAssertTrue(state.contextVisible)
                 XCTAssertEqual(state.rawToolSection, section)
                 let narrow = WorkspaceLayoutPolicy.resolve(availableWidth: boundary - 1, presentation: state)
                 let wide = WorkspaceLayoutPolicy.resolve(availableWidth: boundary, presentation: state)
                 XCTAssertEqual(narrow.toolDock, .bottom)
-                XCTAssertEqual(wide.toolDock, .right); XCTAssertEqual(wide.manuscriptWidth, 560)
+                XCTAssertEqual(wide.toolDock, .right)
+                XCTAssertEqual(wide.manuscriptWidth, 560)
             }
         }
     }
@@ -38,11 +46,16 @@ final class WorkspaceLayoutTests: XCTestCase {
     func testSideFitIncludesRenderedDivider() {
         for dock in [ToolDockPosition.automatic, .left, .right] {
             for (visible, boundary) in [(true, CGFloat(1158)), (false, CGFloat(908))] {
+                XCTAssertEqual(WorkspaceLayoutState.effectiveToolDock(
+                    preferred: dock,
+                    availableWidth: boundary - 1,
+                    navigatorVisible: visible,
+                    navigatorWidth: 250
+                ), .bottom)
                 XCTAssertEqual(WorkspaceLayoutState.effectiveToolDock(preferred: dock,
-                    availableWidth: boundary - 1, navigatorVisible: visible, navigatorWidth: 250), .bottom)
-                XCTAssertEqual(WorkspaceLayoutState.effectiveToolDock(preferred: dock,
-                    availableWidth: boundary, navigatorVisible: visible, navigatorWidth: 250),
-                    dock == .automatic ? .right : dock)
+                                                                      availableWidth: boundary,
+                                                                      navigatorVisible: visible, navigatorWidth: 250),
+                               dock == .automatic ? .right : dock)
             }
         }
     }
@@ -50,7 +63,7 @@ final class WorkspaceLayoutTests: XCTestCase {
     func testFramedNavigatorWidthMatrix() {
         let cases: [(CGFloat, WorkspaceNavigatorPlacement, CGFloat, CGFloat)] = [
             (860, .overlay, 0, 792), (1023, .overlay, 0, 955),
-            (1024, .inline, 258, 698), (1180, .inline, 258, 854), (1440, .inline, 258, 1114),
+            (1024, .inline, 258, 698), (1180, .inline, 258, 854), (1440, .inline, 258, 1114)
         ]
         for (width, placement, reservation, manuscript) in cases {
             let layout = WorkspaceLayoutPolicy.resolve(availableWidth: width, presentation: presentation())
@@ -88,14 +101,20 @@ final class WorkspaceLayoutTests: XCTestCase {
         }
         for section in ["files", "unknown", "margin"] {
             let layout = WorkspaceLayoutPolicy.resolve(availableWidth: 1440,
-                presentation: presentation(section: section, dock: "left"))
+                                                       presentation: presentation(section: section, dock: "left"))
             XCTAssertEqual(layout.manuscriptWidth, 1114)
         }
     }
 
     func testProjectionKeepsResistanceAndSafeWidths() {
-        for (saved, expected) in [(-10.0, CGFloat(200)), (0, 200), (175, 200),
-                                  (.infinity, 250), (.nan, 250), (999, 360)] {
+        for (saved, expected) in [
+            (-10.0, CGFloat(200)),
+            (0, 200),
+            (175, 200),
+            (.infinity, 250),
+            (.nan, 250),
+            (999, 360)
+        ] {
             let state = presentation(width: saved)
             let layout = WorkspaceLayoutPolicy.resolve(availableWidth: 1180, presentation: state)
             XCTAssertEqual(layout.navigatorWidth, expected)
@@ -104,30 +123,34 @@ final class WorkspaceLayoutTests: XCTestCase {
         }
         for drag: CGFloat in [175, 150] {
             let layout = WorkspaceLayoutPolicy.resolve(availableWidth: 1180,
-                presentation: presentation(), projectedNavigatorWidth: drag)
+                                                       presentation: presentation(), projectedNavigatorWidth: drag)
             XCTAssertGreaterThan(layout.navigatorWidth, drag)
             XCTAssertLessThan(layout.navigatorWidth, 200)
         }
         for viewport: CGFloat in [0, -10, .infinity, .nan] {
             let layout = WorkspaceLayoutPolicy.resolve(availableWidth: viewport,
-                presentation: presentation(width: .nan, section: "bible"))
-            for value in [layout.navigatorWidth, layout.navigatorMaximumWidth,
-                          layout.navigatorReservation, layout.manuscriptWidth] {
+                                                       presentation: presentation(width: .nan, section: "bible"))
+            for value in [
+                layout.navigatorWidth,
+                layout.navigatorMaximumWidth,
+                layout.navigatorReservation,
+                layout.manuscriptWidth
+            ] {
                 XCTAssertTrue(value.isFinite)
                 XCTAssertGreaterThanOrEqual(value, 0)
             }
         }
         let constrained = WorkspaceLayoutPolicy.resolve(availableWidth: 1024,
-            presentation: presentation(width: 999))
+                                                        presentation: presentation(width: 999))
         XCTAssertGreaterThanOrEqual(constrained.manuscriptWidth, 560)
         XCTAssertEqual(WorkspaceLayoutPolicy.resolve(availableWidth: 860,
-            presentation: presentation(), railWidth: 0).manuscriptWidth, 844)
+                                                     presentation: presentation(), railWidth: 0).manuscriptWidth, 844)
     }
 
     private func presentation(visible: Bool = true, width: Double = 250,
                               section: String = "files", dock: String = "automatic") -> WorkspacePresentationState {
         WorkspacePresentationState(navigatorVisible: visible, navigatorWidth: width,
-            rawToolSection: section, rawToolDock: dock, chromeHidden: false)
+                                   rawToolSection: section, rawToolDock: dock, chromeHidden: false)
     }
 
     func testToolbarDensityKeepsPrimaryControlsReadableAtNarrowEditorWidths() {
@@ -148,18 +171,26 @@ final class WorkspaceLayoutTests: XCTestCase {
     func testNavigatorCollapseUsesHysteresis() {
         XCTAssertFalse(
             WorkspaceLayoutState.navigatorCollapseArmed(
-                projectedWidth: 170, wasArmed: false))
+                projectedWidth: 170, wasArmed: false
+            )
+        )
         XCTAssertTrue(
             WorkspaceLayoutState.navigatorCollapseArmed(
-                projectedWidth: 150, wasArmed: false))
+                projectedWidth: 150, wasArmed: false
+            )
+        )
 
         // Once armed, a small reverse movement does not flicker the state off.
         XCTAssertTrue(
             WorkspaceLayoutState.navigatorCollapseArmed(
-                projectedWidth: 170, wasArmed: true))
+                projectedWidth: 170, wasArmed: true
+            )
+        )
         XCTAssertFalse(
             WorkspaceLayoutState.navigatorCollapseArmed(
-                projectedWidth: 176, wasArmed: true))
+                projectedWidth: 176, wasArmed: true
+            )
+        )
     }
 
     func testNavigatorWidthRubberBandsBelowMinimumDuringCollapseDrag() {
@@ -188,16 +219,20 @@ final class WorkspaceLayoutTests: XCTestCase {
                 preferred: .automatic,
                 availableWidth: 1180,
                 navigatorVisible: true,
-                navigatorWidth: navWidth),
-            .right)
+                navigatorWidth: navWidth
+            ),
+            .right
+        )
 
         XCTAssertEqual(
             WorkspaceLayoutState.effectiveToolDock(
                 preferred: .automatic,
                 availableWidth: 900,
                 navigatorVisible: true,
-                navigatorWidth: navWidth),
-            .bottom)
+                navigatorWidth: navWidth
+            ),
+            .bottom
+        )
 
         // A narrow-window fallback is computed only; the caller's persisted .left
         // preference is not mutated and will become effective again when width returns.
@@ -206,28 +241,38 @@ final class WorkspaceLayoutTests: XCTestCase {
                 preferred: .left,
                 availableWidth: 900,
                 navigatorVisible: true,
-                navigatorWidth: navWidth),
-            .bottom)
+                navigatorWidth: navWidth
+            ),
+            .bottom
+        )
         XCTAssertEqual(
             WorkspaceLayoutState.effectiveToolDock(
                 preferred: .left,
                 availableWidth: 1200,
                 navigatorVisible: true,
-                navigatorWidth: navWidth),
-            .left)
+                navigatorWidth: navWidth
+            ),
+            .left
+        )
 
         XCTAssertEqual(
             WorkspaceLayoutState.effectiveToolDock(
                 preferred: .floating,
                 availableWidth: 860,
                 navigatorVisible: true,
-                navigatorWidth: navWidth),
-            .floating)
+                navigatorWidth: navWidth
+            ),
+            .floating
+        )
     }
 
     func testEditorialSurfaceIsOpaqueInBothAppearancesAndCustomPalettes() {
-        for theme in [PurloryTheme.light, .dark, PurloryTheme.light.tinted(with: .lightDefault, dark: false),
-                      PurloryTheme.dark.tinted(with: .darkDefault, dark: true)] {
+        for theme in [
+            PurloryTheme.light,
+            .dark,
+            PurloryTheme.light.tinted(with: .lightDefault, dark: false),
+            PurloryTheme.dark.tinted(with: .darkDefault, dark: true)
+        ] {
             XCTAssertEqual(theme.editorSurface.alphaComponent, 1)
             XCTAssertGreaterThan(theme.activeLine.alphaComponent, 0)
         }

@@ -1,10 +1,10 @@
-@testable import PurloryIntelligence
-@testable import PurloryDocumentEngine
 import AppKit
+@testable import PurloryCore
+@testable import PurloryDocumentEngine
+@testable import PurloryIntelligence
+@testable import PurloryWorkspaceUI
 import SwiftUI
 import XCTest
-@testable import PurloryCore
-@testable import PurloryWorkspaceUI
 
 @MainActor
 final class WritingEditorProjectionTests: XCTestCase {
@@ -14,23 +14,24 @@ final class WritingEditorProjectionTests: XCTestCase {
         var range = WritingDiagnosticRange(location: 0, length: 1)
         range.location = Int.min // Persisted or provider coordinates may be invalid.
         XCTAssertNil(harness.editor.nativeRange(forSource: range, revision: harness.editor.writingNativeRevision))
-        range.location = 0; range.length = Int.max
+        range.location = 0
+        range.length = Int.max
         XCTAssertNil(harness.editor.nativeRange(forSource: range, revision: harness.editor.writingNativeRevision))
     }
 
-    func testBoundedStructuralLinkEditKeepsGrammarAcrossSourcePieces() throws {
-        let source = "[이름](https://example.test/" + String(repeating: "a", count: 3_000) + ")"
+    func testBoundedStructuralLinkEditKeepsGrammarAcrossSourcePieces() {
+        let source = "[이름](https://example.test/" + String(repeating: "a", count: 3000) + ")"
         let harness = WritingEditorHarness(source)
         defer { harness.close() }
-        let target = (harness.editor.string as NSString).range(of: "aaaa").location + 2_500
+        let target = (harness.editor.string as NSString).range(of: "aaaa").location + 2500
         harness.edit("(", range: NSRange(location: target, length: 0))
         harness.edit(")", range: NSRange(location: target + 2, length: 0))
         XCTAssertEqual(harness.projectedSource, harness.body)
         XCTAssertNil(harness.editor.nativeRange(forSource: .init(location: target + 20, length: 1),
-                                               revision: harness.editor.writingNativeRevision))
+                                                revision: harness.editor.writingNativeRevision))
     }
 
-    func testMixedNativeEditsKeepCapturedPatchesEqualToSavedSource() async throws {
+    func testMixedNativeEditsKeepCapturedPatchesEqualToSavedSource() async {
         let harness = WritingEditorHarness("# 제목\n**같은 말** 🙂\n같은 말\n```\n코드\n```\n앞 $x$ 뒤")
         defer { harness.close() }
         var seed: UInt64 = 0x126
@@ -38,17 +39,17 @@ final class WritingEditorProjectionTests: XCTestCase {
             seed = seed &* 6_364_136_223_846_793_005 &+ 1
             return Int((seed >> 32) % UInt64(max(1, limit)))
         }
-        for step in 0..<80 {
+        for step in 0 ..< 80 {
             let text = harness.editor.string
-            let boundaries = text.indices.map { NSRange(text.startIndex..<$0, in: text).length } + [text.utf16.count]
+            let boundaries = text.indices.map { NSRange(text.startIndex ..< $0, in: text).length } + [text.utf16.count]
             let index = next(boundaries.count), start = boundaries[index]
-            if step % 4 == 0 && index + 1 < boundaries.count {
+            if step % 4 == 0, index + 1 < boundaries.count {
                 harness.edit("", range: NSRange(location: start, length: boundaries[index + 1] - start))
             } else {
                 let insertions = ["가", "🙂", "\n", " ", "끝"]
                 harness.edit(insertions[next(insertions.count)], range: NSRange(location: start, length: 0))
             }
-            for _ in 0..<200 {
+            for _ in 0 ..< 200 {
                 if harness.projectedSource == harness.body { break }
                 await Task.yield()
             }
@@ -56,7 +57,7 @@ final class WritingEditorProjectionTests: XCTestCase {
         }
     }
 
-    func testDeletingAllTextThenReplacingEmptyDocumentKeepsProjectionCurrent() throws {
+    func testDeletingAllTextThenReplacingEmptyDocumentKeepsProjectionCurrent() {
         let harness = WritingEditorHarness("전부 삭제")
         defer { harness.close() }
         harness.edit("", range: NSRange(location: 0, length: harness.editor.string.utf16.count))
@@ -64,24 +65,27 @@ final class WritingEditorProjectionTests: XCTestCase {
         harness.edit("다시 시작", range: NSRange(location: 0, length: 0))
         XCTAssertEqual(harness.projectedSource, harness.body)
         XCTAssertNotNil(harness.editor.nativeRange(forSource: .init(location: 0, length: 2),
-                                                 revision: harness.editor.writingNativeRevision))
+                                                   revision: harness.editor.writingNativeRevision))
     }
 
-    func testPastedLinkSpanningDeferredPiecesNeverExposesItsDestination() async throws {
+    func testPastedLinkSpanningDeferredPiecesNeverExposesItsDestination() async {
         let harness = WritingEditorHarness("앞 ")
         defer { harness.close() }
-        harness.edit("[이름](https://example.test/" + String(repeating: "a", count: 9_000) + ")\n정상 문장",
+        harness.edit("[이름](https://example.test/" + String(repeating: "a", count: 9000) + ")\n정상 문장",
                      range: NSRange(location: 2, length: 0))
-        for _ in 0..<2_000 {
+        for _ in 0 ..< 2000 {
             if harness.projectedSource == harness.body { break }
             await Task.yield()
         }
         XCTAssertEqual(harness.projectedSource, harness.body)
         let range = (harness.body as NSString).range(of: "aaaa")
-        XCTAssertNil(harness.editor.nativeRange(forSource: .init(location: range.location + 5_000, length: 1),
-                                               revision: harness.editor.writingNativeRevision))
+        XCTAssertNil(harness.editor.nativeRange(forSource: .init(location: range.location + 5000, length: 1),
+                                                revision: harness.editor.writingNativeRevision))
         let normal = (harness.body as NSString).range(of: "정상")
-        XCTAssertNotNil(harness.editor.nativeRange(forSource: .init(normal), revision: harness.editor.writingNativeRevision))
+        XCTAssertNotNil(harness.editor.nativeRange(
+            forSource: .init(normal),
+            revision: harness.editor.writingNativeRevision
+        ))
     }
 
     func testBridgePairsOnlyPostBindingSnapshotAndAdoptsVerifiedProfileChanges() throws {
@@ -107,7 +111,7 @@ final class WritingEditorProjectionTests: XCTestCase {
         XCTAssertEqual(harness.commits.count, count)
     }
 
-    func testNativeMapRejectsPartialComposedCharactersAndIgnoresPresentationAttributes() throws {
+    func testNativeMapRejectsPartialComposedCharactersAndIgnoresPresentationAttributes() {
         let harness = WritingEditorHarness("가🙂한 끝")
         defer { harness.close() }
         let editor = harness.editor, revision = editor.writingNativeRevision
@@ -115,12 +119,12 @@ final class WritingEditorProjectionTests: XCTestCase {
         XCTAssertNil(editor.nativeRange(forSource: .init(location: 3, length: 1), revision: revision))
         XCTAssertNotNil(editor.nativeRange(forSource: .init(location: 1, length: 5), revision: revision))
         editor.textStorage?.addAttribute(.foregroundColor, value: NSColor.red,
-                                        range: NSRange(location: 0, length: editor.string.utf16.count))
+                                         range: NSRange(location: 0, length: editor.string.utf16.count))
         XCTAssertEqual(editor.writingNativeRevision, revision)
         XCTAssertNotNil(editor.nativeRange(forSource: .init(location: 1, length: 5), revision: revision))
     }
 
-    func testEmptyDocumentAndBlockMarkerConversionPublishExactChanges() throws {
+    func testEmptyDocumentAndBlockMarkerConversionPublishExactChanges() {
         let harness = WritingEditorHarness("")
         defer { harness.close() }
         harness.edit("제목", range: NSRange(location: 0, length: 0))
@@ -132,51 +136,56 @@ final class WritingEditorProjectionTests: XCTestCase {
     }
 
     func testHugeFormattedParagraphKeepsExistingExcludedURLScope() throws {
-        let url = "https://example.test/" + String(repeating: "a", count: 6_000)
+        let url = "https://example.test/" + String(repeating: "a", count: 6000)
         let source = "**" + String(repeating: "가", count: 150_000) + "** [이름](" + url + ") 끝"
         let harness = WritingEditorHarness(source)
         defer { harness.close() }
-        harness.edit("나", range: NSRange(location: 75_000, length: 0))
+        harness.edit("나", range: NSRange(location: 75000, length: 0))
         XCTAssertEqual(harness.projectedSource, harness.body)
-        let native = try XCTUnwrap(harness.editor.nativeRange(forSource: .init(location: 75_002, length: 1),
+        let native = try XCTUnwrap(harness.editor.nativeRange(forSource: .init(location: 75002, length: 1),
                                                               revision: harness.editor.writingNativeRevision))
         XCTAssertEqual((harness.editor.string as NSString).substring(with: native.nsRange), "나")
         let target = (harness.editor.string as NSString).range(of: "aaaa")
-        harness.edit("b", range: NSRange(location: target.location + 3_000, length: 0))
+        harness.edit("b", range: NSRange(location: target.location + 3000, length: 0))
         XCTAssertEqual(harness.projectedSource, harness.body)
         let urlSource = (harness.body as NSString).range(of: "aaaa")
-        XCTAssertNil(harness.editor.nativeRange(forSource: .init(location: urlSource.location + 3_000, length: 1),
-                                               revision: harness.editor.writingNativeRevision))
+        XCTAssertNil(harness.editor.nativeRange(forSource: .init(location: urlSource.location + 3000, length: 1),
+                                                revision: harness.editor.writingNativeRevision))
     }
 
-    func testLargePasteFinishesWithoutReloadAndOldDeferredWorkCannotPublish() async throws {
+    func testLargePasteFinishesWithoutReloadAndOldDeferredWorkCannotPublish() async {
         let harness = WritingEditorHarness("앞\n뒤")
         defer { harness.close() }
         let editor = harness.editor, resets = editor.writingProjectionResetCount
-        harness.edit(String(repeating: "새 문장\n", count: 3_000), range: NSRange(location: 2, length: 0))
+        harness.edit(String(repeating: "새 문장\n", count: 3000), range: NSRange(location: 2, length: 0))
         let stale = editor.writingNativeRevision
         XCTAssertNil(editor.nativeRange(forSource: .init(location: 0, length: 1), revision: stale))
         harness.edit("끝", range: NSRange(location: editor.string.utf16.count, length: 0))
-        for _ in 0..<2_000 {
+        for _ in 0 ..< 2000 {
             if harness.projectedSource == harness.body { break }
             await Task.yield()
         }
         XCTAssertEqual(harness.projectedSource, harness.body)
         XCTAssertEqual(editor.writingProjectionResetCount, resets)
         XCTAssertNil(editor.nativeRange(forSource: .init(location: 0, length: 1), revision: stale))
-        XCTAssertNotNil(editor.nativeRange(forSource: .init(location: 0, length: 1), revision: editor.writingNativeRevision))
+        XCTAssertNotNil(editor.nativeRange(
+            forSource: .init(location: 0, length: 1),
+            revision: editor.writingNativeRevision
+        ))
     }
 
-    func testNativeRowIndexUsesBothCoordinatePrefixesAndCodeFences() throws {
+    func testNativeRowIndexUsesBothCoordinatePrefixesAndCodeFences() {
         let first = NSMutableAttributedString(string: "같은 말")
         first.addAttribute(.purloryBold, value: true, range: NSRange(location: 0, length: first.length))
         let second = NSAttributedString(string: "같은 말")
         func row(_ native: NSAttributedString, newline: Bool, code: Bool = false) -> WritingSerializedRow {
             var spans: [InlineMarkdown.SerializedSpan] = []
             let text = code ? native.string : InlineMarkdown.serialize(native,
-                in: NSRange(location: 0, length: native.length), capture: { spans.append($0) })
+                                                                       in: NSRange(location: 0, length: native.length),
+                                                                       capture: { spans.append($0) })
             return WritingSerializedRow(text: text, textLength: text.utf16.count,
-                nativeContentLength: native.length, hasLineFeed: newline, isCode: code, eligible: !code, spans: spans)
+                                        nativeContentLength: native.length, hasLineFeed: newline, isCode: code,
+                                        eligible: !code, spans: spans)
         }
         let index = WritingNativeRowIndex()
         index.reset(rows: [row(first, newline: true), row(second, newline: false)])
@@ -203,15 +212,16 @@ final class WritingEditorProjectionTests: XCTestCase {
         for offset in [3, 4] {
             let piece = try XCTUnwrap(index.sourcePiece(containing: offset))
             let changed = (piece.block.sourceText as NSString).replacingCharacters(
-                in: NSRange(location: offset - piece.range.location, length: 0), with: "나")
+                in: NSRange(location: offset - piece.range.location, length: 0), with: "나"
+            )
             XCTAssertTrue(index.apply(.init(oldSourceRange: piece.range,
-                                           replacement: WritingProseProjection.blocks(source: changed))))
+                                            replacement: WritingProseProjection.blocks(source: changed))))
         }
         let patch = try XCTUnwrap(index.patch(from: base))
         XCTAssertLessThan(index.lastDiffVisits, 100)
         XCTAssertLessThanOrEqual(patch.oldSourceRange.length, 4096)
         let result = (source as NSString).replacingCharacters(in: patch.oldSourceRange.nsRange,
-            with: patch.replacement.map(\.sourceText).joined())
+                                                              with: patch.replacement.map(\.sourceText).joined())
         XCTAssertEqual(result, "가가가나나" + String(repeating: "가", count: 299_997))
         XCTAssertEqual(base.sourceLength, 300_000)
         XCTAssertNil(index.patch(from: index.snapshot()))
@@ -222,12 +232,22 @@ final class WritingEditorProjectionTests: XCTestCase {
         storage.addAttribute(.purloryBold, value: true, range: NSRange(location: 0, length: 3))
         storage.addAttributes([.purloryCode: true, .purloryColor: "ABCDEF"], range: NSRange(location: 5, length: 2))
         var spans: [InlineMarkdown.SerializedSpan] = []
-        let source = InlineMarkdown.serialize(storage, in: NSRange(location: 0, length: storage.length), capture: { spans.append($0) })
+        let source = InlineMarkdown.serialize(
+            storage,
+            in: NSRange(location: 0, length: storage.length),
+            capture: { spans.append($0) }
+        )
         XCTAssertEqual(source, "**가🙂**수 <font color=\"#ABCDEF\">`코드`</font>")
-        XCTAssertEqual(spans.map(\.native), [NSRange(location: 0, length: 3), NSRange(location: 3, length: 2), NSRange(location: 5, length: 2)])
+        XCTAssertEqual(
+            spans.map(\.native),
+            [NSRange(location: 0, length: 3), NSRange(location: 3, length: 2), NSRange(location: 5, length: 2)]
+        )
         for span in spans {
             let body = try XCTUnwrap(span.body)
-            XCTAssertEqual((source as NSString).substring(with: body), (storage.string as NSString).substring(with: span.native))
+            XCTAssertEqual(
+                (source as NSString).substring(with: body),
+                (storage.string as NSString).substring(with: span.native)
+            )
         }
         XCTAssertTrue(spans[0].style.bold)
         XCTAssertTrue(spans[2].style.code)
@@ -257,7 +277,7 @@ final class WritingEditorProjectionTests: XCTestCase {
         XCTAssertTrue(harness.commits.allSatisfy { $0.baseIdentity.key == harness.key })
     }
 
-    func testIMEIsNeverCommittedForDiagnostics() throws {
+    func testIMEIsNeverCommittedForDiagnostics() {
         let harness = WritingEditorHarness("시작 ")
         defer { harness.close() }
         let editor = harness.editor
@@ -276,7 +296,7 @@ final class WritingEditorProjectionTests: XCTestCase {
         harness.window.testUndo.endUndoGrouping()
         XCTAssertFalse(editor.hasMarkedText())
         XCTAssertFalse(harness.commits.isEmpty)
-        XCTAssertNil(harness.compositions.last ?? nil)
+        XCTAssertTrue(harness.compositions.last.flatMap { $0 } == nil)
         XCTAssertEqual(harness.projectedSource, harness.body)
     }
 
@@ -298,10 +318,10 @@ final class WritingEditorProjectionTests: XCTestCase {
         harness.edit("끝", range: NSRange(location: editor.string.utf16.count, length: 0))
         XCTAssertEqual(harness.projectedSource, harness.body)
         XCTAssertNotNil(editor.nativeRange(forSource: .init(location: harness.body.utf16.count - 1, length: 1),
-                                          revision: editor.writingNativeRevision))
+                                           revision: editor.writingNativeRevision))
     }
 
-    func testUndoRedoAndProgrammaticChangesEmitValidPatches() throws {
+    func testUndoRedoAndProgrammaticChangesEmitValidPatches() {
         let harness = WritingEditorHarness("첫 문장\n둘째 문장")
         defer { harness.close() }
         let editor = harness.editor
@@ -332,8 +352,8 @@ final class WritingEditorProjectionTests: XCTestCase {
     func testKoreanIMECompositionCommitCoalescesChangesAndUsesSingleEligibleProseSegment() throws {
         let paragraph = "이것은 평범한 한글 산문 문단 하나입니다. 차분하게 다음 문장을 씁니다."
         let source = Array(repeating: paragraph, count: 40).joined(separator: "\n")
-        XCTAssertGreaterThan(source.utf16.count, 1_500)
-        XCTAssertLessThan(source.utf16.count, 2_048)
+        XCTAssertGreaterThan(source.utf16.count, 1500)
+        XCTAssertLessThan(source.utf16.count, 2048)
 
         let harness = WritingEditorHarness(source)
         defer { harness.close() }
@@ -367,7 +387,7 @@ final class WritingEditorProjectionTests: XCTestCase {
         XCTAssertEqual(piece.block.segments.first?.eligible, true)
     }
 
-    func testNativeRowIndexSourceIntervalsCoalescesContiguousEligibleAndBlockedRanges() throws {
+    func testNativeRowIndexSourceIntervalsCoalescesContiguousEligibleAndBlockedRanges() {
         func plainRow(_ text: String, newline: Bool = true) -> WritingSerializedRow {
             let length = text.utf16.count
             let span = InlineMarkdown.SerializedSpan(
@@ -399,9 +419,9 @@ final class WritingEditorProjectionTests: XCTestCase {
             )
         }
 
-        let leadingRows = (0..<50).map { _ in plainRow("가나다라.") } // 50 * 6 = 300 UTF-16
+        let leadingRows = (0 ..< 50).map { _ in plainRow("가나다라.") } // 50 * 6 = 300 UTF-16
         let fenceBody = codeRow("let x = 1") // 9 + 1 = 10 UTF-16, flanked by 4-char ```\n fences
-        let trailingRows = (0..<50).map { _ in plainRow("마바사아.") } // 50 * 6 = 300 UTF-16
+        let trailingRows = (0 ..< 50).map { _ in plainRow("마바사아.") } // 50 * 6 = 300 UTF-16
 
         let index = WritingNativeRowIndex()
         index.reset(rows: leadingRows + [fenceBody] + trailingRows)
@@ -433,36 +453,44 @@ final class WritingEditorProjectionTests: XCTestCase {
     }
 
     func testKoreanIMECompositionReplacingSelectionAcrossSourcePieceBoundaryPreservesProjectionAndLookup() throws {
-        let harness = WritingEditorHarness(String(repeating: "가", count: 3_000))
+        let harness = WritingEditorHarness(String(repeating: "가", count: 3000))
         defer { harness.close() }
         let editor = harness.editor
         let firstPiece = try XCTUnwrap(editor.writingProjectionCapture.sourceProjection.sourcePiece(containing: 0))
         XCTAssertEqual(firstPiece.range.location, 0)
-        XCTAssertEqual(firstPiece.range.length, 2_048)
+        XCTAssertEqual(firstPiece.range.length, 2048)
 
-        editor.setSelectedRange(NSRange(location: 2_047, length: 2))
+        editor.setSelectedRange(NSRange(location: 2047, length: 2))
         harness.window.testUndo.beginUndoGrouping()
-        editor.setMarkedText("ㅎ", selectedRange: NSRange(location: 1, length: 0), replacementRange: editor.selectedRange())
+        editor.setMarkedText(
+            "ㅎ",
+            selectedRange: NSRange(location: 1, length: 0),
+            replacementRange: editor.selectedRange()
+        )
         XCTAssertTrue(editor.hasMarkedText())
-        editor.setMarkedText("하", selectedRange: NSRange(location: 1, length: 0), replacementRange: editor.markedRange())
+        editor.setMarkedText(
+            "하",
+            selectedRange: NSRange(location: 1, length: 0),
+            replacementRange: editor.markedRange()
+        )
         XCTAssertTrue(editor.hasMarkedText())
         editor.insertText("한", replacementRange: editor.markedRange())
         harness.window.testUndo.endUndoGrouping()
 
         XCTAssertFalse(editor.hasMarkedText())
         XCTAssertEqual(harness.projectedSource, harness.body)
-        XCTAssertEqual(harness.body.utf16.count, 2_999)
+        XCTAssertEqual(harness.body.utf16.count, 2999)
 
         let rebuilt = WritingEditorHarness(harness.body)
         defer { rebuilt.close() }
-        XCTAssertEqual(editor.writingProjectionCapture.sourceProjection.proseLength, 2_999)
+        XCTAssertEqual(editor.writingProjectionCapture.sourceProjection.proseLength, 2999)
         XCTAssertEqual(
             editor.writingProjectionCapture.sourceProjection.proseLength,
             rebuilt.editor.writingProjectionCapture.sourceProjection.proseLength
         )
 
         let native = try XCTUnwrap(editor.nativeRange(
-            forSource: .init(location: 2_047, length: 1),
+            forSource: .init(location: 2047, length: 1),
             revision: editor.writingNativeRevision,
             expectedQuote: "한"
         ))
@@ -488,62 +516,62 @@ final class WritingEditorProjectionTests: XCTestCase {
     }
 
     func testSingleStepLatinGrowingReplacementAndDeletionAcrossPieceBoundaryKeepExactProjection() throws {
-        let latinHarness = WritingEditorHarness(String(repeating: "가", count: 3_000))
+        let latinHarness = WritingEditorHarness(String(repeating: "가", count: 3000))
         defer { latinHarness.close() }
-        latinHarness.edit("a", range: NSRange(location: 2_047, length: 2))
+        latinHarness.edit("a", range: NSRange(location: 2047, length: 2))
         XCTAssertEqual(latinHarness.projectedSource, latinHarness.body)
         let latinRebuilt = WritingEditorHarness(latinHarness.body)
         defer { latinRebuilt.close() }
-        XCTAssertEqual(latinHarness.editor.writingProjectionCapture.sourceProjection.proseLength, 2_999)
+        XCTAssertEqual(latinHarness.editor.writingProjectionCapture.sourceProjection.proseLength, 2999)
         XCTAssertEqual(
             latinHarness.editor.writingProjectionCapture.sourceProjection.proseLength,
             latinRebuilt.editor.writingProjectionCapture.sourceProjection.proseLength
         )
         let latinNative = try XCTUnwrap(latinHarness.editor.nativeRange(
-            forSource: .init(location: 2_047, length: 1),
+            forSource: .init(location: 2047, length: 1),
             revision: latinHarness.editor.writingNativeRevision,
             expectedQuote: "a"
         ))
         XCTAssertEqual((latinHarness.editor.string as NSString).substring(with: latinNative.nsRange), "a")
 
-        let growingHarness = WritingEditorHarness(String(repeating: "가", count: 3_000))
+        let growingHarness = WritingEditorHarness(String(repeating: "가", count: 3000))
         defer { growingHarness.close() }
-        growingHarness.edit("가나다라", range: NSRange(location: 2_047, length: 2))
+        growingHarness.edit("가나다라", range: NSRange(location: 2047, length: 2))
         XCTAssertEqual(growingHarness.projectedSource, growingHarness.body)
         let growingRebuilt = WritingEditorHarness(growingHarness.body)
         defer { growingRebuilt.close() }
-        XCTAssertEqual(growingHarness.editor.writingProjectionCapture.sourceProjection.proseLength, 3_002)
+        XCTAssertEqual(growingHarness.editor.writingProjectionCapture.sourceProjection.proseLength, 3002)
         XCTAssertEqual(
             growingHarness.editor.writingProjectionCapture.sourceProjection.proseLength,
             growingRebuilt.editor.writingProjectionCapture.sourceProjection.proseLength
         )
         let growingNative = try XCTUnwrap(growingHarness.editor.nativeRange(
-            forSource: .init(location: 2_047, length: 4),
+            forSource: .init(location: 2047, length: 4),
             revision: growingHarness.editor.writingNativeRevision,
             expectedQuote: "가나다라"
         ))
         XCTAssertEqual((growingHarness.editor.string as NSString).substring(with: growingNative.nsRange), "가나다라")
 
-        let deleteHarness = WritingEditorHarness(String(repeating: "가", count: 3_000))
+        let deleteHarness = WritingEditorHarness(String(repeating: "가", count: 3000))
         defer { deleteHarness.close() }
-        deleteHarness.edit("", range: NSRange(location: 2_047, length: 2))
+        deleteHarness.edit("", range: NSRange(location: 2047, length: 2))
         XCTAssertEqual(deleteHarness.projectedSource, deleteHarness.body)
         let deleteRebuilt = WritingEditorHarness(deleteHarness.body)
         defer { deleteRebuilt.close() }
-        XCTAssertEqual(deleteHarness.editor.writingProjectionCapture.sourceProjection.proseLength, 2_998)
+        XCTAssertEqual(deleteHarness.editor.writingProjectionCapture.sourceProjection.proseLength, 2998)
         XCTAssertEqual(
             deleteHarness.editor.writingProjectionCapture.sourceProjection.proseLength,
             deleteRebuilt.editor.writingProjectionCapture.sourceProjection.proseLength
         )
         let deleteNative = try XCTUnwrap(deleteHarness.editor.nativeRange(
-            forSource: .init(location: 2_046, length: 2),
+            forSource: .init(location: 2046, length: 2),
             revision: deleteHarness.editor.writingNativeRevision
         ))
         XCTAssertEqual((deleteHarness.editor.string as NSString).substring(with: deleteNative.nsRange), "가가")
     }
 
     func testReplacingSelectionAcrossPieceBoundaryInsideExcludedURLKeepsURLExcluded() throws {
-        let url = "https://example.test/" + String(repeating: "a", count: 6_000)
+        let url = "https://example.test/" + String(repeating: "a", count: 6000)
         let source = "앞 [이름](" + url + ") 끝"
         let harness = WritingEditorHarness(source)
         defer { harness.close() }
@@ -564,9 +592,17 @@ final class WritingEditorProjectionTests: XCTestCase {
         editor.setSelectedRange(NSRange(location: nativeSelectionStart, length: 2))
 
         harness.window.testUndo.beginUndoGrouping()
-        editor.setMarkedText("ㅎ", selectedRange: NSRange(location: 1, length: 0), replacementRange: editor.selectedRange())
+        editor.setMarkedText(
+            "ㅎ",
+            selectedRange: NSRange(location: 1, length: 0),
+            replacementRange: editor.selectedRange()
+        )
         XCTAssertTrue(editor.hasMarkedText())
-        editor.setMarkedText("하", selectedRange: NSRange(location: 1, length: 0), replacementRange: editor.markedRange())
+        editor.setMarkedText(
+            "하",
+            selectedRange: NSRange(location: 1, length: 0),
+            replacementRange: editor.markedRange()
+        )
         XCTAssertTrue(editor.hasMarkedText())
         editor.insertText("한", replacementRange: editor.markedRange())
         harness.window.testUndo.endUndoGrouping()
@@ -691,8 +727,8 @@ final class WritingEditorProjectionTests: XCTestCase {
         return result
     }
 
-    private func waitForDeferredProjection(_ harness: WritingEditorHarness, maxYields: Int = 2_000) async {
-        for _ in 0..<maxYields {
+    private func waitForDeferredProjection(_ harness: WritingEditorHarness, maxYields: Int = 2000) async {
+        for _ in 0 ..< maxYields {
             if harness.projectedSource == harness.body,
                harness.editor.writingProjectionCapture.mappedRevision == harness.editor.writingNativeRevision {
                 break
@@ -877,10 +913,10 @@ final class WritingEditorProjectionTests: XCTestCase {
         XCTAssertEqual((imageOptionsHarness.editor.string as NSString).substring(with: eofLookup.nsRange), "가")
     }
 
-    func testPureInsertionAtEOFOfUnresolvedDeferredReferenceDoesNotExposeTail() async throws {
+    func testPureInsertionAtEOFOfUnresolvedDeferredReferenceDoesNotExposeTail() async {
         let harness = WritingEditorHarness("앞 ")
         defer { harness.close() }
-        let unclosed = "[name](https://example.test/" + String(repeating: "a", count: 5_000) + "(b)"
+        let unclosed = "[name](https://example.test/" + String(repeating: "a", count: 5000) + "(b)"
         harness.edit(unclosed, range: NSRange(location: 2, length: 0))
         await waitForDeferredProjection(harness)
         XCTAssertEqual(harness.projectedSource, harness.body)
@@ -897,7 +933,7 @@ final class WritingEditorProjectionTests: XCTestCase {
         ))
         let urlTail = bodyNS.range(of: "aaaa")
         XCTAssertNil(harness.editor.nativeRange(
-            forSource: .init(location: urlTail.location + 4_500, length: 1),
+            forSource: .init(location: urlTail.location + 4500, length: 1),
             revision: harness.editor.writingNativeRevision
         ))
         let parenTail = bodyNS.range(of: "(b)")
@@ -916,9 +952,9 @@ final class WritingEditorProjectionTests: XCTestCase {
         )
     }
 
-    func testMultiPieceFallbackOnInheritedNilKeepsExcludedImageURLOutOfProse() async throws {
+    func testMultiPieceFallbackOnInheritedNilKeepsExcludedImageURLOutOfProse() async {
         // Large (>4096) inline image replacing `"} "` across barrier and prose falls back to full-row deferred path.
-        let largeSource = "앞 ![alt](https://example.test/" + String(repeating: "a", count: 6_000) + "){w=50%} 끝"
+        let largeSource = "앞 ![alt](https://example.test/" + String(repeating: "a", count: 6000) + "){w=50%} 끝"
         let largeHarness = WritingEditorHarness(largeSource)
         defer { largeHarness.close() }
         let closingBraceAndSpace = (largeHarness.editor.string as NSString).range(of: "} ")
@@ -928,7 +964,7 @@ final class WritingEditorProjectionTests: XCTestCase {
         XCTAssertEqual(largeHarness.projectedSource, largeHarness.body)
         let largeURL = (largeHarness.body as NSString).range(of: "aaaa")
         XCTAssertNil(largeHarness.editor.nativeRange(
-            forSource: .init(location: largeURL.location + 5_000, length: 1),
+            forSource: .init(location: largeURL.location + 5000, length: 1),
             revision: largeHarness.editor.writingNativeRevision
         ))
         let deferredRebuilt = WritingEditorHarness("")
@@ -940,8 +976,9 @@ final class WritingEditorProjectionTests: XCTestCase {
             fullProseText(of: deferredRebuilt.editor.writingProjectionCapture.sourceProjection)
         )
 
-        // Multi-piece (<=4096) inline image with non-punctuation EOF insertion falls back synchronously to full-row coverage.
-        let boundedSource = "앞 ![alt](https://example.test/" + String(repeating: "a", count: 3_000) + "){w=50%}"
+        // Multi-piece (<=4096) inline image with non-punctuation EOF insertion falls back synchronously to full-row
+        // coverage.
+        let boundedSource = "앞 ![alt](https://example.test/" + String(repeating: "a", count: 3000) + "){w=50%}"
         let boundedHarness = WritingEditorHarness(boundedSource)
         defer { boundedHarness.close() }
         boundedHarness.edit("가", range: NSRange(location: boundedHarness.editor.string.utf16.count, length: 0))
@@ -964,7 +1001,7 @@ final class WritingEditorProjectionTests: XCTestCase {
         ))
         let boundedURL = (boundedHarness.body as NSString).range(of: "aaaa")
         XCTAssertNil(boundedHarness.editor.nativeRange(
-            forSource: .init(location: boundedURL.location + 2_500, length: 1),
+            forSource: .init(location: boundedURL.location + 2500, length: 1),
             revision: boundedHarness.editor.writingNativeRevision
         ))
         let boundedInserted = (boundedHarness.body as NSString).range(of: "가", options: .backwards)
@@ -975,7 +1012,7 @@ final class WritingEditorProjectionTests: XCTestCase {
         ))
     }
 
-    func testInlineImageOptionBracesTriggerReparse() throws {
+    func testInlineImageOptionBracesTriggerReparse() {
         // Deleting closing brace turns `{w=50% 뒤` into eligible prose.
         let deleteBraceHarness = WritingEditorHarness("앞 ![alt](a.png){w=50%} 뒤")
         defer { deleteBraceHarness.close() }
@@ -1019,7 +1056,7 @@ final class WritingEditorProjectionTests: XCTestCase {
         ))
     }
 
-    func testWhitespaceInsideLinkDestinationTriggersReparse() throws {
+    func testWhitespaceInsideLinkDestinationTriggersReparse() {
         // Inserting whitespace breaks link destination grammar -> entire text becomes eligible prose.
         let breakLinkHarness = WritingEditorHarness("[이름](https://example.test/abc)")
         defer { breakLinkHarness.close() }
@@ -1062,7 +1099,7 @@ final class WritingEditorProjectionTests: XCTestCase {
         ))
     }
 
-    func testNativeRowIndexSourceIntervalsClampsOverflowAndHandlesLanguageAndTrailingCodeBlock() throws {
+    func testNativeRowIndexSourceIntervalsClampsOverflowAndHandlesLanguageAndTrailingCodeBlock() {
         func plainRow(_ text: String, newline: Bool = true) -> WritingSerializedRow {
             let length = text.utf16.count
             let span = InlineMarkdown.SerializedSpan(
@@ -1128,11 +1165,11 @@ final class WritingEditorProjectionTests: XCTestCase {
         XCTAssertTrue(outOfBounds.blocked.isEmpty)
     }
 
-    func testPrecedingParagraphSplitURLStaysExcludedOnNextParagraphSpaceAndFallbackEdit() throws {
+    func testPrecedingParagraphSplitURLStaysExcludedOnNextParagraphSpaceAndFallbackEdit() {
         // Test both long and short URLs straddling a 2048-UTF-16 piece boundary.
         let cases: [(name: String, url: String, leadCount: Int)] = [
-            ("preceding-short-url", "https://ex.co/tail", 2_030),
-            ("preceding-long-url", "https://example.test/" + String(repeating: "a", count: 800) + "/tail", 1_700),
+            ("preceding-short-url", "https://ex.co/tail", 2030),
+            ("preceding-long-url", "https://example.test/" + String(repeating: "a", count: 800) + "/tail", 1700)
         ]
         for testCase in cases {
             let lead = String(repeating: "가", count: testCase.leadCount)
@@ -1192,10 +1229,10 @@ final class WritingEditorProjectionTests: XCTestCase {
         }
     }
 
-    func testFollowingParagraphSplitURLStaysExcludedOnPreviousParagraphFallbackEdit() throws {
+    func testFollowingParagraphSplitURLStaysExcludedOnPreviousParagraphFallbackEdit() {
         // Place the start of a link right before the 2048-UTF-16 piece boundary in the second paragraph.
         let firstParagraph = "앞 문단의 평문입니다."
-        let secondLead = String(repeating: "나", count: 2_048 - firstParagraph.utf16.count - 1 - 16)
+        let secondLead = String(repeating: "나", count: 2048 - firstParagraph.utf16.count - 1 - 16)
         let source = firstParagraph + "\n" + secondLead + "[참고](https://example.test/tail) 끝"
         let harness = WritingEditorHarness(source)
         defer { harness.close() }
@@ -1222,15 +1259,17 @@ final class WritingEditorProjectionTests: XCTestCase {
             eligibleProseText(of: rebuilt.editor.writingProjectionCapture.sourceProjection)
         )
     }
+}
 
-    func testLongParagraphLinksPreserveFollowingProseAfterSpaceBeforeLink() async throws {
+extension WritingEditorProjectionTests {
+    func testLongParagraphLinksPreserveFollowingProseAfterSpaceBeforeLink() async {
         let cases: [(name: String, prefix: String, leadCount: Int, url: String, tailCount: Int)] = [
             // >4096-char paragraph with short URL straddling a 2048-char chunk boundary.
-            ("short-url-following-prose", "", 2_032, "https://ex.co/a", 2_500),
+            ("short-url-following-prose", "", 2032, "https://ex.co/a", 2500),
             // >4096-char paragraph with longer URL straddling a 2048-char chunk boundary.
-            ("following-prose", "앞 문단.\n", 1_900, "https://example.test/" + String(repeating: "u", count: 600), 2_600),
+            ("following-prose", "앞 문단.\n", 1900, "https://example.test/" + String(repeating: "u", count: 600), 2600),
             // >4096-char paragraph containing a plain `[주석]` bracket before a link.
-            ("plain-bracket-before-link", "", 500, "https://ex.co/b", 3_800),
+            ("plain-bracket-before-link", "", 500, "https://ex.co/b", 3800)
         ]
 
         for testCase in cases {
@@ -1291,9 +1330,12 @@ final class WritingEditorProjectionTests: XCTestCase {
         }
     }
 
-    func testLongParagraphSplitImageBangAtChunkBoundaryMatchesFreshRebuild() async throws {
+    func testLongParagraphSplitImageBangAtChunkBoundaryMatchesFreshRebuild() async {
         // After inserting `*` at offset 10, `!` sits at UTF-16 offset 2047 and `[` sits at 2048.
-        let source = String(repeating: "가", count: 2_046) + "![그림](https://ex.co/img.png) 정상단어 " + String(repeating: "다", count: 2_200)
+        let source = String(repeating: "가", count: 2046) + "![그림](https://ex.co/img.png) 정상단어 " + String(
+            repeating: "다",
+            count: 2200
+        )
         let harness = WritingEditorHarness(source)
         defer { harness.close() }
 
@@ -1328,29 +1370,29 @@ final class WritingEditorProjectionTests: XCTestCase {
         )
     }
 
-    func testLongLinkLabelInlineCodeMathAndNestedLinkMatchFreshReload() async throws {
+    func testLongLinkLabelInlineCodeMathAndNestedLinkMatchFreshReload() async {
         let cases: [(name: String, line: String, target: String, expectedEligible: Bool)] = [
             (
                 "protected-code",
-                "[a`" + String(repeating: "x", count: 1_050) + "TARGETcode" + String(repeating: "y", count: 1_050) + "`b](url)"
-                    + String(repeating: "나", count: 2_200),
+                "[a`" + String(repeating: "x", count: 1050) + "TARGETcode" + String(repeating: "y", count: 1050) + "`b](url)"
+                    + String(repeating: "나", count: 2200),
                 "TARGETcode",
                 false
             ),
             (
                 "protected-math",
-                "[a$" + String(repeating: "x", count: 1_050) + "TARGETmath" + String(repeating: "y", count: 1_050) + "$b](url)"
-                    + String(repeating: "나", count: 2_200),
+                "[a$" + String(repeating: "x", count: 1050) + "TARGETmath" + String(repeating: "y", count: 1050) + "$b](url)"
+                    + String(repeating: "나", count: 2200),
                 "TARGETmath",
                 false
             ),
             (
                 "nested-link",
-                "[outer " + String(repeating: "x", count: 2_050) + " [inner](TARGETnested) end](url)"
-                    + String(repeating: "나", count: 2_200),
+                "[outer " + String(repeating: "x", count: 2050) + " [inner](TARGETnested) end](url)"
+                    + String(repeating: "나", count: 2200),
                 "TARGETnested",
                 true
-            ),
+            )
         ]
 
         for testCase in cases {
@@ -1376,7 +1418,11 @@ final class WritingEditorProjectionTests: XCTestCase {
                 expectedQuote: testCase.target
             ) != nil
 
-            XCTAssertEqual(liveEligible, freshEligible, "\(testCase.name): live projection must agree with fresh reload")
+            XCTAssertEqual(
+                liveEligible,
+                freshEligible,
+                "\(testCase.name): live projection must agree with fresh reload"
+            )
             XCTAssertEqual(liveEligible, testCase.expectedEligible, "\(testCase.name): unexpected target eligibility")
             XCTAssertEqual(
                 eligibleProseText(of: harness.editor.writingProjectionCapture.sourceProjection),
@@ -1391,29 +1437,35 @@ final class WritingEditorProjectionTests: XCTestCase {
         }
     }
 
-    func testEscapesAtPieceBoundaryAndUnclosedFinalPieceDestination() async throws {
+    func testEscapesAtPieceBoundaryAndUnclosedFinalPieceDestination() async {
         let cases: [(name: String, line: String, target: String, expectedLive: Bool, expectAgreement: Bool)] = [
             (
                 "escaped-opening-bracket",
-                String(repeating: "가", count: 2_047) + #"\[단어](https://example.test/TARGETpath)"# + String(repeating: "나", count: 2_400),
+                String(repeating: "가", count: 2047) + #"\[단어](https://example.test/TARGETpath)"# + String(
+                    repeating: "나",
+                    count: 2400
+                ),
                 "TARGETpath",
                 true,
                 true
             ),
             (
                 "escaped-bang",
-                String(repeating: "가", count: 2_047) + #"\![LABELword](https://example.test/url)"# + String(repeating: "나", count: 2_400),
+                String(repeating: "가", count: 2047) + #"\![LABELword](https://example.test/url)"# + String(
+                    repeating: "나",
+                    count: 2400
+                ),
                 "LABELword",
                 true,
                 true
             ),
             (
                 "unclosed-final-piece",
-                String(repeating: "가", count: 4_500) + "[label](https://example.test/PRIVATEtail",
+                String(repeating: "가", count: 4500) + "[label](https://example.test/PRIVATEtail",
                 "PRIVATEtail",
                 false,
                 false
-            ),
+            )
         ]
 
         for testCase in cases {
@@ -1440,15 +1492,19 @@ final class WritingEditorProjectionTests: XCTestCase {
             ) != nil
 
             if testCase.expectAgreement {
-                XCTAssertEqual(liveEligible, freshEligible, "\(testCase.name): live projection must agree with fresh reload")
+                XCTAssertEqual(
+                    liveEligible,
+                    freshEligible,
+                    "\(testCase.name): live projection must agree with fresh reload"
+                )
             }
             XCTAssertEqual(liveEligible, testCase.expectedLive, "\(testCase.name): unexpected target eligibility")
         }
     }
 
-    func testDeferredLongLineWithManyUnmatchedBracketsStaysLinearAndAccurate() async throws {
+    func testDeferredLongLineWithManyUnmatchedBracketsStaysLinearAndAccurate() async {
         // Unmatched bracket flood (8,192 `[` characters) and hybrid unmatched brackets + trailing link.
-        let unmatched = String(repeating: "[", count: 8_192)
+        let unmatched = String(repeating: "[", count: 8192)
         let harness = WritingEditorHarness("기\n다음 문단")
         defer { harness.close() }
         let start = ContinuousClock.now
@@ -1460,7 +1516,7 @@ final class WritingEditorProjectionTests: XCTestCase {
         // Debug build on O(N^2) took >2s for 8,192 unmatched brackets; O(N) completes well below 0.5s.
         XCTAssertLessThan(elapsedSeconds, 0.5, "Unmatched bracket flood must stay linear (took \(elapsedSeconds)s)")
 
-        let hybrid = String(repeating: "[", count: 4_096) + "](https://example.test/tail) 정상단어"
+        let hybrid = String(repeating: "[", count: 4096) + "](https://example.test/tail) 정상단어"
         let hybridHarness = WritingEditorHarness("기\n다음 문단")
         defer { hybridHarness.close() }
         hybridHarness.edit(hybrid, range: NSRange(location: 0, length: 1))
@@ -1483,7 +1539,7 @@ final class WritingEditorProjectionTests: XCTestCase {
             "Prose after trailing link must remain eligible"
         )
 
-        let repeatedBroken = String(repeating: "[a](", count: 2_048) + " [b](https://example.test/hidden) 정상단어"
+        let repeatedBroken = String(repeating: "[a](", count: 2048) + " [b](https://example.test/hidden) 정상단어"
         let brokenHarness = WritingEditorHarness("기\n다음 문단")
         defer { brokenHarness.close() }
         brokenHarness.edit(repeatedBroken, range: NSRange(location: 0, length: 1))
@@ -1508,14 +1564,18 @@ final class WritingEditorProjectionTests: XCTestCase {
 
         // Repeated unbalanced `(` with trailing `) ` and repeated unclosed `<` with trailing `> ` must stay linear.
         for adversarial in [
-            String(repeating: "[a]((", count: 2_048) + ") [b](https://example.test/ok) 정상단어",
-            String(repeating: "[a](<x", count: 2_048) + "> [b](https://example.test/ok) 정상단어",
+            String(repeating: "[a]((", count: 2048) + ") [b](https://example.test/ok) 정상단어",
+            String(repeating: "[a](<x", count: 2048) + "> [b](https://example.test/ok) 정상단어"
         ] {
             let advStart = ContinuousClock.now
             let report = WritingProseProjection.scanLinks(in: adversarial, trackUnclosed: true)
             let advElapsed = advStart.duration(to: .now)
             let advSeconds = Double(advElapsed.components.seconds) + Double(advElapsed.components.attoseconds) / 1e18
-            XCTAssertLessThan(advSeconds, 0.25, "Adversarial broken destination scan must stay linear (took \(advSeconds)s)")
+            XCTAssertLessThan(
+                advSeconds,
+                0.25,
+                "Adversarial broken destination scan must stay linear (took \(advSeconds)s)"
+            )
             XCTAssertNil(report.unclosedDestinationStart)
             XCTAssertEqual(report.links.count, 1)
             let linkSource = (adversarial as NSString).substring(with: report.links[0].source)
@@ -1523,8 +1583,8 @@ final class WritingEditorProjectionTests: XCTestCase {
         }
     }
 
-    func testClosedInlineCodeContainingUnclosedLinkDoesNotDropCodeOrFollowingProse() async throws {
-        let line = String(repeating: "가", count: 4_500) + " `CODE_BEFORE [x](<unfinished` ordinary AFTER"
+    func testClosedInlineCodeContainingUnclosedLinkDoesNotDropCodeOrFollowingProse() async {
+        let line = String(repeating: "가", count: 4500) + " `CODE_BEFORE [x](<unfinished` ordinary AFTER"
         let harness = WritingEditorHarness("기\n다음 문단")
         defer { harness.close() }
         harness.edit(line, range: NSRange(location: 0, length: 1))
@@ -1579,9 +1639,9 @@ final class WritingEditorProjectionTests: XCTestCase {
         let cases = [
             "`[x](<unfinished` NORMAL [참고](<https://example.test/path>)",
             "$[x](<unfinished$ NORMAL [참고](<https://example.test/path>)",
-            "NORMAL [참고 `unfinished [예시]` 끝](<https://example.test/path>)",
+            "NORMAL [참고 `unfinished [예시]` 끝](<https://example.test/path>)"
         ]
-        for prefix in ["🙂 ", String(repeating: "가", count: 4_500) + " 🙂 "] {
+        for prefix in ["🙂 ", String(repeating: "가", count: 4500) + " 🙂 "] {
             for fragment in cases {
                 let line = prefix + fragment
                 let edited = WritingEditorHarness("기\n다음 문단")
@@ -1594,8 +1654,13 @@ final class WritingEditorProjectionTests: XCTestCase {
 
                 let fresh = WritingEditorHarness(expectedSource)
                 defer { fresh.close() }
-                for (quote, eligible) in [("unfinished", false), ("NORMAL", true),
-                                          ("참고", true), ("[참고", false), ("https://example.test/path", false)] {
+                for (quote, eligible) in [
+                    ("unfinished", false),
+                    ("NORMAL", true),
+                    ("참고", true),
+                    ("[참고", false),
+                    ("https://example.test/path", false)
+                ] {
                     let range = (expectedSource as NSString).range(of: quote)
                     for harness in [edited, fresh] {
                         XCTAssertEqual(harness.editor.nativeRange(
@@ -1616,13 +1681,16 @@ final class WritingEditorProjectionTests: XCTestCase {
             "본문 [참고 $unfinished[$ 끝](<https://example.test/private>)",
             "본문 [참고 `unfinished [` 끝](<https://example.test/private>)",
             "[첫$째](https://a/p) 본문 [둘째](https://b/q$/private)",
-            "[A](u/$a/X) NORM [C$x[xy$label](w/`c/Z) END [C`a](`label](w/$c/private)",
+            "[A](u/$a/X) NORM [C$x[xy$label](w/`c/Z) END [C`a](`label](w/$c/private)"
         ]
         for line in lines {
             let tail = (line as NSString).range(of: "/private")
             let deferred = await WritingProseProjection.deferredLineRuns(in: line, checkpoint: { true })
-            for runs in [WritingProseProjection.inlineRuns(line, offset: 0),
-                         WritingProseProjection.deferredLineRuns(in: line), try XCTUnwrap(deferred)] {
+            for runs in [
+                WritingProseProjection.inlineRuns(line, offset: 0),
+                WritingProseProjection.deferredLineRuns(in: line),
+                try XCTUnwrap(deferred)
+            ] {
                 XCTAssertFalse(runs.contains { $0.eligible && NSIntersectionRange($0.source, tail).length > 0 }, line)
             }
         }
@@ -1779,16 +1847,16 @@ final class WritingEditorProjectionTests: XCTestCase {
                 "[show `x](target) [LITERAL` and `]` here](https://example.test/a`1) QANORMAL [둘째](https://example.test/b`2/private) `REALCODE` END",
                 ["show", "and", "here", "QANORMAL", "둘째", "END"],
                 ["LITERAL", "a`1", "/private", "REALCODE"]
-            ),
+            )
         ]
 
-        let longPrefix = String(repeating: "가", count: 4_500) + " 🙂 "
+        let longPrefix = String(repeating: "가", count: 4500) + " 🙂 "
         let baseDoc = "첫 문단입니다.\n" + String(repeating: "중간 문단 내용입니다.\n", count: 40) + "마지막 문단입니다."
         let baseNS = baseDoc as NSString
         let positions: [(name: String, range: NSRange, prefix: String)] = [
             ("start", NSRange(location: 0, length: 0), ""),
             ("middle-long", NSRange(location: baseNS.length / 2, length: 0), longPrefix),
-            ("end", NSRange(location: baseNS.length, length: 0), "\n"),
+            ("end", NSRange(location: baseNS.length, length: 0), "\n")
         ]
 
         for pos in positions {
@@ -1803,12 +1871,24 @@ final class WritingEditorProjectionTests: XCTestCase {
                 await waitForDeferredProjection(edited)
 
                 let expectedSource = baseNS.replacingCharacters(in: pos.range, with: inserted)
-                XCTAssertEqual(edited.body, expectedSource, "\(pos.name)/\(item.name): live body must preserve exact source")
-                XCTAssertEqual(edited.projectedSource, expectedSource, "\(pos.name)/\(item.name): projected source must match body")
+                XCTAssertEqual(
+                    edited.body,
+                    expectedSource,
+                    "\(pos.name)/\(item.name): live body must preserve exact source"
+                )
+                XCTAssertEqual(
+                    edited.projectedSource,
+                    expectedSource,
+                    "\(pos.name)/\(item.name): projected source must match body"
+                )
 
                 let fresh = WritingEditorHarness(expectedSource)
                 defer { fresh.close() }
-                XCTAssertEqual(fresh.body, expectedSource, "\(pos.name)/\(item.name): fresh reload must preserve exact source")
+                XCTAssertEqual(
+                    fresh.body,
+                    expectedSource,
+                    "\(pos.name)/\(item.name): fresh reload must preserve exact source"
+                )
 
                 for quote in item.expectedEligible {
                     let sourceRange = (expectedSource as NSString).range(of: quote)
@@ -1819,12 +1899,24 @@ final class WritingEditorProjectionTests: XCTestCase {
                             revision: harness.editor.writingNativeRevision,
                             expectedQuote: quote
                         )
-                        XCTAssertNotNil(mapped, "\(pos.name)/\(item.name) marker=\(quote) side=\(side) must be eligible")
+                        XCTAssertNotNil(
+                            mapped,
+                            "\(pos.name)/\(item.name) marker=\(quote) side=\(side) must be eligible"
+                        )
                         if let mapped, let storage = harness.editor.textStorage {
                             let attrs = storage.attributes(at: mapped.location, effectiveRange: nil)
-                            XCTAssertNil(attrs[.purloryCode], "\(pos.name)/\(item.name) marker=\(quote) side=\(side) must not be code")
-                            XCTAssertNil(attrs[.purloryMath], "\(pos.name)/\(item.name) marker=\(quote) side=\(side) must not be math")
-                            XCTAssertNil(attrs[.attachment], "\(pos.name)/\(item.name) marker=\(quote) side=\(side) must not be attachment")
+                            XCTAssertNil(
+                                attrs[.purloryCode],
+                                "\(pos.name)/\(item.name) marker=\(quote) side=\(side) must not be code"
+                            )
+                            XCTAssertNil(
+                                attrs[.purloryMath],
+                                "\(pos.name)/\(item.name) marker=\(quote) side=\(side) must not be math"
+                            )
+                            XCTAssertNil(
+                                attrs[.attachment],
+                                "\(pos.name)/\(item.name) marker=\(quote) side=\(side) must not be attachment"
+                            )
                         }
                     }
                 }
@@ -1855,7 +1947,7 @@ final class WritingEditorProjectionTests: XCTestCase {
         let cases: [(name: String, initial: String, typed: String, suffix: String)] = [
             ("code-typing", "[첫째](https://a/`p) QANORMAL [둘째](https://b/q", "`", ")"),
             ("math-typing", "[첫째](https://a/$p) QANORMAL [둘째](https://b/q", "$", ")"),
-            ("italic-typing", "[첫째](https://a/*p) QANORMAL [둘째](https://b/q", "*", ")"),
+            ("italic-typing", "[첫째](https://a/*p) QANORMAL [둘째](https://b/q", "*", ")")
         ]
         for testCase in cases {
             let harness = WritingEditorHarness(testCase.initial)
@@ -1869,7 +1961,11 @@ final class WritingEditorProjectionTests: XCTestCase {
 
             let expected = testCase.initial + testCase.typed + testCase.suffix
             XCTAssertEqual(harness.body, expected, "\(testCase.name): source must round-trip")
-            XCTAssertEqual(harness.editor.string, expected, "\(testCase.name): native text must not strip delimiters or attach math")
+            XCTAssertEqual(
+                harness.editor.string,
+                expected,
+                "\(testCase.name): native text must not strip delimiters or attach math"
+            )
             for quote in ["QANORMAL", "둘째"] {
                 let range = (expected as NSString).range(of: quote)
                 let mapped = harness.editor.nativeRange(
@@ -1919,7 +2015,7 @@ final class WritingEditorProjectionTests: XCTestCase {
                 "[첫$째](https://example.test/a) QANORMAL [둘째](https://example.test/b$2/private)",
                 ["첫$째", "QANORMAL", "둘째"],
                 ["https://example.test/a", "/private"]
-            ),
+            )
         ]
 
         let baseDoc = "첫 문단입니다.\n중간 문단입니다.\n마지막 문단입니다."
@@ -1927,7 +2023,7 @@ final class WritingEditorProjectionTests: XCTestCase {
         let positions: [(name: String, insertAt: Int, prefix: String, suffix: String)] = [
             ("start", 0, "", "\n"),
             ("middle", baseNS.range(of: "중간 문단입니다.").location, "", "\n"),
-            ("end", baseNS.length, "\n", ""),
+            ("end", baseNS.length, "\n", "")
         ]
 
         for pos in positions {
@@ -1946,9 +2042,20 @@ final class WritingEditorProjectionTests: XCTestCase {
                 harness.editor.setSelectedRange(NSRange(location: awayLoc, length: 0))
                 await waitForDeferredProjection(harness)
 
-                let expectedSource = baseNS.replacingCharacters(in: NSRange(location: pos.insertAt, length: 0), with: fullInsert)
-                XCTAssertEqual(harness.body, expectedSource, "\(pos.name)/\(testCase.name): char-by-char body must match")
-                XCTAssertEqual(harness.projectedSource, expectedSource, "\(pos.name)/\(testCase.name): projected source must match")
+                let expectedSource = baseNS.replacingCharacters(
+                    in: NSRange(location: pos.insertAt, length: 0),
+                    with: fullInsert
+                )
+                XCTAssertEqual(
+                    harness.body,
+                    expectedSource,
+                    "\(pos.name)/\(testCase.name): char-by-char body must match"
+                )
+                XCTAssertEqual(
+                    harness.projectedSource,
+                    expectedSource,
+                    "\(pos.name)/\(testCase.name): projected source must match"
+                )
 
                 let fresh = WritingEditorHarness(expectedSource)
                 defer { fresh.close() }
@@ -1966,7 +2073,10 @@ final class WritingEditorProjectionTests: XCTestCase {
                             revision: h.editor.writingNativeRevision,
                             expectedQuote: quote
                         )
-                        XCTAssertNotNil(mapped, "\(pos.name)/\(testCase.name) marker=\(quote) side=\(side) must be eligible")
+                        XCTAssertNotNil(
+                            mapped,
+                            "\(pos.name)/\(testCase.name) marker=\(quote) side=\(side) must be eligible"
+                        )
                     }
                 }
                 for quote in testCase.expectedExcluded {
@@ -2011,11 +2121,11 @@ final class WritingEditorProjectionTests: XCTestCase {
         XCTAssertEqual(runs.filter(\.eligible).map(\.source), syncRuns.filter(\.eligible).map(\.source))
     }
 
-    func testInvalidOuterLinkDoesNotSuppressValidInnerLink() async throws {
+    func testInvalidOuterLinkDoesNotSuppressValidInnerLink() async {
         let cases: [(name: String, line: String)] = [
             ("short-inner-angle", "[outer [i](<INNERTARGET>) end](<bad> nope)"),
             ("short-inner-title", "[outer [i](INNERTARGET \"title\") end](bad nope)"),
-            ("long-inner-angle", String(repeating: "가", count: 4_500) + "[outer [i](<INNERTARGET>) end](<bad> nope) 끝"),
+            ("long-inner-angle", String(repeating: "가", count: 4500) + "[outer [i](<INNERTARGET>) end](<bad> nope) 끝")
         ]
 
         for testCase in cases {
@@ -2050,8 +2160,8 @@ final class WritingEditorProjectionTests: XCTestCase {
         }
     }
 
-    func testDeferredLongFormattedAndBrokenTitleLinesStayLinear() async throws {
-        let titleStress = String(repeating: "[a](x (", count: 1_024) + ") z"
+    func testDeferredLongFormattedAndBrokenTitleLinesStayLinear() async {
+        let titleStress = String(repeating: "[a](x (", count: 1024) + ") z"
         let titleStart = ContinuousClock.now
         let titleReport = WritingProseProjection.scanLinks(in: titleStress, trackUnclosed: true)
         let titleElapsed = titleStart.duration(to: .now)
@@ -2060,16 +2170,20 @@ final class WritingEditorProjectionTests: XCTestCase {
         XCTAssertNil(titleReport.unclosedDestinationStart)
         XCTAssertLessThan(titleSeconds, 0.15, "Repeated broken paren titles must stay linear (took \(titleSeconds)s)")
 
-        let plainStress = ")" + String(repeating: "[a](", count: 1_024)
+        let plainStress = ")" + String(repeating: "[a](", count: 1024)
         let plainStart = ContinuousClock.now
         let plainReport = WritingProseProjection.scanLinks(in: plainStress, trackUnclosed: false)
         let plainElapsed = plainStart.duration(to: .now)
         let plainSeconds = Double(plainElapsed.components.seconds) + Double(plainElapsed.components.attoseconds) / 1e18
         XCTAssertEqual(plainReport.links.count, 0)
-        XCTAssertLessThan(plainSeconds, 0.15, "Leading `)` before repeated `[a](` must stay linear (took \(plainSeconds)s)")
+        XCTAssertLessThan(
+            plainSeconds,
+            0.15,
+            "Leading `)` before repeated `[a](` must stay linear (took \(plainSeconds)s)"
+        )
 
         // Repeated inline code + math (16,384 UTF-16): previously O(N^2) in MarkdownInlineScanner & MathScanner.
-        let codeMath = String(repeating: "a `code` $x+y$ ", count: 1_024)
+        let codeMath = String(repeating: "a `code` $x+y$ ", count: 1024)
         let cmStart = ContinuousClock.now
         let cmRuns = WritingProseProjection.deferredLineRuns(in: codeMath)
         let cmElapsed = cmStart.duration(to: .now)
@@ -2090,11 +2204,16 @@ final class WritingEditorProjectionTests: XCTestCase {
         )
     }
 
-    func testFailedQuoteTitleDoesNotSuppressSubsequentValidLink() async throws {
+    func testFailedQuoteTitleDoesNotSuppressSubsequentValidLink() {
         let cases: [(name: String, line: String, expectedLink: String, hiddenToken: String)] = [
             ("adjacent-dquote", "[a](x \"[b](y \"z\")", "[b](y \"z\")", "z"),
             ("adjacent-squote", "[a](x '[b](y 'z')", "[b](y 'z')", "z"),
-            ("distant-dquote", "[a](x \"unclosed) text [b](https://example.test/HIDDEN \"title\")", "[b](https://example.test/HIDDEN \"title\")", "HIDDEN"),
+            (
+                "distant-dquote",
+                "[a](x \"unclosed) text [b](https://example.test/HIDDEN \"title\")",
+                "[b](https://example.test/HIDDEN \"title\")",
+                "HIDDEN"
+            )
         ]
         for testCase in cases {
             let links = WritingProseProjection.links(in: testCase.line)
@@ -2124,32 +2243,39 @@ final class WritingEditorProjectionTests: XCTestCase {
     func testProtectedSpanBeforeUnclosedLinkDoesNotExposeUnclosedTail() {
         for source in [
             "`[a](x`[b](unclosed",
-            "$[a](x$[b](unclosed",
+            "$[a](x$[b](unclosed"
         ] {
             let runs = WritingProseProjection.deferredLineRuns(in: source)
             let tail = (source as NSString).range(of: "unclosed")
             XCTAssertNotEqual(tail.location, NSNotFound)
             let exposed = runs.contains { $0.eligible && NSIntersectionRange($0.source, tail).length > 0 }
-            XCTAssertFalse(exposed, "Unclosed link immediately following protected span must remain excluded in \(source)")
-            let unsupported = runs.contains { !$0.eligible && $0.unsupported && NSIntersectionRange($0.source, tail) == tail }
-            XCTAssertTrue(unsupported, "Unclosed link immediately following protected span must be marked unsupported in \(source)")
+            XCTAssertFalse(
+                exposed,
+                "Unclosed link immediately following protected span must remain excluded in \(source)"
+            )
+            let unsupported = runs
+                .contains { !$0.eligible && $0.unsupported && NSIntersectionRange($0.source, tail) == tail }
+            XCTAssertTrue(
+                unsupported,
+                "Unclosed link immediately following protected span must be marked unsupported in \(source)"
+            )
         }
     }
 
     func testNestedLinksClobberedCachesAndUnclosedFontTagsStayLinear() async {
-        let nestedParen = String(repeating: "[", count: 2_048) + String(repeating: "](x (", count: 2_048) + ")z)"
-        let clobberParen = String(repeating: "[", count: 512) + String(repeating: "[a](x (", count: 1_536) + ") z"
+        let nestedParen = String(repeating: "[", count: 2048) + String(repeating: "](x (", count: 2048) + ")z)"
+        let clobberParen = String(repeating: "[", count: 512) + String(repeating: "[a](x (", count: 1536) + ") z"
             + String(repeating: "](x (y) z", count: 512)
-        let unclosedFont = String(repeating: "<font color=\"#112233\">a", count: 1_024)
-        let nestedFontOneClose = String(repeating: "<font color=\"#112233\">a", count: 1_024) + "</font>"
-        let invalidFontBeforeValid = String(repeating: "<font color=\"#112233\" bad>", count: 1_024) + "<font color=\"#112233\">ok</font>"
+        let unclosedFont = String(repeating: "<font color=\"#112233\">a", count: 1024)
+        let nestedFontOneClose = String(repeating: "<font color=\"#112233\">a", count: 1024) + "</font>"
+        let invalidFontBeforeValid = String(repeating: "<font color=\"#112233\" bad>", count: 1024) + "<font color=\"#112233\">ok</font>"
 
         for (name, line, requiresYield) in [
             ("nested-paren-title", nestedParen, true),
             ("clobber-paren-title", clobberParen, true),
             ("unclosed-font", unclosedFont, false),
             ("nested-font-1close", nestedFontOneClose, false),
-            ("invalid-font-before-valid", invalidFontBeforeValid, true),
+            ("invalid-font-before-valid", invalidFontBeforeValid, true)
         ] {
             let start = ContinuousClock.now
             var yields = 0
@@ -2169,10 +2295,10 @@ final class WritingEditorProjectionTests: XCTestCase {
         }
     }
 
-    func testDeferredProjectionSurvivesMetadataSnapshotGenerationAdvanceDuringYield() async throws {
+    func testDeferredProjectionSurvivesMetadataSnapshotGenerationAdvanceDuringYield() async {
         let harness = WritingEditorHarness("앞\n뒤", useBridge: true)
         defer { harness.close() }
-        let longLine = String(repeating: "가", count: 5_000) + " 끝단어"
+        let longLine = String(repeating: "가", count: 5000) + " 끝단어"
         harness.edit(longLine, range: NSRange(location: 0, length: 1))
         // Advance document identity generation (title/profile change) while deferred projection is in flight.
         await Task.yield()
@@ -2200,10 +2326,10 @@ final class WritingEditorProjectionTests: XCTestCase {
         XCTAssertEqual(harness.editor.writingProjectionCapture.mappedRevision, harness.editor.writingNativeRevision)
     }
 
-    func testLiteralFastPathFallsBackForThreePieceLinksMathCurrencyAndBoundaryDeletions() async throws {
+    func testLiteralFastPathFallsBackForThreePieceLinksMathCurrencyAndBoundaryDeletions() async {
         // 1. 3-piece broken link: deleting space in middle piece completes the link across 3 pieces.
-        let threePiece = "[label](https://example.test/" + String(repeating: "a", count: 3_019) + " "
-            + String(repeating: "a", count: 1_147) + ") prose"
+        let threePiece = "[label](https://example.test/" + String(repeating: "a", count: 3019) + " "
+            + String(repeating: "a", count: 1147) + ") prose"
         let tpHarness = WritingEditorHarness(threePiece)
         defer { tpHarness.close() }
         let spaceLoc = (tpHarness.editor.string as NSString).range(of: " ").location
@@ -2232,7 +2358,12 @@ final class WritingEditorProjectionTests: XCTestCase {
             ("inline-italic-empty-fill", "hi **", NSRange(location: 4, length: 0), "a"),
             ("inline-math-empty-collapse", "hi $a$", NSRange(location: 4, length: 1), ""),
             ("inline-code-empty-collapse", "hi `a`", NSRange(location: 4, length: 1), ""),
-            ("link-delete-space-isolated-blocker", "[label](<https://ex.co/u> X )", NSRange(location: 26, length: 1), ""),
+            (
+                "link-delete-space-isolated-blocker",
+                "[label](<https://ex.co/u> X )",
+                NSRange(location: 26, length: 1),
+                ""
+            )
         ]
         for testCase in editCases {
             let harness = WritingEditorHarness("")
@@ -2253,8 +2384,8 @@ final class WritingEditorProjectionTests: XCTestCase {
         }
     }
 
-    func testLongCodeBlockRowDoesNotEmitUnsupportedFromUnclosedLinkText() async throws {
-        let longCode = String(repeating: "x", count: 4_200) + "[x](https://unclosed"
+    func testLongCodeBlockRowDoesNotEmitUnsupportedFromUnclosedLinkText() async {
+        let longCode = String(repeating: "x", count: 4200) + "[x](https://unclosed"
         let source = "```\n" + longCode + "\n```\n끝"
         let harness = WritingEditorHarness("```\nx\n```\n끝")
         defer { harness.close() }
@@ -2266,7 +2397,10 @@ final class WritingEditorProjectionTests: XCTestCase {
         let proj = harness.editor.writingProjectionCapture.sourceProjection
         while cursor < proj.sourceLength, let piece = proj.sourcePiece(containing: cursor) {
             for segment in piece.block.segments {
-                XCTAssertFalse(segment.unsupported, "Code block row must not inherit unsupported flag from link-like code text")
+                XCTAssertFalse(
+                    segment.unsupported,
+                    "Code block row must not inherit unsupported flag from link-like code text"
+                )
             }
             cursor = piece.range.location + piece.range.length
         }
@@ -2274,7 +2408,8 @@ final class WritingEditorProjectionTests: XCTestCase {
         defer { rebuilt.close() }
         XCTAssertEqual(
             eligibleProseText(of: proj).trimmingCharacters(in: .newlines),
-            eligibleProseText(of: rebuilt.editor.writingProjectionCapture.sourceProjection).trimmingCharacters(in: .newlines)
+            eligibleProseText(of: rebuilt.editor.writingProjectionCapture.sourceProjection)
+                .trimmingCharacters(in: .newlines)
         )
         let tailRange = (harness.body as NSString).range(of: "끝")
         XCTAssertNotNil(
@@ -2293,7 +2428,7 @@ final class WritingEditorHarness {
     let window = LegacyUndoWindow(contentRect: NSRect(x: 0, y: 0, width: 700, height: 500),
                                   styleMask: [.titled], backing: .buffered, defer: false)
     let editor: BlockTextView
-    private var coordinator: PurloryBlockEditor.Coordinator!
+    private var coordinator: PurloryBlockEditor.Coordinator?
     private var generation: UInt64 = 1
     var body: String
     var projectedSource: String
@@ -2309,15 +2444,24 @@ final class WritingEditorHarness {
         .init(identity: .init(key: alternateKey ?? key, generation: generation), title: "Synthetic",
               body: body, kind: .manuscript, mode: .general)
     }
-    func changeProfile() { generation &+= 1; bridge.noteSnapshot(snapshot) }
+
+    func changeProfile() {
+        generation &+= 1
+        bridge.noteSnapshot(snapshot)
+    }
+
     func replaceOwnershipWithoutLoad() {
         alternateKey = .init(projectID: WritingProjectID(), documentID: WritingDocumentID())
-        generation &+= 1; bridge.noteSnapshot(snapshot)
-        alternateKey = nil; generation &+= 1; bridge.noteSnapshot(snapshot)
+        generation &+= 1
+        bridge.noteSnapshot(snapshot)
+        alternateKey = nil
+        generation &+= 1
+        bridge.noteSnapshot(snapshot)
     }
 
     init(_ source: String, useBridge: Bool = false) {
-        body = source; projectedSource = source
+        body = source
+        projectedSource = source
         let storage = NSTextStorage(), layout = PurloryLayoutManager()
         storage.addLayoutManager(layout)
         let container = NSTextContainer(size: NSSize(width: 650, height: CGFloat.greatestFiniteMagnitude))
@@ -2328,37 +2472,50 @@ final class WritingEditorHarness {
         window.isReleasedWhenClosed = false
         window.testUndo.groupsByEvent = false
         window.contentView = editor
-        let binding = Binding<String>(get: { [unowned self] in body }, set: { [unowned self] value in
-            body = value; generation &+= 1; events.append("binding")
-            if usesBridge {
-                let count = commits.count
-                bridge.noteSnapshot(snapshot)
-                pendingPairObserved = commits.count == count
+        let binding = Binding<String>(
+            get: { [weak self] in self?.body ?? "" },
+            set: { [weak self] value in
+                guard let self else { return }
+                body = value
+                generation &+= 1
+                events.append("binding")
+                if usesBridge {
+                    let count = commits.count
+                    bridge.noteSnapshot(snapshot)
+                    pendingPairObserved = commits.count == count
+                }
             }
-        })
+        )
         let representable = PurloryBlockEditor(text: binding, documentIdentity: .project(key))
-        coordinator = representable.makeCoordinator()
+        let coordinator = representable.makeCoordinator()
+        self.coordinator = coordinator
         editor.delegate = coordinator
-        editor.writingRuntimeIdentityProvider = { [unowned self] in
-            ProjectRuntimeIdentity(key: key, generation: generation)
+        editor.writingRuntimeIdentityProvider = { [weak self] in
+            guard let self else { return nil }
+            return ProjectRuntimeIdentity(key: key, generation: generation)
         }
         func accept(_ commit: WritingEditorCommit) {
-            self.commits.append(commit); self.events.append("commit")
+            commits.append(commit)
+            events.append("commit")
             let replacement = commit.patch.replacement.map(\.sourceText).joined()
             let old = commit.patch.oldSourceRange.nsRange
-            guard old.location <= self.projectedSource.utf16.count,
-                  old.length <= self.projectedSource.utf16.count - old.location else { XCTFail("Invalid source patch"); return }
-            self.projectedSource = (self.projectedSource as NSString).replacingCharacters(in: old, with: replacement)
+            guard old.location <= projectedSource.utf16.count,
+                  old.length <= projectedSource.utf16.count - old.location else { XCTFail("Invalid source patch")
+                return
+            }
+            projectedSource = (projectedSource as NSString).replacingCharacters(in: old, with: replacement)
         }
         editor.writingCommitDidChange = { commit in accept(commit) }
         usesBridge = useBridge
         if useBridge {
-            bridge.connect(editor, currentSnapshot: { [unowned self] in snapshot })
-            bridge.commitDidChange = { [unowned self] commit, snapshot in
-                pairedIdentities.append(snapshot.identity); accept(commit)
+            bridge.connect(editor, currentSnapshot: { [weak self] in self?.snapshot })
+            bridge.commitDidChange = { [weak self] commit, snapshot in
+                guard let self else { return }
+                pairedIdentities.append(snapshot.identity)
+                accept(commit)
             }
         }
-        editor.writingCompositionDidChange = { [unowned self] range in compositions.append(range) }
+        editor.writingCompositionDidChange = { [weak self] range in self?.compositions.append(range) }
         window.testUndo.beginUndoGrouping()
         editor.load(markdown: source)
         coordinator.lastSyncedText = source
@@ -2367,23 +2524,30 @@ final class WritingEditorHarness {
         window.makeFirstResponder(editor)
         window.testUndo.endUndoGrouping()
         window.testUndo.removeAllActions()
-        commits.removeAll(); compositions.removeAll(); events.removeAll()
+        commits.removeAll()
+        compositions.removeAll()
+        events.removeAll()
     }
+
     func edit(_ text: String, range: NSRange) {
         let group = window.testUndo.groupingLevel == 0
         if group { window.testUndo.beginUndoGrouping() }
         editor.insertText(text, replacementRange: range)
         if group { window.testUndo.endUndoGrouping() }
     }
+
     func close() {
         bridge.disconnect(editor)
         bridge.commitDidChange = nil
         editor.writingRuntimeIdentityProvider = nil
         editor.writingCommitDidChange = nil
         editor.writingCompositionDidChange = nil
-        while window.testUndo.groupingLevel > 0 { window.testUndo.endUndoGrouping() }
+        while window.testUndo.groupingLevel > 0 {
+            window.testUndo.endUndoGrouping()
+        }
         window.testUndo.removeAllActions()
         window.testUndo.disableUndoRegistration()
-        window.contentView = nil; window.close()
+        window.contentView = nil
+        window.close()
     }
 }

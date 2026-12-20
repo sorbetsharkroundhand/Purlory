@@ -34,22 +34,28 @@ struct WorkspaceSpringRect {
     private var height: WorkspaceSpringValue
 
     init(frame: CGRect) {
-        x = .init(value: frame.minX); y = .init(value: frame.minY)
-        width = .init(value: frame.width); height = .init(value: frame.height)
+        x = .init(value: frame.minX)
+        y = .init(value: frame.minY)
+        width = .init(value: frame.width)
+        height = .init(value: frame.height)
     }
 
     /// Matching a native presentation frame retains the four component velocities.
     var frame: CGRect {
         get { CGRect(x: x.value, y: y.value, width: width.value, height: height.value) }
         set {
-            x.value = newValue.minX; y.value = newValue.minY
-            width.value = newValue.width; height.value = newValue.height
+            x.value = newValue.minX
+            y.value = newValue.minY
+            width.value = newValue.width
+            height.value = newValue.height
         }
     }
 
     mutating func advance(to target: CGRect, elapsed: TimeInterval) {
-        x.advance(to: target.minX, elapsed: elapsed); y.advance(to: target.minY, elapsed: elapsed)
-        width.advance(to: target.width, elapsed: elapsed); height.advance(to: target.height, elapsed: elapsed)
+        x.advance(to: target.minX, elapsed: elapsed)
+        y.advance(to: target.minY, elapsed: elapsed)
+        width.advance(to: target.width, elapsed: elapsed)
+        height.advance(to: target.height, elapsed: elapsed)
     }
 
     func isSettled(at target: CGRect) -> Bool {

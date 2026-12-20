@@ -13,5 +13,5 @@ enum EditorTiming {
     /// Delay before updating the live LaTeX math preview popover while typing.
     static let mathPreviewDelay: Duration = .milliseconds(150)
     /// Idle pause after typing before capturing a completed dialogue line.
-    static let conversationIdleDelay: Duration = .milliseconds(1_500)
+    static let conversationIdleDelay: Duration = .milliseconds(1500)
 }

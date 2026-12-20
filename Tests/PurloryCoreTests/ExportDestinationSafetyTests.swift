@@ -1,8 +1,8 @@
+@testable import PurloryCore
 @testable import PurloryIntelligence
 @testable import PurloryStorage
-import XCTest
-@testable import PurloryCore
 @testable import PurloryWorkspaceUI
+import XCTest
 
 final class ExportDestinationSafetyTests: XCTestCase {
     func testFailedAtomicCommitPreservesPriorBytesAndSuccessfulCommitReplacesThem() throws {
@@ -19,7 +19,8 @@ final class ExportDestinationSafetyTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: destination), Data([1, 2, 3]))
         XCTAssertFalse(FileManager.default.fileExists(atPath: staged.path))
     }
-    // Catches manuscript writes, asset copies, or EPUB replacement following user symlinks.
+
+    /// Catches manuscript writes, asset copies, or EPUB replacement following user symlinks.
     func testBothFormatsRejectSymlinkAncestorsLeavesAndDanglingLeaves() async throws {
         for epub in [false, true] {
             for kind in ["ancestor", "leaf", "dangling"] {
@@ -32,7 +33,8 @@ final class ExportDestinationSafetyTests: XCTestCase {
                 let original = outside.appendingPathComponent("book")
                 try Data([8, 7, 6]).write(to: original)
                 let link = selected.appendingPathComponent("link")
-                let target = kind == "ancestor" ? outside : (kind == "leaf" ? original : outside.appendingPathComponent("absent"))
+                let target = kind == "ancestor" ? outside :
+                    (kind == "leaf" ? original : outside.appendingPathComponent("absent"))
                 try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
                 let destination = kind == "ancestor" ? link.appendingPathComponent("book") : link
                 let (document, catalog) = try await fixture(root)
@@ -55,8 +57,14 @@ final class ExportDestinationSafetyTests: XCTestCase {
         let (document, catalog) = try await fixture(root)
         try MarkdownExporter.export(document, assets: catalog, to: root.appendingPathComponent("book.md"))
         try EpubExporter.export(document, assets: catalog, to: root.appendingPathComponent("book.epub"))
-        XCTAssertEqual(try String(contentsOf: root.appendingPathComponent("book.md"), encoding: .utf8), "![A](images/a.png)\n")
-        XCTAssertEqual(try epubMember("OEBPS/images/a.png", in: root.appendingPathComponent("book.epub")), Data([1, 2, 3]))
+        XCTAssertEqual(
+            try String(contentsOf: root.appendingPathComponent("book.md"), encoding: .utf8),
+            "![A](images/a.png)\n"
+        )
+        XCTAssertEqual(
+            try epubMember("OEBPS/images/a.png", in: root.appendingPathComponent("book.epub")),
+            Data([1, 2, 3])
+        )
     }
 
     func testEpubCancellationAfterArchiveBuildPreservesPriorExport() async throws {
@@ -82,14 +90,20 @@ final class ExportDestinationSafetyTests: XCTestCase {
         try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
         let prior = destination.appendingPathComponent("prior-export")
         try Data([8, 7, 6]).write(to: prior)
-        do { try EpubExporter.export(document, assets: catalog, to: destination); XCTFail("Removed a directory destination") }
-        catch {}
+        do { try EpubExporter.export(document, assets: catalog, to: destination)
+            XCTFail("Removed a directory destination")
+        } catch {}
         XCTAssertEqual(try Data(contentsOf: prior), Data([8, 7, 6]))
     }
 
     private func fixture(_ root: URL) async throws -> (WritingDocument, ProjectAssetCatalog) {
         let store = ProjectStore(root: root.appendingPathComponent("store"))
-        let document = WritingDocument(id: WritingDocumentID(), title: "Book", body: "![A](images/a.png)\n", kind: .manuscript)
+        let document = WritingDocument(
+            id: WritingDocumentID(),
+            title: "Book",
+            body: "![A](images/a.png)\n",
+            kind: .manuscript
+        )
         let project = WritingProject(id: WritingProjectID(), title: "Project", mode: .general, documents: [document])
         try await store.save(project)
         try await store.addAsset(Data([1, 2, 3]), reference: "images/a.png", to: project.id)

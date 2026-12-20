@@ -13,24 +13,38 @@ public struct DocumentSource: Sendable, Equatable {
         let left: Node?, right: Node?
         let count: Int, length: Int, newlines: Int
         init(_ text: String, priority: UInt64, left: Node? = nil, right: Node? = nil) {
-            self.text = text; textLength = text.utf16.count; self.priority = priority
+            self.text = text
+            textLength = text.utf16.count
+            self.priority = priority
             var nl = 0
-            for unit in text.utf16 where unit == 0x000A { nl += 1 }
+            for unit in text.utf16 where unit == 0x000A {
+                nl += 1
+            }
             textNewlines = nl
-            self.left = left; self.right = right
+            self.left = left
+            self.right = right
             count = 1 + (left?.count ?? 0) + (right?.count ?? 0)
             length = textLength + (left?.length ?? 0) + (right?.length ?? 0)
             newlines = nl + (left?.newlines ?? 0) + (right?.newlines ?? 0)
         }
+
         private init(copying node: Node, left: Node?, right: Node?) {
-            text = node.text; textLength = node.textLength; textNewlines = node.textNewlines; priority = node.priority
-            self.left = left; self.right = right
+            text = node.text
+            textLength = node.textLength
+            textNewlines = node.textNewlines
+            priority = node.priority
+            self.left = left
+            self.right = right
             count = 1 + (left?.count ?? 0) + (right?.count ?? 0)
             length = textLength + (left?.length ?? 0) + (right?.length ?? 0)
             newlines = textNewlines + (left?.newlines ?? 0) + (right?.newlines ?? 0)
         }
-        func copy(left: Node?, right: Node?) -> Node { Node(copying: self, left: left, right: right) }
+
+        func copy(left: Node?, right: Node?) -> Node {
+            Node(copying: self, left: left, right: right)
+        }
     }
+
     private typealias Tree = DocumentRopeIndex<Node>
 
     /// The only mutable state is the synchronized cache, never the manuscript tree.
@@ -41,8 +55,11 @@ public struct DocumentSource: Sendable, Equatable {
         private var cached: String?
         private var builds = 0
         init(root: Node?, random: UInt64, cached: String? = nil) {
-            self.root = root; self.random = random; self.cached = cached
+            self.root = root
+            self.random = random
+            self.cached = cached
         }
+
         var string: String {
             lock.lock()
             if let cached {
@@ -54,8 +71,13 @@ public struct DocumentSource: Sendable, Equatable {
             var pieces: [String] = [], stack: [Node] = [], next = root
             pieces.reserveCapacity(root?.count ?? 0)
             while next != nil || !stack.isEmpty {
-                while let node = next { stack.append(node); next = node.left }
-                let node = stack.removeLast(); pieces.append(node.text); next = node.right
+                while let node = next {
+                    stack.append(node)
+                    next = node.left
+                }
+                let node = stack.removeLast()
+                pieces.append(node.text)
+                next = node.right
             }
             let result = pieces.joined()
             lock.lock()
@@ -63,42 +85,73 @@ public struct DocumentSource: Sendable, Equatable {
                 lock.unlock()
                 return existing
             }
-            cached = result; builds += 1
+            cached = result
+            builds += 1
             lock.unlock()
             return result
         }
+
         var materializationCount: Int {
-            lock.lock(); defer { lock.unlock() }; return builds
+            lock.lock()
+            defer { lock.unlock() }
+            return builds
         }
     }
+
     private let storage: Storage
     package let lastMutationVisits: Int
-    public var utf16Length: Int { storage.root?.length ?? 0 }
-    public var isEmpty: Bool { utf16Length == 0 }
-    public var string: String { storage.string }
-    package var materializationCount: Int { storage.materializationCount }
-    package var chunkCount: Int { storage.root?.count ?? 0 }
-    package var newlineCount: Int { storage.root?.newlines ?? 0 }
+    public var utf16Length: Int {
+        storage.root?.length ?? 0
+    }
+
+    public var isEmpty: Bool {
+        utf16Length == 0
+    }
+
+    public var string: String {
+        storage.string
+    }
+
+    package var materializationCount: Int {
+        storage.materializationCount
+    }
+
+    package var chunkCount: Int {
+        storage.root?.count ?? 0
+    }
+
+    package var newlineCount: Int {
+        storage.root?.newlines ?? 0
+    }
 
     public init(_ text: String) {
-        var random: UInt64 = 0x7075726c6f727973, visits = 0
+        var random: UInt64 = 0x7075_726C_6F72_7973, visits = 0
         let root = Self.tree(Self.chunks(text), random: &random, visits: &visits)
-        storage = Storage(root: root, random: random, cached: text); lastMutationVisits = 0
+        storage = Storage(root: root, random: random, cached: text)
+        lastMutationVisits = 0
     }
+
     package init(chunks: [String]) {
-        var random: UInt64 = 0x7075726c6f727973, visits = 0
+        var random: UInt64 = 0x7075_726C_6F72_7973, visits = 0
         let root = Self.tree(chunks, random: &random, visits: &visits)
-        storage = Storage(root: root, random: random); lastMutationVisits = 0
+        storage = Storage(root: root, random: random)
+        lastMutationVisits = 0
     }
+
     private init(root: Node?, random: UInt64, visits: Int) {
-        storage = Storage(root: root, random: random); lastMutationVisits = visits
+        storage = Storage(root: root, random: random)
+        lastMutationVisits = visits
     }
-    public func isSameVersion(as other: DocumentSource) -> Bool { storage === other.storage }
+
+    public func isSameVersion(as other: DocumentSource) -> Bool {
+        storage === other.storage
+    }
+
     public static func == (lhs: Self, rhs: Self) -> Bool {
         if lhs.isSameVersion(as: rhs) { return true }
         guard lhs.utf16Length == rhs.utf16Length, lhs.newlineCount == rhs.newlineCount else { return false }
         if lhs.utf16Length == 0 { return true }
-        return Self.streamingUTF16Equals(lhs.storage.root, rhs.storage.root)
+        return streamingUTF16Equals(lhs.storage.root, rhs.storage.root)
     }
 
     private static func streamingUTF16Equals(_ lhsRoot: Node?, _ rhsRoot: Node?) -> Bool {
@@ -110,15 +163,18 @@ public struct DocumentSource: Sendable, Equatable {
             var end: String.UTF16View.Index
 
             init(_ root: Node?) {
-                self.next = root
-                self.index = currentText.utf16.startIndex
-                self.end = currentText.utf16.endIndex
+                next = root
+                index = currentText.utf16.startIndex
+                end = currentText.utf16.endIndex
                 advanceChunk()
             }
 
             mutating func advanceChunk() {
                 while next != nil || !stack.isEmpty {
-                    while let node = next { stack.append(node); next = node.left }
+                    while let node = next {
+                        stack.append(node)
+                        next = node.left
+                    }
                     let node = stack.removeLast()
                     next = node.right
                     if !node.text.isEmpty {
@@ -136,18 +192,17 @@ public struct DocumentSource: Sendable, Equatable {
 
         var left = ChunkCursor(lhsRoot)
         var right = ChunkCursor(rhsRoot)
-        while left.index < left.end && right.index < right.end {
+        while left.index < left.end, right.index < right.end {
             let leftUTF16 = left.currentText.utf16
             let rightUTF16 = right.currentText.utf16
-            if left.index == leftUTF16.startIndex && right.index == rightUTF16.startIndex
-                && leftUTF16.count == rightUTF16.count
-            {
+            if left.index == leftUTF16.startIndex, right.index == rightUTF16.startIndex,
+               leftUTF16.count == rightUTF16.count {
                 if !leftUTF16.elementsEqual(rightUTF16) { return false }
                 left.advanceChunk()
                 right.advanceChunk()
                 continue
             }
-            while left.index < left.end && right.index < right.end {
+            while left.index < left.end, right.index < right.end {
                 if leftUTF16[left.index] != rightUTF16[right.index] { return false }
                 left.index = leftUTF16.index(after: left.index)
                 right.index = rightUTF16.index(after: right.index)
@@ -167,7 +222,10 @@ public struct DocumentSource: Sendable, Equatable {
             collect(node.left, base: base)
             let clipped = NSIntersectionRange(range, NSRange(location: start, length: node.textLength))
             if clipped.length > 0 {
-                result.append((node.text as NSString).substring(with: NSRange(location: clipped.location - start, length: clipped.length)))
+                result.append((node.text as NSString).substring(with: NSRange(
+                    location: clipped.location - start,
+                    length: clipped.length
+                )))
             }
             collect(node.right, base: start + node.textLength)
         }
@@ -192,10 +250,10 @@ public struct DocumentSource: Sendable, Equatable {
         var start = range.location
         let clampedLength = range.length <= 0 ? 0 : min(range.length, utf16Length - start)
         var end = start + clampedLength
-        if start > 0 && start < utf16Length, isTrailingSurrogate(at: start) {
+        if start > 0, start < utf16Length, isTrailingSurrogate(at: start) {
             start -= 1
         }
-        if end > start && end < utf16Length, isTrailingSurrogate(at: end) {
+        if end > start, end < utf16Length, isTrailingSurrogate(at: end) {
             end += 1
         }
         return (try? substring(in: NSRange(location: start, length: end - start))) ?? ""
@@ -206,11 +264,12 @@ public struct DocumentSource: Sendable, Equatable {
         while let node = next {
             let left = node.left?.length ?? 0
             if point < left { next = node.left }
-            else if point >= left + node.textLength { point -= left + node.textLength; next = node.right }
-            else {
+            else if point >= left + node.textLength { point -= left + node.textLength
+                next = node.right
+            } else {
                 let relative = point - left
                 return relative >= 0 && relative < node.textLength
-                    && (0xDC00...0xDFFF).contains((node.text as NSString).character(at: relative))
+                    && (0xDC00 ... 0xDFFF).contains((node.text as NSString).character(at: relative))
             }
         }
         return false
@@ -255,7 +314,10 @@ public struct DocumentSource: Sendable, Equatable {
         var otherIndex = otherUTF8.startIndex
         var stack: [Node] = [], next = storage.root
         while next != nil || !stack.isEmpty {
-            while let node = next { stack.append(node); next = node.left }
+            while let node = next {
+                stack.append(node)
+                next = node.left
+            }
             let node = stack.removeLast()
             for byte in node.text.utf8 {
                 guard otherIndex != otherUTF8.endIndex, otherUTF8[otherIndex] == byte else { return false }
@@ -285,7 +347,10 @@ public struct DocumentSource: Sendable, Equatable {
         }
         var stack: [Node] = [], next = storage.root
         while next != nil || !stack.isEmpty {
-            while let node = next { stack.append(node); next = node.left }
+            while let node = next {
+                stack.append(node)
+                next = node.left
+            }
             let node = stack.removeLast()
             let chunk = node.text
             if let firstNewline = chunk.firstIndex(where: { $0.isNewline }) {
@@ -295,7 +360,7 @@ public struct DocumentSource: Sendable, Equatable {
                 var lineStart = chunk.index(after: firstNewline)
                 while lineStart < chunk.endIndex {
                     if let nextNewline = chunk[lineStart...].firstIndex(where: { $0.isNewline }) {
-                        processLine(chunk[lineStart..<nextNewline])
+                        processLine(chunk[lineStart ..< nextNewline])
                         lineStart = chunk.index(after: nextNewline)
                     } else {
                         carry = String(chunk[lineStart...])
@@ -320,8 +385,9 @@ public struct DocumentSource: Sendable, Equatable {
         while let node = current {
             let left = node.left?.count ?? 0
             if remaining < left { current = node.left }
-            else if remaining > left { remaining -= left + 1; current = node.right }
-            else {
+            else if remaining > left { remaining -= left + 1
+                current = node.right
+            } else {
                 if node.text.utf16.elementsEqual(text.utf16) { return self }
                 break
             }
@@ -355,11 +421,12 @@ public struct DocumentSource: Sendable, Equatable {
             while let node = next {
                 let left = node.left?.length ?? 0
                 if point < left { next = node.left }
-                else if point >= left + node.textLength { point -= left + node.textLength; next = node.right }
-                else {
+                else if point >= left + node.textLength { point -= left + node.textLength
+                    next = node.right
+                } else {
                     let relative = point - left
                     if relative >= 0, relative < node.textLength,
-                       (0xDC00...0xDFFF).contains((node.text as NSString).character(at: relative)) {
+                       (0xDC00 ... 0xDFFF).contains((node.text as NSString).character(at: relative)) {
                         throw EditError.invalidUTF16Boundary
                     }
                     break
@@ -367,16 +434,19 @@ public struct DocumentSource: Sendable, Equatable {
             }
         }
     }
+
     private static func chunks(_ text: String) -> [String] {
         let units = Array(text.utf16)
         var result: [String] = [], start = 0
         while start < units.count {
             var end = min(start + 2048, units.count)
-            if end < units.count, (0xDC00...0xDFFF).contains(units[end]) { end -= 1 }
-            result.append(String(decoding: units[start..<end], as: UTF16.self)); start = end
+            if end < units.count, (0xDC00 ... 0xDFFF).contains(units[end]) { end -= 1 }
+            result.append(String(decoding: units[start ..< end], as: UTF16.self))
+            start = end
         }
         return result
     }
+
     /// O(N) Cartesian tree construction preserving the min-heap treap invariant with 1 Node allocation per chunk.
     private static func tree(_ chunks: [String], random: inout UInt64, visits: inout Int) -> Node? {
         guard !chunks.isEmpty else { return nil }
@@ -403,7 +473,9 @@ public struct DocumentSource: Sendable, Equatable {
         }
         return root
     }
-    private static func split(_ root: Node?, at offset: Int, random: inout UInt64, visits: inout Int) -> (Node?, Node?) {
+
+    private static func split(_ root: Node?, at offset: Int, random: inout UInt64,
+                              visits: inout Int) -> (Node?, Node?) {
         if offset == 0 { return (nil, root) }
         if offset == root?.length { return (root, nil) }
         var next = root, point = offset, rank = 0
@@ -412,7 +484,9 @@ public struct DocumentSource: Sendable, Equatable {
             let leftLength = node.left?.length ?? 0, leftCount = node.left?.count ?? 0
             if point < leftLength { next = node.left }
             else if point >= leftLength + node.textLength {
-                point -= leftLength + node.textLength; rank += leftCount + 1; next = node.right
+                point -= leftLength + node.textLength
+                rank += leftCount + 1
+                next = node.right
             } else {
                 rank += leftCount
                 let relative = point - leftLength

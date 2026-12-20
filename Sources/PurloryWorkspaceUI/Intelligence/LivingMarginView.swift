@@ -1,7 +1,7 @@
-import SwiftUI
-import PurloryFoundation
 import PurloryDocumentEngine
+import PurloryFoundation
 import PurloryIntelligence
+import SwiftUI
 
 public struct LivingMarginDescriptor: Equatable, Sendable {
     public var categoryLabel: String
@@ -24,7 +24,8 @@ public enum LivingMarginRenderer {
             LivingMarginDescriptor(
                 categoryLabel: "이어짐 확인",
                 systemImage: "arrow.triangle.branch",
-                guidance: "원문과 함께 확인해 보세요")
+                guidance: "원문과 함께 확인해 보세요"
+            )
         case .openThread:
             LivingMarginDescriptor(categoryLabel: "열린 실마리", systemImage: "circle.dotted")
         case .sceneContext:
@@ -33,7 +34,8 @@ public enum LivingMarginRenderer {
             LivingMarginDescriptor(categoryLabel: "제안", systemImage: "lightbulb")
         case .writingQuality:
             LivingMarginDescriptor(
-                categoryLabel: "문장 리듬", systemImage: "text.line.first.and.arrowtriangle.forward")
+                categoryLabel: "문장 리듬", systemImage: "text.line.first.and.arrowtriangle.forward"
+            )
         case .generalReview:
             LivingMarginDescriptor(categoryLabel: "검토", systemImage: "checkmark.circle")
         }
@@ -91,8 +93,8 @@ struct LivingMarginView: View {
     let theme: PurloryTheme
     var onJumpToEvidence: (MarginInsight, EvidenceAnchor) -> Void
     var onAction: ((MarginInsight, MarginAction) -> Void)?
-    var supportsAction: ((MarginInsight) -> Bool)? = nil
-    var spatial: SpatialWorkspaceController? = nil
+    var supportsAction: ((MarginInsight) -> Bool)?
+    var spatial: SpatialWorkspaceController?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -113,24 +115,32 @@ struct LivingMarginView: View {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(insights) { insight in
                             if let spatial {
-                                WorkspaceCompactCard(model: spatial, id: "margin.\(insight.id)", title: insight.title, detail: insight.message,
-                                    term: insight.evidence.first?.quote ?? "", theme: theme, serif: true,
-                                    sourceDocumentID: insight.evidence.first?.documentID) {
+                                WorkspaceCompactCard(
+                                    model: spatial,
+                                    id: "margin.\(insight.id)",
+                                    title: insight.title,
+                                    term: insight.evidence.first?.quote ?? "",
+                                    theme: theme,
+                                    serif: true,
+                                    sourceDocumentID: insight.evidence.first?.documentID
+                                ) {
                                     Text(insight.message).lineSpacing(5).fixedSize(horizontal: false, vertical: true)
                                     HStack {
                                         Spacer()
                                         if let anchor = insight.evidence.first {
                                             Button("본문 이동 →") { onJumpToEvidence(insight, anchor) }
-                                                .buttonStyle(.plain).purloryUIFont(10, .medium).foregroundStyle(theme.novelC)
+                                                .buttonStyle(.plain).purloryUIFont(10, .medium)
+                                                .foregroundStyle(theme.novelC)
                                         }
                                     }
                                     ForEach(customActions(insight)) { action in
-                                        Button(action.title) { onAction?(insight, action) }.buttonStyle(.plain).purloryUIFont(10).foregroundStyle(theme.novelC)
+                                        Button(action.title) { onAction?(insight, action) }.buttonStyle(.plain)
+                                            .purloryUIFont(10).foregroundStyle(theme.novelC)
                                     }
                                 }.padding(.horizontal, 8).padding(.top, 6)
                                     .contextMenu { Button("제안 닫기") { dismiss(insight.id) } }
                             } else { insightRow(insight) }
-                            if spatial == nil && insight.id != insights.last?.id {
+                            if spatial == nil, insight.id != insights.last?.id {
                                 theme.sepC.frame(height: 1)
                                     .padding(.horizontal, PurlorySpacing.lg)
                                     .accessibilityHidden(true)
@@ -210,7 +220,8 @@ struct LivingMarginView: View {
                         } label: {
                             Label(
                                 LivingMarginRenderer.evidenceActionLabel(at: index),
-                                systemImage: "arrow.up.left.and.arrow.down.right")
+                                systemImage: "arrow.up.left.and.arrow.down.right"
+                            )
                         }
                         .buttonStyle(.plain)
                         .purloryUIFont(11, .medium)

@@ -10,6 +10,7 @@ public final class ModelDownloadManager: ObservableObject {
         case downloading(Double)
         case failed(String)
     }
+
     public static let shared = ModelDownloadManager()
     @Published public private(set) var states: [String: State] = [:]
     private let store: ModelInstallationStore
@@ -27,21 +28,33 @@ public final class ModelDownloadManager: ObservableObject {
                   download: Self.transfer, startBlock: Self.currentStartBlock,
                   admit: { try ModelMemoryPolicy.current.requireLoad(manifest: $0) })
     }
+
     init(store: ModelInstallationStore,
          manifestForID: @Sendable @escaping (String) -> ModelInstallManifest?,
          download: @escaping ModelInstallationStore.Download,
          startBlock: @Sendable @escaping () -> String?,
          admit: @Sendable @escaping (ModelInstallManifest) throws -> Void = { _ in }) {
-        self.store = store; self.manifestForID = manifestForID
-        self.fileDownload = download; self.startBlock = startBlock; self.admit = admit
+        self.store = store
+        self.manifestForID = manifestForID
+        fileDownload = download
+        self.startBlock = startBlock
+        self.admit = admit
     }
-    deinit { for task in tasks.values { task.cancel() } }
+
+    deinit { for task in tasks.values {
+        task.cancel()
+    } }
 
     /// Verification is cancellable background work, never a synchronous menu scan.
     public func refresh(_ modelIDs: [String]) {
         for id in modelIDs where tasks[id] == nil {
-            guard let pin = manifestForID(id) else { states[id] = .failed(ModelInstallError.metadata.localizedDescription); continue }
-            let token = UUID(); tokens[id] = token; states[id] = .verifying
+            guard let pin = manifestForID(id)
+            else { states[id] = .failed(ModelInstallError.metadata.localizedDescription)
+                continue
+            }
+            let token = UUID()
+            tokens[id] = token
+            states[id] = .verifying
             tasks[id] = Task(priority: .utility) { [weak self, store] in
                 let state = await store.state(for: pin)
                 guard !Task.isCancelled else { return }
@@ -49,13 +62,22 @@ public final class ModelDownloadManager: ObservableObject {
             }
         }
     }
+
     public func download(_ id: String) {
         guard tasks[id] == nil else { return }
-        guard let pin = manifestForID(id) else { states[id] = .failed(ModelInstallError.metadata.localizedDescription); return }
-        if let reason = startBlock() { states[id] = .failed(reason); return }
-        do { try admit(pin) } catch { states[id] = .failed(error.localizedDescription); return }
+        guard let pin = manifestForID(id) else { states[id] = .failed(ModelInstallError.metadata.localizedDescription)
+            return
+        }
+        if let reason = startBlock() { states[id] = .failed(reason)
+            return
+        }
+        do { try admit(pin) } catch { states[id] = .failed(error.localizedDescription)
+            return
+        }
         let token = UUID(), previous = retiring[id]
-        tokens[id] = token; states[id] = .downloading(0); progressGates[id] = ProgressCoalescer()
+        tokens[id] = token
+        states[id] = .downloading(0)
+        progressGates[id] = ProgressCoalescer()
         tasks[id] = Task(priority: .utility) { [weak self, store, fileDownload] in
             do {
                 if let previous { await previous.value }
@@ -72,24 +94,33 @@ public final class ModelDownloadManager: ObservableObject {
             }
         }
     }
+
     public func cancel(_ id: String) {
         let previous = tasks.removeValue(forKey: id)
-        tokens[id] = nil; progressGates[id] = nil
-        previous?.cancel(); states[id] = .notDownloaded
+        tokens[id] = nil
+        progressGates[id] = nil
+        previous?.cancel()
+        states[id] = .notDownloaded
         // A retry waits until this cancellation and its old caller have retired.
         retiring[id] = Task { [store] in
             await store.cancel(id)
             if let previous { await previous.value }
         }
     }
+
     public func cancelAndWait(_ id: String) async {
         cancel(id)
         await retiring[id]?.value
     }
+
     private func finish(_ id: String, token: UUID, state: State) {
         guard tokens[id] == token else { return }
-        states[id] = state; tasks[id] = nil; tokens[id] = nil; progressGates[id] = nil
+        states[id] = state
+        tasks[id] = nil
+        tokens[id] = nil
+        progressGates[id] = nil
     }
+
     private func note(_ id: String, token: UUID, phase: ModelInstallationStore.State, fraction: Double) {
         guard tokens[id] == token, tasks[id] != nil else { return }
         if phase == .verifying { states[id] = .verifying }
@@ -98,6 +129,7 @@ public final class ModelDownloadManager: ObservableObject {
             states[id] = .downloading(fraction)
         }
     }
+
     private static func presentation(_ state: ModelInstallationStore.State) -> State {
         switch state {
         case .missing, .removing: .notDownloaded
@@ -108,21 +140,34 @@ public final class ModelDownloadManager: ObservableObject {
         case .failed(let reason): .failed(reason)
         }
     }
-    package nonisolated static func transfer(_ manifest: ModelInstallManifest, _ file: ModelInstallManifest.File, _ destination: URL) async throws {
+
+    package nonisolated static func transfer(
+        _ manifest: ModelInstallManifest,
+        _ file: ModelInstallManifest.File,
+        _ destination: URL
+    ) async throws {
         if let reason = currentStartBlock() { throw TransferBlocked(reason: reason) }
         let parts = manifest.id.split(separator: "/")
         let repo = Repo.ID(namespace: String(parts[0]), name: String(parts[1]))
         // Isolated owned files: never trust or delete a shared Hub cache entry.
         _ = try await HubClient(cache: nil).downloadFile(at: file.path, from: repo, to: destination,
-                                                       kind: .model, revision: manifest.revision)
+                                                         kind: .model, revision: manifest.revision)
     }
+
     private struct TransferBlocked: LocalizedError {
         let reason: String
-        var errorDescription: String? { reason }
+        var errorDescription: String? {
+            reason
+        }
     }
-    nonisolated private static func currentStartBlock() -> String? {
-        startBlockReason(thermal: ProcessInfo.processInfo.thermalState, lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled)
+
+    private nonisolated static func currentStartBlock() -> String? {
+        startBlockReason(
+            thermal: ProcessInfo.processInfo.thermalState,
+            lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled
+        )
     }
+
     nonisolated static func startBlockReason(thermal: ProcessInfo.ThermalState, lowPower: Bool) -> String? {
         switch thermal {
         case .serious, .critical: return "기기가 뜨거워요 — 온도가 내려오면 다시 시도하세요"

@@ -4,12 +4,14 @@ import PurloryFoundation
 struct ProjectFolderSelection {
     let directory: URL
     let legacyMode: WritingMode
-    var legacyFileName: String? = nil
+    var legacyFileName: String?
 }
 
 @MainActor
 enum ProjectImportPanel {
-    static func selectLegacyArchive() -> ProjectFolderSelection? { select(legacyArchive: true) }
+    static func selectLegacyArchive() -> ProjectFolderSelection? {
+        select(legacyArchive: true)
+    }
 
     static func select(legacyArchive: Bool = false) -> ProjectFolderSelection? {
         let panel = NSOpenPanel()
@@ -48,7 +50,7 @@ enum ProjectImportPanel {
         let response = alert.runModal()
         guard response != .alertThirdButtonReturn else { return nil }
         return ProjectFolderSelection(directory: directory,
-            legacyMode: response == .alertFirstButtonReturn ? .fiction : .general,
-            legacyFileName: archivePicker.titleOfSelectedItem)
+                                      legacyMode: response == .alertFirstButtonReturn ? .fiction : .general,
+                                      legacyFileName: archivePicker.titleOfSelectedItem)
     }
 }

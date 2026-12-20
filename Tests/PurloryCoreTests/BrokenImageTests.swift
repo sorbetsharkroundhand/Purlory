@@ -1,8 +1,7 @@
-@testable import PurloryIntelligence
-import XCTest
-
 @testable import PurloryCore
+@testable import PurloryIntelligence
 @testable import PurloryWorkspaceUI
+import XCTest
 
 /// 깨진 이미지 플레이스홀더와 export 누락 보고 (이슈 #15).
 ///
@@ -10,24 +9,28 @@ import XCTest
 /// export 전에 누락 목록이 검증되며, 원격 소스를 포함해 **어떤 콘텐츠도
 /// 경고 없이 결과물에서 사라지지 않는다**.
 final class BrokenImageTests: XCTestCase {
-
-    private var root: URL!
+    private var root: URL?
 
     override func setUpWithError() throws {
-        root = FileManager.default.temporaryDirectory
+        let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("Purlory-broken-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(
-            at: root.appendingPathComponent("images"), withIntermediateDirectories: true)
-        let isolatedRoot = root
-        MainActor.assumeIsolated { PurloryImageStore.setDirectoryOverride(isolatedRoot) }
+            at: dir.appendingPathComponent("images"), withIntermediateDirectories: true
+        )
+        root = dir
+        MainActor.assumeIsolated { PurloryImageStore.setDirectoryOverride(dir) }
     }
 
     override func tearDownWithError() throws {
         MainActor.assumeIsolated { PurloryImageStore.setDirectoryOverride(nil) }
-        try? FileManager.default.removeItem(at: root)
+        if let root {
+            try? FileManager.default.removeItem(at: root)
+        }
+        root = nil
     }
 
     private func writeAsset(_ name: String, _ data: Data) throws {
+        let root = try XCTUnwrap(root)
         try data.write(to: root.appendingPathComponent("images").appendingPathComponent(name))
     }
 
@@ -54,7 +57,7 @@ final class BrokenImageTests: XCTestCase {
             0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00,
             0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
             0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49,
-            0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+            0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82
         ])
         try writeAsset("ok.png", png)
         XCTAssertNil(ImageFailure.classify("images/ok.png"))
@@ -66,7 +69,8 @@ final class BrokenImageTests: XCTestCase {
     @MainActor
     func test플레이스홀더는렌더가능한이미지를만든다() {
         let image = ImageFailure.placeholder(
-            reason: .missing, alt: "주인공 초상", path: "images/gone.png", theme: .light)
+            reason: .missing, alt: "주인공 초상", path: "images/gone.png", theme: .light
+        )
         XCTAssertTrue(image.size.width > 100)
         XCTAssertTrue(image.size.height > 50)
         // TIFF로 렌더링 가능해야 화면에 그려진다.
@@ -97,7 +101,8 @@ final class BrokenImageTests: XCTestCase {
         """
         XCTAssertEqual(
             ImageAssetScanner.missingSources(in: body),
-            ["images/lost.png", "images/gone-ref.png"])
+            ["images/lost.png", "images/gone-ref.png"]
+        )
     }
 
     @MainActor
@@ -124,11 +129,14 @@ final class BrokenImageTests: XCTestCase {
             ![없는 그림](images/gone.png)
 
             ![웹 그림](https://example.com/web.png)
-            """)
+            """
+        )
         var collected: [String] = []
         var missing: [String] = []
         let chapters = EpubExporter.makeChapters(
-            from: entry, copyingImagesInto: oebps, collected: &collected, missing: &missing, assetURLs: EpubExporter.resolveAssetURLs(in: entry.body))
+            from: entry, copyingImagesInto: oebps, collected: &collected, missing: &missing,
+            assetURLs: EpubExporter.resolveAssetURLs(in: entry.body)
+        )
 
         XCTAssertEqual(missing, ["images/gone.png"], "누락이 조용히 생략됐다")
         let html = chapters[0].html

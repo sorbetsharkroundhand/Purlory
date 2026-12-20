@@ -1,11 +1,11 @@
 import AppKit
 import Foundation
-import SwiftUI
-import XCTest
 @testable import PurloryCore
 @testable import PurloryFoundation
 @testable import PurloryStorage
 @testable import PurloryWorkspaceUI
+import SwiftUI
+import XCTest
 
 final class GitHubOAuthDeviceFlowTests: XCTestCase {
     // MARK: - Test Doubles (Zero Network / Zero Keychain)
@@ -17,7 +17,7 @@ final class GitHubOAuthDeviceFlowTests: XCTestCase {
         private(set) var deleteCallCount = 0
 
         init(initial: GitHubAccountSession? = nil) {
-            self.stored = initial
+            stored = initial
         }
 
         func loadAccount() async throws -> GitHubAccountSession? {
@@ -53,14 +53,14 @@ final class GitHubOAuthDeviceFlowTests: XCTestCase {
     }
 
     private final class MockHTTPTransport: ProjectGitHTTPTransport, @unchecked Sendable {
-        struct RecordedRequest: Sendable {
+        struct RecordedRequest {
             let method: String
             let url: URL
             let headers: [String: String]
             let body: Data?
 
             var bodyString: String {
-                body.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+                body.flatMap { String(bytes: $0, encoding: .utf8) } ?? ""
             }
         }
 
@@ -77,7 +77,10 @@ final class GitHubOAuthDeviceFlowTests: XCTestCase {
         }
 
         func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-            let (currentHandler, callIndex) = lock.withLock { () -> (@Sendable (URLRequest, Int) async throws -> (Data, HTTPURLResponse), Int) in
+            let (currentHandler, callIndex) = lock.withLock { () -> (
+                @Sendable (URLRequest, Int) async throws -> (Data, HTTPURLResponse),
+                Int
+            ) in
                 let idx = recorded.count
                 recorded.append(RecordedRequest(
                     method: request.httpMethod ?? "GET",
@@ -272,15 +275,15 @@ final class GitHubOAuthDeviceFlowTests: XCTestCase {
         let transport = MockHTTPTransport { request, callIndex in
             switch callIndex {
             case 0:
-                return Self.jsonResponse(url: request.url!, body: #"{"error":"authorization_pending"}"#)
+                Self.jsonResponse(url: request.url!, body: #"{"error":"authorization_pending"}"#)
             case 1:
                 // RFC 8628 slow_down without interval -> +5s (5 -> 10)
-                return Self.jsonResponse(url: request.url!, body: #"{"error":"slow_down"}"#)
+                Self.jsonResponse(url: request.url!, body: #"{"error":"slow_down"}"#)
             case 2:
                 // slow_down with larger server interval -> use 18s
-                return Self.jsonResponse(url: request.url!, body: #"{"error":"slow_down","interval":18}"#)
+                Self.jsonResponse(url: request.url!, body: #"{"error":"slow_down","interval":18}"#)
             default:
-                return Self.jsonResponse(url: request.url!, body: """
+                Self.jsonResponse(url: request.url!, body: """
                 {
                   "access_token": "gho_test_access_token_12345",
                   "token_type": "bearer",
@@ -293,8 +296,13 @@ final class GitHubOAuthDeviceFlowTests: XCTestCase {
         final class SleepRecorder: @unchecked Sendable {
             private let lock = NSLock()
             private var values: [Duration] = []
-            func append(_ d: Duration) { lock.withLock { values.append(d) } }
-            var recorded: [Duration] { lock.withLock { values } }
+            func append(_ d: Duration) {
+                lock.withLock { values.append(d) }
+            }
+
+            var recorded: [Duration] {
+                lock.withLock { values }
+            }
         }
         let recorder = SleepRecorder()
         let fixedNow = Date(timeIntervalSince1970: 1_700_000_000)
@@ -327,7 +335,7 @@ final class GitHubOAuthDeviceFlowTests: XCTestCase {
         let cases: [(String, GitHubOAuthError)] = [
             ("expired_token", .deviceCodeExpired),
             ("access_denied", .authorizationDenied),
-            ("incorrect_device_code", .badVerificationCode),
+            ("incorrect_device_code", .badVerificationCode)
         ]
 
         for (oauthError, expected) in cases {
@@ -617,7 +625,7 @@ final class GitHubOAuthDeviceFlowTests: XCTestCase {
     }
 
     @MainActor
-    func testOAuthControllerRestoresSavedAccountRefreshAndClearsStaleTokenOn401() async throws {
+    func testOAuthControllerRestoresSavedAccountRefreshAndClearsStaleTokenOn401() async {
         let (defaults, suite) = makeIsolatedDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
 
@@ -633,14 +641,22 @@ final class GitHubOAuthDeviceFlowTests: XCTestCase {
         final class RepoState: @unchecked Sendable {
             private let lock = NSLock()
             var count = 1
-            func bump() { lock.withLock { count = 2 } }
-            var current: Int { lock.withLock { count } }
+            func bump() {
+                lock.withLock { count = 2 }
+            }
+
+            var current: Int {
+                lock.withLock { count }
+            }
         }
         let repoState = RepoState()
         let transport = MockHTTPTransport { request, _ in
             let url = request.url!
             if url.path == "/user" {
-                return Self.jsonResponse(url: url, body: #"{"id": 99, "login": "restoredUser", "name": "Restored Writer"}"#)
+                return Self.jsonResponse(
+                    url: url,
+                    body: #"{"id": 99, "login": "restoredUser", "name": "Restored Writer"}"#
+                )
             }
             if repoState.current == 1 {
                 return Self.jsonResponse(url: url, body: """
@@ -710,7 +726,12 @@ final class GitHubOAuthDeviceFlowTests: XCTestCase {
         let store = ProjectStore(root: root)
         let session = ProjectSession(store: store, defaults: defaults, autosaveDelay: .seconds(3600))
         let doc = WritingDocument(id: WritingDocumentID(), title: "서막", body: "본문\n", kind: .manuscript)
-        let project = WritingProject(id: WritingProjectID(), title: "Smart HTTP Verify", mode: .fiction, documents: [doc])
+        let project = WritingProject(
+            id: WritingProjectID(),
+            title: "Smart HTTP Verify",
+            mode: .fiction,
+            documents: [doc]
+        )
         try await session.saveAndActivate(project)
 
         let smartHTTPTransport = MockHTTPTransport { request, _ in
@@ -793,7 +814,11 @@ final class GitHubOAuthDeviceFlowTests: XCTestCase {
         final class PollCounter: @unchecked Sendable {
             private let lock = NSLock()
             private var polls = 0
-            func next() -> Int { lock.withLock { defer { polls += 1 }; return polls } }
+            func next() -> Int {
+                lock.withLock { defer { polls += 1 }
+                    return polls
+                }
+            }
         }
         let pollCounter = PollCounter()
 
@@ -928,7 +953,7 @@ final class GitHubOAuthDeviceFlowTests: XCTestCase {
         XCTAssertEqual(storedProjectCreds?.token, oauthSecretToken)
         XCTAssertEqual(storedProjectCreds?.username, "author7")
         let allUserData = session.activeProject?.userData.values.reduce(into: Data()) { $0.append($1) } ?? Data()
-        XCTAssertFalse(String(decoding: allUserData, as: UTF8.self).contains(oauthSecretToken))
+        XCTAssertFalse(try XCTUnwrap(String(bytes: allUserData, encoding: .utf8)).contains(oauthSecretToken))
 
         // Updating auto-backup policy MUST preserve authMethod == .oauth
         await backupController.updateAutoBackupPolicy(.every10Minutes, session: session)
@@ -1039,7 +1064,12 @@ final class GitHubOAuthDeviceFlowTests: XCTestCase {
         let store = ProjectStore(root: root)
         let session = ProjectSession(store: store, defaults: defaults, autosaveDelay: .seconds(3600))
         let doc = WritingDocument(id: WritingDocumentID(), title: "1장", body: "본문\n", kind: .manuscript)
-        let project = WritingProject(id: WritingProjectID(), title: "AuthMethod Save Test", mode: .fiction, documents: [doc])
+        let project = WritingProject(
+            id: WritingProjectID(),
+            title: "AuthMethod Save Test",
+            mode: .fiction,
+            documents: [doc]
+        )
         try await session.saveAndActivate(project)
 
         let credStore = InMemoryProjectCredentialStore()
@@ -1137,7 +1167,7 @@ final class GitHubOAuthDeviceFlowTests: XCTestCase {
     }
 
     @MainActor
-    func testRestartingAuthorizationWhilePendingDoesNotClobberNewFlow() async throws {
+    func testRestartingAuthorizationWhilePendingDoesNotClobberNewFlow() async {
         let (defaults, suite) = makeIsolatedDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
 
@@ -1184,8 +1214,8 @@ final class GitHubOAuthDeviceFlowTests: XCTestCase {
                 }
                 """)
             case "/login/oauth/access_token":
-                let body = request.httpBody.flatMap { String(data: $0, encoding: .utf8) } ?? ""
-                if body.contains("dev_second") && state.nextSleepCall() >= 2 {
+                let body = request.httpBody.flatMap { String(bytes: $0, encoding: .utf8) } ?? ""
+                if body.contains("dev_second"), state.nextSleepCall() >= 2 {
                     return Self.jsonResponse(url: url, body: """
                     {"access_token":"gho_second_wins","token_type":"bearer","scope":"repo"}
                     """)
@@ -1203,7 +1233,11 @@ final class GitHubOAuthDeviceFlowTests: XCTestCase {
         final class SleepCounter: @unchecked Sendable {
             private let lock = NSLock()
             private var n = 0
-            func next() -> Int { lock.withLock { n += 1; return n } }
+            func next() -> Int {
+                lock.withLock { n += 1
+                    return n
+                }
+            }
         }
         let sleepCounter = SleepCounter()
 

@@ -1,8 +1,8 @@
 import AppKit
-import PurloryFoundation
 import PurloryDocumentEngine
+import PurloryFoundation
 
-struct OutlineSourceTarget: Equatable, Sendable {
+struct OutlineSourceTarget: Equatable {
     let identity: ProjectRuntimeIdentity
     let revision: String
     let evidence: EvidenceAnchor
@@ -12,7 +12,7 @@ struct OutlineSourceTarget: Equatable, Sendable {
     /// Explicit navigation only; no re-anchoring on a changed original.
     func matchesSource(_ source: String) -> Bool {
         let ns = source as NSString, count = evidence.quote.utf16.count
-        guard (1...3).contains(level), evidence.documentID == identity.key.documentID,
+        guard (1 ... 3).contains(level), evidence.documentID == identity.key.documentID,
               sourceOffset >= 0, sourceOffset <= ns.length, count > 0, count <= ns.length - sourceOffset,
               evidence.utf16Hint == sourceOffset, DocumentOutline.stableHash(source) == revision else { return false }
         return ns.substring(with: NSRange(location: sourceOffset, length: count))

@@ -1,9 +1,9 @@
+import Combine
+@testable import PurloryCore
 @testable import PurloryIntelligence
 @_spi(Benchmark) @testable import PurloryInference
-import Combine
-import XCTest
-@testable import PurloryCore
 @testable import PurloryWorkspaceUI
+import XCTest
 
 @MainActor
 final class BackgroundMemoryPressureTests: XCTestCase {
@@ -77,10 +77,17 @@ final class BackgroundMemoryPressureTests: XCTestCase {
     }
 
     private func fixture() -> ProjectDocumentSnapshot {
-        .init(identity: .init(key: .init(projectID: WritingProjectID(), documentID: WritingDocumentID()), generation: 1),
-              title: "Fixture", body: "# Fixture\nA fictional visitor waited at the gate.", kind: .manuscript, mode: .fiction)
+        .init(
+            identity: .init(key: .init(projectID: WritingProjectID(), documentID: WritingDocumentID()), generation: 1),
+            title: "Fixture",
+            body: "# Fixture\nA fictional visitor waited at the gate.",
+            kind: .manuscript,
+            mode: .fiction
+        )
     }
-    private func makeReader(_ document: ProjectDocumentSnapshot, _ persistence: PressureSidecarPersistence) -> BackgroundIndexer {
+
+    private func makeReader(_ document: ProjectDocumentSnapshot,
+                            _ persistence: PressureSidecarPersistence) -> BackgroundIndexer {
         let settings = CompletionSettings()
         settings.autocompleteEnabled = false
         let reader = BackgroundIndexer(engine: CompletionEngine(), settings: settings, sidecarPersistence: persistence)
@@ -95,22 +102,36 @@ private actor PressureSidecarPersistence: KnowledgeSidecarPersisting {
     var continuation: CheckedContinuation<Void, Never>?
     private(set) var counts = [0, 0, 0]
     init(started: XCTestExpectation? = nil, forbidden: XCTestExpectation? = nil) {
-        self.started = started; self.forbidden = forbidden
+        self.started = started
+        self.forbidden = forbidden
     }
+
     func load(scope: StoryMemoryScope) async -> KnowledgeSidecar {
         counts[0] += 1
         forbidden?.fulfill()
         if let started, counts[0] == 1 {
-            await withCheckedContinuation { continuation in self.continuation = continuation; started.fulfill() }
+            await withCheckedContinuation { continuation in self.continuation = continuation
+                started.fulfill()
+            }
         }
         return KnowledgeSidecar(scope: scope)
     }
-    func release() { continuation?.resume(); continuation = nil }
+
+    func release() {
+        continuation?.resume()
+        continuation = nil
+    }
+
     func save(_ sidecar: KnowledgeSidecar, pruningTo liveHashes: Set<String>?, scope: StoryMemoryScope) async throws {
-        counts[1] += 1; forbidden?.fulfill()
+        counts[1] += 1
+        forbidden?.fulfill()
     }
+
     func replaceWithFresh(scope: StoryMemoryScope, generation: Int) async throws -> KnowledgeSidecar {
-        counts[2] += 1; forbidden?.fulfill(); return KnowledgeSidecar(scope: scope)
+        counts[2] += 1
+        forbidden?.fulfill()
+        return KnowledgeSidecar(scope: scope)
     }
+
     func pruneLegacyOrphans(keeping documentIDs: Set<WritingDocumentID>) async {}
 }

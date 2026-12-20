@@ -1,5 +1,5 @@
-import Foundation
 import CryptoKit
+import Foundation
 import PurloryFoundation
 
 public actor ModelInstallationStore {
@@ -7,23 +7,36 @@ public actor ModelInstallationStore {
         case missing, downloading, verifying, ready, interrupted, removing
         case failed(String)
     }
+
     public typealias Download = @Sendable (ModelInstallManifest, ModelInstallManifest.File, URL) async throws -> Void
-    public static let shared = ModelInstallationStore(root: PurloryStorageLocation.standard.rootDirectory.appendingPathComponent("Models"))
+    public static let shared = ModelInstallationStore(root: PurloryStorageLocation.standard.rootDirectory
+        .appendingPathComponent("Models"))
     private let root: URL
-    private struct Job { let token: UUID; let manifest: ModelInstallManifest; let task: Task<URL, Error> }
+    private struct Job { let token: UUID
+        let manifest: ModelInstallManifest
+        let task: Task<URL, Error>
+    }
+
     private var jobs: [String: Job] = [:]
     private var removals: [String: Task<Void, Error>] = [:]
     private var phases: [String: State] = [:]
-    public init(root: URL) { self.root = root.standardizedFileURL }
+    public init(root: URL) {
+        self.root = root.standardizedFileURL
+    }
 
     public func directory(for manifest: ModelInstallManifest) throws -> URL {
         try manifest.validate()
         return try ProjectPaths.checked("\(modelKey(manifest.id))/\(manifest.revision)", under: root)
     }
-    private func modelKey(_ id: String) -> String { hex(SHA256.hash(data: Data(id.utf8))) }
+
+    private func modelKey(_ id: String) -> String {
+        hex(SHA256.hash(data: Data(id.utf8)))
+    }
+
     private func staging(for manifest: ModelInstallManifest) throws -> URL {
         try ProjectPaths.checked("\(modelKey(manifest.id))/\(manifest.revision).partial", under: root)
     }
+
     public func state(for manifest: ModelInstallManifest) async -> State {
         do {
             let directory = try directory(for: manifest)
@@ -40,6 +53,7 @@ public actor ModelInstallationStore {
             return FileManager.default.fileExists(atPath: try staging(for: manifest).path) ? .interrupted : .missing
         } catch { return .failed(error.localizedDescription) }
     }
+
     public func install(_ manifest: ModelInstallManifest, download: @escaping Download,
                         onState: @Sendable @escaping (State, Double) -> Void = { _, _ in }) async throws -> URL {
         try manifest.validate()
@@ -61,10 +75,13 @@ public actor ModelInstallationStore {
         let token = UUID()
         jobs[manifest.id] = Job(token: token, manifest: manifest, task: task)
         defer {
-            if jobs[manifest.id]?.token == token { jobs[manifest.id] = nil; phases[manifest.id] = nil }
+            if jobs[manifest.id]?.token == token { jobs[manifest.id] = nil
+                phases[manifest.id] = nil
+            }
         }
         return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
     }
+
     public func ownedModelIDs() -> [String] {
         guard let keys = try? FileManager.default.contentsOfDirectory(atPath: root.path) else { return [] }
         var ids = Set<String>()
@@ -80,32 +97,47 @@ public actor ModelInstallationStore {
         }
         return ids.sorted()
     }
+
     public func remove(_ id: String, onRetire: @Sendable @escaping () -> Void = {}) async throws {
         try await removeVersions(id, keeping: nil, onRetire: onRetire)
     }
-    public func replace(_ id: String, with manifest: ModelInstallManifest, download: @escaping Download) async throws -> URL {
+
+    public func replace(_ id: String, with manifest: ModelInstallManifest,
+                        download: @escaping Download) async throws -> URL {
         let target = try await install(manifest, download: download)
         try Task.checkCancellation()
         try await removeVersions(id, keeping: id == manifest.id ? manifest.revision : nil, onRetire: {})
         guard await state(for: manifest) == .ready else { throw ModelInstallError.integrity }
         return target
     }
-    private func removeVersions(_ id: String, keeping revision: String?, onRetire: @Sendable @escaping () -> Void) async throws {
+
+    private func removeVersions(
+        _ id: String,
+        keeping revision: String?,
+        onRetire: @Sendable @escaping () -> Void
+    ) async throws {
         try validateID(id)
         try Task.checkCancellation()
-        if let operation = removals[id] { try await operation.value; return }
+        if let operation = removals[id] { try await operation.value
+            return
+        }
         let task = Task(priority: .utility) {
             onRetire()
             if let job = self.jobs[id] {
-                job.task.cancel(); _ = try? await job.task.value
-                if self.jobs[id]?.token == job.token { self.jobs[id] = nil; self.phases[id] = nil }
+                job.task.cancel()
+                _ = try? await job.task.value
+                if self.jobs[id]?.token == job.token { self.jobs[id] = nil
+                    self.phases[id] = nil
+                }
             }
             // Preflight every version before mutating any of them.
             let versions = try self.ownedVersions(id)
             for directory in versions where directory.lastPathComponent != revision {
-                let tombstone = directory.pathExtension == "removing" ? directory : directory.appendingPathExtension("removing")
+                let tombstone = directory.pathExtension == "removing" ? directory : directory
+                    .appendingPathExtension("removing")
                 if directory != tombstone {
-                    guard !FileManager.default.fileExists(atPath: tombstone.path) else { throw ModelInstallError.integrity }
+                    guard !FileManager.default.fileExists(atPath: tombstone.path)
+                    else { throw ModelInstallError.integrity }
                     try FileManager.default.moveItem(at: directory, to: tombstone)
                 }
                 try FileManager.default.removeItem(at: tombstone)
@@ -122,10 +154,13 @@ public actor ModelInstallationStore {
         // Once retirement begins it finishes even if the UI caller disappears.
         try await task.value
     }
+
     private func validateID(_ id: String) throws {
         try ProjectPaths.validateRelative(id)
-        guard case .success(let valid) = ModelIDCommit.validate(id), valid == id else { throw ModelInstallError.metadata }
+        guard case .success(let valid) = ModelIDCommit.validate(id),
+              valid == id else { throw ModelInstallError.metadata }
     }
+
     private func ownedVersions(_ id: String) throws -> [URL] {
         try validateID(id)
         let folder = try ProjectPaths.checked(modelKey(id), under: root)
@@ -136,27 +171,40 @@ public actor ModelInstallationStore {
             let directory = try ProjectPaths.checked(name, under: folder)
             if try FileManager.default.contentsOfDirectory(atPath: directory.path).isEmpty {
                 let revision = String(name.prefix(40))
-                guard revision.utf8.count == 40, revision.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
-                      [revision, revision + ".partial", revision + ".removing", revision + ".partial.removing"].contains(name)
+                guard revision.utf8.count == 40,
+                      revision.utf8.allSatisfy({ (48 ... 57).contains($0) || (97 ... 102).contains($0) }),
+                      [revision, revision + ".partial", revision + ".removing", revision + ".partial.removing"]
+                      .contains(name)
                 else { throw ModelInstallError.integrity }
                 return directory
             }
             let receipt = try readReceipt(in: directory)
             guard receipt.id == id,
-                  [receipt.revision, receipt.revision + ".partial", receipt.revision + ".removing", receipt.revision + ".partial.removing"].contains(name)
+                  [
+                      receipt.revision,
+                      receipt.revision + ".partial",
+                      receipt.revision + ".removing",
+                      receipt.revision + ".partial.removing"
+                  ].contains(name)
             else { throw ModelInstallError.integrity }
             try checkInventory(receipt, in: directory)
             return directory
         }
     }
+
     private func hasTombstones(_ id: String) throws -> Bool {
         let folder = try ProjectPaths.checked(modelKey(id), under: root)
-        return (try? FileManager.default.contentsOfDirectory(atPath: folder.path))?.contains { $0.hasSuffix(".removing") } ?? false
+        return (try? FileManager.default.contentsOfDirectory(atPath: folder.path))?
+            .contains { $0.hasSuffix(".removing") } ?? false
     }
+
     private func requireInstallAllowed(_ id: String) throws {
         if try removals[id] != nil || hasTombstones(id) { throw ModelInstallError.busy }
     }
-    public func cancel(_ id: String) { jobs[id]?.task.cancel() }
+
+    public func cancel(_ id: String) {
+        jobs[id]?.task.cancel()
+    }
 
     private func perform(_ manifest: ModelInstallManifest, download: @escaping Download,
                          onState: @Sendable @escaping (State, Double) -> Void) async throws -> URL {
@@ -169,8 +217,14 @@ public actor ModelInstallationStore {
             try FileManager.default.createDirectory(at: stage, withIntermediateDirectories: true)
         }
         // A staging intent establishes ownership, but only publication can make it ready.
-        try JSONEncoder().encode(manifest).write(to: try ProjectPaths.checked("receipt.json", under: stage), options: .atomic)
-        func emit(_ state: State, _ progress: Double) { phases[manifest.id] = state; onState(state, progress) }
+        try JSONEncoder().encode(manifest).write(
+            to: try ProjectPaths.checked("receipt.json", under: stage),
+            options: .atomic
+        )
+        func emit(_ state: State, _ progress: Double) {
+            phases[manifest.id] = state
+            onState(state, progress)
+        }
         let total = manifest.files.reduce(0.0) { $0 + Double($1.size) }
         var completed = 0.0
         for file in manifest.files {
@@ -181,7 +235,10 @@ public actor ModelInstallationStore {
                 if FileManager.default.fileExists(atPath: destination.path) {
                     try FileManager.default.removeItem(at: destination)
                 }
-                try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try FileManager.default.createDirectory(
+                    at: destination.deletingLastPathComponent(),
+                    withIntermediateDirectories: true
+                )
                 try await download(manifest, file, destination)
             }
             try Task.checkCancellation()
@@ -208,15 +265,20 @@ public actor ModelInstallationStore {
         if requireReceipt {
             guard try readReceipt(in: directory) == manifest else { throw ModelInstallError.integrity }
         }
-        for file in manifest.files { try await verify(file, in: directory) }
+        for file in manifest.files {
+            try await verify(file, in: directory)
+        }
         if let index = manifest.files.first(where: { $0.path == "model.safetensors.index.json" }) {
             guard index.size < 8_388_608,
-                  let json = try JSONSerialization.jsonObject(with: Data(contentsOf: directory.appendingPathComponent(index.path))) as? [String: Any],
+                  let json = try JSONSerialization
+                  .jsonObject(with: Data(contentsOf: directory.appendingPathComponent(index.path))) as? [String: Any],
                   let map = json["weight_map"] as? [String: String], !map.isEmpty,
-                  Set(map.values).isSubset(of: Set(manifest.files.filter { $0.path.hasSuffix(".safetensors") }.map(\.path)))
+                  Set(map.values)
+                  .isSubset(of: Set(manifest.files.filter { $0.path.hasSuffix(".safetensors") }.map(\.path)))
             else { throw ModelInstallError.integrity }
         }
     }
+
     private func readReceipt(in directory: URL) throws -> ModelInstallManifest {
         let receipt = try ProjectPaths.checked("receipt.json", under: directory)
         let attributes = try FileManager.default.attributesOfItem(atPath: receipt.path)
@@ -227,12 +289,15 @@ public actor ModelInstallationStore {
         try manifest.validate()
         return manifest
     }
+
     private func requireOwnership(_ manifest: ModelInstallManifest, in directory: URL) throws {
         // An interrupted intent write can leave an empty directory; there is no data to retire.
         if try FileManager.default.contentsOfDirectory(atPath: directory.path).isEmpty { return }
         let receipt = try readReceipt(in: directory)
-        guard receipt.id == manifest.id, receipt.revision == manifest.revision else { throw ModelInstallError.integrity }
+        guard receipt.id == manifest.id,
+              receipt.revision == manifest.revision else { throw ModelInstallError.integrity }
     }
+
     private func checkInventory(_ manifest: ModelInstallManifest, in directory: URL) throws {
         let allowed = Set(manifest.files.map(\.path) + ["receipt.json"])
         guard let entries = FileManager.default.enumerator(atPath: directory.path)
@@ -241,7 +306,8 @@ public actor ModelInstallationStore {
             let checked = try ProjectPaths.checked(relative, under: directory)
             let attributes = try FileManager.default.attributesOfItem(atPath: checked.path)
             if attributes[.type] as? FileAttributeType == .typeDirectory {
-                guard allowed.contains(where: { $0.hasPrefix(relative + "/") }) else { throw ModelInstallError.integrity }
+                guard allowed.contains(where: { $0.hasPrefix(relative + "/") })
+                else { throw ModelInstallError.integrity }
             } else {
                 guard allowed.contains(relative) else { throw ModelInstallError.integrity }
             }
@@ -253,6 +319,7 @@ public actor ModelInstallationStore {
         let modified: Date
         let inode: UInt64
     }
+
     private var verified: [URL: VerifiedFile] = [:]
     private func verify(_ file: ModelInstallManifest.File, in directory: URL) async throws {
         try Task.checkCancellation()
@@ -277,6 +344,7 @@ public actor ModelInstallationStore {
         guard digest == file.digest else { throw ModelInstallError.integrity }
         if let modified, let inode { verified[url] = VerifiedFile(file: file, modified: modified, inode: inode) }
     }
+
     private func hex<D: Sequence>(_ digest: D) -> String where D.Element == UInt8 {
         digest.map { String(format: "%02x", $0) }.joined()
     }

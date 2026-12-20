@@ -1,8 +1,8 @@
+@testable import PurloryCore
 @testable import PurloryIntelligence
 @_spi(Benchmark) @testable import PurloryInference
-import XCTest
-@testable import PurloryCore
 @testable import PurloryWorkspaceUI
+import XCTest
 
 final class OriginalNameAnchorTests: XCTestCase {
     func testOversizedLatestOccurrenceCannotFallBackToAnOlderClaim() throws {
@@ -19,16 +19,22 @@ final class OriginalNameAnchorTests: XCTestCase {
         let window = "유정은 기다린다."
         let index = try OriginalNameAnchorIndex.make(body: body, documentID: id, characters: [card])
         let result = ContextAssembler.assembleWithReport(prefix: window,
-            document: DocumentContext(title: "Hidden", kind: .novel, characters: [card], entryID: id),
-            prefixStartUTF16: start, style: .continuation, contextMode: .rawWithNameAnchor,
-            originalNameAnchors: index)
+                                                         document: DocumentContext(
+                                                             title: "Hidden",
+                                                             kind: .novel,
+                                                             characters: [card],
+                                                             entryID: id
+                                                         ),
+                                                         prefixStartUTF16: start, style: .continuation,
+                                                         contextMode: .rawWithNameAnchor,
+                                                         originalNameAnchors: index)
         let item = try XCTUnwrap(result.report.items.first)
         XCTAssertEqual(item.text, "유정에게 문을 맡겼다.")
         XCTAssertEqual(item.evidence?.quote, item.text)
         XCTAssertEqual(item.evidence?.documentID.rawValue, id)
         XCTAssertEqual(item.jumpUTF16, (body as NSString).range(of: item.text).location)
         XCTAssertEqual(result.report.items.count, 1)
-        guard case .continuation(let prompt) = result.prompt else { return XCTFail() }
+        guard case .continuation(let prompt) = result.prompt else { return XCTFail("Expected continuation prompt") }
         XCTAssertFalse(prompt.contains("비밀"))
         XCTAssertFalse(prompt.contains("열쇠"))
         XCTAssertTrue(prompt.hasSuffix(window))
@@ -43,7 +49,8 @@ final class OriginalNameAnchorTests: XCTestCase {
         XCTAssertEqual(index.latest(in: "민준은", startingAt: start)?.evidence.quote, "민준은 떠났다.")
         XCTAssertNil(index.latest(in: "공유는", startingAt: start))
         XCTAssertNil(index.latest(in: "국민은", startingAt: start))
-        a.aliases = "민준"; b.aliases = ""
+        a.aliases = "민준"
+        b.aliases = ""
         let ambiguous = try OriginalNameAnchorIndex.make(body: body, documentID: id, characters: [a, b])
         XCTAssertNil(ambiguous.latest(in: "민준은", startingAt: start))
     }
@@ -55,9 +62,14 @@ final class OriginalNameAnchorTests: XCTestCase {
         let start = (body as NSString).range(of: "긴 말을").location
         XCTAssertNil(index.latest(in: "유정은", startingAt: start), "The latest occurrence crosses the raw window")
         let result = ContextAssembler.assembleWithReport(prefix: "유정은",
-            document: DocumentContext(title: "Other", kind: .novel, characters: [card], entryID: UUID()),
-            prefixStartUTF16: body.utf16.count, style: .continuation,
-            contextMode: .rawWithNameAnchor, originalNameAnchors: index)
+                                                         document: DocumentContext(
+                                                             title: "Other",
+                                                             kind: .novel,
+                                                             characters: [card],
+                                                             entryID: UUID()
+                                                         ),
+                                                         prefixStartUTF16: body.utf16.count, style: .continuation,
+                                                         contextMode: .rawWithNameAnchor, originalNameAnchors: index)
         XCTAssertTrue(result.report.items.isEmpty)
     }
 
@@ -69,12 +81,19 @@ final class OriginalNameAnchorTests: XCTestCase {
         let anchor = try XCTUnwrap(index.latest(in: window, startingAt: start))
         let document = DocumentContext(title: "", kind: .novel, characters: [card], entryID: id)
         let excluded = KnowledgeSnapshot(entryID: id, outline: .parse(body), summariesByHash: [:],
-            overrides: NarrativeOverrides([NarrativeOverride(kind: .contextExclude, key: anchor.stableKey, value: "1")]))
+                                         overrides: NarrativeOverrides([NarrativeOverride(
+                                             kind: .contextExclude,
+                                             key: anchor.stableKey,
+                                             value: "1"
+                                         )]))
         for knowledge in [excluded, nil] {
             let result = ContextAssembler.assembleWithReport(prefix: window, document: document,
-                knowledge: knowledge, prefixStartUTF16: start, style: .continuation,
-                tokenCounter: TokenCounter { $0.utf16.count }, tokenBudget: window.utf16.count,
-                contextMode: .rawWithNameAnchor, originalNameAnchors: index)
+                                                             knowledge: knowledge, prefixStartUTF16: start,
+                                                             style: .continuation,
+                                                             tokenCounter: TokenCounter { $0.utf16.count },
+                                                             tokenBudget: window.utf16.count,
+                                                             contextMode: .rawWithNameAnchor,
+                                                             originalNameAnchors: index)
             XCTAssertEqual(result.prompt, .continuation(window))
             XCTAssertTrue(result.report.items.isEmpty)
         }
@@ -89,10 +108,21 @@ final class OriginalNameAnchorTests: XCTestCase {
         XCTAssertEqual(reused.extractedSceneCount, 1)
         let anchor = try XCTUnwrap(reused.latest(in: "유정은", startingAt: edited.utf16.count - 3))
         XCTAssertEqual(anchor.evidence.utf16Hint, (edited as NSString).range(of: "유정은 떠났다.").location)
-        let other = try OriginalNameAnchorIndex.make(body: edited, documentID: UUID(), characters: [card], previous: index)
+        let other = try OriginalNameAnchorIndex.make(
+            body: edited,
+            documentID: UUID(),
+            characters: [card],
+            previous: index
+        )
         XCTAssertEqual(other.extractedSceneCount, 3)
-        var renamed = card; renamed.name = "서연"
-        let changed = try OriginalNameAnchorIndex.make(body: edited, documentID: id, characters: [renamed], previous: reused)
+        var renamed = card
+        renamed.name = "서연"
+        let changed = try OriginalNameAnchorIndex.make(
+            body: edited,
+            documentID: id,
+            characters: [renamed],
+            previous: reused
+        )
         XCTAssertEqual(changed.extractedSceneCount, 3)
         XCTAssertNil(changed.latest(in: "유정은", startingAt: edited.utf16.count))
     }

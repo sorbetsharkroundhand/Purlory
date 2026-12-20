@@ -1,13 +1,12 @@
 import AppKit
+import PurloryDocumentEngine
+import PurloryFoundation
 import SwiftMath
 import SwiftUI
 import UniformTypeIdentifiers
-import PurloryFoundation
-import PurloryDocumentEngine
 
-// Image/math editing, assets and visible media rendering.
+/// Image/math editing, assets and visible media rendering.
 extension BlockTextView {
-
     func resolvedImage(for reference: String, maxPixelWidth: CGFloat? = nil) -> NSImage? {
         guard usesProjectAssets else {
             if let maxPixelWidth { return PurloryImageStore.displayImage(for: reference, maxPixelWidth: maxPixelWidth) }
@@ -20,7 +19,7 @@ extension BlockTextView {
             ?? NSImage(data: bytes)
         guard let image else { return nil }
         projectImageCache.insert(key: key, image: image,
-            bytes: max(1, Int(image.size.width * image.size.height * 4)))
+                                 bytes: max(1, Int(image.size.width * image.size.height * 4)))
         return image
     }
 
@@ -39,16 +38,16 @@ extension BlockTextView {
 
     func insertProjectImage(data: Data, reference: String, object: PurloryImageObject? = nil) async throws {
         try await insertProjectImage(data: data, reference: reference, object: object,
-            context: captureProjectImageOperation())
+                                     context: captureProjectImageOperation())
     }
 
     /// Capture before enqueuing: SwiftUI may reuse this view before the task starts.
     func captureProjectImageOperation() throws -> ProjectImageOperation {
         guard usesProjectAssets, let importer = projectAssetImporter,
-            let projectID = projectAssetCatalog?.projectID, !hasMarkedText()
+              let projectID = projectAssetCatalog?.projectID, !hasMarkedText()
         else { throw ProjectSessionError.staleRuntime }
         return ProjectImageOperation(importer: importer, body: string,
-            selection: selectedRange(), projectID: projectID)
+                                     selection: selectedRange(), projectID: projectID)
     }
 
     func insertProjectImage(
@@ -75,7 +74,9 @@ extension BlockTextView {
         for image in images {
             try await importProjectAsset(data: image.data, reference: image.reference, context: context) { _ in }
         }
-        for image in images { insertImageBlock(relativePath: image.reference) }
+        for image in images {
+            insertImageBlock(relativePath: image.reference)
+        }
     }
 
     func importProjectAsset(
@@ -84,7 +85,7 @@ extension BlockTextView {
         try Task.checkCancellation()
         let catalog = try await context.importer(data, reference)
         guard !Task.isCancelled, !hasMarkedText(), string == context.body, selectedRange() == context.selection,
-            projectAssetCatalog?.projectID == context.projectID, catalog.projectID == context.projectID
+              projectAssetCatalog?.projectID == context.projectID, catalog.projectID == context.projectID
         else { throw ProjectSessionError.staleRuntime }
         projectAssetCatalog = catalog
         apply(self)
@@ -116,7 +117,7 @@ extension BlockTextView {
         mediaState.visibleRefreshTask = Task { [weak self] in
             try? await Task.sleep(for: EditorTiming.mediaRefreshDelay)
             guard !Task.isCancelled, let self else { return }
-            self.refreshVisibleBlocks()
+            refreshVisibleBlocks()
         }
     }
 
@@ -143,7 +144,8 @@ extension BlockTextView {
         forProposedRange proposedRange: NSRange, granularity: NSSelectionGranularity
     ) -> NSRange {
         let base = super.selectionRange(
-            forProposedRange: proposedRange, granularity: granularity)
+            forProposedRange: proposedRange, granularity: granularity
+        )
         let ns = string as NSString
         return Self.atomicCaretRange(proposedRange.location, result: base, in: ns) { para in
             self.blockInfo(in: para).block == .image
@@ -161,7 +163,7 @@ extension BlockTextView {
         parts.append("너비 \(attrs.width)%")
         let alignName =
             ["left": "왼쪽", "center": "가운데", "right": "오른쪽"][attrs.align]
-            ?? attrs.align
+                ?? attrs.align
         parts.append("\(alignName) 정렬")
         return parts.joined(separator: ", ")
     }
@@ -181,13 +183,14 @@ extension BlockTextView {
         while cursor < upper {
             let para = ns.paragraphRange(for: NSRange(location: cursor, length: 0))
             if blockInfo(in: para).block == .image,
-                let attrs = Self.imageAttrs(
-                    from: paragraphContent(para).trimmingCharacters(in: .whitespaces),
-                    definitions: currentImageDefinitions()),
-                !isTransforming
-            {
+               let attrs = Self.imageAttrs(
+                   from: paragraphContent(para).trimmingCharacters(in: .whitespaces),
+                   definitions: currentImageDefinitions()
+               ),
+               !isTransforming {
                 out += Self.spokenDescription(
-                    attrs: attrs, failure: imageFailure(for: attrs.src))
+                    attrs: attrs, failure: imageFailure(for: attrs.src)
+                )
             } else {
                 // 산문 — 인라인 수식 원자(U+FFFC+attachment)를 "수식: …"로 치환해
                 // 읽고, 나머지 글자는 그대로 흘려보낸다 (이슈 #22).
@@ -195,9 +198,9 @@ extension BlockTextView {
                 var runCursor = cursor
                 while runCursor < end {
                     if let atom = textStorage?.attribute(
-                            .attachment, at: runCursor, effectiveRange: nil)
-                        as? MathAtomAttachment
-                    {
+                        .attachment, at: runCursor, effectiveRange: nil
+                    )
+                        as? MathAtomAttachment {
                         out += "수식: \(atom.latex)"
                         runCursor += 1
                     } else {
@@ -217,10 +220,15 @@ extension BlockTextView {
         _ raw: String, command: Bool, option: Bool
     ) -> ImageObjectKeyAction? {
         // AppKit special keys arrive as private-use Unicode scalars (F700..F703).
-        let upArrow = String(UnicodeScalar(NSEvent.SpecialKey.upArrow.rawValue)!)
-        let downArrow = String(UnicodeScalar(NSEvent.SpecialKey.downArrow.rawValue)!)
-        let leftArrow = String(UnicodeScalar(NSEvent.SpecialKey.leftArrow.rawValue)!)
-        let rightArrow = String(UnicodeScalar(NSEvent.SpecialKey.rightArrow.rawValue)!)
+        guard let upScalar = UnicodeScalar(NSEvent.SpecialKey.upArrow.rawValue),
+              let downScalar = UnicodeScalar(NSEvent.SpecialKey.downArrow.rawValue),
+              let leftScalar = UnicodeScalar(NSEvent.SpecialKey.leftArrow.rawValue),
+              let rightScalar = UnicodeScalar(NSEvent.SpecialKey.rightArrow.rawValue)
+        else { return nil }
+        let upArrow = String(upScalar)
+        let downArrow = String(downScalar)
+        let leftArrow = String(leftScalar)
+        let rightArrow = String(rightScalar)
         switch (raw, command, option) {
         case (leftArrow, false, false), (upArrow, false, false):
             return .exitBefore
@@ -258,7 +266,8 @@ extension BlockTextView {
         guard let action = Self.objectKeyAction(
             event.charactersIgnoringModifiers ?? "",
             command: event.modifierFlags.contains(.command),
-            option: event.modifierFlags.contains(.option))
+            option: event.modifierFlags.contains(.option)
+        )
         else { return false }
 
         switch action {
@@ -330,7 +339,8 @@ extension BlockTextView {
                let prePasteCleanCaret,
                prePasteSelections == [NSRange(location: prePasteCleanCaret, length: 0)],
                let storage = textStorage {
-                for pastedRange in recordedPasteRanges where pastedRange.length > 0 && pastedRange.upperBound <= storage.length {
+                for pastedRange in recordedPasteRanges
+                    where pastedRange.length > 0 && pastedRange.upperBound <= storage.length {
                     if shouldChangeText(in: pastedRange, replacementString: nil) {
                         isTransforming = true
                         storage.setAttributes(prePasteTypingAttributes, range: pastedRange)
@@ -502,31 +512,28 @@ extension BlockTextView {
         let delta = replacementLength - edit.length
         if range.length == 0 {
             let loc = range.location
-            let next: Int
-            if loc <= edit.location {
-                next = loc
+            let next: Int = if loc <= edit.location {
+                loc
             } else if loc >= edit.upperBound {
-                next = loc + delta
+                loc + delta
             } else {
-                next = edit.location + replacementLength
+                edit.location + replacementLength
             }
             return NSRange(location: min(max(0, next), totalLength), length: 0)
         }
-        let start: Int
-        if range.location <= edit.location {
-            start = range.location
+        let start: Int = if range.location <= edit.location {
+            range.location
         } else if range.location >= edit.upperBound {
-            start = range.location + delta
+            range.location + delta
         } else {
-            start = edit.location
+            edit.location
         }
-        let end: Int
-        if range.upperBound <= edit.location {
-            end = range.upperBound
+        let end: Int = if range.upperBound <= edit.location {
+            range.upperBound
         } else if range.upperBound >= edit.upperBound {
-            end = range.upperBound + delta
+            range.upperBound + delta
         } else {
-            end = edit.location + replacementLength
+            edit.location + replacementLength
         }
         let clampedStart = min(max(0, start), totalLength)
         let clampedEnd = min(max(clampedStart, end), totalLength)
@@ -576,9 +583,9 @@ extension BlockTextView {
     }
 
     /// 페이스트보드에서 이미지(파일 URL 또는 비트맵)를 찾아 삽입한다. 하나라도 넣었으면 true.
-    @discardableResult
     /// 페이스트보드에서 이미지를 찾아 삽입한다. 하나라도 넣었으면 true.
     /// internal — 객체 붙여넣기 우선순위의 회귀 테스트용 (이슈 #17).
+    @discardableResult
     func insertImages(from pasteboard: NSPasteboard) -> Bool {
         // 0) Purlory 이미지 객체 — 메타데이터 전체를 보존하는 내부 붙여넣기 (#17).
         // 파일 URL 분기보다 먼저 본다: 자체 복사물엔 항상 객체가 함께 담겨 있고,
@@ -586,7 +593,8 @@ extension BlockTextView {
         if pasteImageObject(from: pasteboard) { return true }
         // 1) 이미지 파일 URL — 원본 확장자를 유지해 복사한다.
         if let urls = pasteboard.readObjects(
-            forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] {
+            forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]
+        ) as? [URL] {
             let images = urls.filter {
                 PurloryImageStore.imageExtensions.contains($0.pathExtension.lowercased())
             }
@@ -602,8 +610,8 @@ extension BlockTextView {
             return true
         }
         if let tiff = pasteboard.data(forType: .tiff),
-            let rep = NSBitmapImageRep(data: tiff),
-            let png = rep.representation(using: .png, properties: [:]) {
+           let rep = NSBitmapImageRep(data: tiff),
+           let png = rep.representation(using: .png, properties: [:]) {
             saveAndInsertImage(png, ext: "png")
             return true
         }
@@ -614,7 +622,8 @@ extension BlockTextView {
     func pasteboardHasImage(_ pasteboard: NSPasteboard) -> Bool {
         if pasteboard.data(forType: .purloryImageObject) != nil { return true }
         if let urls = pasteboard.readObjects(
-            forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
+            forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]
+        ) as? [URL],
             urls.contains(where: {
                 PurloryImageStore.imageExtensions.contains($0.pathExtension.lowercased())
             }) {
@@ -622,7 +631,7 @@ extension BlockTextView {
         }
         return pasteboard.canReadItem(withDataConformingToTypes: [
             NSPasteboard.PasteboardType.png.rawValue,
-            NSPasteboard.PasteboardType.tiff.rawValue,
+            NSPasteboard.PasteboardType.tiff.rawValue
         ])
     }
 
@@ -657,11 +666,13 @@ extension BlockTextView {
         // 방금 삽입한 이미지 문단(커서 바로 앞 줄)을 찾아 블록을 지정한다.
         let caret = selectedRange().location
         let imagePara = (string as NSString).paragraphRange(
-            for: NSRange(location: max(0, caret - 1), length: 0))
+            for: NSRange(location: max(0, caret - 1), length: 0)
+        )
         applyBlock(.image, to: imagePara)
         // 커서가 놓인 새 문단은 일반 문단으로.
         let caretPara = (string as NSString).paragraphRange(
-            for: NSRange(location: selectedRange().location, length: 0))
+            for: NSRange(location: selectedRange().location, length: 0)
+        )
         applyBlock(.p, to: caretPara)
         // 커서는 이미지 다음 문단에 있으므로 이미지가 곧바로 렌더된다.
         refreshRenderedBlocks()
@@ -682,8 +693,8 @@ extension BlockTextView {
         setSelectedRange(NSRange(location: para.location, length: 0))
         window?.makeFirstResponder(self)
         refreshRenderedBlocks()
-        showImageBox(for: para.location)  // 박스를 먼저 얹고
-        presentImageToolbar(for: para)  // 툴바를 그 위에 올린다
+        showImageBox(for: para.location) // 박스를 먼저 얹고
+        presentImageToolbar(for: para) // 툴바를 그 위에 올린다
     }
 
     /// 이미지 박스 오버레이를 만들고(또는 갱신) 이미지 위에 얹는다.
@@ -691,7 +702,7 @@ extension BlockTextView {
         let box: ImageBoxOverlay
         if let existing = mediaState.imageBox {
             box = existing
-            box.theme = palette  // 재사용 시에도 최신 팔레트 — stale 색 방지 (#34)
+            box.theme = palette // 재사용 시에도 최신 팔레트 — stale 색 방지 (#34)
         } else {
             box = ImageBoxOverlay(textView: self, theme: palette)
             mediaState.imageBox = box
@@ -721,7 +732,8 @@ extension BlockTextView {
         let ns = string as NSString
         let sel = selectedRange()
         let caretPara = ns.paragraphRange(
-            for: NSRange(location: min(sel.location, ns.length), length: 0))
+            for: NSRange(location: min(sel.location, ns.length), length: 0)
+        )
 
         if let loc = mediaState.selectedImageLocation, sel.length != 0 || caretPara.location != loc {
             clearImageSelection()
@@ -731,14 +743,15 @@ extension BlockTextView {
         // 로드 실패 플레이스홀더도 선택 대상이다 — 찾기·Finder·제거 액션을
         // 제공하려면 (이슈 #15).
         guard sel.length == 0, !isTransforming, window?.firstResponder === self,
-            caretPara.location < ns.length,
-            mediaState.selectedImageLocation != caretPara.location,
-            blockInfo(in: caretPara).block == .image,
-            let caretAttrs = Self.imageAttrs(
-                from: paragraphContent(caretPara).trimmingCharacters(in: .whitespaces),
-                definitions: currentImageDefinitions()),
-            resolvedImage(for: caretAttrs.src) != nil
-                || imageFailure(for: caretAttrs.src) != nil
+              caretPara.location < ns.length,
+              mediaState.selectedImageLocation != caretPara.location,
+              blockInfo(in: caretPara).block == .image,
+              let caretAttrs = Self.imageAttrs(
+                  from: paragraphContent(caretPara).trimmingCharacters(in: .whitespaces),
+                  definitions: currentImageDefinitions()
+              ),
+              resolvedImage(for: caretAttrs.src) != nil
+              || imageFailure(for: caretAttrs.src) != nil
         else { return }
         // 커서는 그대로 두고(어차피 숨김) 객체 선택만 채택 — setSelectedRange
         // 재귀를 피한다. refresh가 뒤이어 렌더를 유지한다.
@@ -813,7 +826,7 @@ extension BlockTextView {
             "(": ("(", ")"),
             "[": ("[", "]"),
             "\"": ("\"", "\""),
-            "“": ("“", "”"),
+            "“": ("“", "”")
         ]
         guard let (open, close) = pairs[typed], let storage = textStorage else { return false }
         let wrapped = open + selected + close
@@ -940,7 +953,8 @@ extension BlockTextView {
         if let loc = mediaState.selectedImageLocation {
             guard copyImageObject(atParagraph: loc) else { return }
             let para = (string as NSString).paragraphRange(
-                for: NSRange(location: min(loc, (string as NSString).length), length: 0))
+                for: NSRange(location: min(loc, (string as NSString).length), length: 0)
+            )
             deleteImageParagraph(para)
             return
         }
@@ -955,8 +969,9 @@ extension BlockTextView {
         let ns = string as NSString
         let para = ns.paragraphRange(for: NSRange(location: min(loc, ns.length), length: 0))
         guard let attrs = Self.imageAttrs(
-                from: paragraphContent(para).trimmingCharacters(in: .whitespaces),
-                definitions: currentImageDefinitions()),
+            from: paragraphContent(para).trimmingCharacters(in: .whitespaces),
+            definitions: currentImageDefinitions()
+        ),
             let image = resolvedImage(for: attrs.src)
         else { return false }
         let pasteboard = NSPasteboard.general
@@ -985,7 +1000,7 @@ extension BlockTextView {
     @discardableResult
     func pasteImageObject(from pasteboard: NSPasteboard) -> Bool {
         guard let data = pasteboard.data(forType: .purloryImageObject),
-            let object = PurloryImageObject(data: data)
+              let object = PurloryImageObject(data: data)
         else { return false }
         if usesProjectAssets {
             // Project references cannot be reused across owners; import clipboard bytes instead.
@@ -994,8 +1009,8 @@ extension BlockTextView {
             } else if let png = pasteboard.data(forType: .png) {
                 saveAndInsertImage(png, ext: "png", object: object)
             } else if let tiff = pasteboard.data(forType: .tiff),
-                let rep = NSBitmapImageRep(data: tiff),
-                let png = rep.representation(using: .png, properties: [:]) {
+                      let rep = NSBitmapImageRep(data: tiff),
+                      let png = rep.representation(using: .png, properties: [:]) {
                 saveAndInsertImage(png, ext: "png", object: object)
             } else { return false }
             return true
@@ -1017,7 +1032,8 @@ extension BlockTextView {
             if let rect = mathDrawnRect(forParagraphAt: render.range.location) {
                 addCursorRect(
                     rect.insetBy(dx: -Self.mathBoxMargin, dy: -Self.mathBoxMargin),
-                    cursor: .openHand)
+                    cursor: .openHand
+                )
             }
         }
     }
@@ -1035,7 +1051,7 @@ extension BlockTextView {
         case .revealInFinder: revealBrokenImage(para)
         case .metadata(let alt, let title):
             rewriteImage(para, setAlt: alt, setTitle: .some(title))
-            hideImageAltEditor()  // 적용 후 카드를 닫는다 — 툴바 갱신은 rewrite가 한다
+            hideImageAltEditor() // 적용 후 카드를 닫는다 — 툴바 갱신은 rewrite가 한다
         case .lineBreak: imageLineBreak(after: para)
         case .delete: deleteImageParagraph(para)
         }
@@ -1048,7 +1064,8 @@ extension BlockTextView {
     func locateBrokenImage(_ para: NSRange) {
         guard let attrs = Self.imageAttrs(
             from: paragraphContent(para).trimmingCharacters(in: .whitespaces),
-            definitions: currentImageDefinitions())
+            definitions: currentImageDefinitions()
+        )
         else { return }
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
@@ -1057,7 +1074,7 @@ extension BlockTextView {
             PurloryImageStore.imageExtensions.compactMap { UTType(filenameExtension: $0) }
         panel.message = "'\(attrs.alt.isEmpty ? attrs.src : attrs.alt)' 이미지 파일을 찾아 복구"
         guard panel.runModal() == .OK, let url = panel.urls.first,
-            let data = try? Data(contentsOf: url)
+              let data = try? Data(contentsOf: url)
         else { return }
         if usesProjectAssets {
             let reference = (try? ProjectPaths.validateRelative(attrs.src)) != nil
@@ -1087,7 +1104,7 @@ extension BlockTextView {
                 alertAssetWriteFailure(error.localizedDescription)
                 return
             }
-            refreshRenderedBlocks()  // 플레이스홀더 → 정상 렌더 즉시 전환
+            refreshRenderedBlocks() // 플레이스홀더 → 정상 렌더 즉시 전환
         case .externalFile:
             guard let relative = PurloryImageStore.save(data, ext: url.pathExtension) else {
                 alertAssetWriteFailure("images 폴더에 복사하지 못했어요.")
@@ -1104,7 +1121,8 @@ extension BlockTextView {
         guard !usesProjectAssets else { return }
         guard let attrs = Self.imageAttrs(
             from: paragraphContent(para).trimmingCharacters(in: .whitespaces),
-            definitions: currentImageDefinitions())
+            definitions: currentImageDefinitions()
+        )
         else { return }
         guard let url = PurloryImageStore.url(for: attrs.src) else { return }
         let target = FileManager.default.fileExists(atPath: url.path)
@@ -1132,7 +1150,8 @@ extension BlockTextView {
         let content = paragraphContent(para)
         guard var attrs = Self.imageAttrs(
             from: content.trimmingCharacters(in: .whitespaces),
-            definitions: currentImageDefinitions())
+            definitions: currentImageDefinitions()
+        )
         else { return }
         if let a = setAlign { attrs.align = a }
         if let w = setWidth { attrs.width = w }
@@ -1151,23 +1170,24 @@ extension BlockTextView {
         }
         let newLine = attrs.markdown
         // 어떤 속성을 바꿨는지로 이력 이름을 정한다 — 이력 줄이 동작을 말하게.
-        let actionName: String
-        if setAlign != nil { actionName = "이미지 정렬" }
-        else if setWidth != nil { actionName = "이미지 크기 조절" }
-        else if setAlt != nil || setTitle != nil { actionName = "대체 텍스트 편집" }
-        else if setSrc != nil { actionName = "이미지 경로 변경" }
-        else { actionName = "이미지 서식" }
+        let actionName: String = if setAlign != nil { "이미지 정렬" }
+        else if setWidth != nil { "이미지 크기 조절" }
+        else if setAlt != nil || setTitle != nil { "대체 텍스트 편집" }
+        else if setSrc != nil { "이미지 경로 변경" }
+        else { "이미지 서식" }
         let contentRange = NSRange(
-            location: para.location, length: (content as NSString).length)
+            location: para.location, length: (content as NSString).length
+        )
         guard newLine != content,
-            shouldChangeText(in: contentRange, replacementString: newLine)
+              shouldChangeText(in: contentRange, replacementString: newLine)
         else { return }
         nameCurrentUndo(actionName)
         isTransforming = true
         storage.replaceCharacters(in: contentRange, with: newLine)
         isTransforming = false
         let newPara = (string as NSString).paragraphRange(
-            for: NSRange(location: para.location, length: 0))
+            for: NSRange(location: para.location, length: 0)
+        )
         applyBlock(.image, to: newPara, registerUndo: false)
         mediaState.selectedImageLocation = newPara.location
         setSelectedRange(NSRange(location: newPara.location, length: 0))
@@ -1186,7 +1206,8 @@ extension BlockTextView {
         insertText("\n", replacementRange: selectedRange())
         let caret = selectedRange().location
         let newPara = (string as NSString).paragraphRange(
-            for: NSRange(location: caret, length: 0))
+            for: NSRange(location: caret, length: 0)
+        )
         applyBlock(.p, to: newPara)
         refreshRenderedBlocks()
     }
@@ -1210,9 +1231,9 @@ extension BlockTextView {
         // Janitor가 정리한다. 즉시 지우지 않는 것이 redo의 전제다 (이슈 #17).
         if let attrs = Self.imageAttrs(
             from: paragraphContent(para).trimmingCharacters(in: .whitespaces),
-            definitions: currentImageDefinitions()),
-            case .managedRelative = ImageReferenceParser.classify(attrs.src)
-        {
+            definitions: currentImageDefinitions()
+        ),
+            case .managedRelative = ImageReferenceParser.classify(attrs.src) {
             AssetJanitor.record(attrs.src)
         }
         guard shouldChangeText(in: para, replacementString: "") else { return }
@@ -1230,10 +1251,11 @@ extension BlockTextView {
     /// `overrideWidth`는 드래그 리사이즈 중 실시간 % 표시용.
     func presentImageToolbar(for para: NSRange, overrideWidth: Int? = nil) {
         guard mediaState.imageRenders.contains(where: { $0.range.location == para.location }),
-            let attrs = Self.imageAttrs(
-                from: paragraphContent(para).trimmingCharacters(in: .whitespaces),
-                definitions: currentImageDefinitions()),
-            let rect = paragraphRectInView(para)
+              let attrs = Self.imageAttrs(
+                  from: paragraphContent(para).trimmingCharacters(in: .whitespaces),
+                  definitions: currentImageDefinitions()
+              ),
+              let rect = paragraphRectInView(para)
         else { return }
 
         let view = ImageObjectToolbarView(
@@ -1268,7 +1290,8 @@ extension BlockTextView {
     func presentImageAltEditor(for para: NSRange) {
         guard let attrs = Self.imageAttrs(
             from: paragraphContent(para).trimmingCharacters(in: .whitespaces),
-            definitions: currentImageDefinitions()),
+            definitions: currentImageDefinitions()
+        ),
             let toolbarFrame = overlayState.imageToolbarHost?.frame
         else { return }
         let view = ImageAltEditorView(
@@ -1276,11 +1299,13 @@ extension BlockTextView {
             onApply: { [weak self] alt, title in
                 self?.performImage(.metadata(alt: alt, title: title))
             },
-            onCancel: { [weak self] in self?.hideImageAltEditor() })
+            onCancel: { [weak self] in self?.hideImageAltEditor() }
+        )
         let host = NSHostingView(rootView: view)
         // 툴바 바로 아래 — 화면 위쪽에 붙으면 이미지 아래로 내린다.
         var origin = NSPoint(
-            x: toolbarFrame.minX + 4, y: toolbarFrame.maxY + 6)
+            x: toolbarFrame.minX + 4, y: toolbarFrame.maxY + 6
+        )
         if origin.y + host.fittingSize.height > bounds.height {
             origin = NSPoint(x: toolbarFrame.minX + 4, y: toolbarFrame.minY - host.fittingSize.height - 6)
         }
@@ -1316,22 +1341,24 @@ extension BlockTextView {
     /// 핸들 히트 테스트·그리기의 기준.
     func imageDrawnRect(forParagraphAt loc: Int) -> NSRect? {
         guard let render = mediaState.imageRenders.first(where: { $0.range.location == loc }),
-            let row = paragraphRectInView(
-                (string as NSString).paragraphRange(
-                    for: NSRange(location: min(loc, (string as NSString).length), length: 0)))
+              let row = paragraphRectInView(
+                  (string as NSString).paragraphRange(
+                      for: NSRange(location: min(loc, (string as NSString).length), length: 0)
+                  )
+              )
         else { return nil }
         let box = row.insetBy(dx: 8, dy: 6)
         guard render.size.width > 0, render.size.height > 0 else { return nil }
         let scale = min(box.width / render.size.width, box.height / render.size.height, 1)
         let size = NSSize(width: render.size.width * scale, height: render.size.height * scale)
-        let x: CGFloat
-        switch render.align {
-        case "left": x = box.minX
-        case "right": x = box.maxX - size.width
-        default: x = row.midX - size.width / 2
+        let x: CGFloat = switch render.align {
+        case "left": box.minX
+        case "right": box.maxX - size.width
+        default: row.midX - size.width / 2
         }
         return NSRect(
-            x: x, y: row.midY - size.height / 2, width: size.width, height: size.height)
+            x: x, y: row.midY - size.height / 2, width: size.width, height: size.height
+        )
     }
 
     /// 100% 표시 너비 — 드래그 델타를 %로 환산할 때의 기준.
@@ -1344,10 +1371,12 @@ extension BlockTextView {
     /// 이미지 소스에서 현재 너비(%)를 읽는다.
     func imageWidthPercent(at loc: Int) -> Int {
         let para = (string as NSString).paragraphRange(
-            for: NSRange(location: min(loc, (string as NSString).length), length: 0))
+            for: NSRange(location: min(loc, (string as NSString).length), length: 0)
+        )
         return Self.imageAttrs(
             from: paragraphContent(para).trimmingCharacters(in: .whitespaces),
-            definitions: currentImageDefinitions())?.width ?? 100
+            definitions: currentImageDefinitions()
+        )?.width ?? 100
     }
 
     // MARK: - 이미지 박스 오버레이 연동 (요구 A·B)
@@ -1355,7 +1384,7 @@ extension BlockTextView {
     /// 오버레이(있으면)를 이미지 위치에 맞춰 다시 배치한다.
     func repositionImageBox() {
         guard let box = mediaState.imageBox, let loc = mediaState.selectedImageLocation,
-            let rect = imageDrawnRect(forParagraphAt: loc)
+              let rect = imageDrawnRect(forParagraphAt: loc)
         else { return }
         box.frame = rect.insetBy(dx: -box.inset, dy: -box.inset)
         box.needsDisplay = true
@@ -1368,9 +1397,10 @@ extension BlockTextView {
         let pct = Int(((startDisplayW + deltaWidth) / fitW * 100).rounded())
         let clamped = min(100, max(10, pct))
         mediaState.resizePreview = (loc, clamped)
-        refreshRenderedBlocks()  // 끝에서 repositionImageBox 호출됨
+        refreshRenderedBlocks() // 끝에서 repositionImageBox 호출됨
         let para = (string as NSString).paragraphRange(
-            for: NSRange(location: min(loc, (string as NSString).length), length: 0))
+            for: NSRange(location: min(loc, (string as NSString).length), length: 0)
+        )
         presentImageToolbar(for: para, overrideWidth: clamped)
     }
 
@@ -1379,7 +1409,8 @@ extension BlockTextView {
         let finalWidth = mediaState.resizePreview?.width
         mediaState.resizePreview = nil
         let para = (string as NSString).paragraphRange(
-            for: NSRange(location: min(loc, (string as NSString).length), length: 0))
+            for: NSRange(location: min(loc, (string as NSString).length), length: 0)
+        )
         if let finalWidth, finalWidth != imageWidthPercent(at: loc) {
             rewriteImage(para, setWidth: finalWidth)
         } else {
@@ -1392,7 +1423,8 @@ extension BlockTextView {
     func updateImageDropIndicator(toViewPoint p: NSPoint) {
         let idx = min(characterIndexForInsertion(at: p), (string as NSString).length)
         let dropPara = (string as NSString).paragraphRange(
-            for: NSRange(location: idx, length: 0))
+            for: NSRange(location: idx, length: 0)
+        )
         mediaState.imageDropIndicatorY = paragraphRectInView(dropPara)?.minY
         needsDisplay = true
     }
@@ -1415,7 +1447,8 @@ extension BlockTextView {
         let dropIdx = min(characterIndexForInsertion(at: p), ns.length)
         let dropPara = ns.paragraphRange(for: NSRange(location: dropIdx, length: 0))
         guard dropPara.location < para.location || dropPara.location > para.upperBound else {
-            refreshRenderedBlocks(); return
+            refreshRenderedBlocks()
+            return
         }
 
         let movedAttr = NSMutableAttributedString(attributedString: storage.attributedSubstring(from: para))
@@ -1463,7 +1496,8 @@ extension BlockTextView {
         )
         if block == .image {
             let newPara = (string as NSString).paragraphRange(
-                for: NSRange(location: min(newParaLoc, (string as NSString).length), length: 0))
+                for: NSRange(location: min(newParaLoc, (string as NSString).length), length: 0)
+            )
             selectImageObject(at: newPara)
         }
     }
@@ -1474,7 +1508,7 @@ extension BlockTextView {
     /// 히트 판정·커서 rect의 기준. 다중 행 그룹은 그룹 전체 rect 기준 (이슈 #20).
     func mathDrawnRect(forParagraphAt loc: Int) -> NSRect? {
         guard let render = mediaState.mathRenders.first(where: { NSLocationInRange(loc, $0.range) }),
-            let row = mathSourceRectInView(render.range)
+              let row = mathSourceRectInView(render.range)
         else { return nil }
         var size = render.image.size
         guard size.width > 0, size.height > 0 else { return nil }
@@ -1485,7 +1519,8 @@ extension BlockTextView {
         }
         return NSRect(
             x: row.midX - size.width / 2, y: row.midY - size.height / 2,
-            width: size.width, height: size.height)
+            width: size.width, height: size.height
+        )
     }
 
     /// 수식 클릭/드래그 판별 루프 — 3pt 이상 끌면 이동 모드(드롭 표시선 + 손 커서),
@@ -1502,7 +1537,8 @@ extension BlockTextView {
                 if moved {
                     NSCursor.closedHand.set()
                     updateImageDropIndicator(
-                        toViewPoint: convert(next.locationInWindow, from: nil))
+                        toViewPoint: convert(next.locationInWindow, from: nil)
+                    )
                 }
                 continue
             }
@@ -1511,7 +1547,8 @@ extension BlockTextView {
             if moved {
                 moveParagraph(
                     at: para.location, as: .math,
-                    toViewPoint: convert(next.locationInWindow, from: nil))
+                    toViewPoint: convert(next.locationInWindow, from: nil)
+                )
                 NSCursor.arrow.set()
             } else {
                 let p = convert(event.locationInWindow, from: nil)
@@ -1555,7 +1592,6 @@ extension BlockTextView {
         return insertImages(from: sender.draggingPasteboard)
     }
 
-
     /// Native `.purloryCode` and `.purloryMath` attribute ranges relative to `paragraph.location`.
     func inlineProtectedAttributeRanges(in paragraph: NSRange) -> [NSRange] {
         guard let storage = textStorage else { return [] }
@@ -1564,14 +1600,18 @@ extension BlockTextView {
             if value as? Bool == true {
                 skips.append(
                     NSRange(
-                        location: range.location - paragraph.location, length: range.length))
+                        location: range.location - paragraph.location, length: range.length
+                    )
+                )
             }
         }
         storage.enumerateAttribute(.purloryMath, in: paragraph, options: []) { value, range, _ in
             if value as? Bool == true {
                 skips.append(
                     NSRange(
-                        location: range.location - paragraph.location, length: range.length))
+                        location: range.location - paragraph.location, length: range.length
+                    )
+                )
             }
         }
         return skips
@@ -1637,7 +1677,7 @@ extension BlockTextView {
         onReplace: ((NSRange, Int) -> Void)? = nil
     ) -> Int {
         guard let storage = textStorage,
-            blockInfo(in: paragraph).block.supportsInlineFormatting
+              blockInfo(in: paragraph).block.supportsInlineFormatting
         else { return 0 }
         let content = paragraphContent(paragraph)
         // 인라인 원자는 **inlineText**만 대상이다. 산문 한가운데의 `$$…$$`는
@@ -1654,7 +1694,8 @@ extension BlockTextView {
         for region in regions.reversed() {
             let span = NSRange(
                 location: paragraph.location + region.range.location,
-                length: region.range.length)
+                length: region.range.length
+            )
             // 원자 폰트 크기 — 문단에 저장된 인라인 크기 속성을 존중한다.
             let baseAttrs =
                 storage.attributes(at: span.location, effectiveRange: nil)
@@ -1669,14 +1710,16 @@ extension BlockTextView {
             // 주의: String(unichar)은 십진수 "65532"를 만든다 — 유니코드 스칼라로.
             storage.beginEditing()
             storage.replaceCharacters(
-                in: span, with: Self.attachmentCharacter)
+                in: span, with: Self.attachmentCharacter
+            )
             var atomAttrs = baseAttrs
             atomAttrs[.attachment] = atom
             atomAttrs[.purloryMath] = true
             // VoiceOver 읽기는 accessibilityString(for:)가 attachment를 문장으로
             // 바꿔 담당한다 (이슈 #22).
             storage.setAttributes(
-                atomAttrs, range: NSRange(location: span.location, length: 1))
+                atomAttrs, range: NSRange(location: span.location, length: 1)
+            )
             storage.endEditing()
             if registersUndo {
                 nameCurrentUndo("수식 원자 전환")
@@ -1698,7 +1741,11 @@ extension BlockTextView {
         var location = 0
         while location < (string as NSString).length {
             let ns = string as NSString
-            let dollar = ns.range(of: "$", options: .literal, range: NSRange(location: location, length: ns.length - location))
+            let dollar = ns.range(
+                of: "$",
+                options: .literal,
+                range: NSRange(location: location, length: ns.length - location)
+            )
             guard dollar.location != NSNotFound else { break }
             let para = ns.paragraphRange(for: NSRange(location: dollar.location, length: 0))
             let beforeLength = ns.length
@@ -1741,7 +1788,8 @@ extension BlockTextView {
     func hasConvertibleRawMath(in paragraph: NSRange) -> Bool {
         let content = paragraphContent(paragraph)
         return !MathScanner.regions(
-            in: content, skipping: inlineCodeSkips(in: paragraph, content: content)).isEmpty
+            in: content, skipping: inlineCodeSkips(in: paragraph, content: content)
+        ).isEmpty
     }
 
     /// 실측으로 플래그 정리 — 전체 경로를 한 번 탄 뒤 호출한다 (syncMarkerFlag 짝).
@@ -1754,7 +1802,11 @@ extension BlockTextView {
         var found = false
         var location = 0
         while location < ns.length, !found {
-            let dollar = ns.range(of: "$", options: .literal, range: NSRange(location: location, length: ns.length - location))
+            let dollar = ns.range(
+                of: "$",
+                options: .literal,
+                range: NSRange(location: location, length: ns.length - location)
+            )
             guard dollar.location != NSNotFound else { break }
             let para = ns.paragraphRange(for: NSRange(location: dollar.location, length: 0))
             location = max(dollar.upperBound, para.upperBound)
@@ -1791,15 +1843,17 @@ extension BlockTextView {
             return false
         }
         let containerPoint = NSPoint(
-            x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
+            x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y
+        )
         let index = layoutManager.characterIndex(
             for: containerPoint, in: textContainer,
-            fractionOfDistanceBetweenInsertionPoints: nil)
+            fractionOfDistanceBetweenInsertionPoints: nil
+        )
         let ns = string as NSString
         guard index < ns.length else { return false }
         let attrs = storage.attributes(at: index, effectiveRange: nil)
         guard attrs[.purloryMath] as? Bool == true,
-            let atom = attrs[.attachment] as? MathAtomAttachment
+              let atom = attrs[.attachment] as? MathAtomAttachment
         else { return false }
         // 원자는 한 글자다 — 소스 텍스트로 갈아끼운다.
         let source = "$\(atom.latex)$"
@@ -1813,13 +1867,15 @@ extension BlockTextView {
         storage.beginEditing()
         storage.replaceCharacters(in: span, with: source)
         storage.setAttributes(
-            cleanAttrs, range: NSRange(location: index, length: (source as NSString).length))
+            cleanAttrs, range: NSRange(location: index, length: (source as NSString).length)
+        )
         storage.endEditing()
         nameCurrentUndo("수식 편집")
         didChangeText()
         isTransforming = false
         setSelectedRange(
-            NSRange(location: index + 1, length: (atom.latex as NSString).length))
+            NSRange(location: index + 1, length: (atom.latex as NSString).length)
+        )
         mediaState.mayHaveInlineMath = true
         return true
     }
@@ -1844,14 +1900,17 @@ extension BlockTextView {
             if para.block == .math, para.open {
                 var last = index
                 while last + 1 < paragraphs.count,
-                    paragraphs[last + 1].block == .math,
-                    (!requireContiguousRanges || paragraphs[last].range.upperBound == paragraphs[last + 1].range.location),
-                    !paragraphs[last].close,
-                    !paragraphs[last + 1].open
-                { last += 1 }
+                      paragraphs[last + 1].block == .math,
+                      (!requireContiguousRanges || paragraphs[last].range.upperBound == paragraphs[last + 1].range
+                          .location),
+                      !paragraphs[last].close,
+                      !paragraphs[last + 1].open {
+                    last += 1
+                }
                 groups.append(NSRange(
                     location: para.range.location,
-                    length: paragraphs[last].range.upperBound - para.range.location))
+                    length: paragraphs[last].range.upperBound - para.range.location
+                ))
                 index = last + 1
             } else {
                 index += 1
@@ -1870,7 +1929,7 @@ extension BlockTextView {
     /// 가시 사각형(±버퍼 문단)이 덮는 본문 범위 — 스크롤 한정 렌더의 필터 (#18).
     func visibleTextRange(bufferParagraphs: Int = 4) -> NSRange? {
         guard let layoutManager, let textContainer,
-            let scrollView = enclosingScrollView
+              let scrollView = enclosingScrollView
         else { return nil }
         let visibleRect = scrollView.contentView.bounds
         guard visibleRect.height > 0 else { return nil }
@@ -1878,10 +1937,12 @@ extension BlockTextView {
         // 위아래로 버퍼 문단 높이만큼 넓힌다 — 스크롤 직후 가장자리 공백 방지.
         let lineHeight = max(12, layoutManager.defaultLineHeight(for: bodyFont))
         let inflated = visibleRect.insetBy(
-            dx: 0, dy: -CGFloat(bufferParagraphs) * lineHeight)
+            dx: 0, dy: -CGFloat(bufferParagraphs) * lineHeight
+        )
         let glyphRange = layoutManager.glyphRange(
             forBoundingRect: inflated.offsetBy(dx: -origin.x, dy: -origin.y),
-            in: textContainer)
+            in: textContainer
+        )
         let charRange = layoutManager.characterRange(forGlyphRange: glyphRange, actualGlyphRange: nil)
         guard charRange.length > 0 else { return nil }
         return charRange
@@ -1899,27 +1960,32 @@ extension BlockTextView {
         let startAnchor = min(max(0, visibleRange.location), ns.length - 1)
         let endAnchor = min(
             max(startAnchor, max(0, visibleRange.upperBound - 1)),
-            ns.length - 1)
+            ns.length - 1
+        )
 
         var first = ns.paragraphRange(
-            for: NSRange(location: startAnchor, length: 0))
+            for: NSRange(location: startAnchor, length: 0)
+        )
         var last = ns.paragraphRange(
-            for: NSRange(location: endAnchor, length: 0))
+            for: NSRange(location: endAnchor, length: 0)
+        )
 
         func delimiter(_ para: NSRange) -> String {
             guard let storage = textStorage, para.location < storage.length else {
                 return ""
             }
             return storage.attribute(
-                .purloryMathDelim, at: para.location, effectiveRange: nil) as? String ?? ""
+                .purloryMathDelim, at: para.location, effectiveRange: nil
+            ) as? String ?? ""
         }
 
         if blockInfo(in: first).block == .math {
             while first.location > 0, delimiter(first) != "open" {
                 let previous = ns.paragraphRange(
-                    for: NSRange(location: first.location - 1, length: 0))
+                    for: NSRange(location: first.location - 1, length: 0)
+                )
                 guard previous.location < first.location,
-                    blockInfo(in: previous).block == .math
+                      blockInfo(in: previous).block == .math
                 else { break }
                 first = previous
             }
@@ -1928,10 +1994,11 @@ extension BlockTextView {
         if blockInfo(in: last).block == .math {
             while last.upperBound < ns.length, delimiter(last) != "close" {
                 let next = ns.paragraphRange(
-                    for: NSRange(location: last.upperBound, length: 0))
+                    for: NSRange(location: last.upperBound, length: 0)
+                )
                 guard next.location >= last.upperBound,
-                    next.location < ns.length,
-                    blockInfo(in: next).block == .math
+                      next.location < ns.length,
+                      blockInfo(in: next).block == .math
                 else { break }
                 last = next
             }
@@ -1939,7 +2006,8 @@ extension BlockTextView {
 
         return NSRange(
             location: first.location,
-            length: max(0, last.upperBound - first.location))
+            length: max(0, last.upperBound - first.location)
+        )
     }
 
     /// Rebase published graphics and cleanup scopes before consuming the next edit.
@@ -1950,26 +2018,30 @@ extension BlockTextView {
            mediaState.previousClearRanges.isEmpty,
            mediaState.previousMathGroups.isEmpty,
            overlayState.mathPreviewReservedRange == nil,
-           mediaState.selectedImageLocation == nil
-        {
+           mediaState.selectedImageLocation == nil {
             if let lastSel = mediaState.lastSelectionRange {
                 mediaState.lastSelectionRange = rebaseMediaRange(lastSel, replacing: edit, withLength: length)
             }
             return
         }
-        func moved(_ range: NSRange) -> NSRange { rebaseMediaRange(range, replacing: edit, withLength: length) }
+        func moved(_ range: NSRange) -> NSRange {
+            rebaseMediaRange(range, replacing: edit, withLength: length)
+        }
         func edited(_ range: NSRange) -> Bool {
             NSIntersectionRange(range, edit).length > 0
                 || (edit.length == 0 && edit.location >= range.location && edit.location <= range.upperBound)
         }
         if !mediaState.mathRenders.isEmpty {
-            mediaState.mathRenders = mediaState.mathRenders.compactMap { edited($0.range) ? nil : (moved($0.range), $0.image) }
+            mediaState.mathRenders = mediaState.mathRenders.compactMap { edited($0.range) ? nil : (
+                moved($0.range),
+                $0.image
+            ) }
         }
         if !mediaState.imageRenders.isEmpty {
             mediaState.imageRenders = mediaState.imageRenders.compactMap { item in
                 guard !edited(item.range) else { return nil }
                 return ImageRender(range: moved(item.range), image: item.image, size: item.size,
-                    align: item.align, selected: item.selected, failure: item.failure)
+                                   align: item.align, selected: item.selected, failure: item.failure)
             }
         }
         if !mediaState.mathRenderErrors.isEmpty {
@@ -2018,7 +2090,8 @@ extension BlockTextView {
         }
         // A removed opening/closing delimiter may leave former members outside the
         // current run; include the prior group to restore every persistent line height.
-        for old in mediaState.previousMathGroups where ranges.contains(where: { NSIntersectionRange($0, old).length > 0 }) {
+        for old in mediaState.previousMathGroups
+            where ranges.contains(where: { NSIntersectionRange($0, old).length > 0 }) {
             ranges.append(old)
         }
         return mergedMediaRanges(ranges)
@@ -2056,8 +2129,7 @@ extension BlockTextView {
            lastKey.proseLayout == proseLayout,
            lastKey.increaseContrast == currentContrast,
            abs(lastKey.boundsWidth - currentWidth) <= 0.5,
-           (!collapseInlineMath || lastKey.collapsedInlineMath)
-        {
+           (!collapseInlineMath || lastKey.collapsedInlineMath) {
             return
         }
         _ = indexedMediaParagraphs(in: NSRange(location: 0, length: 0))
@@ -2071,14 +2143,17 @@ extension BlockTextView {
         // 남아 있지 않다 — 커서 문단이 수식/이미지면 마커 검사와 무관하게 전체
         // 경로를 타야 한다 (안 그러면 편집 후 렌더로 영영 못 돌아가는 버그).
         if mediaState.mathRenders.isEmpty, mediaState.imageRenders.isEmpty, mediaState.previousMathGroups.isEmpty,
-            mediaState.previousClearRanges.isEmpty, mediaState.selectedImageLocation == nil, !mediaState.mayHaveMarkers, !mediaState.mayHaveInlineMath {
+           mediaState.previousClearRanges.isEmpty, mediaState.selectedImageLocation == nil, !mediaState.mayHaveMarkers,
+           !mediaState.mayHaveInlineMath {
             let source = storage.string as NSString
             let caretPara = source.paragraphRange(
-                for: NSRange(location: min(initialSelection.location, source.length), length: 0))
+                for: NSRange(location: min(initialSelection.location, source.length), length: 0)
+            )
             let caretBlock = blockInfo(in: caretPara).block
             let previousBlock = mediaState.lastSelectionRange.map {
                 blockInfo(in: source.paragraphRange(for: NSRange(
-                    location: min($0.location, source.length), length: 0))).block
+                    location: min($0.location, source.length), length: 0
+                ))).block
             }
             // Leaving source mode must render the prior math block even after
             // its consumed markers and temporary graphics have disappeared.
@@ -2149,19 +2224,23 @@ extension BlockTextView {
                 removedAnyClearAttribute = true
             }
         }
-        mediaState.previousClearRanges = fullRefresh || limitToVisible ? [] : mediaState.previousClearRanges.filter { !affected($0) }
+        mediaState.previousClearRanges = fullRefresh || limitToVisible ? [] : mediaState.previousClearRanges
+            .filter { !affected($0) }
         var maths = fullRefresh || limitToVisible ? [] : mediaState.mathRenders.filter { !affected($0.range) }
         var collectedMathErrors = fullRefresh || limitToVisible ? [:] : mediaState.mathRenderErrors.filter {
             !affected(NSRange(location: $0.key, length: 1))
         }
-        var images: [ImageRender] = fullRefresh || limitToVisible ? [] : mediaState.imageRenders.filter { !affected($0.range) }
+        var images: [ImageRender] = fullRefresh || limitToVisible ? [] : mediaState.imageRenders
+            .filter { !affected($0.range) }
         // 편집 모드인 수식 그룹 — 루프 뒤 라이브 미리보기 패널을 붙인다.
         var editingMath: (para: NSRange, source: String)?
         let sel = selectedRange()
 
         var indexed: [Int: ParagraphRenderIndex.Paragraph] = [:]
         for range in scanRanges {
-            for paragraph in indexedMediaParagraphs(in: range) { indexed[paragraph.range.location] = paragraph }
+            for paragraph in indexedMediaParagraphs(in: range) {
+                indexed[paragraph.range.location] = paragraph
+            }
         }
         let paras = indexed.values.sorted { $0.range.location < $1.range.location }.map {
             (range: $0.range, block: $0.record.block, open: $0.record.open, close: $0.record.close)
@@ -2171,10 +2250,9 @@ extension BlockTextView {
         // Restore old group layout before rendering replacement singles/images.
         // Every scoped group is complete, including on a scroll-driven dirty pass.
         for old in mediaState.previousMathGroups where affected(old) {
-            for member in indexedMediaParagraphs(in: old) {
-                if !groups.contains(where: { NSIntersectionRange($0, member.range).length > 0 }) {
-                    updateGroupLineHeight(nil, in: member.range)
-                }
+            for member in indexedMediaParagraphs(in: old)
+                where !groups.contains(where: { NSIntersectionRange($0, member.range).length > 0 }) {
+                updateGroupLineHeight(nil, in: member.range)
             }
         }
         mediaState.previousMathGroups = mediaState.previousMathGroups.filter { !affected($0) } + groups
@@ -2205,9 +2283,9 @@ extension BlockTextView {
                 + (paragraphContent(lastMember.range) as NSString).length
             let editing =
                 !forceRender && focused
-                && ((sel.length == 0 && sel.location >= group.location
-                    && sel.location <= contentEnd)
-                    || (sel.length > 0 && NSIntersectionRange(sel, group).length > 0))
+                    && ((sel.length == 0 && sel.location >= group.location
+                            && sel.location <= contentEnd)
+                        || (sel.length > 0 && NSIntersectionRange(sel, group).length > 0))
             if editing {
                 let reservedBottom = (overlayState.mathPreviewReservedRange == group)
                     ? overlayState.mathPreviewSlotHeight : 0
@@ -2229,8 +2307,9 @@ extension BlockTextView {
             }
             let trimmedLatex = latex.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmedLatex.isEmpty,
-                let image = MathRenderer.image(
-                    latex: latex, color: palette.ink, fontSize: mathFontSize)
+                  let image = MathRenderer.image(
+                      latex: latex, color: palette.ink, fontSize: mathFontSize
+                  )
             else {
                 // Empty or invalid LaTeX: restore natural edit-mode heights so visible source is never clipped.
                 for (idx, member) in members.enumerated() {
@@ -2246,7 +2325,8 @@ extension BlockTextView {
             maths.append((group, image))
             mediaState.previousClearRanges.append(group)
             layoutManager.addTemporaryAttribute(
-                .foregroundColor, value: NSColor.clear, forCharacterRange: group)
+                .foregroundColor, value: NSColor.clear, forCharacterRange: group
+            )
             // Distribute the compact rendered height (equation + symmetric box margin + breathing room)
             // evenly across member paragraphs without forcing a 28pt per-member minimum.
             let total = displayHeight(of: image) + Self.mathBoxMargin * 2 + 4
@@ -2267,9 +2347,8 @@ extension BlockTextView {
             let para = info.range
             let block = info.block
             if block == .math,
-                groups.contains(where: { NSLocationInRange(para.location, $0) })
-            {
-                continue  // 그룹 소속은 2단계에서 처리됐다
+               groups.contains(where: { NSLocationInRange(para.location, $0) }) {
+                continue // 그룹 소속은 2단계에서 처리됐다
             }
             guard block == .math || block == .image else { continue }
 
@@ -2280,9 +2359,9 @@ extension BlockTextView {
             // 수식만 커서가 닿으면 편집 모드(소스)로 전환한다.
             let editing =
                 block == .math && !forceRender && focused
-                && ((sel.length == 0 && sel.location >= para.location
-                    && sel.location <= contentEnd)
-                    || (sel.length > 0 && NSIntersectionRange(sel, para).length > 0))
+                    && ((sel.length == 0 && sel.location >= para.location
+                            && sel.location <= contentEnd)
+                        || (sel.length > 0 && NSIntersectionRange(sel, para).length > 0))
             let source = content.trimmingCharacters(in: .whitespaces)
 
             let rendered: NSImage?
@@ -2294,7 +2373,8 @@ extension BlockTextView {
                     rendered = nil
                 } else {
                     let status = MathRenderer.render(
-                        latex: source, color: palette.ink, fontSize: mathFontSize)
+                        latex: source, color: palette.ink, fontSize: mathFontSize
+                    )
                     rendered = status.image
                     mathError = status.error
                 }
@@ -2307,7 +2387,9 @@ extension BlockTextView {
                         for: $0.src,
                         maxPixelWidth: Self.imageDecodePixelWidth(
                             containerWidth: textContainer?.size.width,
-                            backingScale: window?.backingScaleFactor ?? 2))
+                            backingScale: window?.backingScaleFactor ?? 2
+                        )
+                    )
                 }
             default:
                 rendered = nil
@@ -2317,7 +2399,7 @@ extension BlockTextView {
             case .math:
                 let reservedBottom = (editing && overlayState.mathPreviewReservedRange == para)
                     ? overlayState.mathPreviewSlotHeight : 0
-                if !editing && overlayState.mathPreviewReservedRange == para {
+                if !editing, overlayState.mathPreviewReservedRange == para {
                     overlayState.mathPreviewReservedRange = nil
                     overlayState.mathPreviewSlotHeight = 0
                 }
@@ -2335,14 +2417,16 @@ extension BlockTextView {
                         maths.append((para, image))
                         mediaState.previousClearRanges.append(para)
                         layoutManager.addTemporaryAttribute(
-                            .foregroundColor, value: NSColor.clear, forCharacterRange: para)
+                            .foregroundColor, value: NSColor.clear, forCharacterRange: para
+                        )
                     }
                 } else if let error = mathError {
                     // 유효→무효 전환 — 직전 높이·플로팅 미리보기 잔상을 끊고
                     // 원인 표시 placeholder로 갈아끼운다 (이슈 #22).
                     hideMathPreview()
                     let placeholder = MathRenderer.failurePlaceholder(
-                        message: error, latex: source, color: palette.ink)
+                        message: error, latex: source, color: palette.ink
+                    )
                     updateRenderedLineHeight(
                         displayHeight(of: placeholder),
                         block: .math,
@@ -2354,7 +2438,8 @@ extension BlockTextView {
                         collectedMathErrors[para.location] = error
                         mediaState.previousClearRanges.append(para)
                         layoutManager.addTemporaryAttribute(
-                            .foregroundColor, value: NSColor.clear, forCharacterRange: para)
+                            .foregroundColor, value: NSColor.clear, forCharacterRange: para
+                        )
                     }
                 } else if source.isEmpty {
                     updateRenderedLineHeight(
@@ -2362,7 +2447,7 @@ extension BlockTextView {
                         block: .math,
                         extraBottomSpacing: reservedBottom,
                         in: para
-                    )  // 빈 수식만 기본
+                    ) // 빈 수식만 기본
                 }
             case .image:
                 guard let image = rendered else {
@@ -2370,16 +2455,20 @@ extension BlockTextView {
                     // 플레이스홀더를 렌더한다 (이슈 #15). 소스 노출 금지 불변식 유지.
                     if let a = attrs, let failure = imageFailure(for: a.src) {
                         let placeholder = ImageFailure.placeholder(
-                            reason: failure, alt: a.alt, path: a.src, theme: palette)
+                            reason: failure, alt: a.alt, path: a.src, theme: palette
+                        )
                         let size = imageDisplaySize(placeholder, widthPercent: a.width)
                         images.append(
                             ImageRender(
                                 range: para, image: placeholder, size: size,
-                                align: a.align, selected: objectSelected, failure: failure))
+                                align: a.align, selected: objectSelected, failure: failure
+                            )
+                        )
                         updateRenderedLineHeight(size.height, block: .image, in: para)
                         mediaState.previousClearRanges.append(para)
                         layoutManager.addTemporaryAttribute(
-                            .foregroundColor, value: NSColor.clear, forCharacterRange: para)
+                            .foregroundColor, value: NSColor.clear, forCharacterRange: para
+                        )
                     } else {
                         // attrs가 없다면 이미지 문단 표식만 남은 빈 줄 — 높이만 복원.
                         updateRenderedLineHeight(nil, block: .image, in: para)
@@ -2388,23 +2477,27 @@ extension BlockTextView {
                 }
                 let a = attrs ?? ImageAttrs(src: "")
                 // 드래그 리사이즈 중이면 미리보기 너비를 우선한다.
-                let width = mediaState.resizePreview?.loc == para.location
-                    ? mediaState.resizePreview!.width : a.width
+                let width = mediaState.resizePreview.flatMap {
+                    $0.loc == para.location ? $0.width : nil
+                } ?? a.width
                 let size = imageDisplaySize(image, widthPercent: width)
                 images.append(
                     ImageRender(
                         range: para, image: image, size: size, align: a.align,
-                        selected: objectSelected))
+                        selected: objectSelected
+                    )
+                )
                 updateRenderedLineHeight(size.height, block: .image, in: para)
                 mediaState.previousClearRanges.append(para)
                 layoutManager.addTemporaryAttribute(
-                    .foregroundColor, value: NSColor.clear, forCharacterRange: para)
+                    .foregroundColor, value: NSColor.clear, forCharacterRange: para
+                )
             default:
                 break
             }
         }
         mediaState.mathRenders = maths.sorted { $0.range.location < $1.range.location }
-        self.mediaState.mathRenderErrors = collectedMathErrors
+        mediaState.mathRenderErrors = collectedMathErrors
         mediaState.imageRenders = images.sorted { $0.range.location < $1.range.location }
         if fullRefresh { syncMarkerFlag() }
         let finalSelection = selectedRange()
@@ -2423,7 +2516,7 @@ extension BlockTextView {
             increaseContrast: currentContrast,
             boundsWidth: currentWidth
         )
-        repositionImageBox()  // 렌더/줄 높이 변화에 박스 위치를 맞춘다.
+        repositionImageBox() // 렌더/줄 높이 변화에 박스 위치를 맞춘다.
         // Keep live preview beside its source inside the same math block. Retain
         // the existing debounce so typing does not add a render on every key.
         if let (para, source) = editingMath {
@@ -2483,10 +2576,10 @@ extension BlockTextView {
         mediaState.mathPreviewTask = Task { [weak self] in
             try? await Task.sleep(for: EditorTiming.mathPreviewDelay)
             guard !Task.isCancelled, let self else { return }
-            self.mediaState.mathPreviewTask = nil
-            guard let pending = self.mediaState.mathPreviewPending else { return }
-            self.mediaState.mathPreviewPending = nil
-            self.presentMathPreview(source: pending.source, in: pending.para)
+            mediaState.mathPreviewTask = nil
+            guard let pending = mediaState.mathPreviewPending else { return }
+            mediaState.mathPreviewPending = nil
+            presentMathPreview(source: pending.source, in: pending.para)
         }
     }
 
@@ -2510,7 +2603,7 @@ extension BlockTextView {
     /// so the preview never covers source lines or overlaps adjacent prose.
     func presentMathPreview(source: String, in para: NSRange) {
         guard isEditingMath, let storage = textStorage, storage.length > 0,
-            let layoutManager, textContainer != nil else {
+              let layoutManager, textContainer != nil else {
             hideMathPreview()
             return
         }
@@ -2543,7 +2636,8 @@ extension BlockTextView {
         }
         let view = MathPreviewView(
             theme: palette, image: image, message: message, isError: isError,
-            maxWidth: availableWidth)
+            maxWidth: availableWidth
+        )
         let host: NSHostingView<MathPreviewView>
         if let existing = mediaState.mathPreviewHost {
             existing.rootView = view
@@ -2558,8 +2652,7 @@ extension BlockTextView {
         let reservedSlot = ceil(Self.mathBoxVerticalInset + Self.mathPreviewGap + previewHeight)
 
         if overlayState.mathPreviewReservedRange != clampedPara
-            || abs(overlayState.mathPreviewSlotHeight - reservedSlot) > 0.5
-        {
+            || abs(overlayState.mathPreviewSlotHeight - reservedSlot) > 0.5 {
             if overlayState.mathPreviewReservedRange != clampedPara {
                 clearMathPreviewReservation()
             }
@@ -2587,8 +2680,8 @@ extension BlockTextView {
     /// Keeps an already-visible live preview aligned after container width or layout changes.
     func repositionMathPreviewIfNeeded() {
         guard let host = mediaState.mathPreviewHost, host.superview === self,
-            let reserved = overlayState.mathPreviewReservedRange,
-            let storage = textStorage, storage.length > 0
+              let reserved = overlayState.mathPreviewReservedRange,
+              let storage = textStorage, storage.length > 0
         else { return }
         let clamped = NSIntersectionRange(reserved, NSRange(location: 0, length: storage.length))
         guard clamped.length > 0, let sourceRect = mathSourceRectInView(clamped) else { return }
@@ -2615,7 +2708,7 @@ extension BlockTextView {
         let baseStyle = (storage.attribute(.paragraphStyle, at: lastPara.location, effectiveRange: nil)
             as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle
             ?? ((styleAttributes(for: .math, checked: false, mathDelim: storageMathDelim(in: lastPara))[.paragraphStyle]
-                as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle)
+                    as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle)
         guard let ps = baseStyle else { return }
         let targetSpacing = Self.mathOuterParagraphSpacing + max(0, slotHeight)
         guard abs(ps.paragraphSpacing - targetSpacing) > 0.25 else { return }
@@ -2709,7 +2802,7 @@ extension BlockTextView {
         if let trimmed = line.trimmingCharacters(in: .whitespaces) as String?,
            let open = trimmed.lastIndex(of: "{"),
            trimmed.hasSuffix("}") {
-            let inner = trimmed[trimmed.index(after: open)..<trimmed.index(before: trimmed.endIndex)]
+            let inner = trimmed[trimmed.index(after: open) ..< trimmed.index(before: trimmed.endIndex)]
             for token in inner.split(separator: " ") where !token.isEmpty {
                 let kv = token.split(separator: "=", maxSplits: 1)
                 guard kv.count == 2 else { continue }
@@ -2758,16 +2851,15 @@ extension BlockTextView {
         guard image.size.width > 0, image.size.height > 0 else { return image.size }
         let rectWidth =
             (textContainer.map { $0.size.width - $0.lineFragmentPadding * 2 })
-            ?? bounds.width
+                ?? bounds.width
         let maxHeight: CGFloat = 480
         let pct = CGFloat(min(100, max(10, widthPercent))) / 100
         // 컬럼 폭이 아직 안 잡혔으면(레이아웃 전·전환 순간) 세로 상한만 적용 — 폭
         // 축소로 크기가 붕괴하지 않게.
-        let fit: CGFloat
-        if rectWidth > 120 {
-            fit = min(1, min((rectWidth - 16) / image.size.width, maxHeight / image.size.height))
+        let fit: CGFloat = if rectWidth > 120 {
+            min(1, min((rectWidth - 16) / image.size.width, maxHeight / image.size.height))
         } else {
-            fit = min(1, maxHeight / image.size.height)
+            min(1, maxHeight / image.size.height)
         }
         let scale = fit * pct
         return NSSize(width: image.size.width * scale, height: image.size.height * scale)
@@ -2782,9 +2874,9 @@ extension BlockTextView {
         in paragraph: NSRange
     ) {
         guard let storage = textStorage, paragraph.length > 0,
-            paragraph.location < storage.length,
-            let ps = (styleAttributes(for: block, checked: false)[.paragraphStyle]
-                as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle
+              paragraph.location < storage.length,
+              let ps = (styleAttributes(for: block, checked: false)[.paragraphStyle]
+                  as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle
         else { return }
         if let height {
             switch block {
@@ -2802,7 +2894,7 @@ extension BlockTextView {
         }
         let current =
             storage.attribute(.paragraphStyle, at: paragraph.location, effectiveRange: nil)
-            as? NSParagraphStyle
+                as? NSParagraphStyle
         guard current?.isEqual(ps) != true else { return }
         let wasRestyling = isRestylingPresentation
         isRestylingPresentation = true
@@ -2821,23 +2913,22 @@ extension BlockTextView {
         in paragraph: NSRange
     ) {
         guard let storage = textStorage, paragraph.length > 0,
-            paragraph.location < storage.length
+              paragraph.location < storage.length
         else { return }
         let info = blockInfo(in: paragraph)
         let targetBlock: PurloryBlock = raw == nil ? info.block : .math
-        let targetDelim: String?
-        if targetBlock == .math {
-            if isFirst && isLast {
-                targetDelim = nil
+        let targetDelim: String? = if targetBlock == .math {
+            if isFirst, isLast {
+                nil
             } else if isFirst {
-                targetDelim = "open"
+                "open"
             } else if isLast {
-                targetDelim = "close"
+                "close"
             } else {
-                targetDelim = "mid"
+                "mid"
             }
         } else {
-            targetDelim = nil
+            nil
         }
         guard let ps = (styleAttributes(
             for: targetBlock,
@@ -2866,7 +2957,7 @@ extension BlockTextView {
         }
         let current =
             storage.attribute(.paragraphStyle, at: paragraph.location, effectiveRange: nil)
-            as? NSParagraphStyle
+                as? NSParagraphStyle
         guard current?.isEqual(ps) != true else {
             if raw == nil { syncCaretParagraphStyleIfInside(paragraph, style: ps) }
             return
@@ -2897,7 +2988,8 @@ extension BlockTextView {
         let ns = string as NSString
         guard ns.length > 0 else { return nil }
         let para = ns.paragraphRange(
-            for: NSRange(location: min(loc, ns.length), length: 0))
+            for: NSRange(location: min(loc, ns.length), length: 0)
+        )
         guard blockInfo(in: para).block == .math else { return nil }
         if let group = mathGroup(containing: para.location) {
             var lines: [String] = []
@@ -2908,9 +3000,9 @@ extension BlockTextView {
                 guard blockInfo(in: p).block == .math else { continue }
                 let delim = storageMathDelim(in: p)
                 var line = paragraphContent(p)
-                if line.trimmingCharacters(in: .whitespaces) == "$$" { continue }  // 열기/닫기 구분자 줄
+                if line.trimmingCharacters(in: .whitespaces) == "$$" { continue } // 열기/닫기 구분자 줄
                 if delim == "open", line.hasPrefix("$$") { line.removeFirst(2) }
-                if delim == "close", line.hasSuffix("$$") { line.removeLast(2) }  // 닫기가 붙어 있는 줄
+                if delim == "close", line.hasSuffix("$$") { line.removeLast(2) } // 닫기가 붙어 있는 줄
                 lines.append(line)
             }
             return lines.joined(separator: "\n")
@@ -2932,8 +3024,8 @@ extension BlockTextView {
 
     @objc func copyMathImage(_ sender: AnyObject?) {
         guard let loc = mediaState.mathActionLocation,
-            let latex = mathSource(at: loc),
-            let image = renderedMathImage(at: loc, latex: latex)
+              let latex = mathSource(at: loc),
+              let image = renderedMathImage(at: loc, latex: latex)
         else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.writeObjects([image])
@@ -2941,9 +3033,9 @@ extension BlockTextView {
 
     @objc func copyMathPDF(_ sender: AnyObject?) {
         guard let loc = mediaState.mathActionLocation,
-            let latex = mathSource(at: loc),
-            let image = renderedMathImage(at: loc, latex: latex),
-            let pdf = MathRenderer.pdfData(from: image)
+              let latex = mathSource(at: loc),
+              let image = renderedMathImage(at: loc, latex: latex),
+              let pdf = MathRenderer.pdfData(from: image)
         else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setData(pdf, forType: .pdf)

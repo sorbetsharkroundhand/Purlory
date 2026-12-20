@@ -12,7 +12,8 @@ public extension UTType {
 
 public extension NSPasteboard.PasteboardType {
     static let purloryImageObject = NSPasteboard.PasteboardType(
-        UTType.purloryImageObject.identifier)
+        UTType.purloryImageObject.identifier
+    )
 }
 
 /// 페이스트보드에 실리는 이미지 객체 표현. 문서 소스(`ImageAttrs`)와 1:1이라
@@ -44,7 +45,7 @@ public struct PurloryImageObject: Codable, Equatable {
 
     public init?(data: Data) {
         guard let object = try? JSONDecoder().decode(PurloryImageObject.self, from: data),
-            object.version == PurloryImageObject.currentVersion
+              object.version == PurloryImageObject.currentVersion
         else { return nil }
         self = object
     }
@@ -53,7 +54,8 @@ public struct PurloryImageObject: Codable, Equatable {
     init(attrs: ImageAttrs) {
         self.init(
             src: attrs.src, alt: attrs.alt, title: attrs.title,
-            width: attrs.width, align: attrs.align)
+            width: attrs.width, align: attrs.align
+        )
     }
 
     public func encoded() -> Data? {

@@ -49,7 +49,7 @@ public struct GitHubOAuthConfiguration: Equatable, Sendable {
             explicit,
             environment[environmentClientIDKey],
             bundle.object(forInfoDictionaryKey: infoPlistClientIDKey) as? String,
-            defaults.string(forKey: userDefaultsClientIDKey),
+            defaults.string(forKey: userDefaultsClientIDKey)
         ]
         for candidate in candidates {
             if let trimmed = candidate?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty {
@@ -269,7 +269,7 @@ public struct GitHubRepositorySummary: Codable, Equatable, Sendable, Identifiabl
         htmlURL = try container.decodeIfPresent(URL.self, forKey: .htmlURL)
         let decodedBranch = try container.decodeIfPresent(String.self, forKey: .defaultBranch)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        defaultBranch = (decodedBranch?.isEmpty == false) ? decodedBranch! : "main"
+        defaultBranch = decodedBranch.flatMap { $0.isEmpty ? nil : $0 } ?? "main"
         isPrivate = try container.decodeIfPresent(Bool.self, forKey: .isPrivate) ?? false
         let permissions = try container.decodeIfPresent(Permissions.self, forKey: .permissions)
         canPush = permissions?.push == true
@@ -339,27 +339,27 @@ public enum GitHubOAuthError: Error, LocalizedError, Equatable, Sendable {
     public var errorDescription: String? {
         switch self {
         case .missingClientID:
-            return "GitHub OAuth Client ID가 설정되지 않았습니다. 앱 설정에서 Client ID를 입력하거나 고급 PAT 방식을 사용해 주세요."
+            "GitHub OAuth Client ID가 설정되지 않았습니다. 앱 설정에서 Client ID를 입력하거나 고급 PAT 방식을 사용해 주세요."
         case .invalidClientID:
-            return "올바른 GitHub OAuth Client ID가 아닙니다. 공백이나 특수문자 없이 정확한 Client ID를 입력해 주세요."
+            "올바른 GitHub OAuth Client ID가 아닙니다. 공백이나 특수문자 없이 정확한 Client ID를 입력해 주세요."
         case .authorizationDenied:
-            return "GitHub 권한 허용이 거부되었거나 필요한 저장소 권한이 없습니다."
+            "GitHub 권한 허용이 거부되었거나 필요한 저장소 권한이 없습니다."
         case .deviceCodeExpired:
-            return "인증 코드가 만료되었습니다. 다시 연결을 눌러 새 코드를 발급받아 주세요."
+            "인증 코드가 만료되었습니다. 다시 연결을 눌러 새 코드를 발급받아 주세요."
         case .deviceFlowDisabled:
-            return "이 GitHub OAuth 앱에서 Device Flow가 활성화되어 있지 않습니다. GitHub OAuth 앱 설정에서 ‘Enable Device Flow’를 켜 주세요."
+            "이 GitHub OAuth 앱에서 Device Flow가 활성화되어 있지 않습니다. GitHub OAuth 앱 설정에서 ‘Enable Device Flow’를 켜 주세요."
         case .badVerificationCode:
-            return "유효하지 않은 인증 코드입니다. 다시 연결을 시도해 주세요."
+            "유효하지 않은 인증 코드입니다. 다시 연결을 시도해 주세요."
         case .unauthorized:
-            return "GitHub 로그인 세션이 만료되었거나 유효하지 않습니다. 다시 로그인해 주세요."
+            "GitHub 로그인 세션이 만료되었거나 유효하지 않습니다. 다시 로그인해 주세요."
         case .repositoryAlreadyExists:
-            return "같은 이름의 GitHub 저장소가 이미 존재합니다. 다른 이름을 입력하거나 기존 저장소를 선택해 주세요."
+            "같은 이름의 GitHub 저장소가 이미 존재합니다. 다른 이름을 입력하거나 기존 저장소를 선택해 주세요."
         case .validationFailed(let message):
-            return message
+            message
         case .networkError(let message):
-            return "GitHub 연결 오류: \(message)"
+            "GitHub 연결 오류: \(message)"
         case .cancelled:
-            return "GitHub 인증이 취소되었습니다."
+            "GitHub 인증이 취소되었습니다."
         }
     }
 }
@@ -416,7 +416,7 @@ public struct GitHubOAuthClient: Sendable {
             throw mapped
         }
         switch response.statusCode {
-        case 200...299:
+        case 200 ... 299:
             break
         case 401:
             throw GitHubOAuthError.unauthorized
@@ -463,7 +463,7 @@ public struct GitHubOAuthClient: Sendable {
         let formBody = Data(Self.formURLEncoded([
             ("client_id", validatedClientID),
             ("device_code", trimmedDeviceCode),
-            ("grant_type", Self.deviceGrantType),
+            ("grant_type", Self.deviceGrantType)
         ]).utf8)
 
         while true {
@@ -497,7 +497,7 @@ public struct GitHubOAuthClient: Sendable {
             }
 
             switch response.statusCode {
-            case 200...299:
+            case 200 ... 299:
                 break
             case 401:
                 throw GitHubOAuthError.unauthorized
@@ -541,14 +541,19 @@ public struct GitHubOAuthClient: Sendable {
         try Task.checkCancellation()
         let token = try validatedAccessToken(accessToken)
         let clampedPerPage = min(max(1, perPage), 100)
-        var components = URLComponents(url: Self.userRepositoriesURL, resolvingAgainstBaseURL: false)!
+        guard var components = URLComponents(url: Self.userRepositoriesURL, resolvingAgainstBaseURL: false) else {
+            throw GitHubOAuthError.networkError("GitHub 저장소 목록 URL을 구성할 수 없습니다.")
+        }
         components.queryItems = [
             URLQueryItem(name: "affiliation", value: "owner,collaborator"),
             URLQueryItem(name: "sort", value: "updated"),
-            URLQueryItem(name: "per_page", value: String(clampedPerPage)),
+            URLQueryItem(name: "per_page", value: String(clampedPerPage))
         ]
+        guard let url = components.url else {
+            throw GitHubOAuthError.networkError("GitHub 저장소 목록 URL을 구성할 수 없습니다.")
+        }
 
-        let request = makeGitHubAPIRequest(url: components.url!, method: "GET", accessToken: token)
+        let request = makeGitHubAPIRequest(url: url, method: "GET", accessToken: token)
         let (data, response) = try await sendRequest(request)
         try validateRESTStatus(response.statusCode, data: data)
 
@@ -599,7 +604,10 @@ public struct GitHubOAuthClient: Sendable {
             throw GitHubOAuthError.networkError("생성된 GitHub 저장소 정보를 해석할 수 없습니다.")
         }
         // Newly created repositories belong to the authenticated user even when the 201 payload omits `permissions`.
-        let hasExplicitPermissions = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["permissions"] != nil
+        let hasExplicitPermissions = (try? JSONSerialization.jsonObject(with: data) as? [
+            String: Any
+        ])?["permissions"] !=
+            nil
         return hasExplicitPermissions ? decoded : decoded.withCanPush(true)
     }
 
@@ -636,7 +644,7 @@ public struct GitHubOAuthClient: Sendable {
             if isASCIIAlphaNum {
                 result.unicodeScalars.append(scalar)
                 lastWasDash = false
-            } else if !result.isEmpty && !lastWasDash {
+            } else if !result.isEmpty, !lastWasDash {
                 result.append("-")
                 lastWasDash = true
             }
@@ -671,6 +679,7 @@ public struct GitHubOAuthClient: Sendable {
             let message: String?
             let code: String?
         }
+
         let message: String?
         let errors: [Item]?
     }
@@ -712,7 +721,7 @@ public struct GitHubOAuthClient: Sendable {
 
     private func validateRESTStatus(_ statusCode: Int, data: Data) throws {
         switch statusCode {
-        case 200...299:
+        case 200 ... 299:
             return
         case 401:
             throw GitHubOAuthError.unauthorized

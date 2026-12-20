@@ -1,8 +1,8 @@
 import AppKit
-import XCTest
 @testable import PurloryCore
 @testable import PurloryDocumentEngine
 @testable import PurloryWorkspaceUI
+import XCTest
 
 /// Regression coverage for GitHub Issue #324:
 /// Unified multiline display math rendering, single rounded box & single badge,
@@ -91,10 +91,26 @@ final class MultilineMathUXTests: XCTestCase {
         let storage = try XCTUnwrap(view.textStorage)
 
         // Verify no inter-line 10pt+10pt paragraph spacing bloat inside the group.
-        let openStyle = try XCTUnwrap(storage.attribute(.paragraphStyle, at: paras[0].location, effectiveRange: nil) as? NSParagraphStyle)
-        let mid1Style = try XCTUnwrap(storage.attribute(.paragraphStyle, at: paras[1].location, effectiveRange: nil) as? NSParagraphStyle)
-        let mid2Style = try XCTUnwrap(storage.attribute(.paragraphStyle, at: paras[2].location, effectiveRange: nil) as? NSParagraphStyle)
-        let closeStyle = try XCTUnwrap(storage.attribute(.paragraphStyle, at: paras[3].location, effectiveRange: nil) as? NSParagraphStyle)
+        let openStyle = try XCTUnwrap(storage.attribute(
+            .paragraphStyle,
+            at: paras[0].location,
+            effectiveRange: nil
+        ) as? NSParagraphStyle)
+        let mid1Style = try XCTUnwrap(storage.attribute(
+            .paragraphStyle,
+            at: paras[1].location,
+            effectiveRange: nil
+        ) as? NSParagraphStyle)
+        let mid2Style = try XCTUnwrap(storage.attribute(
+            .paragraphStyle,
+            at: paras[2].location,
+            effectiveRange: nil
+        ) as? NSParagraphStyle)
+        let closeStyle = try XCTUnwrap(storage.attribute(
+            .paragraphStyle,
+            at: paras[3].location,
+            effectiveRange: nil
+        ) as? NSParagraphStyle)
 
         XCTAssertGreaterThan(openStyle.paragraphSpacingBefore, 0, "First line should keep outer top spacing")
         XCTAssertEqual(openStyle.paragraphSpacing, 0, "Opening line must not add inter-line bottom spacing")
@@ -105,12 +121,17 @@ final class MultilineMathUXTests: XCTestCase {
         XCTAssertEqual(closeStyle.paragraphSpacingBefore, 0, "Closing line must not add inter-line top spacing")
         XCTAssertGreaterThan(closeStyle.paragraphSpacing, 0, "Closing line should keep outer bottom spacing")
 
-        for idx in 0..<4 {
-            let style = try XCTUnwrap(storage.attribute(.paragraphStyle, at: paras[idx].location, effectiveRange: nil) as? NSParagraphStyle)
+        for idx in 0 ..< 4 {
+            let style = try XCTUnwrap(storage.attribute(
+                .paragraphStyle,
+                at: paras[idx].location,
+                effectiveRange: nil
+            ) as? NSParagraphStyle)
             XCTAssertEqual(style.lineSpacing, 0, "Collapsed math members must not inflate with body lineSpacing")
         }
 
-        // Verify total rendered height is compact (proportional to actual rendered image + padding, far below old ~238pt bloat).
+        // Verify total rendered height is compact (proportional to actual rendered image + padding, far below old
+        // ~238pt bloat).
         let render = try XCTUnwrap(view.mathRenders.first)
         XCTAssertEqual(render.range, groupRange)
         let expectedCoreHeight = view.displayHeight(of: render.image) + BlockTextView.mathBoxMargin * 2 + 4
@@ -146,14 +167,22 @@ final class MultilineMathUXTests: XCTestCase {
 
         let paras = paragraphRanges(in: view)
         let storage = try XCTUnwrap(view.textStorage)
-        for idx in 0..<3 {
-            let style = try XCTUnwrap(storage.attribute(.paragraphStyle, at: paras[idx].location, effectiveRange: nil) as? NSParagraphStyle)
+        for idx in 0 ..< 3 {
+            let style = try XCTUnwrap(storage.attribute(
+                .paragraphStyle,
+                at: paras[idx].location,
+                effectiveRange: nil
+            ) as? NSParagraphStyle)
             XCTAssertLessThan(
                 style.minimumLineHeight,
                 28,
                 "Collapsed single-equation 3-line group must not force a 28pt floor on every member"
             )
-            XCTAssertGreaterThan(style.maximumLineHeight, 0, "Collapsed members must cap line height to prevent natural font bloat")
+            XCTAssertGreaterThan(
+                style.maximumLineHeight,
+                0,
+                "Collapsed members must cap line height to prevent natural font bloat"
+            )
         }
 
         let groupRange = NSRange(location: paras[0].location, length: paras[2].upperBound - paras[0].location)
@@ -179,8 +208,12 @@ final class MultilineMathUXTests: XCTestCase {
 
         // Initially collapsed: rendered height overrides are active.
         XCTAssertEqual(view.mathRenders.count, 1)
-        for idx in 0..<4 {
-            let collapsedStyle = try XCTUnwrap(storage.attribute(.paragraphStyle, at: paras[idx].location, effectiveRange: nil) as? NSParagraphStyle)
+        for idx in 0 ..< 4 {
+            let collapsedStyle = try XCTUnwrap(storage.attribute(
+                .paragraphStyle,
+                at: paras[idx].location,
+                effectiveRange: nil
+            ) as? NSParagraphStyle)
             XCTAssertGreaterThan(collapsedStyle.minimumLineHeight, 0)
         }
 
@@ -191,16 +224,40 @@ final class MultilineMathUXTests: XCTestCase {
         ensureFullLayout(view)
 
         XCTAssertTrue(view.mathRenders.isEmpty, "Entering edit mode should reveal source lines")
-        for idx in 0..<4 {
-            let editStyle = try XCTUnwrap(storage.attribute(.paragraphStyle, at: paras[idx].location, effectiveRange: nil) as? NSParagraphStyle)
-            XCTAssertEqual(editStyle.minimumLineHeight, 0, "Entering edit mode must clear temporary rendered minimumLineHeight on member \(idx)")
-            XCTAssertEqual(editStyle.maximumLineHeight, 0, "Entering edit mode must clear temporary rendered maximumLineHeight on member \(idx)")
+        for idx in 0 ..< 4 {
+            let editStyle = try XCTUnwrap(storage.attribute(
+                .paragraphStyle,
+                at: paras[idx].location,
+                effectiveRange: nil
+            ) as? NSParagraphStyle)
+            XCTAssertEqual(
+                editStyle.minimumLineHeight,
+                0,
+                "Entering edit mode must clear temporary rendered minimumLineHeight on member \(idx)"
+            )
+            XCTAssertEqual(
+                editStyle.maximumLineHeight,
+                0,
+                "Entering edit mode must clear temporary rendered maximumLineHeight on member \(idx)"
+            )
             XCTAssertLessThanOrEqual(editStyle.lineSpacing, 5, "Edit-mode math lines should use compact line spacing")
         }
         // Interior lines must still have zero inter-line paragraph spacing in edit mode.
-        let editOpen = try XCTUnwrap(storage.attribute(.paragraphStyle, at: paras[0].location, effectiveRange: nil) as? NSParagraphStyle)
-        let editMid = try XCTUnwrap(storage.attribute(.paragraphStyle, at: paras[1].location, effectiveRange: nil) as? NSParagraphStyle)
-        let editClose = try XCTUnwrap(storage.attribute(.paragraphStyle, at: paras[3].location, effectiveRange: nil) as? NSParagraphStyle)
+        let editOpen = try XCTUnwrap(storage.attribute(
+            .paragraphStyle,
+            at: paras[0].location,
+            effectiveRange: nil
+        ) as? NSParagraphStyle)
+        let editMid = try XCTUnwrap(storage.attribute(
+            .paragraphStyle,
+            at: paras[1].location,
+            effectiveRange: nil
+        ) as? NSParagraphStyle)
+        let editClose = try XCTUnwrap(storage.attribute(
+            .paragraphStyle,
+            at: paras[3].location,
+            effectiveRange: nil
+        ) as? NSParagraphStyle)
         XCTAssertEqual(editOpen.paragraphSpacing, 0)
         XCTAssertEqual(editMid.paragraphSpacingBefore, 0)
         XCTAssertEqual(editMid.paragraphSpacing, 0)
@@ -212,8 +269,12 @@ final class MultilineMathUXTests: XCTestCase {
         ensureFullLayout(view)
 
         XCTAssertEqual(view.mathRenders.count, 1)
-        for idx in 0..<4 {
-            let recollapsed = try XCTUnwrap(storage.attribute(.paragraphStyle, at: paras[idx].location, effectiveRange: nil) as? NSParagraphStyle)
+        for idx in 0 ..< 4 {
+            let recollapsed = try XCTUnwrap(storage.attribute(
+                .paragraphStyle,
+                at: paras[idx].location,
+                effectiveRange: nil
+            ) as? NSParagraphStyle)
             XCTAssertGreaterThan(recollapsed.minimumLineHeight, 0)
             XCTAssertGreaterThan(recollapsed.maximumLineHeight, 0)
         }
@@ -240,7 +301,10 @@ final class MultilineMathUXTests: XCTestCase {
         view.presentMathPreview(source: "\na + b\nc + d\n", in: groupRange)
         ensureFullLayout(view)
 
-        let host = try XCTUnwrap(view.mediaState.mathPreviewHost, "Live preview host should be created while editing math")
+        let host = try XCTUnwrap(
+            view.mediaState.mathPreviewHost,
+            "Live preview host should be created while editing math"
+        )
         XCTAssertTrue(host.superview === view, "Live preview should be attached to the editor view")
         XCTAssertGreaterThan(host.frame.width, 20)
         XCTAssertGreaterThan(host.frame.height, 20)
@@ -249,7 +313,7 @@ final class MultilineMathUXTests: XCTestCase {
         let lm = try XCTUnwrap(view.layoutManager)
         let tc = try XCTUnwrap(view.textContainer)
         var sourceLinesRect = NSRect.null
-        for idx in 0..<4 {
+        for idx in 0 ..< 4 {
             let contentRange = NSRange(
                 location: paras[idx].location,
                 length: (view.paragraphContent(paras[idx]) as NSString).length
@@ -285,10 +349,21 @@ final class MultilineMathUXTests: XCTestCase {
         view.refreshRenderedBlocks()
         ensureFullLayout(view)
 
-        XCTAssertNil(view.mediaState.mathPreviewHost?.superview, "Preview should be dismissed after leaving math edit mode")
+        XCTAssertNil(
+            view.mediaState.mathPreviewHost?.superview,
+            "Preview should be dismissed after leaving math edit mode"
+        )
         let storage = try XCTUnwrap(view.textStorage)
-        let closeAfterDismiss = try XCTUnwrap(storage.attribute(.paragraphStyle, at: paras[3].location, effectiveRange: nil) as? NSParagraphStyle)
-        XCTAssertLessThanOrEqual(closeAfterDismiss.paragraphSpacing, 12, "Reserved preview slot spacing must be reclaimed on dismissal")
+        let closeAfterDismiss = try XCTUnwrap(storage.attribute(
+            .paragraphStyle,
+            at: paras[3].location,
+            effectiveRange: nil
+        ) as? NSParagraphStyle)
+        XCTAssertLessThanOrEqual(
+            closeAfterDismiss.paragraphSpacing,
+            12,
+            "Reserved preview slot spacing must be reclaimed on dismissal"
+        )
     }
 
     // MARK: 4. Unified single rounded box (continuous background across group, separated across adjacent groups)
@@ -316,8 +391,14 @@ final class MultilineMathUXTests: XCTestCase {
 
         let lm = try XCTUnwrap(view.layoutManager)
         let tc = try XCTUnwrap(view.textContainer)
-        let line0Glyphs = lm.glyphRange(forCharacterRange: NSRange(location: paras[0].location, length: 2), actualCharacterRange: nil)
-        let line1Glyphs = lm.glyphRange(forCharacterRange: NSRange(location: paras[1].location, length: 5), actualCharacterRange: nil)
+        let line0Glyphs = lm.glyphRange(
+            forCharacterRange: NSRange(location: paras[0].location, length: 2),
+            actualCharacterRange: nil
+        )
+        let line1Glyphs = lm.glyphRange(
+            forCharacterRange: NSRange(location: paras[1].location, length: 5),
+            actualCharacterRange: nil
+        )
         let line0Rect = lm.lineFragmentRect(forGlyphAt: line0Glyphs.location, effectiveRange: nil)
             .offsetBy(dx: view.textContainerOrigin.x, dy: view.textContainerOrigin.y)
         let line1Rect = lm.lineFragmentRect(forGlyphAt: line1Glyphs.location, effectiveRange: nil)
@@ -330,8 +411,16 @@ final class MultilineMathUXTests: XCTestCase {
         let endY = Int(round(line1Rect.midY))
         XCTAssertGreaterThan(endY, startY)
 
-        let expectedFill = try XCTUnwrap(bitmapColor(atViewPoint: NSPoint(x: sampleX, y: CGFloat(startY)), in: bitmap, view: view))
-        let canvasColor = try XCTUnwrap(bitmapColor(atViewPoint: NSPoint(x: sampleX, y: view.bounds.height - 10), in: bitmap, view: view))
+        let expectedFill = try XCTUnwrap(bitmapColor(
+            atViewPoint: NSPoint(x: sampleX, y: CGFloat(startY)),
+            in: bitmap,
+            view: view
+        ))
+        let canvasColor = try XCTUnwrap(bitmapColor(
+            atViewPoint: NSPoint(x: sampleX, y: view.bounds.height - 10),
+            in: bitmap,
+            view: view
+        ))
         // Sanity check that the math box background is visibly distinct from the blank canvas.
         let boxDelta = abs(expectedFill.redComponent - canvasColor.redComponent)
             + abs(expectedFill.greenComponent - canvasColor.greenComponent)
@@ -339,7 +428,7 @@ final class MultilineMathUXTests: XCTestCase {
         XCTAssertGreaterThan(boxDelta, 0.01, "Math edit box should fill with distinct background color")
 
         // Every point vertically between line 0 and line 1 inside the group must match the unified box fill (no gap!).
-        for y in startY...endY {
+        for y in startY ... endY {
             let px = try XCTUnwrap(bitmapColor(atViewPoint: NSPoint(x: sampleX, y: CGFloat(y)), in: bitmap, view: view))
             let diff = abs(px.redComponent - expectedFill.redComponent)
                 + abs(px.greenComponent - expectedFill.greenComponent)
@@ -372,7 +461,7 @@ final class MultilineMathUXTests: XCTestCase {
             #"\begin{cases}x & x > 0 \\ 0 & x \le 0\end{cases}"#,
             #"\begin{pmatrix}1 & 2 \\ 3 & 4\end{pmatrix}"#,
             "a + b \\\\\nc + d",
-            "\\frac{\n  a + b\n}{\n  c + d\n}",
+            "\\frac{\n  a + b\n}{\n  c + d\n}"
         ]
         for sample in explicitSamples {
             let rendered = MathRenderer.render(latex: sample, color: .black, fontSize: 18)
@@ -389,7 +478,11 @@ final class MultilineMathUXTests: XCTestCase {
         view.refreshRenderedBlocks()
 
         XCTAssertEqual(view.mathRenders.count, 1)
-        XCTAssertEqual(view.serialize(), rawMarkdown, "Render-only multiline normalization must never mutate Markdown source")
+        XCTAssertEqual(
+            view.serialize(),
+            rawMarkdown,
+            "Render-only multiline normalization must never mutate Markdown source"
+        )
     }
 
     func testMathVisualGroupsMergeContiguousMultilineBlockAndSeparateAdjacentOrStandaloneBlocks() throws {
@@ -402,7 +495,11 @@ final class MultilineMathUXTests: XCTestCase {
 
         let fullRange = NSRange(location: 0, length: storage.length)
         let groups = lm.mathVisualGroups(in: fullRange, storage: storage, view: view)
-        XCTAssertEqual(groups.count, 3, "Standalone single-line math + two back-to-back multiline groups must form 3 distinct visual boxes")
+        XCTAssertEqual(
+            groups.count,
+            3,
+            "Standalone single-line math + two back-to-back multiline groups must form 3 distinct visual boxes"
+        )
 
         // Group 0: standalone single-line `$$x^2$$`
         XCTAssertEqual(groups[0].range, paras[0])
@@ -421,7 +518,8 @@ final class MultilineMathUXTests: XCTestCase {
         XCTAssertEqual(groups[2].badgeParagraphLocation, paras[5].location)
         XCTAssertTrue(groups[2].isMultilineGroup)
 
-        // Partial glyph redraw anchored strictly on an interior `mid` line still resolves the full group and keeps badge on `open`.
+        // Partial glyph redraw anchored strictly on an interior `mid` line still resolves the full group and keeps
+        // badge on `open`.
         let midOnlyGroups = lm.mathVisualGroups(in: paras[2], storage: storage, view: view)
         let group1FromMid = try XCTUnwrap(midOnlyGroups.first { NSIntersectionRange($0.range, paras[2]).length > 0 })
         XCTAssertEqual(group1FromMid.range, group1Expected)
@@ -454,7 +552,7 @@ final class MultilineMathUXTests: XCTestCase {
             #"\begin{cases}x & x > 0 \\ 0 & x \le 0\end{cases}"#,
             #"\begin{pmatrix}1 & 2 \\ 3 & 4\end{pmatrix}"#,
             "a + b \\\\\nc + d",
-            "\\frac{\n  a + b\n}{\n  c + d\n}",
+            "\\frac{\n  a + b\n}{\n  c + d\n}"
         ]
         for sample in verbatimSamples {
             XCTAssertEqual(
@@ -556,10 +654,18 @@ final class MultilineMathUXTests: XCTestCase {
         let sampleX = view.textContainerOrigin.x + tc.lineFragmentPadding + 10
         let gapY = (group1Rect.maxY + group2Rect.minY) / 2
         let gapColor = try XCTUnwrap(bitmapColor(atViewPoint: NSPoint(x: sampleX, y: gapY), in: bitmap, view: view))
-        let canvasColor = try XCTUnwrap(bitmapColor(atViewPoint: NSPoint(x: sampleX, y: view.bounds.height - 10), in: bitmap, view: view))
+        let canvasColor = try XCTUnwrap(bitmapColor(
+            atViewPoint: NSPoint(x: sampleX, y: view.bounds.height - 10),
+            in: bitmap,
+            view: view
+        ))
         let diffFromCanvas = abs(gapColor.redComponent - canvasColor.redComponent)
             + abs(gapColor.greenComponent - canvasColor.greenComponent)
             + abs(gapColor.blueComponent - canvasColor.blueComponent)
-        XCTAssertLessThan(diffFromCanvas, 0.01, "Midpoint between two adjacent multiline math groups must be blank canvas, not merged box fill")
+        XCTAssertLessThan(
+            diffFromCanvas,
+            0.01,
+            "Midpoint between two adjacent multiline math groups must be blank canvas, not merged box fill"
+        )
     }
 }

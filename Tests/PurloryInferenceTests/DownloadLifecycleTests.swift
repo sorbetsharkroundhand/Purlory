@@ -1,14 +1,12 @@
-import XCTest
 @testable import PurloryFoundation
+import XCTest
 @_spi(Benchmark) @testable import PurloryInference
-
 
 /// 모델 다운로드 수명주기 회귀 (이슈 #46).
 ///
 /// 진행률 틱마다 태스크를 스폰·상태를 쓰던 옛 경로는 수 GB 다운로드 내내
 /// 누적됐다. coalescing 판정과 열/저전력 게이트를 값 수준에서 고정한다.
 final class DownloadLifecycleTests: XCTestCase {
-
     // MARK: - 진행률 coalescing
 
     /// 주입 가능한 시계 — 실제 대기 없이 경과를 만든다.
@@ -16,12 +14,15 @@ final class DownloadLifecycleTests: XCTestCase {
         private let lock = NSLock()
         private var value: ContinuousClock.Instant = .now
         var current: ContinuousClock.Instant {
-            lock.lock(); defer { lock.unlock() }
+            lock.lock()
+            defer { lock.unlock() }
             return value
         }
+
         func advance(_ duration: Duration) {
-            lock.lock(); defer { lock.unlock() }
-            value = value + duration
+            lock.lock()
+            defer { lock.unlock() }
+            value += duration
         }
     }
 
@@ -37,7 +38,7 @@ final class DownloadLifecycleTests: XCTestCase {
         clock.advance(.milliseconds(100))
         XCTAssertFalse(coalescer.shouldEmit(0.2))
 
-        clock.advance(.milliseconds(200))  // 누적 400ms ≥ 250ms
+        clock.advance(.milliseconds(200)) // 누적 400ms ≥ 250ms
         XCTAssertTrue(coalescer.shouldEmit(0.3), "간격이 지나면 다시 통과")
     }
 
@@ -56,18 +57,22 @@ final class DownloadLifecycleTests: XCTestCase {
     @MainActor
     func test심각한열상태에서는시작을보류한다() {
         XCTAssertNotNil(
-            ModelDownloadManager.startBlockReason(thermal: .serious, lowPower: false))
+            ModelDownloadManager.startBlockReason(thermal: .serious, lowPower: false)
+        )
         XCTAssertNotNil(
-            ModelDownloadManager.startBlockReason(thermal: .critical, lowPower: false))
+            ModelDownloadManager.startBlockReason(thermal: .critical, lowPower: false)
+        )
         XCTAssertNil(
             ModelDownloadManager.startBlockReason(thermal: .nominal, lowPower: false),
-            "정상 조건에선 시작을 막지 않는다")
+            "정상 조건에선 시작을 막지 않는다"
+        )
     }
 
     @MainActor
     func test저전력모드에서는시작을보류한다() {
         let reason = ModelDownloadManager.startBlockReason(
-            thermal: .nominal, lowPower: true)
+            thermal: .nominal, lowPower: true
+        )
         XCTAssertNotNil(reason)
         XCTAssertTrue(reason?.contains("저전력") ?? false, "이유를 사용자 언어로 알려야 재시도할 수 있다")
     }

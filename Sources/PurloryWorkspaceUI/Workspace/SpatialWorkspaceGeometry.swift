@@ -1,11 +1,11 @@
 import AppKit
 
-/// Top-left coordinates. Docked panes meet flush at 0pt gaps with 1pt hairline dividers.
+/// Top-left coordinates. Panes sit inside the rounded 24pt frame with 10pt tonal gaps.
 /// Minimum tile sizes expand the scrollable canvas, never discard tiles.
 struct SpatialWorkspaceGeometry {
     static let inset: CGFloat = 0
-    static let columnGap: CGFloat = 0
-    static let rowGap: CGFloat = 0
+    static let columnGap: CGFloat = 10
+    static let rowGap: CGFloat = 10
     static let topInset: CGFloat = 0
     static let bottomInset: CGFloat = 0
     static let dividerThickness: CGFloat = 1
@@ -21,8 +21,10 @@ struct SpatialWorkspaceGeometry {
         if layout.isSingleManuscript, let tile = layout.tiles.first {
             contentSize = CGSize(width: availableWidth, height: availableHeight)
             let paper = CGRect(origin: .zero, size: contentSize)
-            columns = [paper]; tiles = [tile: paper]
-            columnDividers = []; rowDividers = []
+            columns = [paper]
+            tiles = [tile: paper]
+            columnDividers = []
+            rowDividers = []
             return
         }
         let gapWidth = CGFloat(max(0, layout.columns.count - 1)) * Self.columnGap
@@ -37,7 +39,10 @@ struct SpatialWorkspaceGeometry {
             guard let minimumWeight = column.slots.map(\.weight).min(), minimumWeight > 0 else { return 0 }
             return 95 / CGFloat(minimumWeight) + CGFloat(max(0, column.slots.count - 1)) * Self.rowGap
         }.max() ?? 0
-        contentSize = CGSize(width: max(availableWidth, requiredWidth), height: max(availableHeight, requiredHeight + Self.topInset + Self.bottomInset))
+        contentSize = CGSize(
+            width: max(availableWidth, requiredWidth),
+            height: max(availableHeight, requiredHeight + Self.topInset + Self.bottomInset)
+        )
         let height = max(0, contentSize.height - Self.topInset - Self.bottomInset)
         var x = Self.inset
         for (index, column) in layout.columns.enumerated() {
@@ -56,7 +61,12 @@ struct SpatialWorkspaceGeometry {
                 y += slotHeight + Self.rowGap
             }
             if index + 1 < layout.columns.count {
-                columnDividers.append(CGRect(x: x + width, y: Self.topInset, width: Self.dividerThickness, height: height))
+                columnDividers.append(CGRect(
+                    x: x + width,
+                    y: Self.topInset,
+                    width: Self.dividerThickness,
+                    height: height
+                ))
             }
             x += width + Self.columnGap
         }
@@ -76,10 +86,23 @@ struct SpatialWorkspaceGeometry {
         guard CGRect(origin: .zero, size: contentSize).contains(point) else { return nil }
         if fromNavigator, let nav = tiles[.navigator], nav.contains(point) { return nil }
         if columns.isEmpty { return .end }
-        if let lastTarget, isWithinHysteresis(point: point, target: lastTarget, dragging: dragging, fromNavigator: fromNavigator, tabsInTile: tabsInTile, isSameSlot: isSameSlot) {
+        if let lastTarget, isWithinHysteresis(
+            point: point,
+            target: lastTarget,
+            dragging: dragging,
+            fromNavigator: fromNavigator,
+            tabsInTile: tabsInTile,
+            isSameSlot: isSameSlot
+        ) {
             return lastTarget
         }
-        return rawDropTarget(at: point, dragging: dragging, fromNavigator: fromNavigator, tabsInTile: tabsInTile, isSameSlot: isSameSlot)
+        return rawDropTarget(
+            at: point,
+            dragging: dragging,
+            fromNavigator: fromNavigator,
+            tabsInTile: tabsInTile,
+            isSameSlot: isSameSlot
+        )
     }
 
     private func rawDropTarget(
@@ -91,7 +114,8 @@ struct SpatialWorkspaceGeometry {
     ) -> SpatialDropTarget? {
         if point.x < Self.inset + 36 { return .start }
         if point.x > contentSize.width - Self.inset - 36 { return .end }
-        for (tile, rect) in tiles where tile != dragging && tile != .insertionPreview && !(fromNavigator && tile == .navigator) {
+        for (tile, rect) in tiles
+            where tile != dragging && tile != .insertionPreview && !(fromNavigator && tile == .navigator) {
             guard rect.contains(point), rect.width > 0, rect.height > 0 else { continue }
             let y = (point.y - rect.minY) / rect.height
             if y < 0.28 { return .above(tile) }
@@ -107,9 +131,15 @@ struct SpatialWorkspaceGeometry {
         // Check inter-column gaps for column split
         for (index, colRect) in columns.enumerated() where index + 1 < columns.count {
             let nextRect = columns[index + 1]
-            let gapRect = CGRect(x: colRect.maxX, y: colRect.minY, width: nextRect.minX - colRect.maxX, height: colRect.height)
+            let gapRect = CGRect(
+                x: colRect.maxX,
+                y: colRect.minY,
+                width: nextRect.minX - colRect.maxX,
+                height: colRect.height
+            )
             if gapRect.contains(point) {
-                if let anchor = tiles.first(where: { abs($0.value.minX - nextRect.minX) < 1 && $0.key != dragging })?.key {
+                if let anchor = tiles.first(where: { abs($0.value.minX - nextRect.minX) < 1 && $0.key != dragging })?
+                    .key {
                     return .before(anchor)
                 }
             }
@@ -144,7 +174,7 @@ struct SpatialWorkspaceGeometry {
                   rect.insetBy(dx: -m, dy: -m).contains(point) else { return false }
             let top = rect.minY + rect.height * 0.28 - m
             let bottom = rect.minY + rect.height * 0.72 + m
-            guard point.y >= top && point.y <= bottom else { return false }
+            guard point.y >= top, point.y <= bottom else { return false }
             if dragging.documentID != nil, tile.documentID != nil, !isSameSlot(tile) {
                 let splitBand = min(Self.outerSplitMargin, rect.width * 0.25)
                 return point.x <= rect.minX + splitBand + m
@@ -155,7 +185,7 @@ struct SpatialWorkspaceGeometry {
                   rect.insetBy(dx: -m, dy: -m).contains(point) else { return false }
             let top = rect.minY + rect.height * 0.28 - m
             let bottom = rect.minY + rect.height * 0.72 + m
-            guard point.y >= top && point.y <= bottom else { return false }
+            guard point.y >= top, point.y <= bottom else { return false }
             if dragging.documentID != nil, tile.documentID != nil, !isSameSlot(tile) {
                 let splitBand = min(Self.outerSplitMargin, rect.width * 0.25)
                 return point.x >= rect.maxX - splitBand - m

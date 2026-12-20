@@ -1,8 +1,8 @@
-@testable import PurloryIntelligence
 import Combine
-import XCTest
 @testable import PurloryCore
+@testable import PurloryIntelligence
 @testable import PurloryWorkspaceUI
+import XCTest
 
 final class OriginalNameAnchorPreparationTests: XCTestCase {
     @MainActor
@@ -11,7 +11,7 @@ final class OriginalNameAnchorPreparationTests: XCTestCase {
         let gate = AnchorBuildBarrier(started: started)
         let preparation = OriginalNameAnchorPreparation(delay: .zero, gate: { true }, build: { request, previous in
             let index = try OriginalNameAnchorIndex.make(body: request.body, documentID: request.documentID,
-                characters: request.characters, previous: previous)
+                                                         characters: request.characters, previous: previous)
             await gate.waitFirst()
             return index
         })
@@ -20,9 +20,12 @@ final class OriginalNameAnchorPreparationTests: XCTestCase {
         let card = CharacterCard(name: "유정")
         func prepare(_ project: WritingProjectID, _ generation: UInt64, _ text: String) {
             preparation.prepare(body: text, documentID: id.rawValue,
-                scope: .project(projectID: project, documentID: id),
-                runtimeIdentity: ProjectRuntimeIdentity(key: .init(projectID: project, documentID: id), generation: generation),
-                characters: [card])
+                                scope: .project(projectID: project, documentID: id),
+                                runtimeIdentity: ProjectRuntimeIdentity(
+                                    key: .init(projectID: project, documentID: id),
+                                    generation: generation
+                                ),
+                                characters: [card])
         }
         prepare(a, 1, "유정은 첫 열쇠를 받았다.\n유정은")
         await fulfillment(of: [started], timeout: 1)
@@ -39,7 +42,10 @@ final class OriginalNameAnchorPreparationTests: XCTestCase {
         await fulfillment(of: [stale], timeout: 0.1)
         XCTAssertEqual(preparation.runtimeIdentity?.generation, 3)
         let body = "유정은 새 열쇠를 받았다.\n유정은"
-        XCTAssertEqual(preparation.index?.latest(in: "유정은", startingAt: body.utf16.count - 3)?.evidence.quote, "유정은 새 열쇠를 받았다.")
+        XCTAssertEqual(
+            preparation.index?.latest(in: "유정은", startingAt: body.utf16.count - 3)?.evidence.quote,
+            "유정은 새 열쇠를 받았다."
+        )
         withExtendedLifetime((subscription, oldSubscription)) {}
     }
 
@@ -49,15 +55,15 @@ final class OriginalNameAnchorPreparationTests: XCTestCase {
         let gate = AnchorBuildBarrier(started: started)
         let preparation = OriginalNameAnchorPreparation(delay: .zero, gate: { true }, build: { request, previous in
             let index = try OriginalNameAnchorIndex.make(body: request.body, documentID: request.documentID,
-                characters: request.characters, previous: previous)
+                                                         characters: request.characters, previous: previous)
             await gate.waitFirst()
             return index
         })
         defer { preparation.shutdown() }
         let id = UUID()
         preparation.prepare(body: "유정은 열쇠를 받았다.\n유정은", documentID: id,
-            scope: .legacy(documentID: .init(rawValue: id)), runtimeIdentity: nil,
-            characters: [CharacterCard(name: "유정")])
+                            scope: .legacy(documentID: .init(rawValue: id)), runtimeIdentity: nil,
+                            characters: [CharacterCard(name: "유정")])
         await fulfillment(of: [started], timeout: 1)
         preparation.setForegroundBusy(true)
         await gate.release()
@@ -80,12 +86,16 @@ final class OriginalNameAnchorPreparationTests: XCTestCase {
         invoked.isInverted = true
         let preparation = OriginalNameAnchorPreparation(delay: .zero, gate: { false }, build: { request, _ in
             invoked.fulfill()
-            return try OriginalNameAnchorIndex.make(body: request.body, documentID: request.documentID, characters: request.characters)
+            return try OriginalNameAnchorIndex.make(
+                body: request.body,
+                documentID: request.documentID,
+                characters: request.characters
+            )
         })
         let id = UUID()
         preparation.prepare(body: "유정은 왔다.", documentID: id,
-            scope: .legacy(documentID: .init(rawValue: id)), runtimeIdentity: nil,
-            characters: [CharacterCard(name: "유정")])
+                            scope: .legacy(documentID: .init(rawValue: id)), runtimeIdentity: nil,
+                            characters: [CharacterCard(name: "유정")])
         preparation.setForegroundBusy(false)
         preparation.shutdown()
         await fulfillment(of: [invoked], timeout: 0.1)
@@ -98,7 +108,10 @@ private actor AnchorBuildBarrier {
     let started: XCTestExpectation
     var calls = 0
     var continuation: CheckedContinuation<Void, Never>?
-    init(started: XCTestExpectation) { self.started = started }
+    init(started: XCTestExpectation) {
+        self.started = started
+    }
+
     func waitFirst() async {
         calls += 1
         guard calls == 1 else { return }
@@ -107,5 +120,9 @@ private actor AnchorBuildBarrier {
             started.fulfill()
         }
     }
-    func release() { continuation?.resume(); continuation = nil }
+
+    func release() {
+        continuation?.resume()
+        continuation = nil
+    }
 }

@@ -1,46 +1,56 @@
-@testable import PurloryIntelligence
 import AppKit
-import XCTest
 @testable import PurloryCore
+@testable import PurloryIntelligence
 @testable import PurloryWorkspaceUI
+import XCTest
 
 @MainActor final class SpatialWorkspaceControllerTests: XCTestCase {
     func testWhisperTypingIgnoresSmallPointerMovement() {
         let model = SpatialWorkspaceController()
         model.noteTyping(at: CGPoint(x: 100, y: 100))
         XCTAssertTrue(model.whisperTyping)
-        model.notePointer(at: CGPoint(x: 148, y: 100)); XCTAssertTrue(model.whisperTyping)
-        model.notePointer(at: CGPoint(x: 149, y: 100)); XCTAssertFalse(model.whisperTyping)
+        model.notePointer(at: CGPoint(x: 148, y: 100))
+        XCTAssertTrue(model.whisperTyping)
+        model.notePointer(at: CGPoint(x: 149, y: 100))
+        XCTAssertFalse(model.whisperTyping)
     }
+
     func testDragThresholdAndCancellationRestoreTheExactOrigin() throws {
-        let defaults = UserDefaults(suiteName: UUID().uuidString)!
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: UUID().uuidString))
         let a = WritingDocumentID(), b = WritingDocumentID()
         let project = project([a, b])
         let model = SpatialWorkspaceController(defaults: defaults)
         model.configure(project: project, selected: a)
-        var split = model.layout; split.move(.document(b), to: .after(.document(a))); model.setLayout(split)
+        var split = model.layout
+        split.move(.document(b), to: .after(.document(a)))
+        model.setLayout(split)
         let original = model.layout
         let geometry = SpatialWorkspaceGeometry(layout: original, viewport: CGSize(width: 1200, height: 700))
         model.beginDrag(.document(a), at: CGPoint(x: 400, y: 30))
         model.updateDrag(to: CGPoint(x: 404, y: 30), geometry: geometry)
-        XCTAssertFalse(model.isDragging); XCTAssertEqual(model.layout, original)
+        XCTAssertFalse(model.isDragging)
+        XCTAssertEqual(model.layout, original)
         let destination = try XCTUnwrap(geometry.tiles[.document(b)])
         model.updateDrag(to: CGPoint(x: destination.midX, y: 600), geometry: geometry)
-        XCTAssertTrue(model.isDragging); XCTAssertTrue(model.layout.contains(.document(a)))
+        XCTAssertTrue(model.isDragging)
+        XCTAssertTrue(model.layout.contains(.document(a)))
         XCTAssertEqual(model.layout, original)
         XCTAssertEqual(model.presentationLayout, original)
         XCTAssertNotNil(model.previewTarget)
         model.cancelDrag()
-        XCTAssertFalse(model.isDragging); XCTAssertNil(model.previewTarget)
+        XCTAssertFalse(model.isDragging)
+        XCTAssertNil(model.previewTarget)
         XCTAssertEqual(model.layout, original)
     }
 
     func testDropCommitsOnceAndPreferencesStayProjectScoped() throws {
-        let defaults = UserDefaults(suiteName: UUID().uuidString)!
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: UUID().uuidString))
         let a = WritingDocumentID(), b = WritingDocumentID(), first = project([a, b])
         let model = SpatialWorkspaceController(defaults: defaults)
         model.configure(project: first, selected: a)
-        var split = model.layout; split.move(.document(b), to: .after(.document(a))); model.setLayout(split)
+        var split = model.layout
+        split.move(.document(b), to: .after(.document(a)))
+        model.setLayout(split)
         let geometry = SpatialWorkspaceGeometry(layout: model.layout, viewport: CGSize(width: 1200, height: 700))
         let target = try XCTUnwrap(geometry.tiles[.document(b)])
         model.beginDrag(.document(a), at: CGPoint(x: 400, y: 30))
@@ -50,7 +60,8 @@ import XCTest
         let afterDrop = SpatialWorkspaceController(defaults: defaults)
         afterDrop.configure(project: first, selected: a)
         XCTAssertEqual(afterDrop.layout, model.layout)
-        model.toggle(.characters); model.toggle(.margin)
+        model.toggle(.characters)
+        model.toggle(.margin)
         let saved = model.layout
         let reopened = SpatialWorkspaceController(defaults: defaults)
         reopened.configure(project: first, selected: a)
@@ -64,7 +75,7 @@ import XCTest
     }
 
     func testGroupFramesRemainInvariantDuringDrag() throws {
-        let defaults = UserDefaults(suiteName: UUID().uuidString)!
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: UUID().uuidString))
         let a = WritingDocumentID(), b = WritingDocumentID(), c = WritingDocumentID()
         let model = SpatialWorkspaceController(defaults: defaults)
         model.configure(project: project([a, b, c]), selected: a)
@@ -80,7 +91,12 @@ import XCTest
         let initialTiles = baseGeometry.tiles
 
         let startRect = try XCTUnwrap(baseGeometry.tiles[.document(a)])
-        model.beginDrag(.document(a), at: CGPoint(x: startRect.midX, y: startRect.minY + 16), initialFrame: startRect, baseGeometry: baseGeometry)
+        model.beginDrag(
+            .document(a),
+            at: CGPoint(x: startRect.midX, y: startRect.minY + 16),
+            initialFrame: startRect,
+            baseGeometry: baseGeometry
+        )
 
         let bRect = try XCTUnwrap(baseGeometry.tiles[.document(b)])
         let cRect = try XCTUnwrap(baseGeometry.tiles[.document(c)])
@@ -106,7 +122,7 @@ import XCTest
     }
 
     func testDropInGroupCenterMergesTileIntoGroup() throws {
-        let defaults = UserDefaults(suiteName: UUID().uuidString)!
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: UUID().uuidString))
         let a = WritingDocumentID(), b = WritingDocumentID()
         let model = SpatialWorkspaceController(defaults: defaults)
         model.configure(project: project([a, b]), selected: a)
@@ -119,18 +135,27 @@ import XCTest
         let sourceRect = try XCTUnwrap(geometry.tiles[.document(a)])
         let targetRect = try XCTUnwrap(geometry.tiles[.document(b)])
 
-        model.beginDrag(.document(a), at: CGPoint(x: sourceRect.midX, y: sourceRect.minY + 16), initialFrame: sourceRect, baseGeometry: geometry)
+        model.beginDrag(
+            .document(a),
+            at: CGPoint(x: sourceRect.midX, y: sourceRect.minY + 16),
+            initialFrame: sourceRect,
+            baseGeometry: geometry
+        )
         model.updateDrag(to: CGPoint(x: targetRect.midX, y: targetRect.midY), geometry: geometry)
         XCTAssertEqual(model.previewTarget, .tab(.document(b), index: 1))
         model.endDrag()
 
-        XCTAssertEqual(model.layout.columns.count, 2, "Dropping in the center of another document group must merge into its binder without splitting a column")
+        XCTAssertEqual(
+            model.layout.columns.count,
+            2,
+            "Dropping in the center of another document group must merge into its binder without splitting a column"
+        )
         XCTAssertEqual(model.layout.slot(containing: .document(b))?.tabs, [b, a])
         XCTAssertEqual(model.layout.slot(containing: .document(b))?.tile, .document(a))
     }
 
     func testDropTargetHysteresisPreventsBoundaryJitter() throws {
-        let defaults = UserDefaults(suiteName: UUID().uuidString)!
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: UUID().uuidString))
         let a = WritingDocumentID(), b = WritingDocumentID()
         let model = SpatialWorkspaceController(defaults: defaults)
         model.configure(project: project([a, b]), selected: a)
@@ -150,7 +175,11 @@ import XCTest
         // Jitter ±4pt across the 28% boundary; hysteresis (10pt) must keep the center merge target stable
         for offset: CGFloat in [-2, -4, 1, -3, 2, -4] {
             model.updateDrag(to: CGPoint(x: rect.midX, y: topBoundaryY + offset), geometry: geometry)
-            XCTAssertEqual(model.previewTarget, .tab(.document(b), index: 1), "Boundary jitter of \(offset)pt must not flip dropTarget")
+            XCTAssertEqual(
+                model.previewTarget,
+                .tab(.document(b), index: 1),
+                "Boundary jitter of \(offset)pt must not flip dropTarget"
+            )
         }
 
         // Moving well past hysteresis margin transitions cleanly to .above
@@ -160,14 +189,18 @@ import XCTest
         // Jitter ±4pt back toward center across the boundary keeps .above stable
         for offset: CGFloat in [2, 4, -1, 3, -2, 4] {
             model.updateDrag(to: CGPoint(x: rect.midX, y: topBoundaryY + offset), geometry: geometry)
-            XCTAssertEqual(model.previewTarget, .above(.document(b)), "Boundary jitter of +\(offset)pt must not flip from .above")
+            XCTAssertEqual(
+                model.previewTarget,
+                .above(.document(b)),
+                "Boundary jitter of +\(offset)pt must not flip from .above"
+            )
         }
         model.cancelDrag()
     }
 
     func testDragCancellationAndInvalidDropRestoresOriginalLayout() throws {
         let suite = UUID().uuidString
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let a = WritingDocumentID(), b = WritingDocumentID()
         let proj = project([a, b])
@@ -210,7 +243,7 @@ import XCTest
 
     func testLayoutCommitsOnlyOnDropConfirmation() throws {
         let suite = UUID().uuidString
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let a = WritingDocumentID(), b = WritingDocumentID()
         let proj = project([a, b])
@@ -262,6 +295,11 @@ import XCTest
 
     private func project(_ ids: [WritingDocumentID]) -> WritingProject {
         WritingProject(id: WritingProjectID(), title: "Spatial fixture", mode: .general,
-            documents: ids.map { WritingDocument(id: $0, title: $0.rawValue.uuidString, body: "fixture", kind: .manuscript) })
+                       documents: ids.map { WritingDocument(
+                           id: $0,
+                           title: $0.rawValue.uuidString,
+                           body: "fixture",
+                           kind: .manuscript
+                       ) })
     }
 }

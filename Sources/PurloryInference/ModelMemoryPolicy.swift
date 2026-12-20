@@ -4,24 +4,29 @@ import Metal
 public enum MemoryTier: Int, CaseIterable, Codable, Sendable {
     case gb8 = 8, gb16 = 16, gb24 = 24, gb32 = 32
 }
+
 public struct HardwareMemory: Sendable {
     public let physicalBytes: UInt64
     public let recommendedWorkingSetBytes: UInt64
     public let hasUnifiedMemory: Bool
     public init(physicalBytes: UInt64, recommendedWorkingSetBytes: UInt64, hasUnifiedMemory: Bool) {
-        self.physicalBytes = physicalBytes; self.recommendedWorkingSetBytes = recommendedWorkingSetBytes
+        self.physicalBytes = physicalBytes
+        self.recommendedWorkingSetBytes = recommendedWorkingSetBytes
         self.hasUnifiedMemory = hasUnifiedMemory
     }
+
     public var tier: MemoryTier? {
         guard hasUnifiedMemory, recommendedWorkingSetBytes > 0 else { return nil }
         return MemoryTier.allCases.last { UInt64($0.rawValue) * (1 << 30) <= physicalBytes }
     }
+
     /// #180's peak target: 60% of the smaller physical/Metal recommended working set.
     public var budgetBytes: UInt64? {
         guard tier != nil else { return nil }
         let bytes = min(physicalBytes, recommendedWorkingSetBytes)
         return bytes / 5 * 3 + bytes % 5 * 3 / 5
     }
+
     public static let current: HardwareMemory = {
         let device = MTLCreateSystemDefaultDevice()
         return .init(physicalBytes: ProcessInfo.processInfo.physicalMemory,
@@ -29,6 +34,7 @@ public struct HardwareMemory: Sendable {
                      hasUnifiedMemory: device?.hasUnifiedMemory ?? false)
     }()
 }
+
 public struct ModelReleaseEntry: Codable, Equatable, Sendable {
     public var id: String
     public var revision: String
@@ -36,11 +42,23 @@ public struct ModelReleaseEntry: Codable, Equatable, Sendable {
     public var tiers: Set<MemoryTier>
     public var defaultTiers: Set<MemoryTier>
     public var name: String
-    public init(id: String, revision: String, peakBytes: UInt64, tiers: Set<MemoryTier>, defaultTiers: Set<MemoryTier>, name: String) {
-        self.id = id; self.revision = revision; self.peakBytes = peakBytes
-        self.tiers = tiers; self.defaultTiers = defaultTiers; self.name = name
+    public init(
+        id: String,
+        revision: String,
+        peakBytes: UInt64,
+        tiers: Set<MemoryTier>,
+        defaultTiers: Set<MemoryTier>,
+        name: String
+    ) {
+        self.id = id
+        self.revision = revision
+        self.peakBytes = peakBytes
+        self.tiers = tiers
+        self.defaultTiers = defaultTiers
+        self.name = name
     }
 }
+
 public enum ModelMemoryError: LocalizedError, Equatable {
     case unsupportedHardware, unapproved, invalidCatalog, budgetExceeded
     public var errorDescription: String? {
@@ -53,6 +71,7 @@ public enum ModelMemoryError: LocalizedError, Equatable {
         return reason + " 원고 편집은 계속할 수 있습니다."
     }
 }
+
 public struct ModelMemoryPolicy: Sendable {
     public let hardware: HardwareMemory
     public let entries: [ModelReleaseEntry]
@@ -61,8 +80,10 @@ public struct ModelMemoryPolicy: Sendable {
     public static let approvedEntries: [ModelReleaseEntry] = []
     public static let current = ModelMemoryPolicy(hardware: .current, entries: approvedEntries)
     public init(hardware: HardwareMemory, entries: [ModelReleaseEntry]) {
-        self.hardware = hardware; self.entries = entries
+        self.hardware = hardware
+        self.entries = entries
     }
+
     public var availableEntries: [ModelReleaseEntry] {
         guard candidatePeakBytes == nil, validCatalog else { return [] }
         return entries.filter { entry in
@@ -70,14 +91,17 @@ public struct ModelMemoryPolicy: Sendable {
             return (try? requireLoad(manifest: manifest)) != nil
         }
     }
+
     public var defaultModelID: String? {
         guard let tier = hardware.tier else { return nil }
         return availableEntries.first { $0.defaultTiers.contains(tier) }?.id
     }
+
     public func requireLoad(manifest: ModelInstallManifest) throws {
         try manifest.validate()
         guard PinnedModelCatalog.manifest(for: manifest.id) == manifest else { throw ModelMemoryError.unapproved }
-        guard let tier = hardware.tier, let budget = hardware.budgetBytes else { throw ModelMemoryError.unsupportedHardware }
+        guard let tier = hardware.tier,
+              let budget = hardware.budgetBytes else { throw ModelMemoryError.unsupportedHardware }
         let peak: UInt64
         if let candidatePeakBytes {
             guard candidatePeakBytes >= weightBytes(manifest) else { throw ModelMemoryError.invalidCatalog }
@@ -90,12 +114,14 @@ public struct ModelMemoryPolicy: Sendable {
         }
         guard peak <= budget else { throw ModelMemoryError.budgetExceeded }
     }
+
     /// Explicit measurement intent; never makes a candidate a normal release option.
     public func evaluatingCandidates(peakBytes: UInt64) -> ModelMemoryPolicy {
         var policy = ModelMemoryPolicy(hardware: hardware, entries: [])
         policy.candidatePeakBytes = peakBytes
         return policy
     }
+
     private var validCatalog: Bool {
         var ids = Set<String>(), defaults = Set<MemoryTier>()
         for entry in entries {
@@ -108,6 +134,7 @@ public struct ModelMemoryPolicy: Sendable {
         }
         return true
     }
+
     private func weightBytes(_ manifest: ModelInstallManifest) -> UInt64 {
         // A lower bound only; approval must supply measured peak, never infer fit from file size.
         manifest.files.filter { $0.path.hasSuffix(".safetensors") }.reduce(0) { $0 + UInt64($1.size) }

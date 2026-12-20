@@ -1,6 +1,6 @@
-import Observation
-import Combine
 import AppKit
+import Combine
+import Observation
 import PurloryFoundation
 
 struct SpatialNavigatorDrop: Equatable {
@@ -19,20 +19,50 @@ struct WorkspaceEntityEvent: Equatable {
 @MainActor final class SpatialWorkspaceController {
     // Native consumers need synchronous value events before ownership changes.
     private let _entityEventsEvents = CurrentValueSubject<[WorkspaceEntityEvent], Never>([])
-    var entityEventsChanges: AnyPublisher<[WorkspaceEntityEvent], Never> { _entityEventsEvents.eraseToAnyPublisher() }
+    var entityEventsChanges: AnyPublisher<[WorkspaceEntityEvent], Never> {
+        _entityEventsEvents.eraseToAnyPublisher()
+    }
+
     private let _whisperTypingEvents = CurrentValueSubject<Bool, Never>(false)
-    var whisperTypingChanges: AnyPublisher<Bool, Never> { _whisperTypingEvents.eraseToAnyPublisher() }
+    var whisperTypingChanges: AnyPublisher<Bool, Never> {
+        _whisperTypingEvents.eraseToAnyPublisher()
+    }
+
     private let _isDraggingEvents = CurrentValueSubject<Bool, Never>(false)
-    var isDraggingChanges: AnyPublisher<Bool, Never> { _isDraggingEvents.eraseToAnyPublisher() }
+    var isDraggingChanges: AnyPublisher<Bool, Never> {
+        _isDraggingEvents.eraseToAnyPublisher()
+    }
+
     let presentationWillChange = PassthroughSubject<Void, Never>()
     let presentationDidChange = PassthroughSubject<Void, Never>()
 
-    private(set) var layout = SpatialWorkspaceLayout(documents: [], selected: nil) { willSet { presentationWillChange.send() } didSet { presentationDidChange.send() } }
-    private(set) var previewTarget: SpatialDropTarget? { willSet { presentationWillChange.send() } }
+    private(set) var layout = SpatialWorkspaceLayout(documents: [], selected: nil) {
+        willSet { presentationWillChange.send() } didSet { presentationDidChange.send() }
+    }
+
+    private(set) var previewTarget: SpatialDropTarget? {
+        willSet { presentationWillChange.send() }
+    }
+
     private(set) var pointer = CGPoint.zero
-    private(set) var isDragging = false { willSet { presentationWillChange.send(); _isDraggingEvents.send(newValue) } }
-    var typewriter = false { willSet { presentationWillChange.send() } didSet { persist(); presentationDidChange.send() } }
-    var focusDimming = false { willSet { presentationWillChange.send() } didSet { persist(); presentationDidChange.send() } }
+    private(set) var isDragging = false {
+        willSet { presentationWillChange.send()
+            _isDraggingEvents.send(newValue)
+        }
+    }
+
+    var typewriter = false {
+        willSet { presentationWillChange.send() } didSet { persist()
+            presentationDidChange.send()
+        }
+    }
+
+    var focusDimming = false {
+        willSet { presentationWillChange.send() } didSet { persist()
+            presentationDidChange.send()
+        }
+    }
+
     var whisperTyping = false {
         willSet {
             guard whisperTyping != newValue else { return }
@@ -40,66 +70,113 @@ struct WorkspaceEntityEvent: Equatable {
             _whisperTypingEvents.send(newValue)
         }
     }
-    var expandedItem: String? { willSet { presentationWillChange.send() } }
-    private(set) var selectedTile: WorkspaceTileID? { willSet { presentationWillChange.send() } }
-    private(set) var scriveningsScope: ScriveningsScope? { willSet { presentationWillChange.send() } didSet { presentationDidChange.send() } }
+
+    var expandedItem: String? {
+        willSet { presentationWillChange.send() }
+    }
+
+    private(set) var selectedTile: WorkspaceTileID? {
+        willSet { presentationWillChange.send() }
+    }
+
+    private(set) var scriveningsScope: ScriveningsScope? {
+        willSet { presentationWillChange.send() } didSet { presentationDidChange.send() }
+    }
+
     var pouchSection: WorkspacePouchSection? {
         willSet { presentationWillChange.send() }
         didSet { if pouchSection != nil { pouchOpenSequence &+= 1 } }
     }
+
     private(set) var pouchOpenSequence = 0
-    var searchRequest = WorkspaceSearchRequest() { willSet { presentationWillChange.send() } }
-    private(set) var revealSequence = 0 { willSet { presentationWillChange.send() } }
+    var searchRequest = WorkspaceSearchRequest() {
+        willSet { presentationWillChange.send() }
+    }
+
+    private(set) var revealSequence = 0 {
+        willSet { presentationWillChange.send() }
+    }
+
     private(set) var tileToReveal: WorkspaceTileID?
     @ObservationIgnored weak var canvas: SpatialWorkspaceCanvasView?
     @ObservationIgnored weak var pouchController: WorkspacePouchController?
     @ObservationIgnored weak var pouchAnchor: NSView?
+    @ObservationIgnored var syncRailPanel: (() -> Void)?
     private(set) var pouchContentHeight: CGFloat = 0
     func setPouchContentHeight(_ height: CGFloat, for tile: WorkspaceTileID?) {
         guard height.isFinite, height > 0, abs(pouchContentHeight - ceil(height)) > 0.5 else { return }
         pouchContentHeight = ceil(height)
         pouchGeometryDidChange?()
     }
+
     func seedPouchContentHeightIfNeeded(_ height: CGFloat) {
         guard pouchContentHeight == 0, height.isFinite, height > 0 else { return }
         pouchContentHeight = ceil(height)
     }
+
     @ObservationIgnored var pouchGeometryDidChange: (() -> Void)?
     @ObservationIgnored var dismissObject: ((WorkspaceTileID) -> Void)?
     @ObservationIgnored var onClose: ((WorkspaceTileID) -> Void)?
     @ObservationIgnored var advanceSearch: ((Int) -> Void)?
-    private func reveal(_ tile: WorkspaceTileID) { tileToReveal = tile; revealSequence += 1 }
+    private func reveal(_ tile: WorkspaceTileID) {
+        tileToReveal = tile
+        revealSequence += 1
+    }
 
     func selectTile(_ tile: WorkspaceTileID?) {
         guard selectedTile != tile else { return }
         selectedTile = tile
     }
+
     func openSearch(scope: WorkspaceSearchScope = .project, query: String? = nil) {
-        if !layout.contains(.search) { layout.toggle(.search); commit() }
+        if !layout.contains(.search) { layout.toggle(.search)
+            commit()
+        }
         selectTile(.search)
         searchRequest = .init(sequence: searchRequest.sequence + 1, scope: scope,
-            query: query, documentID: activeDocumentID)
+                              query: query, documentID: activeDocumentID)
         reveal(.search)
     }
+
     func openPouchTools() {
         whisperTyping = false
         pouchSection = .overview
     }
-    var navigatorDrop: SpatialNavigatorDrop? { willSet { if navigatorDrop != newValue { presentationWillChange.send() } } }
-    var resonatingTerm: String? { willSet { if resonatingTerm != newValue { presentationWillChange.send() } } }
+
+    var navigatorDrop: SpatialNavigatorDrop? {
+        willSet { if navigatorDrop != newValue { presentationWillChange.send() } }
+    }
+
+    var resonatingTerm: String? {
+        willSet { if resonatingTerm != newValue { presentationWillChange.send() } }
+    }
+
     var activeParagraph = ""
-    var entityTerms: [String] = [] { willSet { if entityTerms != newValue { presentationWillChange.send() } } }
-    var entityEvents: [WorkspaceEntityEvent] = [] { willSet { presentationWillChange.send(); _entityEventsEvents.send(newValue) } }
-    private(set) var toast: String? { willSet { presentationWillChange.send() } }
+    var entityTerms: [String] = [] {
+        willSet { if entityTerms != newValue { presentationWillChange.send() } }
+    }
+
+    var entityEvents: [WorkspaceEntityEvent] = [] {
+        willSet { presentationWillChange.send()
+            _entityEventsEvents.send(newValue)
+        }
+    }
+
+    private(set) var toast: String? {
+        willSet { presentationWillChange.send() }
+    }
+
     @ObservationIgnored private var toastTask: Task<Void, Never>?
     func showToast(_ message: String) {
-        toastTask?.cancel(); toast = message
+        toastTask?.cancel()
+        toast = message
         toastTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(2200))
             guard !Task.isCancelled else { return }
             self?.toast = nil
         }
     }
+
     private(set) var activeDocumentID: WritingDocumentID?
     private(set) var restoredPreference = false
     @ObservationIgnored private var whisperOrigin = CGPoint.zero
@@ -108,9 +185,11 @@ struct WorkspaceEntityEvent: Equatable {
         if !whisperTyping { whisperTyping = true }
         if pouchSection != nil { pouchSection = nil }
     }
+
     func notePointer(at point: CGPoint) {
-        if whisperTyping && hypot(point.x - whisperOrigin.x, point.y - whisperOrigin.y) > 48 { whisperTyping = false }
+        if whisperTyping, hypot(point.x - whisperOrigin.x, point.y - whisperOrigin.y) > 48 { whisperTyping = false }
     }
+
     @ObservationIgnored var onCommit: ((SpatialWorkspaceLayout) -> Void)?
     @ObservationIgnored var onTileReorder: ((SpatialWorkspaceLayout) -> Void)?
     @ObservationIgnored var onActivate: ((WritingDocumentID) -> Void)?
@@ -133,6 +212,7 @@ struct WorkspaceEntityEvent: Equatable {
         var lastTarget: SpatialDropTarget?
         var baseGeometrySnapshot: SpatialWorkspaceGeometry?
     }
+
     private struct Preference: Codable {
         var version = 1
         var layout: SpatialWorkspaceLayout
@@ -142,8 +222,10 @@ struct WorkspaceEntityEvent: Equatable {
 
     private(set) var undoStack: [SpatialWorkspaceLayout] = []
     private(set) var redoStack: [SpatialWorkspaceLayout] = []
-    var canUndoLayout: Bool { !undoStack.isEmpty }
-    var canRedoLayout: Bool { !redoStack.isEmpty }
+
+    var canRedoLayout: Bool {
+        !redoStack.isEmpty
+    }
 
     func undoLayout() {
         guard let previous = undoStack.popLast() else { return }
@@ -159,13 +241,34 @@ struct WorkspaceEntityEvent: Equatable {
         commit()
     }
 
-    init(defaults: UserDefaults = .standard) { self.defaults = defaults }
-    var draggedTile: WorkspaceTileID? { isDragging ? drag?.draggedTileID : nil }
-    var dragFromNavigator: Bool { drag?.fromNavigator == true }
-    var isTabDrop: Bool { if case .tab = previewTarget { true } else { false } }
-    var isDocumentListDrop: Bool { previewTarget == .documentList }
-    var retainedTiles: [WorkspaceTileID] { drag?.originLayout.allTiles ?? layout.allTiles }
-    var baseDragGeometry: SpatialWorkspaceGeometry? { drag?.baseGeometrySnapshot }
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+
+    var draggedTile: WorkspaceTileID? {
+        isDragging ? drag?.draggedTileID : nil
+    }
+
+    var dragFromNavigator: Bool {
+        drag?.fromNavigator == true
+    }
+
+    var isTabDrop: Bool {
+        if case .tab = previewTarget { true } else { false }
+    }
+
+    var isDocumentListDrop: Bool {
+        previewTarget == .documentList
+    }
+
+    var retainedTiles: [WorkspaceTileID] {
+        drag?.originLayout.allTiles ?? layout.allTiles
+    }
+
+    var baseDragGeometry: SpatialWorkspaceGeometry? {
+        drag?.baseGeometrySnapshot
+    }
+
     var presentationLayout: SpatialWorkspaceLayout {
         layout
     }
@@ -178,25 +281,40 @@ struct WorkspaceEntityEvent: Equatable {
         if nextDocuments != validDocuments { cancelDrag() }
         validDocuments = nextDocuments
         if projectID != project.id {
-            cancelDrag(); loading = true; projectID = project.id
-            undoStack.removeAll(); redoStack.removeAll()
-            selectedTile = nil; scriveningsScope = nil; pouchSection = nil; searchRequest = .init(); advanceSearch = nil
+            cancelDrag()
+            loading = true
+            projectID = project.id
+            undoStack.removeAll()
+            redoStack.removeAll()
+            selectedTile = nil
+            scriveningsScope = nil
+            pouchSection = nil
+            searchRequest = .init()
+            advanceSearch = nil
             if let data = self.defaults.data(forKey: preferenceKey),
                let saved = try? JSONDecoder().decode(Preference.self, from: data), saved.version == 1 {
-                layout = saved.layout; typewriter = saved.typewriter; focusDimming = saved.focusDimming
+                layout = saved.layout
+                typewriter = saved.typewriter
+                focusDimming = saved.focusDimming
                 restoredPreference = true
             } else {
                 restoredPreference = false
                 layout = SpatialWorkspaceLayout(documents: validDocuments, selected: selected,
-                    navigatorVisible: self.defaults.object(forKey: "purlory.sidebarVisible") as? Bool ?? true)
-                typewriter = false; focusDimming = false
+                                                navigatorVisible: self.defaults
+                                                    .object(forKey: "purlory.sidebarVisible") as? Bool ?? true)
+                typewriter = false
+                focusDimming = false
             }
-            whisperTyping = false; expandedItem = nil; toastTask?.cancel(); toast = nil
-            entityEvents = []; loading = false
+            whisperTyping = false
+            expandedItem = nil
+            toastTask?.cancel()
+            toast = nil
+            entityEvents = []
+            loading = false
         }
         guard !isDragging else { return }
         var normalized = layout
-        if scriveningsScope == nil && normalized.contains(.scrivenings) {
+        if scriveningsScope == nil, normalized.contains(.scrivenings) {
             normalized.closeScrivenings(restoring: selected ?? validDocuments.first)
         }
         normalized.normalize(validDocuments: validDocuments)
@@ -215,8 +333,11 @@ struct WorkspaceEntityEvent: Equatable {
             layout.closeScrivenings(restoring: id)
         }
         layout.openDocument(id, in: activeDocumentID)
-        activeDocumentID = id; selectTile(.document(id))
-        commit(); reveal(.document(id)); onActivate?(id)
+        activeDocumentID = id
+        selectTile(.document(id))
+        commit()
+        reveal(.document(id))
+        onActivate?(id)
     }
 
     func openScrivenings(_ scope: ScriveningsScope) {
@@ -255,37 +376,63 @@ struct WorkspaceEntityEvent: Equatable {
             commit()
         }
     }
-    func openAll() { cancelDrag(); layout.openAll(validDocuments); commit(); showToast("\(validDocuments.count)개 파일을 나란히 펼쳤습니다") }
+
+    func openAll() {
+        cancelDrag()
+        layout.openAll(validDocuments)
+        commit()
+        showToast("\(validDocuments.count)개 파일을 나란히 펼쳤습니다")
+    }
+
     func toggle(_ tile: WorkspaceTileID) {
         // Decode old layouts/commands, but never recreate the retired settings object.
-        if tile == .inspector { openPouchTools(); return }
-        cancelDrag(); layout.toggle(tile)
-        if layout.contains(tile) { selectTile(tile); reveal(tile) }
-        else if selectedTile == tile { selectTile(nil) }
+        if tile == .inspector { openPouchTools()
+            return
+        }
+        cancelDrag()
+        layout.toggle(tile)
+        if layout.contains(tile) { selectTile(tile)
+            reveal(tile)
+        } else if selectedTile == tile { selectTile(nil) }
         commit()
     }
+
     @discardableResult func close(_ tile: WorkspaceTileID) -> Bool {
         cancelDrag()
         guard layout.contains(tile) else { return false }
         let siblings = layout.slot(containing: tile)?.tabs ?? []
-        guard layout.close(tile) else { showToast("최소 1개의 원고는 열려 있어야 합니다"); return false }
+        guard layout.close(tile) else { showToast("최소 1개의 원고는 열려 있어야 합니다")
+            return false
+        }
         if selectedTile == tile { selectTile(nil) }
         if let closed = tile.documentID, activeDocumentID == closed {
             let next = siblings.compactMap { layout.slot(containing: .document($0))?.tile.documentID }.first
                 ?? layout.tiles.compactMap(\.documentID).first
             activeDocumentID = next
-            if let next { selectTile(.document(next)); onActivate?(next) }
+            if let next { selectTile(.document(next))
+                onActivate?(next)
+            }
         }
-        commit(); onClose?(tile); return true
+        commit()
+        onClose?(tile)
+        return true
     }
+
     func setLayout(_ value: SpatialWorkspaceLayout, persist: Bool = true) {
         layout = value
         if persist { commit() }
     }
 
-    func beginDrag(_ tile: WorkspaceTileID, at point: CGPoint, fromNavigator: Bool = false, initialFrame: CGRect? = nil, baseGeometry: SpatialWorkspaceGeometry? = nil) {
+    func beginDrag(
+        _ tile: WorkspaceTileID,
+        at point: CGPoint,
+        fromNavigator: Bool = false,
+        initialFrame: CGRect? = nil,
+        baseGeometry: SpatialWorkspaceGeometry? = nil
+    ) {
         cancelDrag()
-        if let id = tile.documentID { guard validDocuments.contains(id), fromNavigator || layout.contains(tile) else { return } }
+        if let id = tile
+            .documentID { guard validDocuments.contains(id), fromNavigator || layout.contains(tile) else { return } }
         else { guard layout.contains(tile) else { return } }
         let offset = initialFrame.map { CGPoint(x: point.x - $0.minX, y: point.y - $0.minY) } ?? .zero
         drag = DragSession(
@@ -346,25 +493,32 @@ struct WorkspaceEntityEvent: Equatable {
 
     func endDrag() {
         guard let drag else { return }
-        guard isDragging else { self.drag = nil; return }
+        guard isDragging else { self.drag = nil
+            return
+        }
         if drag.fromNavigator, let navigatorDrop {
             var order = validDocuments.filter { $0 != navigatorDrop.source }
             if let target = order.firstIndex(of: navigatorDrop.target) {
                 order.insert(navigatorDrop.source, at: target + (navigatorDrop.after ? 1 : 0))
-                validDocuments = order; layout = drag.originLayout
-                self.drag = nil; isDragging = false; previewTarget = nil; self.navigatorDrop = nil
-                persist(); onNavigationOrder?(order); return
+                validDocuments = order
+                layout = drag.originLayout
+                self.drag = nil
+                isDragging = false
+                previewTarget = nil
+                self.navigatorDrop = nil
+                persist()
+                onNavigationOrder?(order)
+                return
             }
         }
         // Only commit a valid activeDropTarget (or remembered tab drop if explicitly tested);
         // invalid regions or returning to the origin without a target restore the original layout.
-        let target: SpatialDropTarget?
-        if let active = previewTarget {
-            target = active
+        let target: SpatialDropTarget? = if let active = previewTarget {
+            active
         } else if case .tab = drag.lastTarget {
-            target = drag.lastTarget
+            drag.lastTarget
         } else {
-            target = nil
+            nil
         }
         if target == .documentList {
             cancelDrag()
@@ -381,19 +535,23 @@ struct WorkspaceEntityEvent: Equatable {
             }
         }
         let layoutChanged = nextLayout != drag.originLayout
-        let reordered: Bool
-        switch target {
-        case .tab, .none: reordered = false
-        default: reordered = layoutChanged
+        let reordered: Bool = switch target {
+        case .tab, .none: false
+        default: layoutChanged
         }
-        self.drag = nil; isDragging = false; previewTarget = nil; navigatorDrop = nil
+        self.drag = nil
+        isDragging = false
+        previewTarget = nil
+        navigatorDrop = nil
         if layoutChanged {
             undoStack.append(drag.originLayout)
             redoStack.removeAll()
             layout = nextLayout
             commit()
             if reordered { onTileReorder?(layout) }
-            if let id = drag.draggedTileID.documentID { activeDocumentID = id; onActivate?(id) }
+            if let id = drag.draggedTileID.documentID { activeDocumentID = id
+                onActivate?(id)
+            }
         } else {
             layout = drag.originLayout
         }
@@ -401,17 +559,33 @@ struct WorkspaceEntityEvent: Equatable {
 
     func cancelDrag() {
         if let drag, isDragging { layout = drag.originLayout }
-        drag = nil; isDragging = false; previewTarget = nil; navigatorDrop = nil
+        drag = nil
+        isDragging = false
+        previewTarget = nil
+        navigatorDrop = nil
     }
+
     func previewNavigator(_ drop: SpatialNavigatorDrop?) {
         if navigatorDrop != drop { navigatorDrop = drop }
         if drop != nil, previewTarget != nil { previewTarget = nil }
     }
-    func commit() { persist(); onCommit?(layout) }
-    private var preferenceKey: String { "purlory.spatial-workspace.\(projectID?.rawValue.uuidString ?? "none")" }
+
+    func commit() {
+        persist()
+        onCommit?(layout)
+    }
+
+    private var preferenceKey: String {
+        "purlory.spatial-workspace.\(projectID?.rawValue.uuidString ?? "none")"
+    }
+
     private func persist() {
         guard projectID != nil, !loading, !isDragging else { return }
-        if let data = try? JSONEncoder().encode(Preference(layout: layout, typewriter: typewriter, focusDimming: focusDimming)) {
+        if let data = try? JSONEncoder().encode(Preference(
+            layout: layout,
+            typewriter: typewriter,
+            focusDimming: focusDimming
+        )) {
             defaults.set(data, forKey: preferenceKey)
         }
     }

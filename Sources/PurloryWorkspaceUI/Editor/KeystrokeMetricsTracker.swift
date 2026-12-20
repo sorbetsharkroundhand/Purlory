@@ -1,7 +1,7 @@
 import Foundation
 
 /// Rolling-window local keystroke latency tracker publishing p95/max diagnostics every `publishStride` samples.
-struct KeystrokeMetricsTracker: Sendable {
+struct KeystrokeMetricsTracker {
     private let maxSamples: Int
     private let publishStride: Int
     private var handlerSamples: [Double] = []

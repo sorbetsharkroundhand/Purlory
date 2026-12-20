@@ -1,8 +1,8 @@
-import XCTest
-@testable import PurloryFoundation
 @testable import PurloryCore
+@testable import PurloryFoundation
 @testable import PurloryIntelligence
 @testable import PurloryWorkspaceUI
+import XCTest
 
 final class SourceIndexTests: XCTestCase {
     func testIndexedSearchMatchesLiteralOracleAcrossUnicodeAliasesScopesAndCursorBounds() async throws {
@@ -12,19 +12,56 @@ final class SourceIndexTests: XCTestCase {
         let documents = [
             "민준은 needle 앞에 있었다. CAFÉ cafe\u{301} Straße STRASSE ſame.\n",
             "# One\n## Here\n민준은 ‘NEEDLE’을 찾았다. 김민준과 함께. 🙂 가나다.\n## Later\nneedle은 나중.\n",
-            "가나다 가나다 needle. 따옴표 \"AND\" %_* 괄호 (abc).\n",
-        ].enumerated().map { WritingDocument(id: WritingDocumentID(), title: "Document \($0.offset)", body: $0.element, kind: .manuscript) }
+            "가나다 가나다 needle. 따옴표 \"AND\" %_* 괄호 (abc).\n"
+        ].enumerated().map { WritingDocument(
+            id: WritingDocumentID(),
+            title: "Document \($0.offset)",
+            body: $0.element,
+            kind: .manuscript
+        ) }
         var project = WritingProject(id: WritingProjectID(), title: "Unicode", mode: .fiction, documents: documents)
-        project.userData[WriterDocumentData.key(for: documents[1].id)] = try WriterDocumentData(documentID: documents[1].id,
-            characters: [CharacterCard(name: "민준은", aliases: "김민준")]).encoded()
+        project.userData[WriterDocumentData.key(for: documents[1].id)] = try WriterDocumentData(
+            documentID: documents[1].id,
+            characters: [CharacterCard(name: "민준은", aliases: "김민준")]
+        ).encoded()
         try await store.save(project)
         let index = ProjectSourceIndex(store: store), origin = documents[1].id
         let cursor = (documents[1].body as NSString).range(of: "## Later").location
-        for query in ["민준은", "김민준", "민준", "needle", "café", "cafe\u{301}", "STRASSE", "same", "가나다", "가나다", "🙂", "\"AND\"", "%_*", "(abc)"] {
+        for query in [
+            "민준은",
+            "김민준",
+            "민준",
+            "needle",
+            "café",
+            "cafe\u{301}",
+            "STRASSE",
+            "same",
+            "가나다",
+            "가나다",
+            "🙂",
+            "\"AND\"",
+            "%_*",
+            "(abc)"
+        ] {
             for scope in SourceSearchScope.allCases {
                 for purpose in [SourceSearchPurpose.inspection, .beforeCursor] {
-                    let oracle = try SourceSearch.results(query: query, in: project, origin: origin, cursor: cursor, scope: scope, purpose: purpose)
-                    let indexed = try await SourceSearch.results(query: query, in: project, origin: origin, cursor: cursor, scope: scope, purpose: purpose, index: index)
+                    let oracle = try SourceSearch.results(
+                        query: query,
+                        in: project,
+                        origin: origin,
+                        cursor: cursor,
+                        scope: scope,
+                        purpose: purpose
+                    )
+                    let indexed = try await SourceSearch.results(
+                        query: query,
+                        in: project,
+                        origin: origin,
+                        cursor: cursor,
+                        scope: scope,
+                        purpose: purpose,
+                        index: index
+                    )
                     XCTAssertEqual(indexed, oracle, "\(query), \(scope), \(purpose)")
                 }
             }
@@ -39,8 +76,11 @@ final class SourceIndexTests: XCTestCase {
         XCTAssertEqual(changed, 1)
         await index.setMemoryPressurePaused(true)
         let paused = try await SourceSearch.results(query: "needle", in: project, origin: origin,
-            cursor: cursor, scope: .project, index: index)
-        XCTAssertEqual(paused, try SourceSearch.results(query: "needle", in: project, origin: origin, cursor: cursor, scope: .project))
+                                                    cursor: cursor, scope: .project, index: index)
+        XCTAssertEqual(
+            paused,
+            try SourceSearch.results(query: "needle", in: project, origin: origin, cursor: cursor, scope: .project)
+        )
         await index.setMemoryPressurePaused(false)
         project.trashedDocumentIDs.insert(documents[2].id)
         let remaining = try await index.prepare(terms: ["needle"], in: project)
@@ -53,11 +93,30 @@ final class SourceIndexTests: XCTestCase {
         let root = try temporaryProjectRoot()
         defer { try? FileManager.default.removeItem(at: root) }
         let store = ProjectStore(root: root)
-        let document = WritingDocument(id: WritingDocumentID(), title: "Unsaved", body: "# Scene\nneedle and original evidence", kind: .manuscript)
-        let project = WritingProject(id: WritingProjectID(), title: "Not yet persisted", mode: .general, documents: [document])
-        let result = try await SourceSearch.results(query: "needle", in: project, origin: document.id, cursor: 0, scope: .project,
-            index: ProjectSourceIndex(store: store))
-        XCTAssertEqual(result, try SourceSearch.results(query: "needle", in: project, origin: document.id, cursor: 0, scope: .project))
+        let document = WritingDocument(
+            id: WritingDocumentID(),
+            title: "Unsaved",
+            body: "# Scene\nneedle and original evidence",
+            kind: .manuscript
+        )
+        let project = WritingProject(
+            id: WritingProjectID(),
+            title: "Not yet persisted",
+            mode: .general,
+            documents: [document]
+        )
+        let result = try await SourceSearch.results(
+            query: "needle",
+            in: project,
+            origin: document.id,
+            cursor: 0,
+            scope: .project,
+            index: ProjectSourceIndex(store: store)
+        )
+        XCTAssertEqual(
+            result,
+            try SourceSearch.results(query: "needle", in: project, origin: document.id, cursor: 0, scope: .project)
+        )
         XCTAssertEqual(result.count, 1)
     }
 
@@ -69,10 +128,18 @@ final class SourceIndexTests: XCTestCase {
         let index = ProjectSourceIndex(store: ProjectStore(root: root))
         let task = Task {
             withUnsafeCurrentTask { $0?.cancel() }
-            return try await SourceSearch.results(query: "needle", in: project, origin: document.id, cursor: 0, scope: .project, index: index)
+            return try await SourceSearch.results(
+                query: "needle",
+                in: project,
+                origin: document.id,
+                cursor: 0,
+                scope: .project,
+                index: index
+            )
         }
-        do { _ = try await task.value; XCTFail("Cancelled search published") }
-        catch { XCTAssertTrue(error is CancellationError) }
+        do { _ = try await task.value
+            XCTFail("Cancelled search published")
+        } catch { XCTAssertTrue(error is CancellationError) }
     }
 
     func testTrigramCandidatesIncludeExactKoreanSubstringsAndUnsavedChanges() async throws {

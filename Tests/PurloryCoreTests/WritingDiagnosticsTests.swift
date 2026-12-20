@@ -1,7 +1,7 @@
-@testable import PurloryIntelligence
-import XCTest
 @testable import PurloryCore
+@testable import PurloryIntelligence
 @testable import PurloryWorkspaceUI
+import XCTest
 
 private struct FixtureDiagnosticsProvider: WritingDiagnosticsProvider {
     let id: String
@@ -28,7 +28,8 @@ final class WritingDiagnosticsTests: XCTestCase {
             documentID: documentID,
             text: text,
             languageTag: "ko",
-            dirtyRange: WritingDiagnosticRange(location: 0, length: (text as NSString).length))
+            dirtyRange: WritingDiagnosticRange(location: 0, length: (text as NSString).length)
+        )
     }
 
     func testDiagnosticRangeUsesUTF16Coordinates() throws {
@@ -47,7 +48,8 @@ final class WritingDiagnosticsTests: XCTestCase {
             ignoredRuleIDs: ["ko.style.repeated-ending"],
             learnedWords: ["Purlory"],
             repetitionSensitivity: .high,
-            dialogueSensitivity: .low)
+            dialogueSensitivity: .low
+        )
 
         let data = try JSONEncoder().encode(profile)
         let decoded = try JSONDecoder().decode(WritingStyleProfile.self, from: data)
@@ -65,7 +67,8 @@ final class WritingDiagnosticsTests: XCTestCase {
             severity: .suggestion,
             range: WritingDiagnosticRange(location: 8, length: 2),
             message: "Repeated ending",
-            languageTag: "ko")
+            languageTag: "ko"
+        )
 
         let earlier = WritingDiagnostic(
             id: "earlier",
@@ -76,7 +79,8 @@ final class WritingDiagnosticsTests: XCTestCase {
             severity: .correctness,
             range: WritingDiagnosticRange(location: 2, length: 1),
             message: "Spacing",
-            languageTag: "ko")
+            languageTag: "ko"
+        )
 
         let ignored = WritingDiagnostic(
             id: "ignored",
@@ -87,13 +91,14 @@ final class WritingDiagnosticsTests: XCTestCase {
             severity: .suggestion,
             range: WritingDiagnosticRange(location: 1, length: 1),
             message: "Ignore me",
-            languageTag: "ko")
+            languageTag: "ko"
+        )
 
         let engine = WritingDiagnosticsEngine(providers: [
             FixtureDiagnosticsProvider(id: "p1", delayMilliseconds: 0) { _ in [duplicate] },
             FixtureDiagnosticsProvider(id: "p2", delayMilliseconds: 0) { _ in
                 [duplicate, earlier, ignored]
-            },
+            }
         ])
 
         var req = Self.request(text: "검사 범위를 충분히 포함하는 합성 문장")
@@ -122,15 +127,18 @@ final class WritingDiagnosticsTests: XCTestCase {
                     severity: .suggestion,
                     range: WritingDiagnosticRange(location: 0, length: 1),
                     message: request.text,
-                    languageTag: request.languageTag)
+                    languageTag: request.languageTag
+                )
             ]
         }
         let engine = WritingDiagnosticsEngine(providers: [provider])
 
         let firstRequest = Self.request(
-            text: "old", projectID: projectID, documentID: firstDocument)
+            text: "old", projectID: projectID, documentID: firstDocument
+        )
         let secondRequest = Self.request(
-            text: "new", projectID: projectID, documentID: secondDocument)
+            text: "new", projectID: projectID, documentID: secondDocument
+        )
 
         async let first = engine.analyze(firstRequest)
         try? await Task.sleep(for: .milliseconds(20))
@@ -143,14 +151,27 @@ final class WritingDiagnosticsTests: XCTestCase {
     }
 
     func testFailureOutcomeAndInvalidRangesNeverLookClean() async {
-        XCTAssertEqual(WritingDiagnosticRange(location: -1, length: 1).location, -1, "Keep invalid coordinates rejectable; never clamp them onto valid prose")
+        XCTAssertEqual(
+            WritingDiagnosticRange(location: -1, length: 1).location,
+            -1,
+            "Keep invalid coordinates rejectable; never clamp them onto valid prose"
+        )
         let engine = WritingDiagnosticsEngine(providers: [ThrowingDiagnosticsProvider()])
         let snapshot = await engine.analyze(Self.request())
         XCTAssertEqual(snapshot?.providerOutcomes.first?.status, .failed)
         XCTAssertTrue(snapshot?.diagnostics.isEmpty == true)
         let invalid = FixtureDiagnosticsProvider(id: "invalid", delayMilliseconds: 0) { _ in
-            var bad = WritingDiagnostic(id: "bad", ruleID: "bad", providerID: "invalid", category: .style, kind: .repeatedWord, severity: .suggestion,
-                                        range: .init(location: 0, length: 1), message: "Private text must not become a health error", languageTag: "ko")
+            var bad = WritingDiagnostic(
+                id: "bad",
+                ruleID: "bad",
+                providerID: "invalid",
+                category: .style,
+                kind: .repeatedWord,
+                severity: .suggestion,
+                range: .init(location: 0, length: 1),
+                message: "Private text must not become a health error",
+                languageTag: "ko"
+            )
             bad.relatedRanges = [.init(location: Int.max, length: 2)]
             return [bad]
         }
@@ -175,6 +196,8 @@ final class WritingDiagnosticsTests: XCTestCase {
 
 private struct ThrowingDiagnosticsProvider: WritingDiagnosticsProvider {
     let id = "failed"
-    struct Failure: Error { }
-    func analyze(_ request: WritingDiagnosticsRequest) async throws -> [WritingDiagnostic] { throw Failure() }
+    struct Failure: Error {}
+    func analyze(_ request: WritingDiagnosticsRequest) async throws -> [WritingDiagnostic] {
+        throw Failure()
+    }
 }

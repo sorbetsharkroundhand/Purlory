@@ -1,10 +1,10 @@
-import Observation
 import Combine
 import Foundation
-import SwiftUI
+import Observation
 import PurloryFoundation
 import PurloryInference
 import PurloryIntelligence
+import SwiftUI
 
 /// 고스트 텍스트 자동완성 오케스트레이터 (M3, PLAN §4·§5).
 ///
@@ -21,14 +21,24 @@ import PurloryIntelligence
 public final class CompletionController {
     // Native consumers need synchronous value events before ownership changes.
     private let _engineStateEvents = CurrentValueSubject<EngineState, Never>(.idle)
-    var engineStateChanges: AnyPublisher<EngineState, Never> { _engineStateEvents.eraseToAnyPublisher() }
-    private let _isPredictingEvents = CurrentValueSubject<Bool, Never>(false)
-    var isPredictingChanges: AnyPublisher<Bool, Never> { _isPredictingEvents.eraseToAnyPublisher() }
-    private let _isManagingModelEvents = CurrentValueSubject<Bool, Never>(false)
-    var isManagingModelChanges: AnyPublisher<Bool, Never> { _isManagingModelEvents.eraseToAnyPublisher() }
-    private let _isMemoryPressurePausedEvents = CurrentValueSubject<Bool, Never>(false)
-    var isMemoryPressurePausedChanges: AnyPublisher<Bool, Never> { _isMemoryPressurePausedEvents.eraseToAnyPublisher() }
+    var engineStateChanges: AnyPublisher<EngineState, Never> {
+        _engineStateEvents.eraseToAnyPublisher()
+    }
 
+    private let _isPredictingEvents = CurrentValueSubject<Bool, Never>(false)
+    var isPredictingChanges: AnyPublisher<Bool, Never> {
+        _isPredictingEvents.eraseToAnyPublisher()
+    }
+
+    private let _isManagingModelEvents = CurrentValueSubject<Bool, Never>(false)
+    var isManagingModelChanges: AnyPublisher<Bool, Never> {
+        _isManagingModelEvents.eraseToAnyPublisher()
+    }
+
+    private let _isMemoryPressurePausedEvents = CurrentValueSubject<Bool, Never>(false)
+    var isMemoryPressurePausedChanges: AnyPublisher<Bool, Never> {
+        _isMemoryPressurePausedEvents.eraseToAnyPublisher()
+    }
 
     /// 모델 준비 상태 — ContentView 상태 바 표시용 (M4).
     public enum EngineState: Equatable {
@@ -43,7 +53,10 @@ public final class CompletionController {
 
     /// 현재 고스트로 띄울 제안. nil이면 없음.
     public private(set) var suggestion: String?
-    public private(set) var engineState: EngineState = .idle { willSet { _engineStateEvents.send(newValue) } }
+    public private(set) var engineState: EngineState = .idle {
+        willSet { _engineStateEvents.send(newValue) }
+    }
+
     /// 최근 제안의 생성 지연(디바운스 제외) — 상태 바 표시용.
     public private(set) var lastLatency: TimeInterval?
     /// 최근 예측이 실제로 참고한 컨텍스트 (요구사항 §17 인스펙터) — 조립기가
@@ -95,8 +108,11 @@ public final class CompletionController {
         }
         noteDocumentSwitch(to: snapshot.identity)
     }
+
     /// 제안 요청이 예약·진행 중인가 — 툴바 칩의 "예측 중" 표시용 (에디터 v3).
-    public private(set) var isPredicting = false { willSet { _isPredictingEvents.send(newValue) } }
+    public private(set) var isPredicting = false {
+        willSet { _isPredictingEvents.send(newValue) }
+    }
 
     /// 고스트 렌더 뷰로의 직통 알림 — `PurloryTextView.Coordinator`가 연결한다.
     @ObservationIgnored public var suggestionDidChange: ((String?) -> Void)?
@@ -114,7 +130,9 @@ public final class CompletionController {
         public var typicalLength: Int
         public static let none = LongParagraphInfo(count: 0, maxLength: 0, typicalLength: 0)
         /// "보통 문단의 N배" — 0으로 나눔 방지, 최소 1배.
-        public var ratio: Int { typicalLength > 0 ? max(1, maxLength / typicalLength) : 0 }
+        public var ratio: Int {
+            typicalLength > 0 ? max(1, maxLength / typicalLength) : 0
+        }
     }
 
     /// 에디터가 배선하는 감지·실행 다리 (`knowledgeProvider`와 같은 패턴).
@@ -150,6 +168,7 @@ public final class CompletionController {
             }
         }
     }
+
     /// 이미 기록된 블록 해시 제공자 — 같은 대화를 다시 제안하지 않는다.
     @ObservationIgnored public var recordedConversationHashesProvider: (() -> Set<String>)?
 
@@ -169,16 +188,16 @@ public final class CompletionController {
             capturedIdentity: capturedIdentity,
             isStillValid: { [weak self] in
                 guard let self else { return false }
-                return self.onRecordConversation != nil
-                    && capturedIdentity == self.projectDocumentProvider?()?.identity
+                return onRecordConversation != nil
+                    && capturedIdentity == projectDocumentProvider?()?.identity
             },
             recordedHashes: { [weak self] in
                 self?.recordedConversationHashesProvider?() ?? []
             },
             onPublish: { [weak self] block in
                 guard let self else { return }
-                self.conversationSuggestion = block
-                self.conversationSuggestionDidChange?(block)
+                conversationSuggestion = block
+                conversationSuggestionDidChange?(block)
             }
         )
     }
@@ -203,7 +222,9 @@ public final class CompletionController {
         }
     }
 
-    public var hasConversationSuggestion: Bool { conversationSuggestion != nil }
+    public var hasConversationSuggestion: Bool {
+        conversationSuggestion != nil
+    }
 
     private func clearPublishedConversationSuggestion() {
         guard conversationSuggestion != nil else { return }
@@ -214,18 +235,25 @@ public final class CompletionController {
     public let settings: CompletionSettings
     private let engine: CompletionEngine
 
-    func makeWorkspaceAssistance(session: ProjectSession, requests: ProjectEditorRequests, margin: LivingMarginModel) -> WorkspaceAssistance {
-        let model = WorkspaceAssistance(session: session, requests: requests, margin: margin) { [weak self] system, user in
+    func makeWorkspaceAssistance(session: ProjectSession, requests: ProjectEditorRequests,
+                                 margin: LivingMarginModel) -> WorkspaceAssistance {
+        let model = WorkspaceAssistance(session: session, requests: requests,
+                                        margin: margin) { [weak self] system, user in
             let process = ProcessInfo.processInfo
-            guard let self, self.settings.authorization == .enabled, self.settings.autocompleteEnabled,
-                  self.engineState == .ready, !self.isMemoryPressurePaused, !self.isManagingModel,
+            guard let self, settings.authorization == .enabled, settings.autocompleteEnabled,
+                  engineState == .ready, !self.isMemoryPressurePaused, !self.isManagingModel,
                   !self.foregroundIsBusy, !process.isLowPowerModeEnabled,
                   process.thermalState != .serious, process.thermalState != .critical else {
                 throw CompletionEngine.ReadyInstructionError.modelUnavailable
             }
-            let engine = self.engine, parameters = self.settings.parameters
+            let engine = engine, parameters = settings.parameters
             return AskAnswerGeneration { emit in
-                try await engine.streamInstructionIfReady(system: system, user: user, parameters: parameters, onChunk: emit)
+                try await engine.streamInstructionIfReady(
+                    system: system,
+                    user: user,
+                    parameters: parameters,
+                    onChunk: emit
+                )
             }
         }
         model.observe(self)
@@ -238,24 +266,40 @@ public final class CompletionController {
         currentJudgeSupport?.shutdown()
         let support = ContinuityJudgeSupport(available: false) { [weak self] packet in
             let process = ProcessInfo.processInfo
-            guard let self, self.settings.authorization == .enabled, self.settings.autocompleteEnabled, self.engineState == .ready,
+            guard let self, settings.authorization == .enabled, settings.autocompleteEnabled, engineState == .ready,
                   !self.isMemoryPressurePaused, !self.isManagingModel, !process.isLowPowerModeEnabled,
-                  process.thermalState != .serious, process.thermalState != .critical else { throw CompletionEngine.ReadyInstructionError.modelUnavailable }
-            let engine = self.engine, parameters = self.settings.parameters, user = try packet.userMessage()
+                  process.thermalState != .serious,
+                  process.thermalState != .critical
+            else { throw CompletionEngine.ReadyInstructionError.modelUnavailable }
+            let engine = engine, parameters = settings.parameters, user = try packet.userMessage()
             return AskAnswerGeneration { emit in
-                try await engine.streamInstructionIfReady(system: JudgeEvidencePacket.systemMessage, user: user, parameters: parameters, onChunk: emit)
+                try await engine.streamInstructionIfReady(
+                    system: JudgeEvidencePacket.systemMessage,
+                    user: user,
+                    parameters: parameters,
+                    onChunk: emit
+                )
             }
         }
-        currentJudgeSupport = support; support.observe(self); return support
+        currentJudgeSupport = support
+        support.observe(self)
+        return support
     }
 
     func makeAskPurlorySupport() -> AskPurlorySupport {
         let support = AskPurlorySupport(available: false) { [weak self] packet, question in
-            guard let self, self.settings.authorization == .enabled, self.settings.autocompleteEnabled, self.engineState == .ready,
-                  !self.isMemoryPressurePaused, !self.isManagingModel else { throw CompletionEngine.ReadyInstructionError.modelUnavailable }
-            return try AskAnswerGeneration.local(engine: self.engine, packet: packet, question: question, parameters: self.settings.parameters)
+            guard let self, settings.authorization == .enabled, settings.autocompleteEnabled, engineState == .ready,
+                  !self.isMemoryPressurePaused,
+                  !self.isManagingModel else { throw CompletionEngine.ReadyInstructionError.modelUnavailable }
+            return try AskAnswerGeneration.local(
+                engine: engine,
+                packet: packet,
+                question: question,
+                parameters: settings.parameters
+            )
         }
-        support.observe(self); return support
+        support.observe(self)
+        return support
     }
 
     /// 앱 수명 동안의 컨트롤러 — 종료 훅(AppDelegate)이 접근하려고 둔다.
@@ -273,11 +317,12 @@ public final class CompletionController {
     func currentDocumentContext() -> DocumentContext? {
         if let projectDocumentProvider {
             guard let snapshot = projectDocumentProvider(),
-                let writer = try? writerReader.read(snapshot) else { return nil }
+                  let writer = try? writerReader.read(snapshot) else { return nil }
             return DocumentContext(
                 title: snapshot.title, kind: snapshot.mode == .fiction ? .novel : .journal,
                 genre: writer.genre, characters: writer.characters,
-                entryID: snapshot.identity.key.documentID.rawValue)
+                entryID: snapshot.identity.key.documentID.rawValue
+            )
         }
         return documentContextProvider?()
     }
@@ -291,8 +336,12 @@ public final class CompletionController {
     private final class ForegroundObserver {
         weak var owner: AnyObject?
         let handler: (Bool) -> Void
-        init(owner: AnyObject, handler: @escaping (Bool) -> Void) { self.owner = owner; self.handler = handler }
+        init(owner: AnyObject, handler: @escaping (Bool) -> Void) {
+            self.owner = owner
+            self.handler = handler
+        }
     }
+
     @ObservationIgnored private var foregroundObservers: [ObjectIdentifier: ForegroundObserver] = [:]
     @ObservationIgnored private var foregroundIsBusy = false
     func observeForegroundCompletion(owner: AnyObject, handler: @escaping (Bool) -> Void) {
@@ -300,6 +349,7 @@ public final class CompletionController {
         foregroundObservers[ObjectIdentifier(owner)] = ForegroundObserver(owner: owner, handler: handler)
         handler(foregroundIsBusy)
     }
+
     var isNovelDocumentMode: Bool {
         if let projectDocumentProvider {
             return projectDocumentProvider()?.mode == .fiction
@@ -316,8 +366,11 @@ public final class CompletionController {
         foregroundIsBusy = busy
         foregroundCompletionDidChange?(busy)
         foregroundObservers = foregroundObservers.filter { $0.value.owner != nil }
-        for observer in Array(foregroundObservers.values) { observer.handler(busy) }
+        for observer in Array(foregroundObservers.values) {
+            observer.handler(busy)
+        }
     }
+
     public var usesOriginalNameAnchors: Bool {
         !isMemoryPressurePaused && settings.authorization == .enabled && settings.autocompleteEnabled
             && settings.ghostContextMode == .rawWithNameAnchor
@@ -330,9 +383,10 @@ public final class CompletionController {
             ? settings.novelContextCharacters
             : settings.contextCharacters
         guard settings.ghostContextMode != .current, cachedCounter != nil,
-            cachedCounterModelID == settings.modelID else { return current }
-        return min(12_000, max(current, 8_000))
+              cachedCounterModelID == settings.modelID else { return current }
+        return min(12000, max(current, 8000))
     }
+
     @ObservationIgnored private var pendingTask: Task<Void, Never>?
     /// 편집/커서 이벤트마다 증가 — 뒤늦게 도착한 stale 응답을 버리는 기준.
     @ObservationIgnored private var generation = 0
@@ -399,10 +453,16 @@ public final class CompletionController {
         Self.current = self
     }
 
-    public private(set) var isManagingModel = false { willSet { _isManagingModelEvents.send(newValue) } }
+    public private(set) var isManagingModel = false {
+        willSet { _isManagingModelEvents.send(newValue) }
+    }
+
     public private(set) var modelOperationError: String?
     @ObservationIgnored private var preloadToken: UUID?
-    public private(set) var isMemoryPressurePaused = false { willSet { _isMemoryPressurePausedEvents.send(newValue) } }
+    public private(set) var isMemoryPressurePaused = false {
+        willSet { _isMemoryPressurePausedEvents.send(newValue) }
+    }
+
     public static let memoryPressureMessage = "메모리가 부족해 자동완성을 쉬고 있어요. 원고 편집은 계속할 수 있습니다. 여유가 생기면 다시 시도해 주세요."
     @ObservationIgnored private var pressurePriorFailure: (state: EngineState, modelID: String)?
 
@@ -416,16 +476,21 @@ public final class CompletionController {
                 pressurePriorFailure = (engineState, modelID)
             } else { pressurePriorFailure = nil }
             preloadToken = nil
-            preloadTask?.cancel(); preloadTask = nil
+            preloadTask?.cancel()
+            preloadTask = nil
             shutdown()
             conversationCoordinator.cancelTask()
             lastContextReport = nil
-            cachedCounter = nil; cachedCounterModelID = nil
+            cachedCounter = nil
+            cachedCounterModelID = nil
             engineState = .failed(Self.memoryPressureMessage)
         } else {
             if let prior = pressurePriorFailure, prior.modelID == settings.modelID {
-                engineState = prior.state; failedModelID = prior.modelID
-            } else { engineState = .idle; failedModelID = nil }
+                engineState = prior.state
+                failedModelID = prior.modelID
+            } else { engineState = .idle
+                failedModelID = nil
+            }
             pressurePriorFailure = nil
         }
         contextConfigurationDidChange?()
@@ -437,7 +502,8 @@ public final class CompletionController {
 
     public func removeModel(_ id: String, store: ModelInstallationStore = .shared) async throws {
         guard !isMemoryPressurePaused, !isManagingModel else { throw ModelInstallError.busy }
-        isManagingModel = true; modelOperationError = nil
+        isManagingModel = true
+        modelOperationError = nil
         defer { isManagingModel = false }
         let active = settings.modelID == id, resume = settings.autocompleteEnabled
         do {
@@ -447,17 +513,26 @@ public final class CompletionController {
             if active { settings.modelID = "" }
             isManagingModel = false
             if !active, resume { setAutocompleteEnabled(true) }
-        } catch { modelOperationError = error.localizedDescription; throw error }
+        } catch { modelOperationError = error.localizedDescription
+            throw error
+        }
     }
+
     public func replaceModel(with id: String) async throws {
         guard let manifest = PinnedModelCatalog.manifest(for: id) else { throw ModelInstallError.metadata }
         try ModelMemoryPolicy.current.requireLoad(manifest: manifest)
         try await replaceModel(manifest: manifest, store: .shared, download: ModelDownloadManager.transfer)
     }
+
     /// The public entry point validates release policy before this owned-install handoff.
-    func replaceModel(manifest: ModelInstallManifest, store: ModelInstallationStore, download: @escaping ModelInstallationStore.Download) async throws {
+    func replaceModel(
+        manifest: ModelInstallManifest,
+        store: ModelInstallationStore,
+        download: @escaping ModelInstallationStore.Download
+    ) async throws {
         guard !isMemoryPressurePaused, !isManagingModel else { throw ModelInstallError.busy }
-        isManagingModel = true; modelOperationError = nil
+        isManagingModel = true
+        modelOperationError = nil
         defer { isManagingModel = false }
         let previous = settings.modelID, resume = settings.autocompleteEnabled
         do {
@@ -468,14 +543,23 @@ public final class CompletionController {
             settings.modelID = manifest.id
             isManagingModel = false
             if resume { setAutocompleteEnabled(true) }
-        } catch { modelOperationError = error.localizedDescription; throw error }
+        } catch { modelOperationError = error.localizedDescription
+            throw error
+        }
     }
+
     private func suspendModelWork() async throws {
         let previous = preloadTask
-        preloadToken = nil; previous?.cancel(); preloadTask = nil
+        preloadToken = nil
+        previous?.cancel()
+        preloadTask = nil
         setAutocompleteEnabled(false)
-        shutdown(); lastContextReport = nil
-        cachedCounter = nil; cachedCounterModelID = nil; failedModelID = nil; engineState = .idle
+        shutdown()
+        lastContextReport = nil
+        cachedCounter = nil
+        cachedCounterModelID = nil
+        failedModelID = nil
+        engineState = .idle
         if let previous { await previous.value }
         try await engine.unload()
     }
@@ -485,7 +569,8 @@ public final class CompletionController {
     /// 앱 시작 시 모델을 미리 로드해 모델 상주(PLAN §9-2)로 첫 제안 지연을 지킨다.
     /// 설정에서 자동완성을 명시적으로 허용한 뒤에만 모델을 로드한다.
     public func preloadEngine() {
-        guard !isMemoryPressurePaused, !isManagingModel, settings.authorization == .enabled, settings.autocompleteEnabled else { return }
+        guard !isMemoryPressurePaused, !isManagingModel, settings.authorization == .enabled,
+              settings.autocompleteEnabled else { return }
         switch engineState {
         case .idle, .failed: break
         default: return
@@ -513,7 +598,8 @@ public final class CompletionController {
             } catch is CancellationError {
                 // 모델 교체·스위치 OFF로 이 로드가 취소됨 — 상태는 요청자가 정리한다.
             } catch {
-                guard self.preloadToken == token, !self.isManagingModel, self.settings.autocompleteEnabled else { return }
+                guard self.preloadToken == token, !self.isManagingModel,
+                      self.settings.autocompleteEnabled else { return }
                 self.markEngineFailed(error, modelID: parameters.modelID)
             }
         }
@@ -618,6 +704,7 @@ public final class CompletionController {
         rememberTokenCounter(counter, for: modelID)
         return counter
     }
+
     func rememberTokenCounter(_ counter: TokenCounter?, for modelID: String) {
         guard !isMemoryPressurePaused, modelID == settings.modelID else { return }
         cachedCounter = counter
@@ -654,7 +741,7 @@ public final class CompletionController {
             // 제안을 다 소진했다 — 아래 일반 경로로 다음 제안을 예약한다.
         }
 
-        invalidate()  // 편집 즉시 고스트 제거 + in-flight 취소 (PLAN §5)
+        invalidate() // 편집 즉시 고스트 제거 + in-flight 취소 (PLAN §5)
 
         // 대화 기록 제안 — 입력이 이어지면 닫고(같은 내용 재질문 금지), 유휴 뒤
         // 다시 감지한다 (요구사항 §20 "일반 문자 입력: 제안을 닫고 정상 입력 계속").
@@ -665,14 +752,14 @@ public final class CompletionController {
         }
 
         guard !isMemoryPressurePaused, settings.authorization == .enabled,
-            settings.autocompleteEnabled
-        else { return }  // 명시적 허용 전이거나 마스터 스위치 꺼짐
-        guard !isComposing else { return }  // 한글 IME 조합 중 — 트리거 금지 (PLAN §2)
+              settings.autocompleteEnabled
+        else { return } // 명시적 허용 전이거나 마스터 스위치 꺼짐
+        guard !isComposing else { return } // 한글 IME 조합 중 — 트리거 금지 (PLAN §2)
         guard caretAtParagraphEnd else { return }
         // 같은 모델로 실패했으면 재시도 폭주 방지. 모델을 바꿨으면 다시 허용.
         if case .failed = engineState, settings.modelID == failedModelID { return }
         let trimmed = prefix.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.count >= 2 else { return }  // 컨텍스트가 너무 빈약하면 스킵
+        guard trimmed.count >= 2 else { return } // 컨텍스트가 너무 빈약하면 스킵
 
         let expected = generation
         let parameters = settings.parameters
@@ -685,8 +772,8 @@ public final class CompletionController {
             guard !Task.isCancelled, let self else { return }
             // "예측 중" 표시는 디바운스가 끝난 실제 생성 개시에만 켠다 —
             // 타이핑 중 ModelChip 애니메이션이 진동하지 않게 (이슈 #51).
-            if !self.isPredicting { self.isPredicting = true }
-            await self.runCompletion(
+            if !isPredicting { isPredicting = true }
+            await runCompletion(
                 prefix: prefix,
                 caretLocation: caretLocation,
                 parameters: parameters,
@@ -709,16 +796,17 @@ public final class CompletionController {
         // 대화 제안 — 커서가 블록을 떠나면 조용히 닫는다 (기억하지 않는다:
         // 돌아와 이어 쓰면 다시 제안될 수 있다).
         if let block = conversationSuggestion,
-            caretLocation < block.utf16Range.lowerBound
-                || caretLocation > block.utf16Range.upperBound + 2
-        {
+           caretLocation < block.utf16Range.lowerBound
+           || caretLocation > block.utf16Range.upperBound + 2 {
             dismissConversationSuggestion(remember: false)
         }
     }
 
     // MARK: - 수락 / 거부
 
-    public var hasSuggestion: Bool { suggestion != nil }
+    public var hasSuggestion: Bool {
+        suggestion != nil
+    }
 
     /// `Tab` 수락 — 뷰가 본문에 삽입할 텍스트를 반환. 제안이 없으면 nil.
     public func acceptSuggestion() -> String? {
@@ -867,8 +955,8 @@ public final class CompletionController {
         // 조립기가 현행 문자 상수를 쓴다 (동작 불변).
         let counter = await tokenCounter(for: parameters.modelID)
         guard expected == generation,
-            capturedIdentity == projectDocumentProvider?()?.identity,
-            !Task.isCancelled
+              capturedIdentity == projectDocumentProvider?()?.identity,
+              !Task.isCancelled
         else { return }
         var (prompt, report) = ContextAssembler.assembleWithReport(
             prefix: prefix,
@@ -903,22 +991,26 @@ public final class CompletionController {
         }()
         let requestModelID = parameters.modelID
         do {
-            let completion = try await engine.complete(prompt: prompt, parameters: parameters, pinnedPrefix: report.fixedPrefix) {
+            let completion = try await engine.complete(
+                prompt: prompt,
+                parameters: parameters,
+                pinnedPrefix: report.fixedPrefix
+            ) {
                 fraction in
                 Task { @MainActor [weak self] in
                     self?.noteLoadProgress(fraction, modelID: requestModelID, expectedGeneration: expected)
                 }
             }
             guard expected == generation,
-                capturedIdentity == projectDocumentProvider?()?.identity
+                  capturedIdentity == projectDocumentProvider?()?.identity
             else { return }
             publishCompletion(completion, caretLocation: caretLocation, mode: mode,
-                contextMode: parameters.ghostContextMode, modelID: parameters.modelID)
+                              contextMode: parameters.ghostContextMode, modelID: parameters.modelID)
         } catch is CancellationError {
             // 새 입력으로 취소됨 — 정상 흐름.
         } catch {
             guard expected == generation,
-                capturedIdentity == projectDocumentProvider?()?.identity
+                  capturedIdentity == projectDocumentProvider?()?.identity
             else { return }
             markEngineFailed(error, modelID: parameters.modelID)
         }
@@ -937,11 +1029,13 @@ public final class CompletionController {
         suggestionAnchor = caretLocation
         currentSuggestionMode = mode
         currentOpportunity = AcceptanceMetrics.Opportunity(mode: mode, contextMode: contextMode,
-            latencyMs: Int(completion.totalTime * 1000),
-            firstChunkMs: completion.timeToFirstChunk.map { Int($0 * 1000) }, modelID: modelID)
+                                                           latencyMs: Int(completion.totalTime * 1000),
+                                                           firstChunkMs: completion.timeToFirstChunk
+                                                               .map { Int($0 * 1000) }, modelID: modelID)
         logSuggestion(.shown)
         suggestionDidChange?(completion.text)
     }
+
     private func logSuggestion(_ event: AcceptanceMetrics.Event) {
         if let currentOpportunity {
             AcceptanceMetrics.log(event, opportunity: currentOpportunity, storageLocation: metricsStorageLocation)

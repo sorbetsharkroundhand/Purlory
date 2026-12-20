@@ -1,11 +1,11 @@
 import AppKit
+import PurloryDocumentEngine
+import PurloryFoundation
+import PurloryIntelligence
+import PurloryStorage
 import SwiftMath
 import SwiftUI
 import UniformTypeIdentifiers
-import PurloryFoundation
-import PurloryStorage
-import PurloryDocumentEngine
-import PurloryIntelligence
 
 /// Presentation policy supplied by the workspace; storage stays independent of writing modes.
 public enum EditorProseLayout: Sendable {
@@ -42,8 +42,9 @@ public enum EditorMetrics {
     public static func sideInset(forWidth width: CGFloat) -> CGFloat {
         max(minSideInset, (width - maxContentWidth) / 2)
     }
+
     static func workspaceSideInset(forWidth width: CGFloat, windowWidth: CGFloat) -> CGFloat {
-        max(windowWidth < 640 ? 28 : 48, (width - 680) / 2)
+        max(windowWidth < 640 ? 28 : 48, (width - 620) / 2)
     }
 }
 
@@ -100,8 +101,8 @@ public struct PurloryBlockEditor: NSViewRepresentable {
         isActiveEditor: Bool = true,
         onEditorActivation: ((NSTextView) -> Void)? = nil
     ) {
-        self._text = text
-        self.sourceBinding = source
+        _text = text
+        sourceBinding = source
         self.currentSource = currentSource
         self.controller = controller
         self.theme = theme
@@ -133,22 +134,28 @@ public struct PurloryBlockEditor: NSViewRepresentable {
         layoutManager.allowsNonContiguousLayout = true
         storage.addLayoutManager(layoutManager)
         let container = NSTextContainer(
-            containerSize: NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
+            containerSize: NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude)
+        )
         container.widthTracksTextView = true
         layoutManager.addTextContainer(container)
 
         let textView = BlockTextView(frame: .zero, textContainer: container)
-        if case .project = documentIdentity { textView.documentUndoManager = UndoManager(); textView.editorialWorkspaceStyle = true }
+        if case .project = documentIdentity { textView.documentUndoManager = UndoManager()
+            textView.editorialWorkspaceStyle = true
+        }
         textView.automaticallyFocusOnAttachment = isActiveEditor
         textView.writingDocumentIdentity = documentIdentity
-        textView.setAccessibilityIdentifier(isActiveEditor ? "purlory.editor" : "purlory.editor.\(documentIdentity.documentID.rawValue.uuidString)")
+        textView
+            .setAccessibilityIdentifier(isActiveEditor ? "purlory.editor" :
+                "purlory.editor.\(documentIdentity.documentID.rawValue.uuidString)")
         // 편집 범위를 알아야 수식·이미지 마커 검사를 증분으로 할 수 있다
         // (전체 문자열 검색은 30만 자에서 16.9ms — docs/editor-perf.md).
         storage.delegate = textView
         textView.minSize = NSSize(width: 0, height: 0)
         textView.maxSize = NSSize(
             width: CGFloat.greatestFiniteMagnitude,
-            height: CGFloat.greatestFiniteMagnitude)
+            height: CGFloat.greatestFiniteMagnitude
+        )
         textView.isVerticallyResizable = true
         textView.isHorizontallyResizable = false
         textView.autoresizingMask = [.width]
@@ -171,7 +178,8 @@ public struct PurloryBlockEditor: NSViewRepresentable {
         textView.isIncrementalSearchingEnabled = true
         // 이미지 파일 드롭 수락 — NSTextView 기본 타입에 이미지 타입을 더한다.
         textView.registerForDraggedTypes(
-            textView.registeredDraggedTypes + [.fileURL, .png, .tiff])
+            textView.registeredDraggedTypes + [.fileURL, .png, .tiff]
+        )
 
         textView.isAutomaticQuoteSubstitutionEnabled = false
         textView.isAutomaticDashSubstitutionEnabled = false
@@ -206,8 +214,8 @@ public struct PurloryBlockEditor: NSViewRepresentable {
         scrollView.automaticallyAdjustsContentInsets = false
 
         if let persisted = context.coordinator.restorePosition(
-            for: documentIdentity, body: textView.string, in: positionStore)
-        {
+            for: documentIdentity, body: textView.string, in: positionStore
+        ) {
             textView.restoreWritingPosition(persisted)
             scrollView.initialPositionReveal = (documentIdentity, textView.selectedRange())
         }
@@ -249,7 +257,9 @@ public struct PurloryBlockEditor: NSViewRepresentable {
         guard let textView = scrollView.documentView as? BlockTextView else { return }
         let activationChanged = context.coordinator.parent.isActiveEditor != isActiveEditor
         let documentChanged = documentIdentity != context.coordinator.loadedDocumentIdentity
-        textView.setAccessibilityIdentifier(isActiveEditor ? "purlory.editor" : "purlory.editor.\(documentIdentity.documentID.rawValue.uuidString)")
+        textView
+            .setAccessibilityIdentifier(isActiveEditor ? "purlory.editor" :
+                "purlory.editor.\(documentIdentity.documentID.rawValue.uuidString)")
         if !documentChanged {
             textView.writingDocumentIdentity = documentIdentity
         }
@@ -275,7 +285,9 @@ public struct PurloryBlockEditor: NSViewRepresentable {
         configureActivation(textView, coordinator: context.coordinator)
         if activationChanged {
             if isActiveEditor { context.coordinator.attach(to: textView) }
-            else { textView.ghostText = nil; textView.showConversationPrompt(nil) }
+            else { textView.ghostText = nil
+                textView.showConversationPrompt(nil)
+            }
         }
 
         // Coalesce presentation changes into a single restyle pass, skipped when a document
@@ -313,17 +325,18 @@ public struct PurloryBlockEditor: NSViewRepresentable {
         }
         // 저널이 바뀌면(전환) 직전 저널의 커서 위치를 저장해 둔다 — 아직 옛 내용을
         // 보여주는 지금 selectedRange가 옛 커서다 (M6).
-            if documentChanged, let previous = context.coordinator.loadedDocumentIdentity {
-                if textView.hasMarkedText() { textView.unmarkText() }
-                context.coordinator.selectionByDocument[previous] = textView.selectedRange()
-                // 재실행 후 복원용 영속 기록 (#36) — IME 조합 중은 스냅샷이 nil을
-                // 돌려 저장하지 않는다 (완료 조건 4).
-                if let snapshot = textView.writingPositionSnapshot() {
-                    context.coordinator.recordPosition(
-                        snapshot, for: previous,
-                        in: positionStore)
-                }
+        if documentChanged, let previous = context.coordinator.loadedDocumentIdentity {
+            if textView.hasMarkedText() { textView.unmarkText() }
+            context.coordinator.selectionByDocument[previous] = textView.selectedRange()
+            // 재실행 후 복원용 영속 기록 (#36) — IME 조합 중은 스냅샷이 nil을
+            // 돌려 저장하지 않는다 (완료 조건 4).
+            if let snapshot = textView.writingPositionSnapshot() {
+                context.coordinator.recordPosition(
+                    snapshot, for: previous,
+                    in: positionStore
+                )
             }
+        }
         // 외부(저널 전환·로드)에서 본문이 바뀐 경우에만 다시 파싱한다.
         // serialize() 재비교가 아니라 "마지막 동기화 텍스트"와 비교한다 —
         // 직렬화 왕복의 미세한 비대칭이 렌더 → reload → publish → 렌더의
@@ -343,7 +356,8 @@ public struct PurloryBlockEditor: NSViewRepresentable {
             _ = textView.prepareForDocumentTransition(
                 from: context.coordinator.loadedDocumentIdentity,
                 to: documentIdentity,
-                markdown: incomingText)
+                markdown: incomingText
+            )
             context.coordinator.lastSyncedText = incomingText
             context.coordinator.lastSyncedSource = incomingSource
             // 다시 찾은 저널이면 마지막으로 있던 위치로 커서·스크롤을 복원한다.
@@ -354,8 +368,8 @@ public struct PurloryBlockEditor: NSViewRepresentable {
                 textView.restoreSelection(to: saved)
             } else if let persisted = context.coordinator.restorePosition(
                 for: documentIdentity, body: textView.string,
-                in: positionStore)
-            {
+                in: positionStore
+            ) {
                 textView.restoreWritingPosition(persisted)
             }
         } else if sourceChanged {
@@ -388,15 +402,15 @@ public struct PurloryBlockEditor: NSViewRepresentable {
             let requestedEpoch = context.coordinator.callbackEpoch
             DispatchQueue.main.async { [weak textView, weak coordinator = context.coordinator] in
                 guard coordinator?.ownsCallback(requestedIdentity, epoch: requestedEpoch) == true,
-                    let textView, let window = textView.window
+                      let textView, let window = textView.window
                 else { return }
                 window.makeFirstResponder(textView)
             }
         }
         // 검색 결과 클릭 — reload·레이아웃이 끝난 다음 틱에 매치 위치로 이동·표시.
         if let jump = context.coordinator.consumeSearchJump(
-            searchJump, for: documentIdentity)
-        {
+            searchJump, for: documentIdentity
+        ) {
             let requestedIdentity = documentIdentity
             let requestedEpoch = context.coordinator.callbackEpoch
             DispatchQueue.main.async { [weak textView, weak coordinator = context.coordinator] in
@@ -478,7 +492,8 @@ public struct PurloryBlockEditor: NSViewRepresentable {
         func applyWorkspaceSource(_ body: String, to editor: BlockTextView) {
             isDocumentTransitioning = true
             lastRecordedPositionState = nil
-            editor.load(markdown: body); lastSyncedText = body
+            editor.load(markdown: body)
+            lastSyncedText = body
             lastSyncedSource = parent.readCurrentSource()
             isDocumentTransitioning = false
         }
@@ -518,17 +533,19 @@ public struct PurloryBlockEditor: NSViewRepresentable {
                 else { return }
                 textView?.showConversationPrompt(
                     block.map { NSRange(location: $0.utf16Range.lowerBound,
-                                        length: $0.utf16Range.count) })
+                                        length: $0.utf16Range.count) }
+                )
             }
             // 긴 문단 감지·나누기 다리 (docs/editor-paragraph-split.md).
             parent.controller?.detectLongParagraphs = { [weak self, weak textView] in
                 guard self?.ownsCallback(attachedIdentity, epoch: attachedEpoch) == true,
-                    let textView
+                      let textView
                 else { return .none }
                 let (count, maxLen) = textView.oversizedProseParagraphs()
                 return .init(
                     count: count, maxLength: maxLen,
-                    typicalLength: textView.typicalProseParagraphLength())
+                    typicalLength: textView.typicalProseParagraphLength()
+                )
             }
             parent.controller?.splitLongParagraphs = { [weak self, weak textView] in
                 guard self?.ownsCallback(attachedIdentity, epoch: attachedEpoch) == true
@@ -545,7 +562,7 @@ public struct PurloryBlockEditor: NSViewRepresentable {
 
         public func textDidChange(_ notification: Notification) {
             guard !isDocumentTransitioning,
-                let textView = notification.object as? BlockTextView
+                  let textView = notification.object as? BlockTextView
             else { return }
             // Hangul IME defense: never serialize, update bindings, or run projection during active marked text.
             if textView.hasMarkedText() {
@@ -592,7 +609,8 @@ public struct PurloryBlockEditor: NSViewRepresentable {
                 recordPosition(
                     snapshot,
                     for: positionIdentity,
-                    in: parent.positionStore)
+                    in: parent.positionStore
+                )
                 if !snapshot.marked {
                     lastRecordedPositionState = (
                         identity: positionIdentity,
@@ -626,14 +644,16 @@ public struct PurloryBlockEditor: NSViewRepresentable {
                     before: snapshot.before,
                     after: snapshot.after,
                     for: key,
-                    marked: snapshot.marked)
+                    marked: snapshot.marked
+                )
             case .legacy(let id):
                 store.record(
                     entryID: id,
                     location: snapshot.location,
                     before: snapshot.before,
                     after: snapshot.after,
-                    marked: snapshot.marked)
+                    marked: snapshot.marked
+                )
             }
         }
 
@@ -647,13 +667,14 @@ public struct PurloryBlockEditor: NSViewRepresentable {
                 return store.restore(in: body, for: key)
             case .legacy(let id):
                 guard let position = store.position(for: id),
-                    let location = store.resolve(for: id, in: body)
+                      let location = store.resolve(for: id, in: body)
                 else { return nil }
                 return WritingPositionStore.Position(
                     location: location,
                     selectionLength: position.selectionLength,
                     before: position.before,
-                    after: position.after)
+                    after: position.after
+                )
             }
         }
 
@@ -662,7 +683,7 @@ public struct PurloryBlockEditor: NSViewRepresentable {
 
         public func textViewDidChangeSelection(_ notification: Notification) {
             guard !isDocumentTransitioning,
-                let textView = notification.object as? BlockTextView
+                  let textView = notification.object as? BlockTextView
             else { return }
             let isUndoingOrRedoing = textView.undoManager?.isUndoing == true
                 || textView.undoManager?.isRedoing == true
@@ -672,19 +693,21 @@ public struct PurloryBlockEditor: NSViewRepresentable {
             if (textView.layoutManager as? PurloryLayoutManager)?.processingStorageEdit == true
                 || textView.activeTextChangeDepth > 0
                 || textView.activePasteDepth > 0
-                || isUndoingOrRedoing
-            {
+                || isUndoingOrRedoing {
                 if isUndoingOrRedoing { deferredSelectionFromUndoRedo = true }
                 guard !selectionRefreshPending else { return }
                 selectionRefreshPending = true
                 DispatchQueue.main.async { [weak self, weak textView] in
                     guard let self else { return }
-                    self.selectionRefreshPending = false
+                    selectionRefreshPending = false
                     guard let textView, textView.window != nil else {
-                        self.deferredSelectionFromUndoRedo = false
+                        deferredSelectionFromUndoRedo = false
                         return
                     }
-                    self.textViewDidChangeSelection(Notification(name: NSTextView.didChangeSelectionNotification, object: textView))
+                    textViewDidChangeSelection(Notification(
+                        name: NSTextView.didChangeSelectionNotification,
+                        object: textView
+                    ))
                 }
                 return
             }
@@ -710,7 +733,8 @@ public struct PurloryBlockEditor: NSViewRepresentable {
                 if !alreadyRecorded, let snapshot = textView.writingPositionSnapshot(), !snapshot.marked {
                     recordPosition(
                         snapshot, for: identity,
-                        in: parent.positionStore)
+                        in: parent.positionStore
+                    )
                     lastRecordedPositionState = (
                         identity: identity,
                         generation: currentGeneration,
@@ -746,7 +770,7 @@ public struct PurloryBlockEditor: NSViewRepresentable {
                 textView.breakUndoCoalescing()
                 textView.insertText(accepted, replacementRange: textView.selectedRange())
                 textView.breakUndoCoalescing()
-                (textView as? BlockTextView)?.postGhostAnnouncement("제안을 수락했어요")  // #24
+                (textView as? BlockTextView)?.postGhostAnnouncement("제안을 수락했어요") // #24
                 return true
             }
 
@@ -759,7 +783,7 @@ public struct PurloryBlockEditor: NSViewRepresentable {
             if commandSelector == #selector(NSStandardKeyBindingResponding.moveRight(_:)) {
                 let range = textView.selectedRange()
                 guard range.length == 0,
-                    let word = controller.acceptWord(insertionLocation: range.location)
+                      let word = controller.acceptWord(insertionLocation: range.location)
                 else { return false }
                 textView.breakUndoCoalescing()
                 textView.insertText(word, replacementRange: range)
@@ -768,7 +792,8 @@ public struct PurloryBlockEditor: NSViewRepresentable {
                 if let blockView = textView as? BlockTextView {
                     if let remaining = blockView.ghostText, !remaining.isEmpty {
                         blockView.postGhostAnnouncement(
-                            "한 단어를 수락했어요 — 남은 제안: \(remaining.prefix(60))")
+                            "한 단어를 수락했어요 — 남은 제안: \(remaining.prefix(60))"
+                        )
                     } else {
                         blockView.postGhostAnnouncement("제안 전체를 수락했어요")
                     }
@@ -780,7 +805,7 @@ public struct PurloryBlockEditor: NSViewRepresentable {
                 || commandSelector == #selector(NSStandardKeyBindingResponding.complete(_:)) {
                 if controller.hasSuggestion {
                     controller.dismissSuggestion()
-                    (textView as? BlockTextView)?.postGhostAnnouncement("제안을 거절했어요")  // #24
+                    (textView as? BlockTextView)?.postGhostAnnouncement("제안을 거절했어요") // #24
                     return true
                 }
                 if controller.hasConversationSuggestion {
@@ -797,7 +822,7 @@ public struct PurloryBlockEditor: NSViewRepresentable {
 
         func requestExplicitCompletion(_ textView: BlockTextView) {
             guard !textView.hasMarkedText(), parent.isActiveEditor,
-                parent.controller?.engineState == .ready else { return }
+                  parent.controller?.engineState == .ready else { return }
             forwardEditEvent(textView)
         }
 
@@ -824,7 +849,7 @@ public struct PurloryBlockEditor: NSViewRepresentable {
             let autocompleteActive = !controller.isMemoryPressurePaused
                 && controller.settings.authorization == .enabled
                 && controller.settings.autocompleteEnabled
-            if !autocompleteActive && !controller.canDetectConversation {
+            if !autocompleteActive, !controller.canDetectConversation {
                 controller.noteEdit(
                     prefix: "",
                     caretLocation: caret,
@@ -841,7 +866,8 @@ public struct PurloryBlockEditor: NSViewRepresentable {
 
             controller.noteEdit(
                 prefix: Self.prefix(
-                    of: storage, before: caret, limit: controller.effectiveContextCharacters),
+                    of: storage, before: caret, limit: controller.effectiveContextCharacters
+                ),
                 caretLocation: caret,
                 isComposing: false,
                 caretAtParagraphEnd: allowed && Self.isCaretAtParagraphEnd(storage, caret: caret)
@@ -865,20 +891,23 @@ public struct PurloryBlockEditor: NSViewRepresentable {
             if searchLength > 0 {
                 let newline = storage.range(
                     of: "\n", options: [],
-                    range: NSRange(location: start, length: searchLength))
+                    range: NSRange(location: start, length: searchLength)
+                )
                 if newline.location != NSNotFound, newline.location + 1 < caret {
                     start = newline.location + 1
                 }
             }
             return storage.substring(
-                with: NSRange(location: start, length: caret - start))
+                with: NSRange(location: start, length: caret - start)
+            )
         }
 
         private static func isCaretAtParagraphEnd(_ storage: NSString, caret: Int) -> Bool {
             let paragraph = storage.paragraphRange(for: NSRange(location: caret, length: 0))
             guard paragraph.upperBound > caret else { return true }
             let tail = storage.substring(
-                with: NSRange(location: caret, length: paragraph.upperBound - caret))
+                with: NSRange(location: caret, length: paragraph.upperBound - caret)
+            )
             return tail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
     }
@@ -906,24 +935,30 @@ final class WritingScrollView: NSScrollView {
               let pending = initialPositionReveal, let editor = documentView as? BlockTextView,
               editor.bounds.width > 0 else { return }
         initialPositionReveal = nil
-        guard editor.writingDocumentIdentity == pending.identity, editor.selectedRange() == pending.selection else { return }
+        guard editor.writingDocumentIdentity == pending.identity,
+              editor.selectedRange() == pending.selection else { return }
         // Lazy TextKit layout cannot reveal a restored range in the zero-size makeNSView viewport.
         editor.scrollRangeToVisible(pending.selection)
     }
+
     func updateWorkspaceInsets() {
         guard workspacePresentationEnabled else { return }
         // Ordinary writing keeps the established 25% bottom breathing room.
         let next = NSEdgeInsets(top: workspaceTypewriter ? bounds.height * 0.26 : 0, left: 0,
-            bottom: bounds.height * (workspaceTypewriter ? 0.38 : gutterFraction), right: 0)
-        if abs(contentInsets.top - next.top) > 0.5 || abs(contentInsets.bottom - next.bottom) > 0.5 { contentInsets = next }
+                                bottom: bounds.height * (workspaceTypewriter ? 0.38 : gutterFraction), right: 0)
+        if abs(contentInsets.top - next.top) > 0.5 || abs(contentInsets.bottom - next.bottom) >
+            0.5 { contentInsets = next }
     }
+
     /// 활성 줄이 park할 지점을 남기기 위해 뷰 높이에 곱하는 하단 여백 비율.
     /// 0.25 → 커서가 바닥(≈93%)이 아니라 화면 75% 지점에 머문다(약 4~5줄 여유).
     private let gutterFraction: CGFloat = 0.25
 
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
-        if workspacePresentationEnabled { updateWorkspaceInsets(); return }
+        if workspacePresentationEnabled { updateWorkspaceInsets()
+            return
+        }
         // 높이에 비례해 여백을 갱신 — 작은 창에선 작게, 큰 창에선 크게.
         let gutter = (newSize.height * gutterFraction).rounded()
         guard abs(contentInsets.bottom - gutter) > 0.5 else { return }

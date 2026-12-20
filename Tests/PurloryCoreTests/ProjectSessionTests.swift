@@ -1,16 +1,16 @@
+import AppKit
+import Combine
+import Foundation
+@testable import PurloryCore
 @testable import PurloryIntelligence
 @_spi(Benchmark) @testable import PurloryInference
 @testable import PurloryStorage
-import Combine
-import AppKit
-import Foundation
-import XCTest
-@testable import PurloryCore
 @testable import PurloryWorkspaceUI
+import XCTest
 
 @MainActor
 final class ProjectSessionTests: XCTestCase {
-    // Exercises the synchronous production paste entry before its enqueued task gets a turn.
+    /// Exercises the synchronous production paste entry before its enqueued task gets a turn.
     func testQueuedImagePasteKeepsInitiatingRuntimeWhenViewIsReusedBeforeTaskStarts() async throws {
         for fileBatch in [false, true] {
             let root = temporaryRoot()
@@ -30,12 +30,15 @@ final class ProjectSessionTests: XCTestCase {
             let release = AsyncStream<Void>.makeStream()
             var reference: String?
             var invokedIdentity: ProjectRuntimeIdentity?
-            func importer(_ identity: ProjectRuntimeIdentity) -> @MainActor (Data, String) async throws -> ProjectAssetCatalog {
+            func importer(_ identity: ProjectRuntimeIdentity)
+                -> @MainActor (Data, String) async throws -> ProjectAssetCatalog {
                 { data, path in
                     reference = path
                     invokedIdentity = identity
                     started.fulfill()
-                    for await _ in release.stream { break }
+                    for await _ in release.stream {
+                        break
+                    }
                     defer { finished.fulfill() }
                     _ = try await session.importAsset(data: data, reference: path, for: identity)
                     return try XCTUnwrap(session.assetCatalog)
@@ -69,6 +72,7 @@ final class ProjectSessionTests: XCTestCase {
             XCTAssertEqual(session.selectedDocument?.body, "B")
         }
     }
+
     func testMultiImageImportPersistsEntireBatchBeforeInsertingMarkers() async throws {
         let root = temporaryRoot()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -83,12 +87,16 @@ final class ProjectSessionTests: XCTestCase {
         view.textStorage?.delegate = view
         view.projectAssetCatalog = session.assetCatalog
         view.projectAssetImporter = { data, reference in
-            XCTAssertFalse(view.serialize().contains("images/"), "A partial batch inserted before all bytes were committed")
+            XCTAssertFalse(
+                view.serialize().contains("images/"),
+                "A partial batch inserted before all bytes were committed"
+            )
             _ = try await session.importAsset(data: data, reference: reference, for: identity)
             return try XCTUnwrap(session.assetCatalog)
         }
         try await view.insertProjectImages([
-            (Data([1]), "images/a.png"), (Data([2]), "images/b.png")])
+            (Data([1]), "images/a.png"), (Data([2]), "images/b.png")
+        ])
         XCTAssertTrue(view.serialize().contains("![](images/a.png)"), view.serialize())
         XCTAssertTrue(view.serialize().contains("![](images/b.png)"), view.serialize())
         let a = try await store.assetData(reference: "images/a.png", in: project.id)
@@ -96,7 +104,8 @@ final class ProjectSessionTests: XCTestCase {
         XCTAssertEqual(a, Data([1]))
         XCTAssertEqual(b, Data([2]))
     }
-    // Catches a switch while the actual asset manifest commit is suspended.
+
+    /// Catches a switch while the actual asset manifest commit is suspended.
     func testInFlightAssetCommitCannotInsertIntoNewEditorDocument() async throws {
         let root = temporaryRoot()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -120,18 +129,23 @@ final class ProjectSessionTests: XCTestCase {
         view.load(markdown: "A")
         let insertion = Task { try await view.insertProjectImage(data: Data([1, 2, 3]), reference: "images/a.png") }
         let blocked = await Task.detached { files.waitUntilBlocked(timeout: 2) }.value
-        guard blocked else { files.releaseWrite(); _ = try? await insertion.value; return XCTFail("No asset commit reached gate") }
+        guard blocked else { files.releaseWrite()
+            _ = try? await insertion.value
+            return XCTFail("No asset commit reached gate")
+        }
         session.selectDocument(project.documents[1].id)
         view.load(markdown: "B")
         files.releaseWrite()
-        do { try await insertion.value; XCTFail("Stale insertion accepted") }
-        catch ProjectSessionError.staleRuntime {}
+        do { try await insertion.value
+            XCTFail("Stale insertion accepted")
+        } catch ProjectSessionError.staleRuntime {}
         XCTAssertEqual(view.serialize(), "B")
         XCTAssertEqual(session.selectedDocument?.body, "B")
         let committed = try await reliable.assetData(reference: "images/a.png", in: project.id)
         XCTAssertEqual(committed, Data([1, 2, 3]), "Committed bytes remain recoverable even after ownership is lost")
     }
-    // Catches stale async image results retargeting another document or body generation.
+
+    /// Catches stale async image results retargeting another document or body generation.
     func testAssetResultForOldRuntimeDoesNotInsertMarkerIntoNewDocument() async throws {
         let root = temporaryRoot()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -202,8 +216,11 @@ final class ProjectSessionTests: XCTestCase {
         let completion = CompletionController(settings: settings)
         let reader = BackgroundIndexer(
             engine: CompletionEngine(), settings: settings,
-            sidecarPersistence: KnowledgeSidecarRepository(projectStore: reliableStore))
-        defer { reader.shutdown(); completion.shutdown() }
+            sidecarPersistence: KnowledgeSidecarRepository(projectStore: reliableStore)
+        )
+        defer { reader.shutdown()
+            completion.shutdown()
+        }
         reader.attach(documentProvider: { session.selectedDocumentSnapshot })
         completion.projectDocumentProvider = { session.selectedDocumentSnapshot }
         var attachedIdentity: ProjectRuntimeIdentity? = surviving.identity
@@ -239,6 +256,7 @@ final class ProjectSessionTests: XCTestCase {
         XCTAssertEqual(active?.id, original.id)
         withExtendedLifetime(subscription) {}
     }
+
     private func temporaryRoot() -> URL {
         FileManager.default.temporaryDirectory
             .appendingPathComponent("Purlory-ProjectSession-\(UUID().uuidString)", isDirectory: true)
@@ -256,10 +274,13 @@ final class ProjectSessionTests: XCTestCase {
             mode: .fiction,
             documents: [
                 WritingDocument(
-                    id: WritingDocumentID(), title: "Chapter 1", body: "A", kind: .manuscript),
+                    id: WritingDocumentID(), title: "Chapter 1", body: "A", kind: .manuscript
+                ),
                 WritingDocument(
-                    id: WritingDocumentID(), title: "Chapter 2", body: "B", kind: .manuscript),
-            ])
+                    id: WritingDocumentID(), title: "Chapter 2", body: "B", kind: .manuscript
+                )
+            ]
+        )
     }
 
     private func generalProject() -> WritingProject {
@@ -269,8 +290,10 @@ final class ProjectSessionTests: XCTestCase {
             mode: .general,
             documents: [
                 WritingDocument(
-                    id: WritingDocumentID(), title: "Draft", body: "C", kind: .manuscript)
-            ])
+                    id: WritingDocumentID(), title: "Draft", body: "C", kind: .manuscript
+                )
+            ]
+        )
     }
 
     /// Protected break: editor text routed anywhere except the selected project document,
@@ -288,7 +311,8 @@ final class ProjectSessionTests: XCTestCase {
         let session = ProjectSession(
             store: store,
             defaults: defaults,
-            autosaveDelay: .seconds(60))
+            autosaveDelay: .seconds(60)
+        )
         try await session.bootstrap()
         let initialIdentity = try XCTUnwrap(session.runtimeIdentity)
         var changedIdentity: ProjectRuntimeIdentity?
@@ -354,7 +378,8 @@ final class ProjectSessionTests: XCTestCase {
         let session = ProjectSession(
             store: store,
             defaults: defaults,
-            autosaveDelay: .milliseconds(10))
+            autosaveDelay: .milliseconds(10)
+        )
         try await session.bootstrap()
 
         session.updateSelectedDocumentBody("autosaved")
@@ -383,7 +408,8 @@ final class ProjectSessionTests: XCTestCase {
         first.selectDocument(project.documents[1].id)
         XCTAssertEqual(first.runtimeIdentity?.key, ProjectDocumentKey(
             projectID: project.id,
-            documentID: project.documents[1].id))
+            documentID: project.documents[1].id
+        ))
         XCTAssertEqual(first.runtimeIdentity?.generation, initialIdentity.generation + 1)
 
         let second = ProjectSession(store: store, defaults: defaults)
@@ -408,11 +434,13 @@ final class ProjectSessionTests: XCTestCase {
         let documentDirectory = "/Documents/\(original.documents[0].id.rawValue.uuidString)/"
         let failingStore = ProjectStore(
             root: root,
-            fileSystem: FailingProjectFiles(fragment: documentDirectory))
+            fileSystem: FailingProjectFiles(fragment: documentDirectory)
+        )
         let session = ProjectSession(
             store: failingStore,
             defaults: defaults,
-            autosaveDelay: .seconds(60))
+            autosaveDelay: .seconds(60)
+        )
         try await session.bootstrap()
         session.updateSelectedDocumentBody("dirty")
 
@@ -447,7 +475,8 @@ final class ProjectSessionTests: XCTestCase {
         let session = ProjectSession(
             store: store,
             defaults: defaults,
-            autosaveDelay: .seconds(60))
+            autosaveDelay: .seconds(60)
+        )
         try await session.bootstrap()
         let removed = try XCTUnwrap(session.selectedDocumentID)
 
@@ -456,7 +485,8 @@ final class ProjectSessionTests: XCTestCase {
         XCTAssertTrue(session.activeProject?.trashedDocumentIDs.contains(removed) == true)
         XCTAssertNotEqual(session.selectedDocumentID, removed)
         XCTAssertFalse(session.activeProject?.trashedDocumentIDs.contains(
-            try XCTUnwrap(session.selectedDocumentID)) == true)
+            try XCTUnwrap(session.selectedDocumentID)
+        ) == true)
         try await session.flush()
         let reopened = try await store.load(id: project.id)
         XCTAssertTrue(reopened.documents.contains { $0.id == removed })
@@ -471,9 +501,11 @@ final class ProjectSessionTests: XCTestCase {
         let (defaults, suite) = defaultsSuite()
         defer { defaults.removePersistentDomain(forName: suite) }
         let document = WritingDocument(
-            id: WritingDocumentID(), title: "Only", body: "kept", kind: .manuscript)
+            id: WritingDocumentID(), title: "Only", body: "kept", kind: .manuscript
+        )
         let project = WritingProject(
-            id: WritingProjectID(), title: "Solo", mode: .general, documents: [document])
+            id: WritingProjectID(), title: "Solo", mode: .general, documents: [document]
+        )
         let store = ProjectStore(root: root)
         try await store.save(project)
         try await store.activate(id: project.id)
@@ -526,7 +558,8 @@ final class ProjectSessionTests: XCTestCase {
         try await session.bootstrap()
         let captured = ProjectDocumentKey(
             projectID: project.id,
-            documentID: project.documents[0].id)
+            documentID: project.documents[0].id
+        )
         session.selectDocument(project.documents[1].id)
         let selectedBeforeRename = session.selectedDocumentID
         let generationBeforeRename = try XCTUnwrap(session.runtimeIdentity?.generation)
@@ -535,7 +568,8 @@ final class ProjectSessionTests: XCTestCase {
 
         XCTAssertEqual(
             session.activeProject?.documents.first(where: { $0.id == captured.documentID })?.title,
-            "Captured chapter")
+            "Captured chapter"
+        )
         XCTAssertEqual(session.selectedDocumentID, selectedBeforeRename)
         XCTAssertEqual(session.runtimeIdentity?.key.documentID, selectedBeforeRename)
         XCTAssertEqual(session.runtimeIdentity?.generation, generationBeforeRename + 1)
@@ -557,7 +591,8 @@ final class ProjectSessionTests: XCTestCase {
         try await session.bootstrap()
         let trashed = ProjectDocumentKey(
             projectID: project.id,
-            documentID: project.documents[0].id)
+            documentID: project.documents[0].id
+        )
         session.trashSelectedDocument()
         let selectedAfterTrash = session.selectedDocumentID
         let generationAfterTrash = try XCTUnwrap(session.runtimeIdentity?.generation)
@@ -565,11 +600,14 @@ final class ProjectSessionTests: XCTestCase {
         session.renameDocument(trashed, to: "Must stay unchanged")
         session.renameDocument(
             ProjectDocumentKey(projectID: project.id, documentID: WritingDocumentID()),
-            to: "Missing")
+            to: "Missing"
+        )
         session.renameDocument(
             ProjectDocumentKey(
-                projectID: WritingProjectID(), documentID: project.documents[1].id),
-            to: "Wrong project")
+                projectID: WritingProjectID(), documentID: project.documents[1].id
+            ),
+            to: "Wrong project"
+        )
 
         XCTAssertEqual(session.activeProject?.documents[0].title, project.documents[0].title)
         XCTAssertEqual(session.activeProject?.documents[1].title, project.documents[1].title)
@@ -645,7 +683,8 @@ final class ProjectSessionTests: XCTestCase {
         let malformed = "not-a-project-id"
         defaults.set(
             [missing.rawValue.uuidString, malformed],
-            forKey: "purlory.recentProjects")
+            forKey: "purlory.recentProjects"
+        )
 
         let session = ProjectSession(store: store, defaults: defaults)
         try await session.bootstrap()
@@ -707,7 +746,8 @@ final class ProjectSessionTests: XCTestCase {
         let session = ProjectSession(
             store: sessionStore,
             defaults: defaults,
-            autosaveDelay: .seconds(60))
+            autosaveDelay: .seconds(60)
+        )
         try await session.bootstrap()
         session.selectWorkspaceMode(.map)
         let outgoingSnapshot = try XCTUnwrap(session.activeProject)
@@ -765,7 +805,8 @@ final class ProjectSessionTests: XCTestCase {
         let session = ProjectSession(
             store: ProjectStore(root: root, fileSystem: files),
             defaults: defaults,
-            autosaveDelay: .seconds(60))
+            autosaveDelay: .seconds(60)
+        )
         try await session.bootstrap()
         let outgoingSnapshot = try XCTUnwrap(session.activeProject)
         let outgoingIdentity = try XCTUnwrap(session.runtimeIdentity)
@@ -813,7 +854,8 @@ final class ProjectSessionTests: XCTestCase {
         let session = ProjectSession(
             store: ProjectStore(root: root, fileSystem: files),
             defaults: defaults,
-            autosaveDelay: .seconds(60))
+            autosaveDelay: .seconds(60)
+        )
         try await session.bootstrap()
         var transitionCallbackCount = 0
         session.willTransition = { transitionCallbackCount += 1 }
@@ -880,7 +922,8 @@ final class ProjectSessionTests: XCTestCase {
         let session = ProjectSession(
             store: sessionStore,
             defaults: defaults,
-            autosaveDelay: .seconds(60))
+            autosaveDelay: .seconds(60)
+        )
         try await session.bootstrap()
         session.updateSelectedDocumentBody("first edit")
 
@@ -916,7 +959,8 @@ final class ProjectSessionTests: XCTestCase {
         let session = ProjectSession(
             store: sessionStore,
             defaults: defaults,
-            autosaveDelay: .milliseconds(1))
+            autosaveDelay: .milliseconds(1)
+        )
         try await session.bootstrap()
 
         session.updateSelectedDocumentBody("superseded")
@@ -998,7 +1042,8 @@ final class ProjectSessionTests: XCTestCase {
         try await store.save(general)
         defaults.set(
             WorkspaceMode.map.rawValue,
-            forKey: "purlory.workspaceMode.\(general.id.rawValue.uuidString)")
+            forKey: "purlory.workspaceMode.\(general.id.rawValue.uuidString)"
+        )
 
         let session = ProjectSession(store: store, defaults: defaults)
         try await session.activateProject(id: general.id)
@@ -1006,8 +1051,10 @@ final class ProjectSessionTests: XCTestCase {
         XCTAssertEqual(session.workspaceMode, .write)
         XCTAssertEqual(
             defaults.string(
-                forKey: "purlory.workspaceMode.\(general.id.rawValue.uuidString)"),
-            WorkspaceMode.write.rawValue)
+                forKey: "purlory.workspaceMode.\(general.id.rawValue.uuidString)"
+            ),
+            WorkspaceMode.write.rawValue
+        )
     }
 
     func testSaveAndActivatePublishesOnlyVerifiedProject() async throws {
@@ -1042,13 +1089,15 @@ final class ProjectSessionTests: XCTestCase {
         try await session.loadActiveProject()
         XCTAssertEqual(
             session.storyMemoryScope(for: legacyDocumentID.rawValue),
-            .legacy(documentID: legacyDocumentID))
+            .legacy(documentID: legacyDocumentID)
+        )
 
         let project = fictionProject()
         try await session.saveAndActivate(project)
         XCTAssertEqual(
             session.storyMemoryScope(for: project.documents[0].id.rawValue),
-            .project(projectID: project.id, documentID: project.documents[0].id))
+            .project(projectID: project.id, documentID: project.documents[0].id)
+        )
         XCTAssertNil(session.storyMemoryScope(for: legacyDocumentID.rawValue))
     }
 }
@@ -1060,9 +1109,17 @@ private final class BlockingManifestProjectFiles: ProjectFileSystem, @unchecked 
     private var isBlocked = false
     private var isReleased = false
 
-    func createDirectory(at url: URL) throws { try real.createDirectory(at: url) }
-    func read(_ url: URL) throws -> Data { try real.read(url) }
-    func fileExists(at url: URL) -> Bool { real.fileExists(at: url) }
+    func createDirectory(at url: URL) throws {
+        try real.createDirectory(at: url)
+    }
+
+    func read(_ url: URL) throws -> Data {
+        try real.read(url)
+    }
+
+    func fileExists(at url: URL) -> Bool {
+        real.fileExists(at: url)
+    }
 
     func writeAtomically(_ data: Data, to url: URL) throws {
         condition.lock()
@@ -1071,7 +1128,9 @@ private final class BlockingManifestProjectFiles: ProjectFileSystem, @unchecked 
             shouldBlock = false
             isBlocked = true
             condition.broadcast()
-            while !isReleased { condition.wait() }
+            while !isReleased {
+                condition.wait()
+            }
         }
         condition.unlock()
         try real.writeAtomically(data, to: url)
@@ -1108,9 +1167,17 @@ private final class BlockingActiveMarkerProjectFiles: ProjectFileSystem, @unchec
     private var isBlocked = false
     private var isReleased = false
 
-    func createDirectory(at url: URL) throws { try real.createDirectory(at: url) }
-    func read(_ url: URL) throws -> Data { try real.read(url) }
-    func fileExists(at url: URL) -> Bool { real.fileExists(at: url) }
+    func createDirectory(at url: URL) throws {
+        try real.createDirectory(at: url)
+    }
+
+    func read(_ url: URL) throws -> Data {
+        try real.read(url)
+    }
+
+    func fileExists(at url: URL) -> Bool {
+        real.fileExists(at: url)
+    }
 
     func writeAtomically(_ data: Data, to url: URL) throws {
         condition.lock()
@@ -1119,7 +1186,9 @@ private final class BlockingActiveMarkerProjectFiles: ProjectFileSystem, @unchec
             shouldBlock = false
             isBlocked = true
             condition.broadcast()
-            while !isReleased { condition.wait() }
+            while !isReleased {
+                condition.wait()
+            }
         }
         condition.unlock()
         try real.writeAtomically(data, to: url)
