@@ -60,26 +60,34 @@ public final class VaultExternalChangeCoordinator {
     }
 
     package private(set) var lastConflictBodyLookupCount: Int = 0
+    package private(set) var lastConflictArrayVisitCount: Int = 0
 
     /// Refreshes `localUnsavedBody` on unresolved conflicts from the latest in-memory project snapshot
     /// using a single-pass ID index when conflicts exist (avoiding O(conflicts * documents) scans).
     package func refreshConflictedLocalBodies(from project: WritingProject) {
+        lastConflictArrayVisitCount = 0
         guard !pendingConflicts.isEmpty else { return }
         let targetIDs = Set(pendingConflicts.compactMap { $0.projectID == project.id ? $0.documentID : nil })
         guard !targetIDs.isEmpty else { return }
         var bodyByID: [WritingDocumentID: String] = [:]
         bodyByID.reserveCapacity(targetIDs.count)
-        for doc in project.documents where targetIDs.contains(doc.id) {
-            bodyByID[doc.id] = doc.body
-            if bodyByID.count == targetIDs.count { break }
+        var visited = 0
+        for doc in project.documents {
+            visited += 1
+            if targetIDs.contains(doc.id) {
+                bodyByID[doc.id] = doc.body
+                if bodyByID.count == targetIDs.count { break }
+            }
         }
-        refreshConflictedLocalBodies(projectID: project.id) { bodyByID[$0] }
+        refreshConflictedLocalBodies(projectID: project.id, arrayVisitCount: visited) { bodyByID[$0] }
     }
 
     package func refreshConflictedLocalBodies(
         projectID: WritingProjectID,
+        arrayVisitCount: Int = 0,
         bodyLookup: (WritingDocumentID) -> String?
     ) {
+        lastConflictArrayVisitCount = arrayVisitCount
         var lookups = 0
         for idx in pendingConflicts.indices where pendingConflicts[idx].projectID == projectID {
             let existing = pendingConflicts[idx]

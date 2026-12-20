@@ -68,6 +68,7 @@ public final class VaultWorkspaceRuntime {
     @ObservationIgnored private var attachTask: Task<Void, Never>?
     @ObservationIgnored private var activeCloudKitSyncTask: Task<Void, Never>?
     @ObservationIgnored private var followUpCloudKitSyncSession: ProjectSession?
+    @ObservationIgnored private var lastCommitConflictBodies: (projectID: WritingProjectID, epoch: UInt64, persistenceID: ObjectIdentifier)?
     @ObservationIgnored private var lastMirroredMetadata: MirroredMetadataSignature?
     @ObservationIgnored private var lastMirroredSources: [WritingDocumentID: DocumentSource] = [:]
     @ObservationIgnored internal private(set) var fullMirrorCount = 0
@@ -810,6 +811,7 @@ public final class VaultWorkspaceRuntime {
 
     public func detach() {
         followUpCloudKitSyncSession = nil
+        lastCommitConflictBodies = nil
         detachVaultOnly()
         boundProjectID = nil
         remoteBackup.stopAutoBackup()
@@ -908,13 +910,26 @@ public final class VaultWorkspaceRuntime {
             recordMirroredBaseline(for: mirroredProject)
         }
 
-        session.persistenceBaselineProvider = { [weak self] in
-            guard let self, self.boundProjectID == projectID else { return nil }
+        let expectedEpoch = activationEpoch
+        let expectedPersistenceID = ObjectIdentifier(persistence)
+
+        session.persistenceBaselineProvider = { [weak self, weak session] in
+            guard let self,
+                  self.boundProjectID == projectID,
+                  self.attachedActivationEpoch == expectedEpoch,
+                  self.activePersistence.map(ObjectIdentifier.init) == expectedPersistenceID,
+                  session?.activationEpoch == expectedEpoch
+            else { return nil }
             return self.externalChanges.syncedHashesSnapshot()
         }
 
-        session.conflictedDocumentIDsProvider = { [weak self] in
-            guard let self, self.boundProjectID == projectID else { return [] }
+        session.conflictedDocumentIDsProvider = { [weak self, weak session] in
+            guard let self,
+                  self.boundProjectID == projectID,
+                  self.attachedActivationEpoch == expectedEpoch,
+                  self.activePersistence.map(ObjectIdentifier.init) == expectedPersistenceID,
+                  session?.activationEpoch == expectedEpoch
+            else { return [] }
             var ids = Set(self.externalChanges.pendingConflicts.map(\.documentID))
             if let ckConflicts = self.syncCoordinator?.cloudKitConflicts {
                 for conflict in ckConflicts {
@@ -926,8 +941,13 @@ public final class VaultWorkspaceRuntime {
             return ids
         }
 
-        session.requiredConflictEntriesProvider = { [weak self] in
-            guard let self, self.boundProjectID == projectID else { return [] }
+        session.requiredConflictEntriesProvider = { [weak self, weak session] in
+            guard let self,
+                  self.boundProjectID == projectID,
+                  self.attachedActivationEpoch == expectedEpoch,
+                  self.activePersistence.map(ObjectIdentifier.init) == expectedPersistenceID,
+                  session?.activationEpoch == expectedEpoch
+            else { return [] }
             var entries = Set<VaultV2Store.ConflictJournalRequirement>()
             for conflict in self.externalChanges.pendingConflicts {
                 entries.insert(.init(journal: .external, conflictID: conflict.id, documentID: conflict.documentID))
@@ -942,9 +962,22 @@ public final class VaultWorkspaceRuntime {
             return entries
         }
 
-        session.didSkipConflictedDocumentsOnSave = { [weak self] snapshot, _ in
-            guard let self, self.boundProjectID == snapshot.id, let activeStore = self.activeVaultStore else { return }
-            self.externalChanges.refreshConflictedLocalBodies(from: snapshot)
+        session.didSkipConflictedDocumentsOnSave = { [weak self, weak session] snapshot, _ in
+            guard let self,
+                  self.boundProjectID == projectID,
+                  self.boundProjectID == snapshot.id,
+                  self.attachedActivationEpoch == expectedEpoch,
+                  self.activePersistence.map(ObjectIdentifier.init) == expectedPersistenceID,
+                  session?.activationEpoch == expectedEpoch,
+                  let activeStore = self.activeVaultStore
+            else { return }
+            let alreadyRefreshedByCommit = self.lastCommitConflictBodies.map {
+                $0.projectID == snapshot.id && $0.epoch == expectedEpoch && $0.persistenceID == expectedPersistenceID
+            } ?? false
+            self.lastCommitConflictBodies = nil
+            if !alreadyRefreshedByCommit {
+                self.externalChanges.refreshConflictedLocalBodies(from: snapshot)
+            }
             if !self.externalChanges.pendingConflicts.isEmpty {
                 try await self.externalChanges.persistPendingConflicts(to: activeStore)
             }
@@ -953,8 +986,13 @@ public final class VaultWorkspaceRuntime {
             }
         }
 
-        session.didRefreshPartialSyncedHashes = { [weak self] partialHashes in
-            guard let self, self.boundProjectID == projectID else { return }
+        session.didRefreshPartialSyncedHashes = { [weak self, weak session] partialHashes in
+            guard let self,
+                  self.boundProjectID == projectID,
+                  self.attachedActivationEpoch == expectedEpoch,
+                  self.activePersistence.map(ObjectIdentifier.init) == expectedPersistenceID,
+                  session?.activationEpoch == expectedEpoch
+            else { return }
             let conflictedIDs = Set(self.externalChanges.pendingConflicts.map(\.documentID))
             for (docID, hash) in partialHashes where !conflictedIDs.contains(docID) {
                 self.externalChanges.recordSyncedHash(hash, for: docID)
@@ -962,7 +1000,13 @@ public final class VaultWorkspaceRuntime {
         }
 
         session.didEncounterVaultConflict = { [weak self, weak session, weak persistence] snapshot, conflictError in
-            guard let self, self.boundProjectID == snapshot.id else { return }
+            guard let self,
+                  self.boundProjectID == projectID,
+                  self.boundProjectID == snapshot.id,
+                  self.attachedActivationEpoch == expectedEpoch,
+                  self.activePersistence.map(ObjectIdentifier.init) == expectedPersistenceID,
+                  session?.activationEpoch == expectedEpoch
+            else { return }
             self.clearMirroredBaseline()
             if let persistence {
                 await persistence.clearBaseline()
@@ -993,17 +1037,22 @@ public final class VaultWorkspaceRuntime {
         }
 
         session.didCommitPersistence = { [weak self, weak session, weak persistence] snapshot, outcome in
-            guard let self, self.boundProjectID == snapshot.id else { return }
-            if let session, self.attachedActivationEpoch != session.activationEpoch {
-                return
-            }
+            guard let self,
+                  self.boundProjectID == projectID,
+                  self.boundProjectID == snapshot.id,
+                  self.attachedActivationEpoch == expectedEpoch,
+                  self.activePersistence.map(ObjectIdentifier.init) == expectedPersistenceID,
+                  session?.activationEpoch == expectedEpoch
+            else { return }
             if !outcome.refreshedConflictBodies.isEmpty {
                 self.externalChanges.refreshConflictedLocalBodies(projectID: snapshot.id) {
                     outcome.refreshedConflictBodies[$0]
                 }
                 self.lastRuntimeConflictLookupCount = self.externalChanges.lastConflictBodyLookupCount
+                self.lastCommitConflictBodies = (projectID: snapshot.id, epoch: expectedEpoch, persistenceID: expectedPersistenceID)
             } else {
                 self.lastRuntimeConflictLookupCount = 0
+                self.lastCommitConflictBodies = nil
             }
             let conflictedIDs = Set(self.externalChanges.pendingConflicts.map(\.documentID))
             if outcome.usedIncrementalDocumentUpdate {
