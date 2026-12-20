@@ -43,7 +43,8 @@ public actor VaultV2Store {
         legacySource: Data? = nil,
         expectedContentHashes: [WritingDocumentID: String]? = nil,
         allowDocumentRemovalIDs: Set<WritingDocumentID> = [],
-        skipOverwriteDocumentIDs: Set<WritingDocumentID> = []
+        skipOverwriteDocumentIDs: Set<WritingDocumentID> = [],
+        syncConflictDrafts: Bool = false
     ) throws -> VaultV2Manifest {
         try withVaultLock(createIfMissing: true) {
             try saveUnlocked(
@@ -53,7 +54,8 @@ public actor VaultV2Store {
                 legacySource: legacySource,
                 expectedContentHashes: expectedContentHashes,
                 allowDocumentRemovalIDs: allowDocumentRemovalIDs,
-                skipOverwriteDocumentIDs: skipOverwriteDocumentIDs
+                skipOverwriteDocumentIDs: skipOverwriteDocumentIDs,
+                syncConflictDrafts: syncConflictDrafts
             )
         }
     }
@@ -942,7 +944,8 @@ public actor VaultV2Store {
         body: String? = nil,
         kind: WritingDocument.Kind? = nil,
         folderPath: String? = nil,
-        expectedBaseContentHash: String? = nil
+        expectedBaseContentHash: String? = nil,
+        syncConflictDrafts: Bool = false
     ) throws -> VaultV2DocumentEntry {
         try withVaultLock {
             var currentManifest = try readManifestUnlocked()
@@ -993,7 +996,7 @@ public actor VaultV2Store {
                     entry.fileIdentity = try? VaultV2FileIdentity.capture(at: targetURL)
                     currentManifest.documents[index] = entry
                     try commitManifestUnlocked(currentManifest)
-                    if !existingMatchesDisk {
+                    if syncConflictDrafts && !existingMatchesDisk {
                         try syncCloudKitConflictDraftsUnlocked(updatedBodies: [id: (data, contentHash)])
                     }
                 } catch {
@@ -1025,7 +1028,8 @@ public actor VaultV2Store {
             let updated = try saveUnlocked(
                 project,
                 folderPaths: folderMap,
-                expectedContentHashes: expectedHashes
+                expectedContentHashes: expectedHashes,
+                syncConflictDrafts: syncConflictDrafts
             )
             guard let entry = updated.documents.first(where: { $0.id == id }) else {
                 throw ProjectStoreError.invalidManifest
@@ -2359,7 +2363,8 @@ public actor VaultV2Store {
         legacySource: Data? = nil,
         expectedContentHashes: [WritingDocumentID: String]? = nil,
         allowDocumentRemovalIDs: Set<WritingDocumentID> = [],
-        skipOverwriteDocumentIDs: Set<WritingDocumentID> = []
+        skipOverwriteDocumentIDs: Set<WritingDocumentID> = [],
+        syncConflictDrafts: Bool = false
     ) throws -> VaultV2Manifest {
         let incomingIDs = Set(project.documents.map(\.id))
         guard incomingIDs.count == project.documents.count,
@@ -2654,7 +2659,7 @@ public actor VaultV2Store {
                 skippingVerifiedDocumentIDs: verifiedUnchangedDocumentIDs
             )
             try commitManifestUnlocked(manifest)
-            if !updatedBodies.isEmpty {
+            if syncConflictDrafts && !updatedBodies.isEmpty {
                 try syncCloudKitConflictDraftsUnlocked(updatedBodies: updatedBodies)
             }
             committedManifest = manifest

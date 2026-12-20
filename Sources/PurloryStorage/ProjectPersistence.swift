@@ -471,7 +471,8 @@ public actor VaultV2ProjectPersistence: ProjectPersistence {
                         let entry = try await store.updateDocument(
                             id: doc.id,
                             body: doc.body,
-                            expectedBaseContentHash: baselineHashes[doc.id]
+                            expectedBaseContentHash: baselineHashes[doc.id],
+                            syncConflictDrafts: true
                         )
                         // Commit source & hash together per document so a mid-batch failure on
                         // a later document never leaves this document with a stale hash baseline.
@@ -522,7 +523,8 @@ public actor VaultV2ProjectPersistence: ProjectPersistence {
                     let entry = try await store.updateDocument(
                         id: doc.id,
                         body: doc.body,
-                        expectedBaseContentHash: baselineHashes[doc.id]
+                        expectedBaseContentHash: baselineHashes[doc.id],
+                        syncConflictDrafts: true
                     )
                     lastSavedSources[doc.id] = doc.source
                     lastSyncedHashes[entry.id] = entry.contentHash
@@ -545,7 +547,8 @@ public actor VaultV2ProjectPersistence: ProjectPersistence {
             project,
             expectedContentHashes: baselineHashes,
             allowDocumentRemovalIDs: allowDocumentRemovalIDs,
-            skipOverwriteDocumentIDs: excludedConflictedDocumentIDs
+            skipOverwriteDocumentIDs: excludedConflictedDocumentIDs,
+            syncConflictDrafts: true
         )
         let conflictBodies = try await persistExcludedConflictBodies(from: project, excludedIDs: excludedConflictedDocumentIDs, requiredEntries: requiredConflictEntries)
         let priorConflictedHashes = excludedConflictedDocumentIDs.reduce(into: [WritingDocumentID: String]()) { map, id in
@@ -677,7 +680,8 @@ public actor VaultV2ProjectPersistence: ProjectPersistence {
                 _ = try await store.updateDocument(
                     id: doc.id,
                     body: doc.body,
-                    expectedBaseContentHash: baselineHashes[doc.id]
+                    expectedBaseContentHash: baselineHashes[doc.id],
+                    syncConflictDrafts: true
                 )
             } catch let siblingConflict as VaultV2OptimisticConflictError {
                 let copyDoc = WritingDocument(
