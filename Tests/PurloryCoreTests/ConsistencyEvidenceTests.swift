@@ -176,7 +176,7 @@ final class ConsistencyEvidenceTests: XCTestCase {
         let source = body, value = snapshot(body, events: [(0, "사망", death)])
         let warnings = check(value, source)
         XCTAssertEqual(warnings.count, 1)
-        let settings = CompletionSettings()
+        let settings = makeIsolatedCompletionSettings()
         settings.autocompleteEnabled = false
         let reader = BackgroundIndexer(engine: CompletionEngine(), settings: settings)
         defer { reader.shutdown() }

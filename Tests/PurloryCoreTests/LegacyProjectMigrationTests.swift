@@ -1,7 +1,7 @@
 @testable import PurloryCore
-@testable import PurloryIntelligence
+@testable import PurloryFoundation
 @testable import PurloryStorage
-@testable import PurloryWorkspaceUI
+import PurloryStorageTestSupport
 import XCTest
 
 final class LegacyProjectMigrationTests: XCTestCase {

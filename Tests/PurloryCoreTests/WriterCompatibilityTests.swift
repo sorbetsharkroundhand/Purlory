@@ -10,6 +10,7 @@ final class WriterCompatibilityTests: XCTestCase {
     func testRailExposesAccessibleSearchAndCompatibilityMenuInGeneral() async throws {
         let h = try await FramedWorkspaceHarness()
         defer { h.close() }
+        await h.showRail()
         let controls = h.elements()
         let search = try h.pouchItem("purlory.source-search.show")
         let compatibility = try XCTUnwrap(controls

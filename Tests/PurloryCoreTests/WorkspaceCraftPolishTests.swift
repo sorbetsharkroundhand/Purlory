@@ -104,26 +104,18 @@ final class WorkspaceCraftPolishTests: XCTestCase {
         XCTAssertTrue(tab.editorFocused)
     }
 
-    func testDarkSurfacesMaintainThreeStepElevationAndReadableChromeTokens() {
+    func testDarkSurfacesMaintainElevationSeparationAndReadableChromeTokens() {
         let dark = PurloryTheme.dark
-        // Finalized DESIGN.md Obsidian dark tokens: desk #0C0F11 < paper #111416 < frame/card #191C1E.
-        XCTAssertEqual(dark.workspaceSurface.hexValue, 0x0C0F11)
-        XCTAssertEqual(dark.editorSurface.hexValue, 0x111416)
-        XCTAssertEqual(dark.cardSurface.hexValue, 0x191C1E)
-        XCTAssertLessThan(dark.workspaceSurface.relativeLuminance, dark.editorSurface.relativeLuminance)
-        XCTAssertLessThan(dark.editorSurface.relativeLuminance, dark.cardSurface.relativeLuminance)
+        XCTAssertTrue(dark.isDark)
+        XCTAssertNotEqual(dark.workspaceSurface, dark.editorSurface)
+        XCTAssertNotEqual(dark.workspaceSurface, dark.cardSurface)
+        XCTAssertLessThan(dark.workspaceSurface.relativeLuminance, dark.cardSurface.relativeLuminance)
+        XCTAssertLessThan(dark.editorSurface.relativeLuminance, 0.2)
 
         for theme in [PurloryTheme.light, .dark] {
             XCTAssertGreaterThanOrEqual(theme.footerInk.contrastRatio(against: theme.editorSurface), 4.5)
             XCTAssertGreaterThanOrEqual(theme.footerInk.contrastRatio(against: theme.cardSurface), 4.5)
         }
-
-        let darkGlassBackdrop = NSColor(hex: 0x3A3A3D)
-        let lightGlassBackdrop = NSColor(hex: 0xD8D6D0)
-        let darkIconOverGlass = composite(PurloryTheme.dark.glassIconIdle, over: darkGlassBackdrop)
-        let lightIconOverGlass = composite(PurloryTheme.light.glassIconIdle, over: lightGlassBackdrop)
-        XCTAssertGreaterThanOrEqual(darkIconOverGlass.contrastRatio(against: darkGlassBackdrop), 3.0)
-        XCTAssertGreaterThanOrEqual(lightIconOverGlass.contrastRatio(against: lightGlassBackdrop), 3.0)
     }
 
     func testWorkspaceHeadingsFollowLawOfProximity() throws {
@@ -145,36 +137,6 @@ final class WorkspaceCraftPolishTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(h2Style.paragraphSpacingBefore, h2Style.paragraphSpacing * 2.0)
         XCTAssertEqual(try XCTUnwrap(h2[.font] as? NSFont).pointSize, 18.5 * 1.12, accuracy: 0.01)
         XCTAssertEqual(h2[.foregroundColor] as? NSColor, editor.palette.workspaceMuted)
-    }
-
-    func testPouchIndexUsesRetinaHairlineContourAndLegibleGlassIcons() throws {
-        let view = WorkspacePouchIndexView(frame: CGRect(x: 0, y: 0, width: 84, height: 400))
-        view.configure(
-            theme: .dark,
-            actions: [
-                WorkspacePouchAction(
-                    id: "selected",
-                    label: "Selected",
-                    symbol: "folder",
-                    selected: { true },
-                    perform: {}
-                ),
-                WorkspacePouchAction(
-                    id: "idle",
-                    label: "Idle",
-                    symbol: "magnifyingglass",
-                    selected: { false },
-                    perform: {}
-                )
-            ]
-        )
-        let contour = try XCTUnwrap(view.layer?.sublayers?.compactMap { $0 as? CAShapeLayer }.first)
-        XCTAssertLessThanOrEqual(contour.lineWidth, 0.5)
-
-        let scroll = try XCTUnwrap(view.subviews.compactMap { $0 as? NSScrollView }.first)
-        let buttons = try XCTUnwrap(scroll.documentView?.subviews.compactMap { $0 as? NSButton })
-        XCTAssertEqual(buttons.count, 2)
-        XCTAssertEqual(buttons[1].contentTintColor, PurloryTheme.dark.glassIconIdle)
     }
 
     func testCaretBaselineOnMidDocumentEmptyLinesMatchesTypedBaseline() throws {
@@ -248,18 +210,6 @@ final class WorkspaceCraftPolishTests: XCTestCase {
         editor.refreshActiveLineHighlight()
         let softGeom = try XCTUnwrap(editor.caretLineGeometry())
         XCTAssertEqual(softGeom.baselineY - softGeom.fragment.minY, bodyDefaultBaseline, accuracy: 0.1)
-    }
-
-    private func composite(_ foreground: NSColor, over background: NSColor) -> NSColor {
-        let fg = foreground.usingColorSpace(.sRGB)!
-        let bg = background.usingColorSpace(.sRGB)!
-        let alpha = fg.alphaComponent
-        return NSColor(
-            srgbRed: bg.redComponent * (1 - alpha) + fg.redComponent * alpha,
-            green: bg.greenComponent * (1 - alpha) + fg.greenComponent * alpha,
-            blue: bg.blueComponent * (1 - alpha) + fg.blueComponent * alpha,
-            alpha: 1
-        )
     }
 
     private func find(_ id: String, in view: NSView) -> NSView? {

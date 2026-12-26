@@ -10,29 +10,11 @@ struct WorkspacePouchAction {
         let symbol: String
         let enabled: Bool
         let selected: Bool
-        let showsLeadingSeparator: Bool
-
-        init(
-            id: String,
-            label: String,
-            symbol: String,
-            enabled: Bool,
-            selected: Bool,
-            showsLeadingSeparator: Bool = false
-        ) {
-            self.id = id
-            self.label = label
-            self.symbol = symbol
-            self.enabled = enabled
-            self.selected = selected
-            self.showsLeadingSeparator = showsLeadingSeparator
-        }
     }
 
     let id: String
     let label: String
     let symbol: String
-    var showsLeadingSeparator: Bool = false
     var selected: () -> Bool = { false }
     var enabled: () -> Bool = { true }
     let perform: () -> Void
@@ -43,8 +25,7 @@ struct WorkspacePouchAction {
             label: label,
             symbol: symbol,
             enabled: enabled(),
-            selected: selected(),
-            showsLeadingSeparator: showsLeadingSeparator
+            selected: selected()
         )
     }
 }
@@ -81,7 +62,6 @@ struct WorkspacePouchAction {
 
 @MainActor final class WorkspacePouchController: NSObject {
     private(set) var panel: NSPanel?
-    private(set) var index: WorkspacePouchIndexController?
     private(set) var isCollapsed = false
     private(set) var isDragging = false
     private(set) var refreshCount = 0
@@ -94,7 +74,6 @@ struct WorkspacePouchAction {
 
     var reduceTransparency = false
     var increaseContrast = false
-    var showsEdgeIndex = true
     var systemIncreaseContrast: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast }
     private var resolvedIncreaseContrast: Bool {
         increaseContrast || systemIncreaseContrast()
@@ -105,10 +84,6 @@ struct WorkspacePouchAction {
     }
 
     var actions: [WorkspacePouchAction] = [] {
-        didSet { if !isBatchUpdating { refresh() } }
-    }
-
-    var indexActions: [WorkspacePouchAction] = [] {
         didSet { if !isBatchUpdating { refresh() } }
     }
 
@@ -199,7 +174,6 @@ struct WorkspacePouchAction {
         increaseContrast: Bool = false,
         theme: PurloryTheme,
         actions: [WorkspacePouchAction],
-        indexActions: [WorkspacePouchAction],
         extraActions: [WorkspacePouchAction],
         targetTitle: String,
         requests: ProjectEditorRequests,
@@ -212,7 +186,6 @@ struct WorkspacePouchAction {
         self.increaseContrast = increaseContrast
         self.theme = theme
         self.actions = actions
-        self.indexActions = indexActions
         self.extraActions = extraActions
         self.targetTitle = targetTitle
         self.requests = requests
@@ -267,8 +240,6 @@ struct WorkspacePouchAction {
         self.panel = panel
         self.content = content
         if let latestTools { content.setTools(latestTools) }
-        index = WorkspacePouchIndexController(parent: window)
-        index?.onClose = { [weak self] in self?.dismissTools() }
         escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: [
             .keyDown,
             .leftMouseDown,
@@ -282,7 +253,6 @@ struct WorkspacePouchAction {
                 if !hitsTrigger, let content = self.content,
                    !content.containsControl(at: content.convert(event.locationInWindow, from: nil)) {
                     dismissTools()
-                    index?.setExpanded(false)
                 }
                 return event
             }
@@ -292,10 +262,9 @@ struct WorkspacePouchAction {
                   !isCollapsed, !isDragging, !model.isDragging else { return event }
             if let text = self.window?.firstResponder as? NSTextView, text.hasMarkedText() { return event }
             if let editor = self.window?.firstResponder as? BlockTextView, editor.ownsEscapeKey { return event }
-            guard model.pouchSection != nil || index?.isExpanded == true else { return event }
+            guard model.pouchSection != nil else { return event }
             if event.isARepeat { return nil }
-            if model.pouchSection != nil { dismissTools() }
-            else { index?.setExpanded(false) }
+            dismissTools()
             return nil
         }
         for name in [
@@ -307,15 +276,13 @@ struct WorkspacePouchAction {
             NSWindow.didExitFullScreenNotification,
             NSWindow.didMiniaturizeNotification,
             NSWindow.didDeminiaturizeNotification,
-            NSWindow.willBeginSheetNotification,
             NSWindow.didEndSheetNotification
         ] {
             observers
                 .append(NotificationCenter.default
                     .addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
                         MainActor.assumeIsolated {
-                            if name == NSWindow.willBeginSheetNotification { self?.index?.hide() }
-                            else { self?.dock(immediate: false) }
+                            self?.dock(immediate: false)
                         }
                     })
         }
@@ -338,15 +305,13 @@ struct WorkspacePouchAction {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { _ = self?.refresh(includeIndex: true) }
+            MainActor.assumeIsolated { _ = self?.refresh() }
         })
-        refresh(includeIndex: false)
+        refresh()
         dock(immediate: true)
     }
 
     func detach() {
-        index?.detach()
-        index = nil
         stopDragTracking()
         if let escapeMonitor { NSEvent.removeMonitor(escapeMonitor)
             self.escapeMonitor = nil
@@ -520,7 +485,7 @@ struct WorkspacePouchAction {
         collapsedWindow = nil
         // Retain the controller until an actual detach/close. A recreated SwiftUI
         // bridge adopts it, including when restoration happens before that bridge.
-        refresh(includeIndex: false)
+        refresh()
         dock(immediate: false)
         if !motionReduced {
             animateSnapshot(
@@ -533,10 +498,9 @@ struct WorkspacePouchAction {
     }
 
     @discardableResult
-    func refresh(includeIndex: Bool = true) -> Bool {
+    func refresh() -> Bool {
         guard let panel, let content else { return false }
-        let indexChanged = includeIndex ? updateIndex() : false
-        var changed = indexChanged
+        var changed = false
         // The pouch is an independent panel and does not inherit SwiftUI's
         // preferredColorScheme from the manuscript window.
         let appearanceName: NSAppearance.Name = theme.editorSurface.relativeLuminance < 0.5 ? .darkAqua : .aqua
@@ -614,19 +578,7 @@ struct WorkspacePouchAction {
         }
         model.whisperTyping = false
         model.pouchSection = section
-        index?.setExpanded(true)
         syncPresentation()
-    }
-
-    @discardableResult
-    private func updateIndex() -> Bool {
-        guard let index else { return false }
-        index.reduceMotion = motionReduced
-        index.reduceTransparency = reduceTransparency
-        index.increaseContrast = resolvedIncreaseContrast
-        if isCollapsed, index.isExpanded { index.setExpanded(false) }
-        if !isCollapsed, showsEdgeIndex, model.pouchSection != nil, !index.isExpanded { index.setExpanded(true) }
-        return index.update(theme: theme, actions: indexActions, visible: showsEdgeIndex && !isCollapsed)
     }
 
     private func dock(immediate: Bool) {
@@ -684,10 +636,8 @@ struct WorkspacePouchAction {
     /// The card is always anchored to window chrome, independently of tile selection.
     func syncAttachment() {
         model.syncRailPanel?()
-        let indexChanged = updateIndex()
         guard !isCollapsed, !isDragging, window?.isVisible == true,
               let destination = attachmentFrame(), let content, let panel else {
-            if indexChanged { refreshCount += 1 }
             return
         }
         if !isAttached {
@@ -697,9 +647,7 @@ struct WorkspacePouchAction {
             content.autoresizingMask = []
         }
         if panel.isVisible { panel.orderOut(nil) }
-        if !refresh(includeIndex: false), indexChanged {
-            refreshCount += 1
-        }
+        refresh()
         updateAttachedFrame()
     }
 

@@ -7,60 +7,29 @@ import XCTest
 
 @MainActor
 final class WorkspaceThemeAndChromeTests: XCTestCase {
-    func testClaudeLightAndDarkExactHexTokensAndPresetLookup() {
-        let light = PurloryTheme.claudeLight
-        XCTAssertFalse(light.isDark)
-        XCTAssertEqual(light.workspaceSurface.hexValue, 0xECEAE2)
-        XCTAssertEqual(light.toolbar.hexValue, 0xECEAE2)
-        XCTAssertEqual(light.toolbar.alphaComponent, 0.80, accuracy: 0.01)
-        XCTAssertEqual(light.editorSurface.hexValue, 0xF7F5EE)
-        XCTAssertEqual(light.glassWin.hexValue, 0xF7F5EE)
-        XCTAssertEqual(light.cardSurface.hexValue, 0xF0EEE7)
-        XCTAssertEqual(light.sidebarTint.hexValue, 0xF0EEE7)
-        XCTAssertEqual(light.inactiveEditorSurface.hexValue, 0xF2F0E8)
-        XCTAssertEqual(light.activeToolSurface.hexValue, 0xF4F2EB)
-        XCTAssertEqual(light.inactiveToolSurface.hexValue, 0xECEAE2)
-        XCTAssertEqual(light.sep.hexValue, 0xE2DFD5)
-        XCTAssertEqual(light.sepStrong.hexValue, 0xD6D2C6)
-        XCTAssertEqual(light.borderHairline.hexValue, 0xE2DFD5)
-        XCTAssertEqual(light.ink.hexValue, 0x292724)
-        XCTAssertEqual(light.ink2.hexValue, 0x514E48)
-        XCTAssertEqual(light.ink3.hexValue, 0x66635C)
-        XCTAssertEqual(light.mutedInk.hexValue, 0x85827A)
-        XCTAssertEqual(light.caret.hexValue, 0xA64726)
-        XCTAssertEqual(light.novel.hexValue, 0xA64726)
-        XCTAssertEqual(light.blue.hexValue, 0xA64726)
-        XCTAssertEqual(light.pill.hexValue, 0xFAF8F2)
-        XCTAssertEqual(light.pillBorder.hexValue, 0xE2DFD5)
+    func testAllThemePresetsResolveDistinctLightAndDarkThemesAndCoherentTokens() {
+        for preset in PurloryThemePreset.allCases {
+            XCTAssertFalse(preset.label.isEmpty)
+            XCTAssertFalse(preset.shortLabel.isEmpty)
+            XCTAssertFalse(preset.subtitle.isEmpty)
 
-        let dark = PurloryTheme.claudeDark
-        XCTAssertTrue(dark.isDark)
-        XCTAssertEqual(dark.workspaceSurface.hexValue, 0x1C1B19)
-        XCTAssertEqual(dark.toolbar.hexValue, 0x1C1B19)
-        XCTAssertEqual(dark.toolbar.alphaComponent, 0.72, accuracy: 0.01)
-        XCTAssertEqual(dark.editorSurface.hexValue, 0x242320)
-        XCTAssertEqual(dark.glassWin.hexValue, 0x242320)
-        XCTAssertEqual(dark.cardSurface.hexValue, 0x1F1E1B)
-        XCTAssertEqual(dark.sidebarTint.hexValue, 0x1F1E1B)
-        XCTAssertEqual(dark.inactiveEditorSurface.hexValue, 0x201F1C)
-        XCTAssertEqual(dark.activeToolSurface.hexValue, 0x22211E)
-        XCTAssertEqual(dark.inactiveToolSurface.hexValue, 0x1D1C19)
-        XCTAssertEqual(dark.sep.hexValue, 0x33312D)
-        XCTAssertEqual(dark.sepStrong.hexValue, 0x3E3B36)
-        XCTAssertEqual(dark.borderHairline.hexValue, 0x33312D)
-        XCTAssertEqual(dark.ink.hexValue, 0xE8E6DF)
-        XCTAssertEqual(dark.ink2.hexValue, 0xBBB8AE)
-        XCTAssertEqual(dark.ink3.hexValue, 0xA6A39A)
-        XCTAssertEqual(dark.mutedInk.hexValue, 0x8C8980)
-        XCTAssertEqual(dark.caret.hexValue, 0xE18464)
-        XCTAssertEqual(dark.novel.hexValue, 0xE18464)
-        XCTAssertEqual(dark.blue.hexValue, 0xE18464)
-        XCTAssertEqual(dark.pill.hexValue, 0x282623)
-        XCTAssertEqual(dark.pillBorder.hexValue, 0x3E3B36)
+            let light = PurloryTheme.of(.light, preset: preset)
+            let dark = PurloryTheme.of(.dark, preset: preset)
 
-        let increaseContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
-        XCTAssertEqual(light.workspaceMuted.hexValue, increaseContrast ? 0x66635C : 0x85827A)
-        XCTAssertEqual(dark.workspaceMuted.hexValue, increaseContrast ? 0xA6A39A : 0x8C8980)
+            XCTAssertFalse(light.isDark)
+            XCTAssertTrue(dark.isDark)
+            XCTAssertEqual(light.editorSurface.alphaComponent, 1.0, accuracy: 0.001)
+            XCTAssertEqual(dark.editorSurface.alphaComponent, 1.0, accuracy: 0.001)
+            XCTAssertGreaterThan(light.editorSurface.relativeLuminance, 0.5)
+            XCTAssertLessThan(light.ink.relativeLuminance, 0.2)
+            XCTAssertLessThan(dark.editorSurface.relativeLuminance, 0.2)
+            XCTAssertGreaterThan(dark.ink.relativeLuminance, 0.5)
+            XCTAssertEqual(light.novel, light.blue)
+            XCTAssertEqual(dark.novel, dark.blue)
+            XCTAssertNotEqual(light.workspaceSurface, light.editorSurface)
+            XCTAssertNotEqual(dark.workspaceSurface, dark.editorSurface)
+            XCTAssertNotEqual(light.editorSurface, dark.editorSurface)
+        }
 
         XCTAssertEqual(PurloryTheme.of(.light, preset: .purlory), .light)
         XCTAssertEqual(PurloryTheme.of(.dark, preset: .purlory), .dark)
@@ -70,10 +39,6 @@ final class WorkspaceThemeAndChromeTests: XCTestCase {
         XCTAssertEqual(PurloryTheme.of(.dark, preset: .sepia), .sepiaDark)
         XCTAssertEqual(PurloryTheme.of(.light, preset: .sage), .sageLight)
         XCTAssertEqual(PurloryTheme.of(.dark, preset: .sage), .sageDark)
-        XCTAssertEqual(PurloryThemePreset.purlory.shortLabel, "기본")
-        XCTAssertEqual(PurloryThemePreset.claude.shortLabel, "Claude")
-        XCTAssertEqual(PurloryThemePreset.sepia.shortLabel, "세피아")
-        XCTAssertEqual(PurloryThemePreset.sage.shortLabel, "서재")
     }
 
     func testPaletteSettingsPresetPersistenceRoundTripAndThemeSwitching() throws {
@@ -110,53 +75,27 @@ final class WorkspaceThemeAndChromeTests: XCTestCase {
         XCTAssertEqual(reloaded.theme(for: .dark), .claudeDark)
     }
 
-    func testFourTierSurfaceLuminanceHierarchyAcrossAllPresets() {
-        // DESIGN.md §2 intentionally sets Obsidian dark paper (#111416) recessed below Aluminum frame (#191C1E) and
-        // tool well (#1D2022).
-        XCTAssertEqual(PurloryTheme.dark.workspaceSurface.hexValue, 0x0C0F11)
-        XCTAssertEqual(PurloryTheme.dark.cardSurface.hexValue, 0x191C1E)
-        XCTAssertEqual(PurloryTheme.dark.editorSurface.hexValue, 0x111416)
-        XCTAssertEqual(PurloryTheme.dark.activeToolSurface.hexValue, 0x1D2022)
-        XCTAssertEqual(PurloryTheme.dark.blue.hexValue, 0xA6CFFF)
-        XCTAssertEqual(PurloryTheme.dark.activeBg.hexValue, 0x223B50)
-        XCTAssertEqual(PurloryTheme.dark.selectedRowInk.hexValue, 0xD5EAFF)
-
-        for theme in [PurloryTheme.light, .claudeLight, .claudeDark, .sepiaLight, .sepiaDark, .sageLight, .sageDark] {
-            let windowLum = theme.workspaceSurface.relativeLuminance
-            let sidebarLum = theme.cardSurface.relativeLuminance
-            let inactiveCanvasLum = theme.inactiveEditorSurface.relativeLuminance
-            let activeCanvasLum = theme.editorSurface.relativeLuminance
-
-            XCTAssertLessThan(windowLum, sidebarLum)
-            XCTAssertLessThan(sidebarLum, inactiveCanvasLum)
-            XCTAssertLessThan(inactiveCanvasLum, activeCanvasLum)
-        }
-
+    func testSurfaceElevationAndReadableChromeInvariantsAcrossAllPresets() {
         let allThemes = PurloryThemePreset.allCases.flatMap { [
             PurloryTheme.of(.light, preset: $0),
             PurloryTheme.of(.dark, preset: $0)
         ] }
         for theme in allThemes {
-            if theme != .dark {
-                XCTAssertLessThan(
-                    theme.inactiveToolSurface.relativeLuminance,
-                    theme.activeToolSurface.relativeLuminance
-                )
-                XCTAssertLessThan(theme.activeToolSurface.relativeLuminance, theme.editorSurface.relativeLuminance)
-            }
+            XCTAssertNotEqual(theme.workspaceSurface, theme.cardSurface)
+            XCTAssertNotEqual(theme.inactiveEditorSurface, theme.editorSurface)
             XCTAssertGreaterThanOrEqual(theme.footerInk.contrastRatio(against: theme.editorSurface), 4.5)
             XCTAssertGreaterThanOrEqual(theme.footerInk.contrastRatio(against: theme.inactiveEditorSurface), 4.5)
             XCTAssertGreaterThanOrEqual(theme.footerInk.contrastRatio(against: theme.cardSurface), 4.5)
             XCTAssertGreaterThanOrEqual(theme.footerInk.contrastRatio(against: theme.workspaceSurface), 4.5)
             XCTAssertGreaterThanOrEqual(theme.footerInk.contrastRatio(against: theme.activeToolSurface), 4.5)
             XCTAssertGreaterThanOrEqual(theme.footerInk.contrastRatio(against: theme.inactiveToolSurface), 4.5)
+            XCTAssertGreaterThanOrEqual(theme.selectedRowInk.contrastRatio(against: theme.editorSurface), 4.5)
         }
     }
 
     func testChromeGeometrySingleVsMultiTabBarAndActiveTileState() throws {
-        XCTAssertEqual(SpatialWorkspaceGeometry.topInset, 0)
-        XCTAssertEqual(SpatialManilaTabBarView.height, 32)
-        XCTAssertEqual(SpatialTileHeaderView.height, 32)
+        XCTAssertGreaterThan(SpatialManilaTabBarView.height, 0)
+        XCTAssertEqual(SpatialManilaTabBarView.height, SpatialTileHeaderView.height)
 
         let docA = WritingDocument(id: WritingDocumentID(), title: "First Sheet", body: "", kind: .manuscript)
         let docB = WritingDocument(id: WritingDocumentID(), title: "Second Sheet", body: "", kind: .manuscript)

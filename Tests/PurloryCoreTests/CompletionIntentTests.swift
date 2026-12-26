@@ -117,7 +117,7 @@ final class CompletionIntentTests: XCTestCase {
 
     @MainActor
     func test자동완성을끄면리포트와진행상태가즉시무효화된다() {
-        let settings = CompletionSettings()
+        let settings = makeIsolatedCompletionSettings()
         settings.autocompleteEnabled = true
         settings.modelID = "test/model-a"
         let completion = CompletionController(settings: settings)
@@ -143,7 +143,7 @@ final class CompletionIntentTests: XCTestCase {
 
     @MainActor
     func test모델변경의유는리포트를폐기하고값을바꾼다() {
-        let settings = CompletionSettings()
+        let settings = makeIsolatedCompletionSettings()
         settings.autocompleteEnabled = false // 네트워크 유발 방지 — 로드 스킵
         settings.modelID = "test/model-a"
         let completion = CompletionController(settings: settings)
@@ -164,7 +164,7 @@ final class CompletionIntentTests: XCTestCase {
 
     @MainActor
     func test같은모델재선택은무해한다() {
-        let settings = CompletionSettings()
+        let settings = makeIsolatedCompletionSettings()
         settings.autocompleteEnabled = false
         settings.modelID = "test/model-a"
         let completion = CompletionController(settings: settings)

@@ -30,11 +30,6 @@ final class ContrastTests: XCTestCase {
         return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
     }
 
-    private let lightSurface: UInt32 = 0xFFFFFF
-    /// 다크 유리 합성 배경 근사 — glassWin(rgb 20,20,22 α.55)이 창 어두운 바탕에
-    /// 얹힌 결과. 실제 시각 확인 없이도 수치 회귀를 잡는 그물 역할이 목적이다.
-    private let darkSurface: UInt32 = 0x1B1B1E
-
     func test라이트테마_의미텍스트는45대1이상이다() {
         assertMeaningfulTextContrast(.light)
     }
@@ -99,11 +94,22 @@ final class ContrastTests: XCTestCase {
     }
 
     func test위험상태색은비텍스트최소31을넘는다() {
-        // danger·warning은 상태 점·아이콘(비텍스트) 3:1 기준 적용 (#29).
-        XCTAssertGreaterThanOrEqual(ratio(0xD93025, lightSurface), 3.0)
-        XCTAssertGreaterThanOrEqual(ratio(0xFF453A, darkSurface), 3.0)
-        XCTAssertGreaterThanOrEqual(ratio(0xC77800, lightSurface), 3.0)
-        XCTAssertGreaterThanOrEqual(ratio(0xFF9F0A, darkSurface), 3.0)
+        // danger·warning은 모든 프리셋의 실제 배경 위에서 비텍스트 최소 3:1 기준을 충족한다.
+        for preset in PurloryThemePreset.allCases {
+            for scheme in [ColorScheme.light, .dark] {
+                let theme = PurloryTheme.of(scheme, preset: preset)
+                XCTAssertGreaterThanOrEqual(
+                    ratio(theme.danger.hexValue, theme.editorSurface.hexValue),
+                    3.0,
+                    "\(preset.rawValue).\(scheme) danger"
+                )
+                XCTAssertGreaterThanOrEqual(
+                    ratio(theme.warning.hexValue, theme.editorSurface.hexValue),
+                    3.0,
+                    "\(preset.rawValue).\(scheme) warning"
+                )
+            }
+        }
     }
 
     func test링크레이블과구문색은모든프리셋에서합성대비를충족한다() {

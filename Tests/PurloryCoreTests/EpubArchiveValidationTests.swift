@@ -1,5 +1,6 @@
 import Foundation
 @testable import PurloryCore
+import PurloryStorageTestSupport
 @testable import PurloryWorkspaceUI
 import XCTest
 

@@ -738,30 +738,6 @@ public struct PurloryTheme: Equatable, @unchecked Sendable { // NSColor 불변 �
         return best
     }
 
-    /// Translucent glass icon tokens keep symbols legible without stealing attention from prose.
-    func glassIconIdle(increaseContrast: Bool) -> NSColor {
-        if increaseContrast {
-            return ink.withAlphaComponent(isDark ? 0.92 : 0.88)
-        }
-        return isDark ? NSColor(hex: 0xE5E1D9, alpha: 0.68) : NSColor(hex: 0x191816, alpha: 0.62)
-    }
-
-    var glassIconIdle: NSColor {
-        glassIconIdle(increaseContrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast)
-    }
-
-    var glassIconHover: NSColor {
-        isDark ? NSColor(hex: 0xF2EFE9, alpha: 0.96) : NSColor(hex: 0x191816, alpha: 0.94)
-    }
-
-    var glassSelectedFill: NSColor {
-        blue.withAlphaComponent(isDark ? 0.18 : 0.14)
-    }
-
-    var glassSelectedBorder: NSColor {
-        blue.withAlphaComponent(isDark ? 0.36 : 0.32)
-    }
-
     func footerInk(increaseContrast: Bool) -> NSColor {
         if increaseContrast { return ink2 }
         let candidate = NSColor(hex: isDark ? 0x8E8980 : 0x6E6A62)

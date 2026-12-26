@@ -36,44 +36,6 @@ import XCTest
         XCTAssertEqual(queries, 1)
     }
 
-    func testEquivalentIndexActionsReusePresentationAndInvokeTheLatestClosure() throws {
-        let view = WorkspacePouchIndexView(frame: NSRect(x: 0, y: 0, width: 84, height: 400))
-        var performed: [Int] = []
-        var enabled = true
-        var selected = false
-        func action(_ version: Int) -> WorkspacePouchAction {
-            WorkspacePouchAction(id: "action", label: "Action", symbol: "plus",
-                                 selected: { selected }, enabled: { enabled }, perform: { performed.append(version) })
-        }
-        view.configure(theme: .light, actions: [action(1)])
-        let scroll = try XCTUnwrap(view.subviews.compactMap { $0 as? NSScrollView }.first)
-        let button = try XCTUnwrap(scroll.documentView?.subviews.compactMap { $0 as? NSButton }.first)
-        view.layoutSubtreeIfNeeded()
-        view.needsLayout = false
-        view.configure(theme: .light, actions: [action(2)])
-        XCTAssertFalse(view.needsLayout, "Replacing only a closure must not schedule native layout")
-        XCTAssertTrue(button.sendAction(button.action, to: button.target))
-        XCTAssertEqual(performed, [2])
-
-        selected = true
-        enabled = false
-        view.configure(theme: .light, actions: [action(3)])
-        XCTAssertFalse(button.isEnabled)
-        XCTAssertEqual(button.accessibilityValue() as? NSNumber, NSNumber(value: true))
-    }
-
-    func testUnchangedIndexGeometryKeepsTheInstalledShape() throws {
-        let view = WorkspacePouchIndexView(frame: NSRect(x: 0, y: 0, width: 84, height: 400))
-        let geometry = WorkspacePouchIndexGeometry(window: NSRect(x: 25, y: 20, width: 800, height: 600),
-                                                   screen: NSRect(x: 0, y: 0, width: 1600, height: 1000), progress: 1,
-                                                   hover: 0)
-        view.update(geometry: geometry, progress: 1, expanded: true)
-        let silhouette = try XCTUnwrap(view.layer?.mask as? CAShapeLayer)
-        let installed = try XCTUnwrap(silhouette.path)
-        view.update(geometry: geometry, progress: 1, expanded: true)
-        XCTAssertTrue(silhouette.path === installed, "Repeated geometry must not reconstruct the rail silhouette")
-    }
-
     func testDocumentOutlineControllerSuppressesDuplicateUnchangedPublications() {
         let controller = DocumentOutlineController(observeEnergy: false, sleep: {
             try await Task.sleep(for: .seconds(10))
@@ -367,31 +329,6 @@ import XCTest
         XCTAssertEqual(h.fixture.session.selectedDocument?.body, "# Heading\nStart abcdefghij")
     }
 
-    func testIndexPanelStaysTopAlignedWhenParentExceedsScreenVisibleTop() throws {
-        let screen = try XCTUnwrap(NSScreen.main ?? NSScreen.screens.first)
-        let visible = screen.visibleFrame
-        let parent = FramedWorkspaceWindow(
-            contentRect: NSRect(x: visible.minX + 40, y: visible.minY + 40, width: 860, height: visible.height + 100),
-            styleMask: [.titled],
-            backing: .buffered,
-            defer: false
-        )
-        parent.isReleasedWhenClosed = false
-        let index = WorkspacePouchIndexController(parent: parent)
-        defer { index.detach()
-            parent.close()
-        }
-
-        let requested = NSRect(x: parent.frame.maxX - 18, y: visible.maxY + 10, width: 38, height: 94)
-        XCTAssertGreaterThan(requested.maxY, visible.maxY)
-        let constrained = index.panel.constrainFrameRect(requested, to: screen)
-        XCTAssertEqual(
-            constrained,
-            requested,
-            "IndexPanel must preserve top alignment even when parent exceeds visibleFrame.maxY"
-        )
-    }
-
     func testPouchToolsSyncsMarkedTextAcrossSameSectionReopenAndDocumentSwitch() async throws {
         let fixture = try await LegacyBoundaryFixture(mode: .general)
         defer { fixture.cleanUp() }
@@ -614,7 +551,6 @@ import XCTest
             reduceTransparency: false,
             theme: .dark,
             actions: [],
-            indexActions: [],
             extraActions: [],
             targetTitle: "Purlory",
             requests: requests,
@@ -627,38 +563,6 @@ import XCTest
             "Bridge updates delivered with window == nil while collapsed must still sync the floating orb"
         )
         XCTAssertEqual(panel.appearance?.name, .darkAqua)
-    }
-
-    func testHiddenIndexUpdateBeforeParentIsVisibleDetachesChildPanel() {
-        let window = NSWindow(
-            contentRect: NSRect(x: 100, y: 100, width: 500, height: 600),
-            styleMask: [.borderless],
-            backing: .buffered,
-            defer: false
-        )
-        window.isReleasedWhenClosed = false
-        XCTAssertFalse(window.isVisible)
-
-        let index = WorkspacePouchIndexController(parent: window)
-        defer { index.detach()
-            window.close()
-        }
-        XCTAssertTrue(index.panel.parent === window)
-
-        let changed = index.update(theme: .light, actions: [], visible: false)
-        XCTAssertTrue(changed)
-        XCTAssertNil(
-            index.panel.parent,
-            "Updating an index with visible == false while parent is hidden must detach the child panel"
-        )
-        XCTAssertFalse(index.panel.isVisible)
-
-        window.orderFront(nil)
-        XCTAssertFalse(index.panel.isVisible, "Ordering the parent front must not reveal a hidden detached index")
-
-        index.update(theme: .light, actions: [], visible: true)
-        XCTAssertTrue(index.panel.parent === window)
-        XCTAssertTrue(index.panel.isVisible)
     }
 
     func testPouchOpenSequenceIncrementsOnEveryNonNilSectionAssignment() throws {
@@ -685,7 +589,7 @@ import XCTest
         )
     }
 
-    func testActionSnapshotEqualityAndIncreaseContrastRestylesPouchViews() throws {
+    func testActionSnapshotEqualityAndIncreaseContrastRestylesPouchViews() {
         var enabled = true
         var selected = false
         let actionA = WorkspacePouchAction(
@@ -764,36 +668,9 @@ import XCTest
             attached: false,
             increaseContrast: true
         ))
-
-        let indexView = WorkspacePouchIndexView(frame: NSRect(x: 0, y: 0, width: 84, height: 400))
-        XCTAssertTrue(indexView.configure(
-            theme: .light,
-            actions: [actionA],
-            reduceTransparency: false,
-            increaseContrast: false
-        ))
-        let contour = try XCTUnwrap(indexView.layer?.sublayers?.compactMap { $0 as? CAShapeLayer }.first)
-        XCTAssertEqual(contour.strokeColor, WorkspacePouchStyle.border(.light, increaseContrast: false).cgColor)
-        XCTAssertFalse(indexView.configure(
-            theme: .light,
-            actions: [actionA],
-            reduceTransparency: false,
-            increaseContrast: false
-        ))
-        XCTAssertTrue(
-            indexView.configure(theme: .light, actions: [actionA], reduceTransparency: false, increaseContrast: true),
-            "Toggling increaseContrast must restyle WorkspacePouchIndexView contour and controls"
-        )
-        XCTAssertEqual(contour.strokeColor, WorkspacePouchStyle.border(.light, increaseContrast: true).cgColor)
-        XCTAssertFalse(indexView.configure(
-            theme: .light,
-            actions: [actionA],
-            reduceTransparency: false,
-            increaseContrast: true
-        ))
     }
 
-    func testAccessibilityDisplayOptionsNotificationRefreshesPouchAndIndex() throws {
+    func testAccessibilityDisplayOptionsNotificationRefreshesPouch() throws {
         let suite = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -812,16 +689,12 @@ import XCTest
         window.isReleasedWhenClosed = false
         let root = NSView(frame: window.contentRect(forFrameRect: window.frame))
         window.contentView = root
-        window.orderFront(nil)
         defer {
             controller.detach()
             window.close()
         }
 
         controller.attach(to: window, from: root)
-        let indexView = try XCTUnwrap(controller.index?.view)
-        let contour = try XCTUnwrap(indexView.layer?.sublayers?.compactMap { $0 as? CAShapeLayer }.first)
-        XCTAssertEqual(contour.strokeColor, WorkspacePouchStyle.border(.light, increaseContrast: false).cgColor)
 
         let before = controller.refreshCount
         simulatedContrast = true
@@ -833,12 +706,7 @@ import XCTest
         XCTAssertGreaterThan(
             controller.refreshCount,
             before,
-            "Posting accessibilityDisplayOptionsDidChangeNotification must refresh pouch and index styling"
-        )
-        XCTAssertEqual(
-            contour.strokeColor,
-            WorkspacePouchStyle.border(.light, increaseContrast: true).cgColor,
-            "Index contour stroke must reflect live increase-contrast toggle"
+            "Posting accessibilityDisplayOptionsDidChangeNotification must refresh pouch styling"
         )
 
         // Bridge contrast update must also restyle when system contrast flips back off.
@@ -853,14 +721,12 @@ import XCTest
             increaseContrast: false,
             theme: .light,
             actions: [],
-            indexActions: [],
             extraActions: [],
             targetTitle: "Purlory",
             requests: ProjectEditorRequests(),
             tools: AnyView(EmptyView())
         )
         XCTAssertGreaterThan(controller.refreshCount, beforeBridge)
-        XCTAssertEqual(contour.strokeColor, WorkspacePouchStyle.border(.light, increaseContrast: false).cgColor)
     }
 }
 

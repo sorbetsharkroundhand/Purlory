@@ -1,5 +1,6 @@
 @testable import PurloryCore
 @testable import PurloryIntelligence
+import PurloryStorageTestSupport
 @_spi(Benchmark) @testable import PurloryInference
 @testable import PurloryStorage
 @testable import PurloryWorkspaceUI

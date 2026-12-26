@@ -1,20 +1,9 @@
 import Observation
 @testable import PurloryCore
 @testable import PurloryFoundation
+import PurloryStorageTestSupport
 @testable import PurloryWorkspaceUI
 import XCTest
-
-final class ObservationFlag: @unchecked Sendable {
-    private let lock = NSLock()
-    private var value = false
-    var changed: Bool {
-        lock.withLock { value }
-    }
-
-    func mark() {
-        lock.withLock { value = true }
-    }
-}
 
 @MainActor
 final class ProjectObservationTests: XCTestCase {

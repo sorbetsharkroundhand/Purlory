@@ -11,7 +11,7 @@ import XCTest
 @MainActor
 final class FolderNamingLifecycleTests: XCTestCase {
     func test취소시스피너를즉시해제하고태스크를끝낸다() async {
-        let settings = CompletionSettings()
+        let settings = makeIsolatedCompletionSettings()
         settings.autocompleteEnabled = false // 실제 네트워크 유발 방지
         let completion = CompletionController(settings: settings)
         let folderID = UUID()

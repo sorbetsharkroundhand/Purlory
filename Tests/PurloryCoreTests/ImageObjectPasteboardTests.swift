@@ -98,9 +98,10 @@ final class ImageObjectPasteboardTests: XCTestCase {
         let editor = makeEditor(text: line)
         let loc = (line as NSString).range(of: "![").location
 
-        XCTAssertTrue(editor.copyImageObject(atParagraph: loc))
+        let pb = NSPasteboard.withUniqueName()
+        defer { pb.releaseGlobally() }
+        XCTAssertTrue(editor.copyImageObject(atParagraph: loc, to: pb))
 
-        let pb = NSPasteboard.general
         let object = try XCTUnwrap(
             PurloryImageObject(data: try XCTUnwrap(pb.data(forType: .purloryImageObject)))
         )
@@ -131,7 +132,9 @@ final class ImageObjectPasteboardTests: XCTestCase {
     func test내부붙여넣기는메타데이터와같은asset을살린다() throws {
         let line = #"![표지](images/a.png "첫 장면"){width=40 align=left}"#
         let editor = makeEditor(text: line)
-        XCTAssertTrue(editor.copyImageObject(atParagraph: (line as NSString).range(of: "![").location))
+        let pb = NSPasteboard.withUniqueName()
+        defer { pb.releaseGlobally() }
+        XCTAssertTrue(editor.copyImageObject(atParagraph: (line as NSString).range(of: "![").location, to: pb))
 
         // 새 문단을 만들어 끝에 붙여넣는다.
         editor.setSelectedRange(
@@ -142,7 +145,7 @@ final class ImageObjectPasteboardTests: XCTestCase {
             editor.undoManager?.endUndoGrouping()
         }
         var pasteSucceeded = false
-        grouped(editor) { pasteSucceeded = editor.insertImages(from: NSPasteboard.general) }
+        grouped(editor) { pasteSucceeded = editor.insertImages(from: pb) }
         XCTAssertTrue(pasteSucceeded)
 
         let pasted = try XCTUnwrap((editor.string as NSString).range(of: "![표지]").location)

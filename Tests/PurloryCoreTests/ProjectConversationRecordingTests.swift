@@ -1,5 +1,6 @@
 @testable import PurloryCore
 @testable import PurloryIntelligence
+import PurloryStorageTestSupport
 @_spi(Benchmark) @testable import PurloryInference
 @testable import PurloryStorage
 @testable import PurloryWorkspaceUI
@@ -17,7 +18,7 @@ final class ProjectConversationRecordingTests: XCTestCase {
         let store = ProjectStore(root: root), session = ProjectSession(store: store, defaults: defaults)
         let project = projectFixture()
         try await session.saveAndActivate(project)
-        let settings = CompletionSettings()
+        let settings = makeIsolatedCompletionSettings()
         settings.autocompleteEnabled = false
         let completion = CompletionController(settings: settings)
         let indexer = BackgroundIndexer(engine: CompletionEngine(), settings: settings,
@@ -61,7 +62,7 @@ final class ProjectConversationRecordingTests: XCTestCase {
             kind: .manuscript,
             mode: .fiction
         )
-        let settings = CompletionSettings()
+        let settings = makeIsolatedCompletionSettings()
         settings.autocompleteEnabled = false
         let completion = CompletionController(settings: settings)
         completion.projectDocumentProvider = { document }
@@ -97,7 +98,7 @@ final class ProjectConversationRecordingTests: XCTestCase {
             kind: .manuscript,
             mode: .fiction
         )
-        let settings = CompletionSettings()
+        let settings = makeIsolatedCompletionSettings()
         settings.autocompleteEnabled = false
         let completion = CompletionController(settings: settings)
         completion.projectDocumentProvider = { document }

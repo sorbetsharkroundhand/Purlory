@@ -287,7 +287,7 @@ final class ContinuityJudgeControllerTests: XCTestCase {
     func testActualPrimaryPublisherRetiresAnAdmittedOwnerWithoutInference() async throws {
         let f = try await fixture()
         defer { f.cleanUp() }
-        let settings = CompletionSettings()
+        let settings = makeIsolatedCompletionSettings()
         settings.autocompleteEnabled = true
         let completion = CompletionController(settings: settings)
         var calls = 0
@@ -314,7 +314,7 @@ final class ContinuityJudgeControllerTests: XCTestCase {
     func testActualRuntimeSupportStartsUnavailableAndNeverLoadsOnCreationOrToolAttachment() async throws {
         let f = try await fixture()
         defer { f.cleanUp() }
-        let lifetime = ModelLifetimeCoordinator(), settings = CompletionSettings()
+        let lifetime = ModelLifetimeCoordinator(), settings = makeIsolatedCompletionSettings()
         let completion = CompletionController(
             settings: settings,
             engine: CompletionEngine(memoryPolicy: .current, modelLifetime: lifetime)

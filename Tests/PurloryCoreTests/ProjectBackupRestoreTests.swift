@@ -1,7 +1,7 @@
 @testable import PurloryCore
-@testable import PurloryIntelligence
+@testable import PurloryFoundation
 @testable import PurloryStorage
-@testable import PurloryWorkspaceUI
+import PurloryStorageTestSupport
 import XCTest
 
 final class ProjectBackupRestoreTests: XCTestCase {
@@ -119,17 +119,4 @@ final class ProjectBackupRestoreTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: source), archive)
         XCTAssertEqual(recovered.documents[0].body, "합성 원고")
     }
-}
-
-/// Byte snapshot excluding only the store's advisory lock; used on fresh fixture roots.
-func directorySnapshot(_ root: URL) throws -> [String: Data] {
-    let enumerator = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey])!
-    var result: [String: Data] = [:]
-    for case let file as URL in enumerator {
-        if try file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true,
-           file.lastPathComponent != ".store.lock" {
-            result[String(file.path.dropFirst(root.path.count + 1))] = try Data(contentsOf: file)
-        }
-    }
-    return result
 }

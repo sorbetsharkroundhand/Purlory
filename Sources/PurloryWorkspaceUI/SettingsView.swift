@@ -18,7 +18,7 @@ public struct SettingsView: View {
     @State private var metrics = AcceptanceMetrics.Summary()
     @AppStorage(PurloryUserDefaultsKeys.appearance) private var appearance = ""
     @Environment(\.colorScheme) private var colorScheme
-    @StateObject private var palette = PaletteSettings.shared
+    @ObservedObject private var palette: PaletteSettings
     @State private var modelIDDraft = ""
     @State private var modelIDError: String?
     @State private var modelFileError: String?
@@ -85,9 +85,11 @@ public struct SettingsView: View {
         projectSession: ProjectSession? = nil,
         writingDiagnostics: WritingDiagnosticsRuntime? = nil,
         editorRequests: ProjectEditorRequests? = nil,
-        vaultRuntime: VaultWorkspaceRuntime? = nil
+        vaultRuntime: VaultWorkspaceRuntime? = nil,
+        palette: PaletteSettings = .shared
     ) {
         _settings = ObservedObject(wrappedValue: settings)
+        _palette = ObservedObject(wrappedValue: palette)
         self.completion = completion
         self.projectSession = projectSession
         self.writingDiagnostics = writingDiagnostics
@@ -96,12 +98,14 @@ public struct SettingsView: View {
     }
 
     init(settings: CompletionSettings, navigation: Navigation, projectSession: ProjectSession? = nil,
-         editorRequests: ProjectEditorRequests? = nil, vaultRuntime: VaultWorkspaceRuntime? = nil) {
+         editorRequests: ProjectEditorRequests? = nil, vaultRuntime: VaultWorkspaceRuntime? = nil,
+         palette: PaletteSettings = .shared) {
         self.init(
             settings: settings,
             projectSession: projectSession,
             editorRequests: editorRequests,
-            vaultRuntime: vaultRuntime
+            vaultRuntime: vaultRuntime,
+            palette: palette
         )
         _navigation = State(initialValue: navigation)
     }

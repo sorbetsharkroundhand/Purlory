@@ -250,6 +250,7 @@ public struct PurloryCommands: Commands {
                     session: session,
                     requests: editorRequests,
                     theme: Self.resolvedTheme(palette: palette, effectiveDark: effectiveDark),
+                    palette: palette,
                     toggleTheme: { appearance = effectiveDark ? "light" : "dark" }
                 )
             }

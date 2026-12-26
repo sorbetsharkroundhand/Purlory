@@ -1,6 +1,7 @@
 import Combine
 @testable import PurloryCore
 @testable import PurloryIntelligence
+import PurloryStorageTestSupport
 @_spi(Benchmark) @testable import PurloryInference
 @testable import PurloryWorkspaceUI
 import XCTest
@@ -37,7 +38,7 @@ final class CompletionMemoryPressureTests: XCTestCase {
     }
 
     func testPausedRetriesAndLateResultsStayBlockedAndNormalDoesNotReload() async {
-        let settings = CompletionSettings()
+        let settings = makeIsolatedCompletionSettings()
         settings.setCompletionEnabled(true)
         settings.modelID = "fixture/unapproved"
         let controller = CompletionController(settings: settings)
@@ -64,7 +65,7 @@ final class CompletionMemoryPressureTests: XCTestCase {
     }
 
     func testPressureCancelsDebouncedCompletionBeforeItStarts() async {
-        let settings = CompletionSettings()
+        let settings = makeIsolatedCompletionSettings()
         settings.setCompletionEnabled(true)
         settings.debounceMilliseconds = 20
         let controller = CompletionController(settings: settings)
@@ -82,7 +83,7 @@ final class CompletionMemoryPressureTests: XCTestCase {
     func testPressureRefusesReplacementBeforeConsentOrInstallationChanges() async throws {
         let root = try temporaryProjectRoot()
         defer { try? FileManager.default.removeItem(at: root) }
-        let settings = CompletionSettings()
+        let settings = makeIsolatedCompletionSettings()
         settings.modelID = ""
         settings.setCompletionEnabled(true)
         let controller = CompletionController(settings: settings)
@@ -119,7 +120,7 @@ final class CompletionMemoryPressureTests: XCTestCase {
                                            .init(id: pin.id, revision: pin.revision, peakBytes: 6 << 30,
                                                  tiers: [.gb8], defaultTiers: [], name: "Oversized fixture")
                                        ])
-        let settings = CompletionSettings()
+        let settings = makeIsolatedCompletionSettings()
         settings.setCompletionEnabled(true)
         settings.modelID = pin.id
         let controller = CompletionController(settings: settings, engine: CompletionEngine(memoryPolicy: policy))
