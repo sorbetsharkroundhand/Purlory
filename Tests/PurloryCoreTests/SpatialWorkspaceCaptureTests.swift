@@ -9,9 +9,6 @@ import XCTest
     func testCaptureSyntheticNativeSpatialWorkspace() async throws {
         guard let directory = ProcessInfo.processInfo.environment["PURLORY_WORKSPACE_CAPTURE_DIR"]
         else { throw XCTSkip("Native capture is opt-in") }
-        let customPalette = PaletteSettings.shared.enabled
-        PaletteSettings.shared.enabled = false
-        defer { PaletteSettings.shared.enabled = customPalette }
         try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
         let sourceURL = try XCTUnwrap(Bundle.module.url(
             forResource: "sample",

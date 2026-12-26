@@ -1065,10 +1065,6 @@ final class SpatialWorkspaceCanvasView: NSView {
             // Left capsule rail anchor opens the toolbox card cleanly beside the rail inside the canvas.
             let clampedY = max(visibleRect.minY + 8, min(anchor.minY, max(visibleRect.minY + 8, visibleRect.maxY - 36)))
             anchor = CGRect(x: visibleRect.minX + 8, y: clampedY, width: 28, height: 28)
-        } else if let index = model?.pouchController?.index, index.isExpanded, index.geometry?.opensInward == true {
-            // Keep the detail card beside the rail when the display edge makes it open inward,
-            // clamped inside the visible canvas when anchored at the left rail edge.
-            anchor.origin.x = max(visibleRect.minX + 8, anchor.origin.x - 84)
         }
         return WorkspacePouchPlacement(anchor: anchor, visible: visibleRect, toolHeight: height)
     }

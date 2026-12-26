@@ -3,7 +3,7 @@ import PurloryFoundation
 import SwiftUI
 
 /// Detached borderless non-activating child `NSPanel` hosting the 52pt obsidian capsule rail
-/// outside the real main `NSWindow` body, mirroring `WorkspacePouchIndexController`.
+/// outside the real main `NSWindow` body.
 /// Clicking any rail button never steals editor focus, selection, or Hangul IME composition.
 struct WorkspaceCapsuleRailHost: NSViewRepresentable {
     let visible: Bool

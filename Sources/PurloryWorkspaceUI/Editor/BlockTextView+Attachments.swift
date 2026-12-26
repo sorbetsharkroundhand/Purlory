@@ -965,7 +965,7 @@ extension BlockTextView {
     /// 소스·파일 URL·호환 비트맵을 함께 담아, 내부 붙여넣기는 메타데이터를
     /// 온전히 되살리고 외부 앱도 각자 알아볼 형태를 얻는다 (이슈 #17).
     @discardableResult
-    func copyImageObject(atParagraph loc: Int) -> Bool {
+    func copyImageObject(atParagraph loc: Int, to pasteboard: NSPasteboard = .general) -> Bool {
         let ns = string as NSString
         let para = ns.paragraphRange(for: NSRange(location: min(loc, ns.length), length: 0))
         guard let attrs = Self.imageAttrs(
@@ -974,7 +974,6 @@ extension BlockTextView {
         ),
             let image = resolvedImage(for: attrs.src)
         else { return false }
-        let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         // 1) Purlory 전용 객체 — 메타데이터 전체.
         let object = PurloryImageObject(attrs: attrs)

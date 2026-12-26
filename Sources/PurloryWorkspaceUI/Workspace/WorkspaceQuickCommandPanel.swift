@@ -65,6 +65,7 @@ import PurloryIntelligence
         session: ProjectSession,
         requests: ProjectEditorRequests,
         theme: PurloryTheme,
+        palette: PaletteSettings = .shared,
         toggleTheme: @escaping () -> Void
     ) -> WorkspaceQuickCommandPanel? {
         guard requests.captureSourcePosition(in: session) != nil,
@@ -78,6 +79,7 @@ import PurloryIntelligence
             inspection: inspection,
             token: token,
             theme: theme,
+            palette: palette,
             toggleTheme: toggleTheme
         )
         active = panel
@@ -95,7 +97,8 @@ import PurloryIntelligence
     }
 
     private init(session: ProjectSession, requests: ProjectEditorRequests, inspection: ProjectSourceInspection,
-                 token: ProjectSourceInspection.Token, theme: PurloryTheme, toggleTheme: @escaping () -> Void) {
+                 token: ProjectSourceInspection.Token, theme: PurloryTheme, palette: PaletteSettings,
+                 toggleTheme: @escaping () -> Void) {
         self.theme = theme
         self.session = session
         self.requests = requests
@@ -369,7 +372,6 @@ import PurloryIntelligence
                   parent === self.window?.parent else { return }
             close()
         }.store(in: &subscriptions)
-        let palette = PaletteSettings.shared
         Publishers.CombineLatest4(palette.$preset, palette.$enabled, palette.$light, palette.$dark)
             .dropFirst()
             .sink { [weak self] preset, enabled, light, dark in

@@ -54,7 +54,7 @@ final class ManualPassPhaseTests: XCTestCase {
             kind: .manuscript,
             mode: .fiction
         )
-        let settings = CompletionSettings()
+        let settings = makeIsolatedCompletionSettings()
         settings.autocompleteEnabled = false
         let indexer = BackgroundIndexer(engine: CompletionEngine(), settings: settings)
         indexer.attach(documentProvider: { snapshot })

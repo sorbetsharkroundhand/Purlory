@@ -57,7 +57,7 @@ final class ProjectWriterReaderTests: XCTestCase {
                                         recordedConversations: [record])
         var document = try snapshot(projectID, id, 1, writer, body: body)
         let persistence = WriterReaderPersistence()
-        let settings = CompletionSettings()
+        let settings = makeIsolatedCompletionSettings()
         settings.autocompleteEnabled = false
         let indexer = BackgroundIndexer(engine: CompletionEngine(), settings: settings, sidecarPersistence: persistence)
         indexer.attach(documentProvider: { document })

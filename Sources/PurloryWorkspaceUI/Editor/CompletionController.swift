@@ -236,9 +236,10 @@ public final class CompletionController {
     private let engine: CompletionEngine
 
     func makeWorkspaceAssistance(session: ProjectSession, requests: ProjectEditorRequests,
-                                 margin: LivingMarginModel) -> WorkspaceAssistance {
+                                 margin: LivingMarginModel,
+                                 palette: PaletteSettings = .shared) -> WorkspaceAssistance {
         let model = WorkspaceAssistance(session: session, requests: requests,
-                                        margin: margin) { [weak self] system, user in
+                                        margin: margin, palette: palette) { [weak self] system, user in
             let process = ProcessInfo.processInfo
             guard let self, settings.authorization == .enabled, settings.autocompleteEnabled,
                   engineState == .ready, !self.isMemoryPressurePaused, !self.isManagingModel,

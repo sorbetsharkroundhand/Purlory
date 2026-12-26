@@ -8,6 +8,7 @@ import XCTest
     func testCanvasAndPouchExposeNamedNativeAccessibilityGroups() async throws {
         let h = try await FramedWorkspaceHarness()
         defer { h.close() }
+        await h.showRail()
         let canvas = try XCTUnwrap(descendant(h.host, SpatialWorkspaceCanvasView.self))
         XCTAssertTrue(canvas.isAccessibilityElement())
         XCTAssertEqual(canvas.accessibilityRole(), .group)

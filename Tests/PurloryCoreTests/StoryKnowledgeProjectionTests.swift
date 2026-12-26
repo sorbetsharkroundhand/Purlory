@@ -197,7 +197,7 @@ final class StoryKnowledgeProjectionTests: XCTestCase {
             mode: .fiction,
             userData: [WriterDocumentData.key(for: document): try data.encoded()]
         )
-        let settings = CompletionSettings()
+        let settings = makeIsolatedCompletionSettings()
         settings.autocompleteEnabled = false
         let reader = BackgroundIndexer(engine: CompletionEngine(), settings: settings, sidecarPersistence: persistence)
         reader.attach(documentProvider: { input })

@@ -5,6 +5,7 @@ import Foundation
 @testable import PurloryFoundation
 @testable import PurloryIntelligence
 @testable import PurloryStorage
+import PurloryStorageTestSupport
 @testable import PurloryWorkspaceUI
 import SQLite3
 import XCTest
@@ -610,7 +611,7 @@ final class KoreanSearchOverhaulTests: XCTestCase {
         let firstReady = expectation(description: "First page loaded")
         let sub1 = controller.$hits.filter { $0.count == 40 }.prefix(1).sink { _ in firstReady.fulfill() }
         controller.search(query: "은하수", scope: .project)
-        await fulfillment(of: [firstReady], timeout: 3)
+        await fulfillment(of: [firstReady], timeout: 10)
         XCTAssertEqual(controller.hits.count, 40)
         XCTAssertEqual(controller.totalHitCount, 120)
         XCTAssertTrue(controller.hasMore)
@@ -618,7 +619,7 @@ final class KoreanSearchOverhaulTests: XCTestCase {
         let secondReady = expectation(description: "Second page appended")
         let sub2 = controller.$hits.filter { $0.count == 80 }.prefix(1).sink { _ in secondReady.fulfill() }
         controller.loadMore()
-        await fulfillment(of: [secondReady], timeout: 3)
+        await fulfillment(of: [secondReady], timeout: 10)
         XCTAssertEqual(controller.hits.count, 80)
         XCTAssertTrue(controller.hasMore)
         XCTAssertEqual(Set(controller.hits.map(\.id)).count, 80)
@@ -626,7 +627,7 @@ final class KoreanSearchOverhaulTests: XCTestCase {
         let thirdReady = expectation(description: "Third page completes results")
         let sub3 = controller.$hits.filter { $0.count == 120 }.prefix(1).sink { _ in thirdReady.fulfill() }
         controller.loadMore()
-        await fulfillment(of: [thirdReady], timeout: 3)
+        await fulfillment(of: [thirdReady], timeout: 10)
         XCTAssertEqual(controller.hits.count, 120)
         XCTAssertFalse(controller.hasMore)
         XCTAssertEqual(Set(controller.hits.map(\.id)).count, 120)

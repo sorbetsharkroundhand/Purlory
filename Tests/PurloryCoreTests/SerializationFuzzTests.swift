@@ -11,15 +11,24 @@ import XCTest
 /// 캐시가 있는 에디터와 매번 캐시를 버리고 전체 재구축하는 기준 에디터를
 /// **같은 편집 시퀀스**로 몰아, 매 편집 직후 직렬화가 일치하는지 본다.
 /// 하나라도 어긋나면 원고 손상이므로, 시드를 로그에 남겨 재현 가능하게 한다.
+@MainActor
 final class SerializationFuzzTests: XCTestCase {
     private var windows: [NSWindow] = []
-    override func tearDown() {
+    private var groundTruthWindow: NSWindow?
+    override func tearDown() async throws {
+        groundTruthWindow?.contentView = nil
+        groundTruthWindow?.close()
+        groundTruthWindow = nil
+        for window in windows {
+            window.contentView = nil
+            window.close()
+        }
         windows.removeAll()
-        super.tearDown()
+        try await super.tearDown()
     }
 
     @MainActor
-    private func makeEditor() -> BlockTextView {
+    private func makeEditorView() -> BlockTextView {
         let storage = NSTextStorage()
         let lm = PurloryLayoutManager()
         storage.addLayoutManager(lm)
@@ -32,10 +41,17 @@ final class SerializationFuzzTests: XCTestCase {
         )
         storage.delegate = v
         v.allowsUndo = true
+        return v
+    }
+
+    @MainActor
+    private func makeEditor() -> BlockTextView {
+        let v = makeEditorView()
         let w = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 760, height: 900),
             styleMask: [.titled], backing: .buffered, defer: false
         )
+        w.isReleasedWhenClosed = false
         w.contentView = NSView(frame: NSRect(x: 0, y: 0, width: 760, height: 900))
         w.contentView?.addSubview(v)
         w.makeFirstResponder(v)
@@ -44,12 +60,29 @@ final class SerializationFuzzTests: XCTestCase {
     }
 
     /// 캐시가 없는 진실값 — 매번 새 에디터에 열어 직렬화한다(증분 상태가 절대
-    /// 개입하지 않는 기준선).
+    /// 개입하지 않는 기준선). 단일 보조 윈도우를 재사용해 2,000+ NSWindow 누적을 막는다.
     @MainActor
     private func groundTruth(_ text: String) -> String {
-        let v = makeEditor()
-        v.load(markdown: text)
-        return v.serialize()
+        let window: NSWindow
+        if let existing = groundTruthWindow {
+            window = existing
+        } else {
+            let created = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 760, height: 900),
+                styleMask: [.titled], backing: .buffered, defer: false
+            )
+            created.isReleasedWhenClosed = false
+            created.contentView = NSView(frame: NSRect(x: 0, y: 0, width: 760, height: 900))
+            groundTruthWindow = created
+            window = created
+        }
+        return autoreleasepool {
+            let v = makeEditorView()
+            window.contentView?.addSubview(v)
+            defer { v.removeFromSuperview() }
+            v.load(markdown: text)
+            return v.serialize()
+        }
     }
 
     /// 무작위 편집을 한 번 가한다 — 타이핑·개행·삭제·붙여넣기·커서 이동을 섞는다.

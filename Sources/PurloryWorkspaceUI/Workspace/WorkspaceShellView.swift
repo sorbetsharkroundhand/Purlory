@@ -166,9 +166,9 @@ struct WorkspaceSurface: View {
     var positionStore: WritingPositionStore = .shared
     var writingDiagnostics: WritingDiagnosticsRuntime?
     var vaultRuntime: VaultWorkspaceRuntime?
+    @ObservedObject var palette: PaletteSettings = .shared
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.openSettings) private var openSettings
-    @StateObject private var palette = PaletteSettings.shared
     @StateObject private var outlineBox = DocumentOutlineHolder()
     private var outline: DocumentOutlineController {
         outlineBox.controller
@@ -440,7 +440,8 @@ struct WorkspaceSurface: View {
         if assistance == nil { assistance = completion.makeWorkspaceAssistance(
             session: projectSession,
             requests: editorRequests,
-            margin: livingMargin
+            margin: livingMargin,
+            palette: palette
         ) }
         if entities == nil { entities = WorkspaceEntityController(session: projectSession, requests: editorRequests) }
         editorRequests.workspaceHover = { [weak entities] editor, key, offset in entities?.hover(
@@ -530,6 +531,7 @@ struct WorkspaceSurface: View {
                                  completion: completion,
                                  settings: completion.settings,
                                  theme: theme,
+                                 palette: palette,
                                  openCoauthor: { showAssistance(.coauthor, theme: theme) },
                                  openSettings: { editorRequests.pouch?.dismissTools()
                                      openSettings()
@@ -580,60 +582,6 @@ struct WorkspaceSurface: View {
                                      selected: { spatial.pouchSection != nil }
                                  ) {
                                      spatial.openPouchTools()
-                                 }
-                             ], indexActions: [
-                                 WorkspacePouchAction(
-                                     id: "purlory.workspace.pouch.index.note",
-                                     label: "빠른 메모",
-                                     symbol: "square.and.pencil",
-                                     selected: { spatial.pouchSection == .note },
-                                     enabled: { projectSession.isEditorEditable }
-                                 ) {
-                                     editorRequests.pouch?.showTools(.note)
-                                 },
-                                 pouchTool(
-                                     .navigator,
-                                     id: "purlory.workspace.pouch.index.documents",
-                                     label: "문서 목록",
-                                     symbol: "folder"
-                                 ),
-                                 pouchTool(
-                                     .characters,
-                                     id: "purlory.workspace.pouch.index.characters",
-                                     label: "인물·작품",
-                                     symbol: "person.2"
-                                 ),
-                                 WorkspacePouchAction(
-                                     id: "purlory.workspace.pouch.index.search",
-                                     label: "원문 검색",
-                                     symbol: "magnifyingglass",
-                                     selected: { spatial.layout.contains(.search) },
-                                     enabled: { projectSession.isEditorEditable }
-                                 ) {
-                                     editorRequests.pouch?.dismissTools()
-                                     spatial.openSearch()
-                                 },
-                                 WorkspacePouchAction(
-                                     id: "purlory.workspace.pouch.index.history",
-                                     label: "원고 기록 · 저장과 비교",
-                                     symbol: "clock.arrow.circlepath",
-                                     enabled: {
-                                         projectSession.isEditorEditable && projectSession.selectedDocumentPresentation?
-                                             .kind == .manuscript
-                                             && editorRequests.nativeEditor?.hasMarkedText() != true
-                                     }
-                                 ) {
-                                     editorRequests.pouch?.dismissTools()
-                                     versionsVisible = true
-                                 },
-                                 WorkspacePouchAction(
-                                     id: "purlory.workspace.pouch.index.environment",
-                                     label: "집필 환경",
-                                     symbol: "slider.horizontal.3",
-                                     showsLeadingSeparator: true,
-                                     selected: { spatial.pouchSection != nil && spatial.pouchSection != .note }
-                                 ) {
-                                     editorRequests.pouch?.showTools(.overview)
                                  }
                              ], extraActions: [
                                  WorkspacePouchAction(
@@ -720,6 +668,7 @@ struct WorkspaceSurface: View {
                                          session: projectSession,
                                          requests: editorRequests,
                                          theme: theme,
+                                         palette: palette,
                                          toggleTheme: {
                                              appearance = colorScheme == .dark ? "light" : "dark"
                                          }
@@ -792,16 +741,18 @@ struct WorkspaceSurface: View {
                                      WorkspaceModeSelection
                                          .select(option.mode, session: projectSession) { editorRequests.focusEditor() }
                                  }
-                             }, showsEdgeIndex: false)
-            .sheet(isPresented: $diagnosticsVisible) {
-                VStack(alignment: .leading, spacing: 16) {
-                    HStack { Text("문장 진단 상태").purloryUIFont(12, .semibold)
-                        Spacer()
-                        Button("닫기") { diagnosticsVisible = false }.keyboardShortcut(.cancelAction)
-                    }
-                    if let writingDiagnostics { WritingDiagnosticsStatusView(runtime: writingDiagnostics) }
-                }.padding(20).frame(width: 420).background(theme.editorSurfaceC)
-            }
+                             })
+                             .sheet(isPresented: $diagnosticsVisible) {
+                                 VStack(alignment: .leading, spacing: 16) {
+                                     HStack { Text("문장 진단 상태").purloryUIFont(12, .semibold)
+                                         Spacer()
+                                         Button("닫기") { diagnosticsVisible = false }.keyboardShortcut(.cancelAction)
+                                     }
+                                     if let writingDiagnostics {
+                                         WritingDiagnosticsStatusView(runtime: writingDiagnostics)
+                                     }
+                                 }.padding(20).frame(width: 420).background(theme.editorSurfaceC)
+                             }
     }
 
     private func pouchTool(_ tile: WorkspaceTileID, id: String, label: String, symbol: String) -> WorkspacePouchAction {
@@ -882,7 +833,13 @@ struct WorkspaceSurface: View {
         guard let assistance else { return }
         if mode == .coauthor {
             editorRequests.pouch?.dismissTools()
-            WorkspaceAssistancePanel.present(.coauthor, model: assistance, requests: editorRequests, theme: theme)
+            WorkspaceAssistancePanel.present(
+                .coauthor,
+                model: assistance,
+                requests: editorRequests,
+                theme: theme,
+                palette: palette
+            )
         } else if let editor = editorRequests.nativeEditor {
             Task { await assistance.runInline(mode, editor: editor) }
         }

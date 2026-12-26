@@ -155,7 +155,7 @@ final class ContinuityPreparationTests: XCTestCase {
         for event in snapshot.events {
             sidecar.events[event.sceneHash, default: []].append(event)
         }
-        let settings = CompletionSettings()
+        let settings = makeIsolatedCompletionSettings()
         settings.autocompleteEnabled = false
         let reader = BackgroundIndexer(
             engine: CompletionEngine(),
@@ -215,7 +215,7 @@ final class ContinuityPreparationTests: XCTestCase {
         }
         let started = expectation(description: "Old read suspended")
         let persistence = ContinuityFixturePersistence(sidecar, started: started)
-        let settings = CompletionSettings()
+        let settings = makeIsolatedCompletionSettings()
         settings.autocompleteEnabled = false
         let reader = BackgroundIndexer(engine: CompletionEngine(), settings: settings, sidecarPersistence: persistence)
         reader.attach(documentProvider: { document })
