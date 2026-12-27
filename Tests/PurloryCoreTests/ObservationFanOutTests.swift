@@ -2,6 +2,7 @@ import Observation
 @testable import PurloryCore
 @testable import PurloryDocumentEngine
 @testable import PurloryIntelligence
+import PurloryStorageTestSupport
 @_spi(Benchmark) @testable import PurloryInference
 @testable import PurloryWorkspaceUI
 import XCTest
@@ -60,7 +61,7 @@ final class ObservationFanOutTests: XCTestCase {
 
     func test동일경고_재발행은objectWillChange를울리지않는다() {
         let doc = makeDocumentSnapshot()
-        let settings = CompletionSettings()
+        let settings = makeIsolatedCompletionSettings()
         settings.autocompleteEnabled = false
         let indexer = BackgroundIndexer(engine: CompletionEngine(), settings: settings)
         indexer.attach(documentProvider: { doc })
@@ -100,7 +101,7 @@ final class ObservationFanOutTests: XCTestCase {
 
     func test스냅샷세대는실제발행에서만증가한다() {
         let doc = makeDocumentSnapshot()
-        let settings = CompletionSettings()
+        let settings = makeIsolatedCompletionSettings()
         settings.autocompleteEnabled = false
         let indexer = BackgroundIndexer(engine: CompletionEngine(), settings: settings)
         indexer.attach(documentProvider: { doc })

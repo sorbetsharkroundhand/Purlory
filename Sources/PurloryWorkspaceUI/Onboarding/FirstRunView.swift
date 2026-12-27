@@ -78,9 +78,10 @@ public struct FirstRunView: View {
 
     private static let favoritesDefaultsKey = "purlory.vault.favorites"
     private let flow: FirstRunFlow
+    private let favoritesDefaults: UserDefaults
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @StateObject private var palette = PaletteSettings.shared
+    @ObservedObject private var palette: PaletteSettings
     @AppStorage(PurloryUserDefaultsKeys.appearance) private var appearance = ""
     @State private var step: Step = .home
     @State private var operation: Operation?
@@ -96,12 +97,19 @@ public struct FirstRunView: View {
     @State private var vaultQuery = ""
     @State private var vaultFilter: VaultFilter = .all
     @State private var selectedVaultID: WritingProjectID?
-    @State private var favoriteVaultIDs: Set<String> = Set(
-        UserDefaults.standard.stringArray(forKey: FirstRunView.favoritesDefaultsKey) ?? []
-    )
+    @State private var favoriteVaultIDs: Set<String>
 
-    public init(flow: FirstRunFlow) {
+    public init(
+        flow: FirstRunFlow,
+        palette: PaletteSettings = .shared,
+        favoritesDefaults: UserDefaults = .standard
+    ) {
         self.flow = flow
+        self.favoritesDefaults = favoritesDefaults
+        _palette = ObservedObject(wrappedValue: palette)
+        _favoriteVaultIDs = State(initialValue: Set(
+            favoritesDefaults.stringArray(forKey: FirstRunView.favoritesDefaultsKey) ?? []
+        ))
     }
 
     public var body: some View {
@@ -690,7 +698,7 @@ public struct FirstRunView: View {
             Spacer()
             Button {
                 if isFav { favoriteVaultIDs.remove(key) } else { favoriteVaultIDs.insert(key) }
-                UserDefaults.standard.set(Array(favoriteVaultIDs), forKey: Self.favoritesDefaultsKey)
+                favoritesDefaults.set(Array(favoriteVaultIDs), forKey: Self.favoritesDefaultsKey)
             } label: {
                 Image(systemName: isFav ? "star.fill" : "star")
                     .font(.system(size: 13))

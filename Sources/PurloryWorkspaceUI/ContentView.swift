@@ -32,6 +32,7 @@ public struct ContentView: View {
     private let livingMargin: LivingMarginModel
     private let firstRunFlow: FirstRunFlow
     private let positionStore: WritingPositionStore
+    private let palette: PaletteSettings
     private let writingDiagnostics: WritingDiagnosticsRuntime?
     private let vaultRuntime: VaultWorkspaceRuntime?
     @State private var projectEditorBridge = ProjectEditorBridge()
@@ -46,6 +47,7 @@ public struct ContentView: View {
         livingMargin: LivingMarginModel,
         firstRunFlow: FirstRunFlow,
         positionStore: WritingPositionStore = .shared,
+        palette: PaletteSettings = .shared,
         writingDiagnostics: WritingDiagnosticsRuntime? = nil,
         vaultRuntime: VaultWorkspaceRuntime? = nil
     ) {
@@ -57,6 +59,7 @@ public struct ContentView: View {
         self.livingMargin = livingMargin
         self.firstRunFlow = firstRunFlow
         self.positionStore = positionStore
+        self.palette = palette
         self.writingDiagnostics = writingDiagnostics
         self.vaultRuntime = vaultRuntime
     }
@@ -75,8 +78,12 @@ public struct ContentView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             case .firstRun:
-                FirstRunView(flow: firstRunFlow)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                FirstRunView(
+                    flow: firstRunFlow,
+                    palette: palette,
+                    favoritesDefaults: projectSession.presentationPreferences
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             case .workspace:
                 WorkspaceSurface(
                     projectSession: projectSession,
@@ -87,7 +94,8 @@ public struct ContentView: View {
                     editorBridge: projectEditorBridge,
                     positionStore: positionStore,
                     writingDiagnostics: writingDiagnostics,
-                    vaultRuntime: vaultRuntime
+                    vaultRuntime: vaultRuntime,
+                    palette: palette
                 )
             case .error:
                 VStack(spacing: 12) {

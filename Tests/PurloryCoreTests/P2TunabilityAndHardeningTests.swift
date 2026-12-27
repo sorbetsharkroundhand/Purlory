@@ -5,6 +5,7 @@ import ImageIO
 @testable import PurloryInference
 @testable import PurloryIntelligence
 @testable import PurloryStorage
+import PurloryStorageTestSupport
 @testable import PurloryWorkspaceUI
 import UniformTypeIdentifiers
 import XCTest
@@ -164,42 +165,7 @@ final class P2TunabilityAndHardeningTests: XCTestCase {
         XCTAssertEqual(Array(pngData.prefix(4)), [0x89, 0x50, 0x4E, 0x47], "Transcoded image must be a valid PNG")
     }
 
-    // MARK: - 5. WorkspacePouchIndexView layout does not hardcode index 5 separator
-
-    @MainActor
-    func testWorkspacePouchIndexDoesNotHardcodeSeparatorAtIndexFive() {
-        let view = WorkspacePouchIndexView(frame: CGRect(x: 0, y: 0, width: 84, height: 500))
-        let geometry = WorkspacePouchIndexGeometry(
-            window: CGRect(x: 200, y: 100, width: 900, height: 600),
-            screen: CGRect(x: 0, y: 0, width: 1440, height: 900),
-            progress: 1,
-            hover: 0
-        )
-        let actions = (0 ..< 6).map { i in
-            WorkspacePouchAction(id: "action.\(i)", label: "Action \(i)", symbol: "circle") {}
-        }
-        view.configure(theme: .light, actions: actions)
-        view.update(geometry: geometry, progress: 1, expanded: true)
-        view.layoutSubtreeIfNeeded()
-
-        let scroll = try? XCTUnwrap(view.subviews.compactMap { $0 as? NSScrollView }.first)
-        let buttons = scroll?.documentView?.subviews.compactMap { $0 as? NSButton } ?? []
-        XCTAssertEqual(buttons.count, 6)
-        // Without explicit separator metadata on index 5, button 5 must sit on the regular 52pt pitch (260pt),
-        // not shifted by a hardcoded `i == 5 ? 12 : 0` offset (272pt).
-        XCTAssertEqual(buttons[5].frame.origin.y, 260, accuracy: 0.5)
-
-        // With explicit separator metadata on index 2, button 2 shifts by +12pt and subsequent buttons follow.
-        var separated = actions
-        separated[2].showsLeadingSeparator = true
-        view.configure(theme: .light, actions: separated)
-        view.layoutSubtreeIfNeeded()
-        XCTAssertEqual(buttons[1].frame.origin.y, 52, accuracy: 0.5)
-        XCTAssertEqual(buttons[2].frame.origin.y, 116, accuracy: 0.5)
-        XCTAssertEqual(buttons[5].frame.origin.y, 272, accuracy: 0.5)
-    }
-
-    // MARK: - 6. WorkspaceEditorInteraction honors CompletionSettings toggle across UserDefaults suites
+    // MARK: - 5. WorkspaceEditorInteraction honors CompletionSettings toggle across UserDefaults suites
 
     @MainActor
     func testWorkspaceEditorInteractionHonorsSettingsToggleAcrossUserDefaultsSuites() async throws {

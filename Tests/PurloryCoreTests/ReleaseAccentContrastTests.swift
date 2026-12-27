@@ -8,15 +8,14 @@ import XCTest
 @MainActor
 final class ReleaseAccentContrastTests: XCTestCase {
     func testWritingAndFictionCommandAccentsShareOneReadableFamily() {
-        XCTAssertEqual(PurloryTheme.light.blue.hexValue, 0x305C84)
-        XCTAssertEqual(PurloryTheme.dark.blue.hexValue, 0xA6CFFF)
-        XCTAssertNotEqual(PurloryTheme.dark.blue.hexValue, 0x4CC9BD)
-        for scheme in [ColorScheme.light, .dark] {
-            let theme = PurloryTheme.of(scheme)
-            XCTAssertEqual(theme.blue, theme.novel,
-                           "Writing and Fiction chrome must not use competing accent families")
-            XCTAssertGreaterThanOrEqual(contrast(theme.blue, theme.editorSurface), 4.5)
-            XCTAssertGreaterThanOrEqual(contrast(theme.blue.accessibleForeground(), theme.blue), 4.5)
+        for preset in PurloryThemePreset.allCases {
+            for scheme in [ColorScheme.light, .dark] {
+                let theme = PurloryTheme.of(scheme, preset: preset)
+                XCTAssertEqual(theme.blue, theme.novel,
+                               "Writing and Fiction chrome must not use competing accent families")
+                XCTAssertGreaterThanOrEqual(contrast(theme.blue, theme.editorSurface), 4.5)
+                XCTAssertGreaterThanOrEqual(contrast(theme.blue.accessibleForeground(), theme.blue), 4.5)
+            }
         }
     }
 

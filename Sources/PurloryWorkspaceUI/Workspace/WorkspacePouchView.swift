@@ -616,9 +616,7 @@ struct WorkspacePouchBridge: NSViewRepresentable {
     let tools: AnyView
     var targetTitle = "Purlory"
     var actions: [WorkspacePouchAction]
-    let indexActions: [WorkspacePouchAction]
     let extraActions: [WorkspacePouchAction]
-    var showsEdgeIndex = true
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
     @Environment(\.colorSchemeContrast) private var systemColorSchemeContrast
@@ -645,12 +643,10 @@ struct WorkspacePouchBridge: NSViewRepresentable {
             increaseContrast: systemColorSchemeContrast == .increased,
             theme: theme,
             actions: actions,
-            indexActions: indexActions,
             extraActions: extraActions,
             targetTitle: targetTitle,
             requests: requests,
-            tools: tools,
-            showsEdgeIndex: showsEdgeIndex
+            tools: tools
         )
     }
 
@@ -683,17 +679,14 @@ struct WorkspacePouchBridge: NSViewRepresentable {
             increaseContrast: Bool,
             theme: PurloryTheme,
             actions: [WorkspacePouchAction],
-            indexActions: [WorkspacePouchAction],
             extraActions: [WorkspacePouchAction],
             targetTitle: String,
             requests: ProjectEditorRequests,
-            tools: AnyView,
-            showsEdgeIndex: Bool = true
+            tools: AnyView
         ) {
             if let window {
                 adoptControllerIfNeeded(for: window, from: view)
             }
-            controller.showsEdgeIndex = showsEdgeIndex
             controller.applyBridgeUpdate(
                 window: window,
                 workspaceView: view,
@@ -703,7 +696,6 @@ struct WorkspacePouchBridge: NSViewRepresentable {
                 increaseContrast: increaseContrast,
                 theme: theme,
                 actions: actions,
-                indexActions: indexActions,
                 extraActions: extraActions,
                 targetTitle: targetTitle,
                 requests: requests,

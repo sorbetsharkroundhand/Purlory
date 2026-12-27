@@ -3,6 +3,7 @@ import AppKit
 @testable import PurloryDocumentEngine
 @testable import PurloryFoundation
 @testable import PurloryStorage
+import PurloryStorageTestSupport
 @testable import PurloryWorkspaceUI
 import XCTest
 

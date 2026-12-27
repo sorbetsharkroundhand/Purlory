@@ -33,7 +33,7 @@ final class ModelIDCommitTests: XCTestCase {
 
     @MainActor
     func test같은ID커밋은모델을건드리지않는다() {
-        let settings = CompletionSettings()
+        let settings = makeIsolatedCompletionSettings()
         settings.autocompleteEnabled = false
         settings.modelID = "test/model-a"
         let completion = CompletionController(settings: settings)

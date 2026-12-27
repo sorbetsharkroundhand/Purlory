@@ -1,6 +1,7 @@
 import Combine
 @testable import PurloryCore
 @testable import PurloryIntelligence
+import PurloryStorageTestSupport
 @_spi(Benchmark) @testable import PurloryInference
 @testable import PurloryStorage
 @testable import PurloryWorkspaceUI
@@ -13,7 +14,7 @@ final class MemoryPressureRuntimeTests: XCTestCase {
         _ = try await lifetime.acquire(modelID: "fixture/resident", reservingOperation: true)
         await lifetime.finishSwitch(to: "fixture/resident", succeeded: true, reservingOperation: true)
         let engine = CompletionEngine(memoryPolicy: .current, modelLifetime: lifetime)
-        let settings = CompletionSettings(), source = RuntimePressureSource()
+        let settings = makeIsolatedCompletionSettings(), source = RuntimePressureSource()
         let completion = CompletionController(settings: settings, engine: engine)
         let reader = BackgroundIndexer(engine: engine, settings: settings)
         let runtime = MemoryPressureRuntime(completion: completion, indexer: reader, engine: engine, source: source)
@@ -41,7 +42,7 @@ final class MemoryPressureRuntimeTests: XCTestCase {
     }
 
     func testWarningBlocksManualBackgroundWithoutPausingForeground() async {
-        let settings = CompletionSettings(), engine = CompletionEngine(), source = RuntimePressureSource()
+        let settings = makeIsolatedCompletionSettings(), engine = CompletionEngine(), source = RuntimePressureSource()
         let completion = CompletionController(settings: settings, engine: engine)
         let reader = BackgroundIndexer(engine: engine, settings: settings)
         let runtime = MemoryPressureRuntime(completion: completion, indexer: reader, engine: engine, source: source)

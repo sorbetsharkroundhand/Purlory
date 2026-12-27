@@ -78,9 +78,36 @@ retired_legacy_files = {
     'NarrativeView.swift',
     'CharacterBibleView.swift',
     'ContextInspectorView.swift',
+    'WorkspacePouchIndexController.swift',
+    'WorkspacePouchIndexGeometry.swift',
+    'WorkspacePouchIndexView.swift',
 }
 for path in Path('Sources', 'PurloryWorkspaceUI').rglob('*.swift'):
     assert path.name not in retired_legacy_files, f'Retired legacy UI file reintroduced: {path}'
+
+headless_test_targets = {
+    'PurloryFoundationTests',
+    'PurloryDocumentEngineTests',
+    'PurloryStorageTests',
+    'PurloryInferenceTests',
+    'PurloryIntelligenceTests',
+}
+known_test_targets = headless_test_targets | {'PurloryCoreTests'}
+actual_test_targets = {name for name, target in targets.items() if target.get('type') == 'test'}
+assert actual_test_targets == known_test_targets, (
+    f'Test targets must match CI/test-fast.sh runner list: expected {sorted(known_test_targets)}, got {sorted(actual_test_targets)}'
+)
+for name in headless_test_targets | {'PurloryStorageTestSupport'}:
+    assert not (dependencies(name) & {'PurloryWorkspaceUI', 'PurloryCore'}), (
+        f'{name} must remain zero-UI and not depend on PurloryWorkspaceUI or PurloryCore'
+    )
+    for path in Path('Tests', name).rglob('*.swift'):
+        imported = set(re.findall(r'^\s*(?:@[\w()]+\s+)*import\s+(\w+)', path.read_text(), re.MULTILINE))
+        assert not (imported & {'AppKit', 'SwiftUI', 'UIKit', 'PurloryWorkspaceUI', 'PurloryCore'}), (
+            f'{path} imports UI modules inside a headless test target'
+        )
+        if name == 'PurloryStorageTestSupport':
+            assert 'XCTest' not in imported, f'{path} must not import XCTest in a non-test support target'
 
 for path in Path('Sources', 'PurloryWorkspaceUI', 'Editor').rglob('*.swift'):
     text = path.read_text()
@@ -88,4 +115,4 @@ for path in Path('Sources', 'PurloryWorkspaceUI', 'Editor').rglob('*.swift'):
         f'{path} introduces nonisolated(unsafe) in Editor; isolate access via @MainActor or OSAllocatedUnfairLock'
     )
 
-print('All six implementation modules, executables, retirement guards, and Editor isolation boundaries are valid')
+print('All six implementation modules, executables, headless test targets, retirement guards, and Editor isolation boundaries are valid')

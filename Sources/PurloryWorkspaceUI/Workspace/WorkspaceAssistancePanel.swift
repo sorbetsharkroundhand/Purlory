@@ -22,7 +22,8 @@ import SwiftUI
         _ mode: WorkspaceAssistance.Mode,
         model: WorkspaceAssistance,
         requests: ProjectEditorRequests,
-        theme: PurloryTheme
+        theme: PurloryTheme,
+        palette: PaletteSettings = .shared
     ) {
         guard let editor = requests.nativeEditor, editor.window != nil else { return }
         active?.close()
@@ -30,7 +31,7 @@ import SwiftUI
             if mode == .coauthor { try model.openCoauthor(editor: editor) }
             else { try model.capture(mode, editor: editor) }
         } catch { return }
-        presentCaptured(mode, model: model, requests: requests, editor: editor, theme: theme)
+        presentCaptured(mode, model: model, requests: requests, editor: editor, theme: theme, palette: palette)
     }
 
     static func presentCaptured(
@@ -38,7 +39,8 @@ import SwiftUI
         model: WorkspaceAssistance,
         requests: ProjectEditorRequests,
         editor: BlockTextView? = nil,
-        theme: PurloryTheme
+        theme: PurloryTheme,
+        palette: PaletteSettings = .shared
     ) {
         guard let targetEditor = editor ?? requests.nativeEditor, let parent = targetEditor.window else { return }
         active?.close()
@@ -72,7 +74,6 @@ import SwiftUI
         panel.fit()
         NotificationCenter.default.publisher(for: NSWindow.willCloseNotification, object: parent)
             .sink { [weak panel] _ in panel?.close() }.store(in: &panel.subscriptions)
-        let palette = PaletteSettings.shared
         Publishers.CombineLatest4(palette.$preset, palette.$enabled, palette.$light, palette.$dark)
             .dropFirst()
             .sink { [weak panel] preset, enabled, light, dark in

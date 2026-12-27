@@ -3,6 +3,7 @@ import AppKit
 @testable import PurloryIntelligence
 @testable import PurloryKoreanBackend
 @testable import PurloryStorage
+import PurloryStorageTestSupport
 @testable import PurloryWorkspaceUI
 import SwiftUI
 import XCTest

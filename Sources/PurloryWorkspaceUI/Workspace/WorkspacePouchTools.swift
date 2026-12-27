@@ -37,13 +37,13 @@ struct WorkspacePouchTools: View {
     @Bindable var completion: CompletionController
     @ObservedObject var settings: CompletionSettings
     let theme: PurloryTheme
+    @ObservedObject var palette: PaletteSettings = .shared
     let openCoauthor: () -> Void
     let openSettings: () -> Void
     var openVersions: () -> Void = {}
     var onMarkedTextSync: ((Bool) -> Void)?
     @AppStorage(PurloryUserDefaultsKeys.appearance) private var appearance = ""
     @Environment(\.colorScheme) private var colorScheme
-    @ObservedObject private var palette = PaletteSettings.shared
     @State private var markedText = false
     @State private var quickNote = ""
     @State private var savingVersion = false

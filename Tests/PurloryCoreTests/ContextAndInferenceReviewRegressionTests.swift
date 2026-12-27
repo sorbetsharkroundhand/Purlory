@@ -446,7 +446,7 @@ final class ContextAndInferenceReviewRegressionTests: XCTestCase {
             kind: .manuscript,
             mode: .fiction
         )
-        let settings = CompletionSettings()
+        let settings = makeIsolatedCompletionSettings()
         settings.autocompleteEnabled = false
         let indexer = BackgroundIndexer(engine: CompletionEngine(), settings: settings)
         defer { indexer.prepareForProjectTransition() }

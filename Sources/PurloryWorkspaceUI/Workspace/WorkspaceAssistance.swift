@@ -18,6 +18,7 @@ import PurloryIntelligence
     private let session: ProjectSession
     private let requests: ProjectEditorRequests
     private let margin: LivingMarginModel
+    private let palette: PaletteSettings
     private let generator: Generator
     private var capture: Capture?
     private var generation: AskAnswerGeneration?
@@ -91,11 +92,13 @@ import PurloryIntelligence
         session: ProjectSession,
         requests: ProjectEditorRequests,
         margin: LivingMarginModel,
+        palette: PaletteSettings = .shared,
         generate: @escaping Generator
     ) {
         self.session = session
         self.requests = requests
         self.margin = margin
+        self.palette = palette
         generator = generate
         if let key = session.runtimeIdentity?.key { margin.scope(to: key) }
         session.runtimeIdentityChanges.dropFirst().sink { [weak self] identity in
@@ -195,7 +198,8 @@ import PurloryIntelligence
                 model: self,
                 requests: requests,
                 editor: editor,
-                theme: editor.palette
+                theme: editor.palette,
+                palette: palette
             )
         }
         requests.spatialWorkspace?.showToast(mode == .polish ? "선택한 문장의 결을 다듬는 중..." : "원고를 읽고 마진 노트를 적는 중...")

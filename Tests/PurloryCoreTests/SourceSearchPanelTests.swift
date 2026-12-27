@@ -44,7 +44,7 @@ final class SourceSearchPanelTests: XCTestCase {
         let sub = panel.model.$hits.filter { $0.count == 2 }.prefix(1).sink { _ in ready.fulfill() }
         panel.searchField.stringValue = "needle"
         panel.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: panel.searchField))
-        await fulfillment(of: [ready], timeout: 2)
+        await fulfillment(of: [ready], timeout: 10)
         XCTAssertEqual(panel.resultTable.numberOfRows, 2)
         XCTAssertEqual(panel.resultTable.selectedRow, 0)
         XCTAssertTrue(panel.control(

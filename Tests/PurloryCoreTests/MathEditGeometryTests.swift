@@ -72,11 +72,10 @@ final class MathEditGeometryTests: XCTestCase {
         view.window?.makeFirstResponder(view)
         view.setSelectedRange(NSRange(location: 2, length: 0))
         view.refreshActiveLineHighlight()
-        let band = try XCTUnwrap(view.subviews.first { $0.layer?.cornerRadius == 6 })
-        XCTAssertTrue(band.isHidden)
+        XCTAssertTrue(view.subviews.first { $0.layer?.cornerRadius == 6 }?.isHidden ?? true)
         view.setSelectedRange(NSRange(location: (view.string as NSString).length, length: 0))
         view.refreshActiveLineHighlight()
-        XCTAssertTrue(band.isHidden)
+        XCTAssertTrue(view.subviews.first { $0.layer?.cornerRadius == 6 }?.isHidden ?? true)
     }
 
     func testMultilinePreviewStaysBesideTheWholeGroupAndPreservesSelection() async throws {

@@ -88,7 +88,7 @@ final class BackgroundMemoryPressureTests: XCTestCase {
 
     private func makeReader(_ document: ProjectDocumentSnapshot,
                             _ persistence: PressureSidecarPersistence) -> BackgroundIndexer {
-        let settings = CompletionSettings()
+        let settings = makeIsolatedCompletionSettings()
         settings.autocompleteEnabled = false
         let reader = BackgroundIndexer(engine: CompletionEngine(), settings: settings, sidecarPersistence: persistence)
         reader.attach(documentProvider: { document })

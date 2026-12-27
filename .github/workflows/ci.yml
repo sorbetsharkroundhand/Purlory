@@ -77,11 +77,19 @@ jobs:
           python3 scripts/test-korean-backend-validation.py
           python3 scripts/test-korean-backend-preparation.py
 
-      - name: Build Purlory
-        run: swift build --product Purlory
+      - name: Build Purlory and test targets
+        run: |
+          swift build --product Purlory
+          swift build --build-tests
 
-      - name: Test PurloryCore
-        run: swift test
+      - name: Test headless module targets (parallel)
+        run: scripts/test-fast.sh --skip-build
+
+      - name: Test workspace and integration targets (parallel)
+        run: scripts/test-fast.sh --ui-functional --skip-build
+
+      - name: Test latency and frame-budget regressions (serial)
+        run: scripts/test-fast.sh --perf --skip-build
 
       - name: Verify no unused declarations
         run: python3 scripts/check-unused-code.py

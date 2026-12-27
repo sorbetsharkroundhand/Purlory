@@ -166,10 +166,6 @@ public struct PurloryTheme: Equatable, @unchecked Sendable { // NSColor 불변 �
         Color(nsColor: railSurface)
     }
 
-    public var railIconIdle: NSColor {
-        NSColor(hex: isDark ? 0xE1E2E5 : 0xC8CBD1)
-    }
-
     /// Stitch 03 places the dark writing surface above the surrounding frame.
     public var frameSurface: NSColor {
         if self == .light { return NSColor(hex: 0xE9EBEE) }
@@ -192,10 +188,6 @@ public struct PurloryTheme: Equatable, @unchecked Sendable { // NSColor 불변 �
 
     public var frameRim: NSColor {
         isDark ? NSColor.white.withAlphaComponent(0.09) : NSColor(hex: 0x76777C, alpha: 0.24)
-    }
-
-    public var railRim: NSColor {
-        isDark ? NSColor.white.withAlphaComponent(0.10) : NSColor(hex: 0x12151B, alpha: 0.14)
     }
 
     /// Keep the edge quiet on light paper.
@@ -735,30 +727,6 @@ public struct PurloryTheme: Equatable, @unchecked Sendable { // NSColor 불변 �
             }
         }
         return best
-    }
-
-    /// Translucent glass icon tokens keep symbols legible without stealing attention from prose.
-    func glassIconIdle(increaseContrast: Bool) -> NSColor {
-        if increaseContrast {
-            return ink.withAlphaComponent(isDark ? 0.92 : 0.88)
-        }
-        return isDark ? NSColor(hex: 0xE5E1D9, alpha: 0.68) : NSColor(hex: 0x191816, alpha: 0.62)
-    }
-
-    var glassIconIdle: NSColor {
-        glassIconIdle(increaseContrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast)
-    }
-
-    var glassIconHover: NSColor {
-        isDark ? NSColor(hex: 0xF2EFE9, alpha: 0.96) : NSColor(hex: 0x191816, alpha: 0.94)
-    }
-
-    var glassSelectedFill: NSColor {
-        blue.withAlphaComponent(isDark ? 0.18 : 0.14)
-    }
-
-    var glassSelectedBorder: NSColor {
-        blue.withAlphaComponent(isDark ? 0.36 : 0.32)
     }
 
     func footerInk(increaseContrast: Bool) -> NSColor {

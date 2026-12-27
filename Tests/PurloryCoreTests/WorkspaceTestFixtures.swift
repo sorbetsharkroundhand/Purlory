@@ -1,8 +1,56 @@
 import AppKit
 import Foundation
 @testable import PurloryCore
+@testable import PurloryInference
 @testable import PurloryStorage
+import PurloryStorageTestSupport
 @testable import PurloryWorkspaceUI
+import XCTest
+
+extension XCTestCase {
+    /// Creates an isolated `UserDefaults` suite that is automatically removed on test teardown.
+    func makeIsolatedDefaults(prefix: String = "Purlory.Test") -> UserDefaults {
+        let suite = "\(prefix).\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        addTeardownBlock {
+            UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
+        }
+        return defaults
+    }
+
+    @MainActor
+    func makeIsolatedCompletionSettings(
+        memoryPolicy: ModelMemoryPolicy = .current
+    ) -> CompletionSettings {
+        CompletionSettings(
+            defaults: makeIsolatedDefaults(prefix: "Purlory.Completion"),
+            memoryPolicy: memoryPolicy
+        )
+    }
+
+    @MainActor
+    func makeIsolatedPaletteSettings() -> PaletteSettings {
+        PaletteSettings(defaults: makeIsolatedDefaults(prefix: "Purlory.Palette"))
+    }
+}
+
+/// Polls a main-actor condition with short intervals until satisfied or timeout expires.
+/// Replaces fixed `Task.sleep(for: .milliseconds(300...))` waits with fast deterministic settling.
+@MainActor
+@discardableResult
+func waitUntil(
+    timeout: Duration = .seconds(2),
+    pollInterval: Duration = .milliseconds(10),
+    condition: @MainActor () -> Bool
+) async -> Bool {
+    if condition() { return true }
+    let deadline = ContinuousClock.now + timeout
+    while ContinuousClock.now < deadline {
+        try? await Task.sleep(for: pollInterval)
+        if condition() { return true }
+    }
+    return condition()
+}
 
 /// Shared temporary project/session fixture used across workspace, navigation, search, and shutdown tests.
 @MainActor

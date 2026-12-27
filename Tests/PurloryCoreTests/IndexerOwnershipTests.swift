@@ -20,7 +20,7 @@ final class IndexerOwnershipTests: XCTestCase {
         )
         let started = expectation(description: "Manual pass suspended after initial hydration")
         let persistence = PausingSidecarPersistence(started: started, pauseOnLoad: 2)
-        let settings = CompletionSettings()
+        let settings = makeIsolatedCompletionSettings()
         settings.autocompleteEnabled = false
         let reader = BackgroundIndexer(
             engine: CompletionEngine(), settings: settings, sidecarPersistence: persistence
@@ -73,7 +73,7 @@ final class IndexerOwnershipTests: XCTestCase {
             summary: "The visitor waited.", updatedAt: .now
         )
         let persistence = CountingSnapshotPersistence(sidecar: sidecar)
-        let settings = CompletionSettings()
+        let settings = makeIsolatedCompletionSettings()
         settings.autocompleteEnabled = false
         let reader = BackgroundIndexer(
             engine: CompletionEngine(), settings: settings, sidecarPersistence: persistence
@@ -123,7 +123,7 @@ final class IndexerOwnershipTests: XCTestCase {
         )
         let started = expectation(description: "Old reset suspended")
         let persistence = FailingResetPersistence(started: started)
-        let settings = CompletionSettings()
+        let settings = makeIsolatedCompletionSettings()
         settings.autocompleteEnabled = false
         let reader = BackgroundIndexer(
             engine: CompletionEngine(), settings: settings, sidecarPersistence: persistence
@@ -162,7 +162,7 @@ final class IndexerOwnershipTests: XCTestCase {
         }
         let started = expectation(description: "Original A sidecar load suspended")
         let persistence = PausingSidecarPersistence(started: started)
-        let settings = CompletionSettings()
+        let settings = makeIsolatedCompletionSettings()
         settings.autocompleteEnabled = false
         let reader = BackgroundIndexer(
             engine: CompletionEngine(), settings: settings, sidecarPersistence: persistence
@@ -242,9 +242,14 @@ final class IndexerOwnershipTests: XCTestCase {
 
     override func setUpWithError() throws {
         // 동기 XCTest 훅의 실행 순서를 유지하며 액터 소유 객체만 지역 값으로 넘긴다.
+        let suite = "Purlory.IndexerOwnership.\(UUID().uuidString)"
+        addTeardownBlock {
+            UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
+        }
         let fixture = MainActor.assumeIsolated {
             let box = DocumentBox()
-            let settings = CompletionSettings()
+            let defaults = UserDefaults(suiteName: suite) ?? .standard
+            let settings = CompletionSettings(defaults: defaults)
             settings.autocompleteEnabled = false // 네트워크 유발 방지
             let indexer = BackgroundIndexer(engine: CompletionEngine(), settings: settings)
             indexer.attach(documentProvider: { box.value })
@@ -428,7 +433,7 @@ final class IndexerOwnershipTests: XCTestCase {
         let projectB = WritingProjectID()
         let scopeA = StoryMemoryScope.project(projectID: projectA, documentID: documentID)
         let persistence = RecordingSidecarPersistence()
-        let settings = CompletionSettings()
+        let settings = makeIsolatedCompletionSettings()
         settings.autocompleteEnabled = false
         var currentProject = projectA
         let scopedIndexer = BackgroundIndexer(
@@ -465,7 +470,7 @@ final class IndexerOwnershipTests: XCTestCase {
         let documentID = WritingDocumentID()
         let scope = StoryMemoryScope.project(projectID: projectID, documentID: documentID)
         let persistence = RecordingSidecarPersistence()
-        let settings = CompletionSettings()
+        let settings = makeIsolatedCompletionSettings()
         settings.autocompleteEnabled = false
         let scopedIndexer = BackgroundIndexer(
             engine: CompletionEngine(), settings: settings, sidecarPersistence: persistence

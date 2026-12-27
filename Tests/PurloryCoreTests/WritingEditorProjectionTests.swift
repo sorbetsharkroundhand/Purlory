@@ -729,8 +729,8 @@ final class WritingEditorProjectionTests: XCTestCase {
 
     private func waitForDeferredProjection(_ harness: WritingEditorHarness, maxYields: Int = 2000) async {
         for _ in 0 ..< maxYields {
-            if harness.projectedSource == harness.body,
-               harness.editor.writingProjectionCapture.mappedRevision == harness.editor.writingNativeRevision {
+            if harness.editor.writingProjectionCapture.mappedRevision == harness.editor.writingNativeRevision,
+               harness.projectedSource == harness.body {
                 break
             }
             await Task.yield()
@@ -1505,6 +1505,14 @@ extension WritingEditorProjectionTests {
     func testDeferredLongLineWithManyUnmatchedBracketsStaysLinearAndAccurate() async {
         // Unmatched bracket flood (8,192 `[` characters) and hybrid unmatched brackets + trailing link.
         let unmatched = String(repeating: "[", count: 8192)
+        let scanStart = ContinuousClock.now
+        let scanRuns = WritingProseProjection.deferredLineRuns(in: unmatched)
+        let scanElapsed = scanStart.duration(to: .now)
+        let scanSeconds = Double(scanElapsed.components.seconds) + Double(scanElapsed.components.attoseconds) / 1e18
+        XCTAssertFalse(scanRuns.isEmpty)
+        // Debug build on O(N^2) took >2s for 8,192 unmatched brackets; O(N) scan completes well below 0.25s.
+        XCTAssertLessThan(scanSeconds, 0.25, "Unmatched bracket flood scan must stay linear (took \(scanSeconds)s)")
+
         let harness = WritingEditorHarness("기\n다음 문단")
         defer { harness.close() }
         let start = ContinuousClock.now
@@ -1513,8 +1521,12 @@ extension WritingEditorProjectionTests {
         let elapsed = start.duration(to: .now)
         let elapsedSeconds = Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
         XCTAssertEqual(harness.projectedSource, harness.body)
-        // Debug build on O(N^2) took >2s for 8,192 unmatched brackets; O(N) completes well below 0.5s.
-        XCTAssertLessThan(elapsedSeconds, 0.5, "Unmatched bracket flood must stay linear (took \(elapsedSeconds)s)")
+        // End-to-end AppKit edit + deferred projection must remain bounded under host load.
+        XCTAssertLessThan(
+            elapsedSeconds,
+            2.0,
+            "End-to-end unmatched bracket flood must stay linear (took \(elapsedSeconds)s)"
+        )
 
         let hybrid = String(repeating: "[", count: 4096) + "](https://example.test/tail) 정상단어"
         let hybridHarness = WritingEditorHarness("기\n다음 문단")

@@ -74,6 +74,12 @@ let package = Package(
             swiftSettings: strictWarnings
         ),
         // Fast, zero-UI module unit test targets matching the implementation layer boundaries.
+        .target(
+            name: "PurloryStorageTestSupport",
+            dependencies: ["PurloryFoundation", "PurloryStorage"],
+            path: "Tests/PurloryStorageTestSupport",
+            swiftSettings: strictWarnings
+        ),
         .testTarget(
             name: "PurloryFoundationTests",
             dependencies: ["PurloryFoundation"],
@@ -87,6 +93,12 @@ let package = Package(
             swiftSettings: strictWarnings
         ),
         .testTarget(
+            name: "PurloryStorageTests",
+            dependencies: ["PurloryFoundation", "PurloryStorage", "PurloryStorageTestSupport"],
+            path: "Tests/PurloryStorageTests",
+            swiftSettings: strictWarnings
+        ),
+        .testTarget(
             name: "PurloryInferenceTests",
             dependencies: [
                 "PurloryFoundation",
@@ -97,13 +109,38 @@ let package = Package(
             path: "Tests/PurloryInferenceTests",
             swiftSettings: strictWarnings
         ),
+        .testTarget(
+            name: "PurloryIntelligenceTests",
+            dependencies: [
+                "PurloryFoundation",
+                "PurloryStorage",
+                "PurloryDocumentEngine",
+                "PurloryInference",
+                "PurloryKoreanBackend",
+                "PurloryIntelligence",
+                "PurloryStorageTestSupport",
+            ],
+            path: "Tests/PurloryIntelligenceTests",
+            resources: [.copy("Fixtures/KoreanDiagnostics")],
+            swiftSettings: strictWarnings
+        ),
         // Deterministic editor/storage/workspace and pinned offline NLP regressions.
         // No Ghost model or Metal execution is required.
         .testTarget(
             name: "PurloryCoreTests",
-            dependencies: ["PurloryCore", "PurloryKoreanBackend", "PurloryFoundation", "PurloryStorage", "PurloryInference", "PurloryDocumentEngine", "PurloryIntelligence", "PurloryWorkspaceUI"],
+            dependencies: [
+                "PurloryCore",
+                "PurloryKoreanBackend",
+                "PurloryFoundation",
+                "PurloryStorage",
+                "PurloryInference",
+                "PurloryDocumentEngine",
+                "PurloryIntelligence",
+                "PurloryWorkspaceUI",
+                "PurloryStorageTestSupport",
+            ],
             path: "Tests/PurloryCoreTests",
-            resources: [.copy("Fixtures/KoreanDiagnostics"), .copy("Fixtures/NativeWorkspaceHTML")],
+            resources: [.copy("Fixtures/NativeWorkspaceHTML")],
             swiftSettings: strictWarnings
         ),
     ],
