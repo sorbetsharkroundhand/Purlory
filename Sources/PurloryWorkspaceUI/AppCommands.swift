@@ -157,6 +157,14 @@ public struct PurloryCommands: Commands {
 
         // 파일 저장 영역 옆에 이름 바꾸기 · 내보내기 · 인쇄.
         CommandGroup(after: .saveItem) {
+            Button("옆에서 열기") {
+                if let id = session.selectedDocumentID, let spatial = editorRequests.spatialWorkspace {
+                    ProjectNavigatorActions.openBeside(id, in: session, model: spatial)
+                }
+            }
+            .keyboardShortcut("o", modifiers: [.option, .command])
+            .disabled(!session.isEditorEditable || editorRequests.spatialWorkspace == nil)
+
             Button("문서 이름 바꾸기") {
                 sidebarVisible = true
                 editorRequests.beginRename()

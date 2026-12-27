@@ -43,7 +43,7 @@ enum WorkspaceTileID: Hashable, Codable, Identifiable {
     }
 
     var idealWidth: Double? {
-        switch self { case .navigator: 204
+        switch self { case .navigator: 254
         case .document, .scrivenings, .insertionPreview: nil
         case .search, .inspector: 340
         default: 256 }
@@ -132,7 +132,10 @@ struct SpatialWorkspaceLayout: Equatable, Codable {
     }
 
     init(documents: [WritingDocumentID], selected: WritingDocumentID?, navigatorVisible: Bool = true) {
-        columns = navigatorVisible ? [.init(width: 204, slots: [.init(tile: .navigator)])] : []
+        columns = navigatorVisible ? [.init(
+            width: WorkspaceTileID.navigator.idealWidth,
+            slots: [.init(tile: .navigator)]
+        )] : []
         guard let first = selected.flatMap({ documents.contains($0) ? $0 : nil }) ?? documents.first else { return }
         openDocument(first)
         if let next = documents.first(where: { $0 != first }) { openDocument(next) }
@@ -226,7 +229,7 @@ struct SpatialWorkspaceLayout: Equatable, Codable {
             return
         }
         if tile == .navigator {
-            columns.insert(.init(width: 204, slots: [.init(tile: tile)]), at: 0)
+            columns.insert(.init(width: WorkspaceTileID.navigator.idealWidth, slots: [.init(tile: tile)]), at: 0)
         } else if let last = columns.indices.last,
                   !columns[last].slots.contains(where: { $0.tile.documentID != nil || $0.tile == .navigator }) {
             let weight = 1 / Double(columns[last].slots.count + 1)

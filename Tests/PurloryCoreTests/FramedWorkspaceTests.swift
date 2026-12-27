@@ -8,6 +8,196 @@ import XCTest
 
 @MainActor
 final class FramedWorkspaceTests: XCTestCase {
+    func testWritingSurfaceSharesFrameAndKeepsTitleAtTopOfShortManuscript() async throws {
+        let palette = PaletteSettings.shared
+        let saved = (palette.preset, palette.enabled)
+        palette.selectPreset(.purlory)
+        defer {
+            palette.preset = saved.0
+            palette.enabled = saved.1
+        }
+        let h = try await FramedWorkspaceHarness(
+            width: 1174,
+            presentationDefaults: [PurloryUserDefaultsKeys.navigatorSortMode: NavigatorSortMode.manual.rawValue],
+            reduceMotion: true, projectTitle: "겨울의 기록", mode: .fiction
+        )
+        defer { h.close() }
+        h.window.styleMask.insert(.fullSizeContentView)
+        h.window.titleVisibility = .hidden
+        h.window.setFrame(NSRect(x: 90, y: 40, width: 1174, height: 984), display: true)
+        let session = h.fixture.session
+        let projectID = try XCTUnwrap(session.activeProject?.id)
+        let manuscript = ProjectFolder(name: "원고")
+        let first = ProjectFolder(name: "1부. 겨울의 시작", parentID: manuscript.id)
+        let second = ProjectFolder(name: "2부. 눈이 그친 뒤", parentID: manuscript.id)
+        let notes = ProjectFolder(name: "설정 · 자료")
+        for folder in [ProjectFolder(name: "플롯"), notes, manuscript, second, first] {
+            try session.applyNavigation(.createFolder(folder), projectID: projectID)
+        }
+        let initial = try XCTUnwrap(session.selectedDocumentID)
+        session.renameSelectedDocument(to: "01. 첫눈")
+        try session.applyNavigation(.drop(.document(initial), .inside(.folder(first.id))), projectID: projectID)
+        session.createDocument(title: "등장인물 메모", kind: .note, in: notes.id)
+        session.createDocument(title: "공간 아카이브", kind: .note, in: notes.id)
+        session.createDocument(title: "02. 낡은 서점", in: first.id)
+        session.createDocument(title: "03. 접힌 기차표", in: first.id)
+        session.createDocument(title: "04. 새벽 첫차", in: second.id)
+        let id = try XCTUnwrap(session.createDocument(title: "05. 돌아오지 않는 편지", in: second.id))
+        await h.layout()
+        let spatial = try XCTUnwrap(h.requests.spatialWorkspace)
+        spatial.open(id)
+        if spatial.layout.contains(.document(initial)) { XCTAssertTrue(spatial.close(.document(initial))) }
+        h.fixture.session.updateSelectedDocumentBody("""
+        우체통 안쪽에는 붉은 소인이 찍힌 봉투 하나가 비스듬히 기대어 있었다. 수신인란에는 익숙한 필체가 남아 있었다.
+
+        눈이 그친 뒤 골목의 공기는 유난히 맑았다. 나는 봉투를 코트 안주머니에 넣은 채 역 앞 헌책방 쪽으로 천천히 발걸음을 옮겼다.
+
+        서점 유리창에는 아직 밤사이 얼어붙은 성에가 반쯤 남아 있었다. 문손잡이를 당기자 낡은 경첩이 낮게 울렸다.
+        """)
+        h.window.orderFrontRegardless()
+        let editor = try await h.editor()
+        let sidebar = try XCTUnwrap(h.element("purlory.navigator.surface") as? NSView)
+        let background = try XCTUnwrap(sidebar.layer?.backgroundColor)
+        XCTAssertEqual(background.alpha, 0)
+        let title = try XCTUnwrap(editor.headingField)
+        let scroll = try XCTUnwrap(editor.enclosingScrollView)
+        XCTAssertEqual(title.frame.minY - scroll.contentView.bounds.minY, 48, accuracy: 1)
+        XCTAssertEqual(title.frame.width, 624, accuracy: 2)
+        let manager = try XCTUnwrap(editor.layoutManager)
+        let container = try XCTUnwrap(editor.textContainer)
+        manager.ensureLayout(for: container)
+        let text = editor.string as NSString
+        let firstGlyph = manager.glyphIndexForCharacter(at: 0)
+        let nextStart = text.range(of: "눈이 그친 뒤").location
+        guard nextStart != NSNotFound else { return XCTFail("Missing second paragraph") }
+        let nextGlyph = manager.glyphIndexForCharacter(at: nextStart)
+        let firstLine = manager.lineFragmentRect(forGlyphAt: firstGlyph, effectiveRange: nil)
+        let nextParagraph = manager.lineFragmentRect(forGlyphAt: nextGlyph, effectiveRange: nil)
+        XCTAssertEqual(nextParagraph.minY - firstLine.minY, 84, accuracy: 1)
+        let view = h.host
+        // Check the rendered glyphs as AppKit can draw text above a correctly placed field.
+        let area = NSRect(x: 410, y: 75, width: 300, height: 110)
+        let sample = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: area))
+        view.cacheDisplay(in: area, to: sample)
+        let scale = CGFloat(sample.pixelsHigh) / area.height
+        let inkRows = (0 ..< sample.pixelsHigh).filter { row in
+            stride(from: 0, to: sample.pixelsWide, by: 4).contains {
+                (sample.colorAt(x: $0, y: row)?.usingColorSpace(.sRGB)?.redComponent ?? 1) < 0.45
+            }
+        }
+        let top = CGFloat(try XCTUnwrap(inkRows.first)) / scale + area.minY
+        XCTAssertEqual(top, 113, accuracy: 3)
+        if let directory = ProcessInfo.processInfo.environment["PURLORY_WRITING_CAPTURE_DIR"] {
+            try await Task.sleep(for: .milliseconds(500))
+            let view = try XCTUnwrap(h.window.contentView)
+            let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+                .write(to: URL(fileURLWithPath: directory).appendingPathComponent("workspace.png"))
+
+            // Also capture Stitch 03 exact split-pane + multi-tab state (light & collapsed mini-rail) for 1:1 visual
+            // audit.
+            let docs = session.activeProject?.documents ?? []
+            if let fourth = docs.first(where: { $0.title == "04. 새벽 첫차" })?.id,
+               let charDoc = docs.first(where: { $0.title == "등장인물 메모" })?.id,
+               let placeDoc = docs.first(where: { $0.title == "공간 아카이브" })?.id {
+                session.selectDocument(charDoc)
+                session.updateSelectedDocumentBody("""
+                윤서진 (화자 · 31세)
+                오래된 교정지 뭉치를 정리하며 삼 년 전 겨울의 행적을 되짚는다. 왼손으로 펜을 쥐는 버릇이 있으며, 역 앞 서점의 2층 창가를 자주 올려다본다.
+
+                강도현 (편지의 발신인)
+                마지막으로 남긴 엽서에는 날짜만 적혀 있고 소인은 북쪽 종착역의 것이다. 서진에게만 통하는 약호로 여백에 짧은 숫자를 남긴다.
+                """)
+                session.selectDocument(id)
+                spatial.open(fourth)
+                spatial.open(id)
+                spatial.openBeside(charDoc)
+                spatial.open(placeDoc)
+                spatial.open(charDoc)
+                spatial.open(id)
+                await h.layout()
+                try await Task.sleep(for: .milliseconds(300))
+                let splitBitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+                view.cacheDisplay(in: view.bounds, to: splitBitmap)
+                try XCTUnwrap(splitBitmap.representation(using: .png, properties: [:]))
+                    .write(to: URL(fileURLWithPath: directory).appendingPathComponent("stitch03-split-light.png"))
+                if let frameView = h.window.contentView?.superview {
+                    let lightFrameBitmap = try XCTUnwrap(frameView
+                        .bitmapImageRepForCachingDisplay(in: frameView.bounds))
+                    frameView.cacheDisplay(in: frameView.bounds, to: lightFrameBitmap)
+                    try XCTUnwrap(lightFrameBitmap.representation(using: .png, properties: [:]))
+                        .write(to: URL(fileURLWithPath: directory)
+                            .appendingPathComponent("stitch03-split-light-window.png"))
+                }
+
+                // Collapsed sidebar (46pt mini-rail) capture (content + full window frame with real traffic lights)
+                spatial.toggle(.navigator)
+                await h.layout()
+                try await Task.sleep(for: .milliseconds(250))
+                let collapsedBitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+                view.cacheDisplay(in: view.bounds, to: collapsedBitmap)
+                try XCTUnwrap(collapsedBitmap.representation(using: .png, properties: [:]))
+                    .write(to: URL(fileURLWithPath: directory).appendingPathComponent("stitch03-split-collapsed.png"))
+                if let frameView = h.window.contentView?.superview {
+                    let frameBitmap = try XCTUnwrap(frameView.bitmapImageRepForCachingDisplay(in: frameView.bounds))
+                    frameView.cacheDisplay(in: frameView.bounds, to: frameBitmap)
+                    try XCTUnwrap(frameBitmap.representation(using: .png, properties: [:]))
+                        .write(to: URL(fileURLWithPath: directory)
+                            .appendingPathComponent("stitch03-split-collapsed-window.png"))
+                }
+
+                // Dark mode expanded 2-pane capture for side-by-side audit against Stitch dark thumbnail.
+                let darkHarness = try await FramedWorkspaceHarness(
+                    width: 1174,
+                    presentationDefaults: [PurloryUserDefaultsKeys.navigatorSortMode: NavigatorSortMode.manual
+                        .rawValue],
+                    appearance: .dark,
+                    reduceMotion: true, projectTitle: "겨울의 기록", mode: .fiction
+                )
+                defer { darkHarness.close() }
+                darkHarness.window.styleMask.insert(.fullSizeContentView)
+                darkHarness.window.titleVisibility = .hidden
+                darkHarness.window.setFrame(NSRect(x: 90, y: 40, width: 1174, height: 984), display: true)
+                let dSession = darkHarness.fixture.session
+                let dProjectID = try XCTUnwrap(dSession.activeProject?.id)
+                let dManuscript = ProjectFolder(name: "원고")
+                let dSecond = ProjectFolder(name: "2부. 눈이 그친 뒤", parentID: dManuscript.id)
+                let dNotes = ProjectFolder(name: "설정 · 자료")
+                for folder in [dNotes, dManuscript, dSecond] {
+                    try dSession.applyNavigation(.createFolder(folder), projectID: dProjectID)
+                }
+                let dFirst = try XCTUnwrap(dSession.selectedDocumentID)
+                dSession.renameSelectedDocument(to: "04. 새벽 첫차")
+                try dSession.applyNavigation(
+                    .drop(.document(dFirst), .inside(.folder(dSecond.id))),
+                    projectID: dProjectID
+                )
+                let dChar = try XCTUnwrap(dSession.createDocument(title: "등장인물 메모", kind: .note, in: dNotes.id))
+                dSession.updateSelectedDocumentBody("윤서진 (화자 · 31세)\n\n오래된 교정지 뭉치를 정리하며 삼 년 전 겨울의 행적을 되짚는다.")
+                let dPlace = try XCTUnwrap(dSession.createDocument(title: "공간 아카이브", kind: .note, in: dNotes.id))
+                let dMain = try XCTUnwrap(dSession.createDocument(title: "05. 돌아오지 않는 편지", in: dSecond.id))
+                dSession
+                    .updateSelectedDocumentBody("우체통 안쪽에는 붉은 소인이 찍힌 봉투 하나가 비스듬히 기대어 있었다.\n\n눈이 그친 뒤 골목의 공기는 유난히 맑았다.")
+                let dSpatial = try XCTUnwrap(darkHarness.requests.spatialWorkspace)
+                dSpatial.open(dFirst)
+                dSpatial.open(dMain)
+                dSpatial.openBeside(dChar)
+                dSpatial.open(dPlace)
+                dSpatial.open(dChar)
+                dSpatial.open(dMain)
+                darkHarness.window.orderFrontRegardless()
+                await darkHarness.layout()
+                try await Task.sleep(for: .milliseconds(300))
+                let darkView = try XCTUnwrap(darkHarness.window.contentView)
+                let darkBitmap = try XCTUnwrap(darkView.bitmapImageRepForCachingDisplay(in: darkView.bounds))
+                darkView.cacheDisplay(in: darkView.bounds, to: darkBitmap)
+                try XCTUnwrap(darkBitmap.representation(using: .png, properties: [:]))
+                    .write(to: URL(fileURLWithPath: directory).appendingPathComponent("stitch03-split-dark.png"))
+            }
+        }
+    }
+
     func testPocketToolActionsPreserveCompositionAndToggleStoredTools() async throws {
         let h = try await FramedWorkspaceHarness(mode: .fiction)
         defer { h.close() }
@@ -226,8 +416,9 @@ final class FramedWorkspaceTests: XCTestCase {
         ])
         defer { h.close() }
         let editor = try await h.editor(), scroll = try XCTUnwrap(editor.enclosingScrollView)
-        // Real body NSWindow: only 10pt left + 10pt right frame padding = 20pt chrome reserve; 2 pane gaps (20pt)
-        XCTAssertEqual(scroll.bounds.width, 500, accuracy: 1)
+        // Exact Stitch `#purlory-fullscreen-shell`: `padding: 10px 10px 10px 12px` = 22pt horizontal chrome reserve; 2
+        // pane gaps (20pt).
+        XCTAssertEqual(scroll.bounds.width, 448, accuracy: 1)
         let close = try XCTUnwrap(h.element("purlory.navigator.close") as? NSButton)
         let manuscriptRect = scroll.convert(scroll.bounds, to: nil)
         let closeRect = close.convert(close.bounds, to: nil)
@@ -244,15 +435,22 @@ final class FramedWorkspaceTests: XCTestCase {
         defer { h.close() }
         let editor = try await h.editor()
         for width: CGFloat in [860, 1023, 1024, 1180, 1440] {
-            let chromeReserve: CGFloat =
-                20 // real body NSWindow: 10pt left + 10pt right frame padding (rail floats in child NSPanel)
-            let expected = width - chromeReserve - 204 - SpatialWorkspaceGeometry.columnGap
+            let chromeReserve: CGFloat = 22 // Stitch `padding: 10px 10px 10px 12px` (12pt leading + 10pt trailing)
+            let miniRailReserve = WorkspaceMiniRailView.totalReserve
+            let expected = width - chromeReserve - 254 - SpatialWorkspaceGeometry.columnGap
             h.window.setContentSize(NSSize(width: width, height: 760))
             await h.layout()
             let current = try await h.editor()
             XCTAssertTrue(current === editor)
             XCTAssertEqual(try XCTUnwrap(editor.enclosingScrollView).bounds.width, expected, accuracy: 1)
             try XCTUnwrap(h.element("purlory.navigator.close") as? NSButton).performClick(nil)
+            await h.layout()
+            XCTAssertEqual(
+                try XCTUnwrap(editor.enclosingScrollView).bounds.width,
+                width - chromeReserve - miniRailReserve,
+                accuracy: 1
+            )
+            h.requests.spatialWorkspace?.noteTyping(at: .zero)
             await h.layout()
             XCTAssertEqual(try XCTUnwrap(editor.enclosingScrollView).bounds.width, width - chromeReserve, accuracy: 1)
             h.fixture.defaults.set(true, forKey: "purlory.sidebarVisible")
@@ -393,7 +591,7 @@ final class FramedWorkspaceTests: XCTestCase {
         let frame = try XCTUnwrap(h.element("purlory.workspace.frame") as? NSView)
         let chrome = try XCTUnwrap(h.element("purlory.workspace.chrome") as? NSView)
         let title = try XCTUnwrap(h.element("purlory.workspace.chrome.title") as? NSTextField)
-        XCTAssertEqual(chrome.bounds.height, 36, accuracy: 0.5)
+        XCTAssertEqual(chrome.bounds.height, 10, accuracy: 0.5)
         XCTAssertEqual(frame.layer?.backgroundColor?.alpha, 1)
         XCTAssertEqual(frame.layer?.cornerRadius, PurloryRadius.paper)
         XCTAssertEqual(frame.layer?.masksToBounds, false, "Decoration must not clip editor transients")
@@ -495,7 +693,7 @@ final class FramedWorkspaceTests: XCTestCase {
             await h.layout()
             XCTAssertEqual(h.fixture.defaults.string(forKey: "purlory.sidebarSection"), section)
             let editor = try await h.editor()
-            XCTAssertEqual(try XCTUnwrap(editor.enclosingScrollView).bounds.width, 940, accuracy: 1,
+            XCTAssertEqual(try XCTUnwrap(editor.enclosingScrollView).bounds.width, 888, accuracy: 1,
                            "The saved tool must reserve its visible side pane")
             XCTAssertEqual(h.fixture.session.activeProject, project)
             XCTAssertEqual(h.fixture.session.selectedDocumentID, selected)
@@ -511,11 +709,179 @@ final class FramedWorkspaceTests: XCTestCase {
             await h.layout()
             XCTAssertEqual(h.fixture.defaults.string(forKey: "purlory.sidebarSection"), section)
             let editor = try await h.editor()
-            XCTAssertEqual(try XCTUnwrap(editor.enclosingScrollView).bounds.width, 946, accuracy: 1,
+            XCTAssertEqual(try XCTUnwrap(editor.enclosingScrollView).bounds.width, 894, accuracy: 1,
                            "Deferred and unknown tools must leave all writing space available")
             XCTAssertEqual(h.fixture.session.activeProject, project)
             XCTAssertEqual(h.fixture.session.selectedDocumentID, selected)
         }
+    }
+
+    func testDetachedRailPanelIsRemovedAndToolsLiveInSidebar() async throws {
+        let h = try await FramedWorkspaceHarness(width: 1180, reduceMotion: true, mode: .fiction)
+        defer { h.close() }
+        h.window.makeKeyAndOrderFront(nil)
+        await h.layout()
+        XCTAssertNil(
+            h.window.childWindows?
+                .first { $0.contentView?.accessibilityIdentifier() == "purlory.workspace.rail.panel" },
+            "Detached floating rail panel must not exist outside the main window"
+        )
+        let editor = try await h.editor()
+        XCTAssertTrue(h.window.makeFirstResponder(editor))
+        editor.setMarkedText("한", selectedRange: NSRange(location: 1, length: 0),
+                             replacementRange: NSRange(location: 0, length: 0))
+        let selection = editor.selectedRange()
+        let text = editor.string
+
+        let navigator = try XCTUnwrap(h.element("purlory.tile.navigator") as? NSView)
+        for identifier in [
+            "purlory.workspace.mode.write",
+            "purlory.workspace.mode.map",
+            "purlory.workspace.characters",
+            "purlory.workspace.review",
+            "purlory.workspace.margin",
+            "purlory.workspace.versions",
+            "purlory.workspace.settings",
+            "purlory.workspace.pouch.index.environment",
+            "purlory.workspace.theme"
+        ] {
+            let button = try XCTUnwrap(
+                h.elements(in: navigator).first { $0.accessibilityIdentifier() == identifier } as? NSButton,
+                "Expected \(identifier) inside the unified sidebar"
+            )
+            XCTAssertTrue(button.refusesFirstResponder, "\(identifier) must preserve editor focus")
+        }
+
+        let characters = try XCTUnwrap(
+            h.elements(in: navigator)
+                .first { $0.accessibilityIdentifier() == "purlory.workspace.characters" } as? NSButton
+        )
+        characters.performClick(nil)
+        await h.layout()
+        XCTAssertTrue(h.requests.spatialWorkspace?.layout.contains(.characters) == true)
+        XCTAssertTrue(h.window.firstResponder === editor)
+        XCTAssertTrue(editor.hasMarkedText())
+        XCTAssertEqual(editor.string, text)
+        XCTAssertEqual(editor.selectedRange(), selection)
+        editor.unmarkText()
+        editor.didChangeText()
+    }
+
+    func testThreeStageCollapsedMiniRailAutoHidesOnTypingAndRecoversViaGaussianEdgePeek() async throws {
+        XCTAssertEqual(PurloryRadius.paper, 24)
+        XCTAssertEqual(PurloryRadius.miniRail, 18)
+
+        let h = try await FramedWorkspaceHarness(width: 1180, reduceMotion: true, mode: .fiction)
+        defer { h.close() }
+        let model = try XCTUnwrap(h.requests.spatialWorkspace)
+        await h.layout()
+
+        // Stage 1: expanded sidebar -> traffic lights visible inside sidebar header; mini rail is hidden.
+        XCTAssertTrue(model.layout.contains(.navigator))
+        XCTAssertFalse(model.showsMiniRail)
+        XCTAssertFalse(model.showsLeftEdgePeek)
+        if let close = h.window.standardWindowButton(.closeButton) {
+            XCTAssertFalse(close.isHidden, "Traffic lights must be visible when sidebar is expanded")
+            XCTAssertEqual(close.alphaValue, 1, accuracy: 0.01)
+        }
+
+        // Stage 2: collapse sidebar -> traffic lights hide with sidebar (exact Stitch `#binder-sidebar` behavior);
+        // 46pt `#mini-rail` spans full height flush with the paper sheet with 10pt gap and exact 2 bottom buttons.
+        model.toggle(.navigator)
+        await h.layout()
+        XCTAssertFalse(model.layout.contains(.navigator))
+        XCTAssertTrue(model.showsMiniRail)
+        XCTAssertFalse(model.showsLeftEdgePeek)
+        if let close = h.window.standardWindowButton(.closeButton),
+           let mini = h.window.standardWindowButton(.miniaturizeButton),
+           let zoom = h.window.standardWindowButton(.zoomButton) {
+            XCTAssertTrue(close.isHidden, "Traffic lights must hide with the collapsed sidebar (1:1 Stitch)")
+            XCTAssertTrue(mini.isHidden)
+            XCTAssertTrue(zoom.isHidden)
+        }
+        let miniRail = try XCTUnwrap(h.element("purlory.workspace.mini-rail") as? NSView)
+        XCTAssertEqual(miniRail.bounds.width, WorkspaceMiniRailView.width, accuracy: 0.5)
+        if let firstDocID = h.fixture.session.selectedDocumentID,
+           let firstSheet = model.canvas?.hosts[.document(firstDocID)] {
+            let miniRailInContent = miniRail.convert(miniRail.bounds, to: h.host)
+            let sheetInContent = firstSheet.convert(firstSheet.bounds, to: h.host)
+            XCTAssertEqual(miniRailInContent.minY, sheetInContent.minY, accuracy: 1.0,
+                           "Collapsed mini rail must align flush with the top edge of the paper sheet")
+            XCTAssertEqual(miniRailInContent.height, sheetInContent.height, accuracy: 1.0,
+                           "Collapsed mini rail must span full sheet height")
+            XCTAssertEqual(
+                sheetInContent.minX - miniRailInContent.maxX,
+                WorkspaceMiniRailView.marginRight,
+                accuracy: 1.0,
+                "Collapsed mini rail must keep Stitch's exact 10pt right margin"
+            )
+        }
+        XCTAssertNotNil(h.element("purlory.workspace.settings"))
+        XCTAssertNotNil(h.element("purlory.workspace.theme"))
+        let expand = try XCTUnwrap(h.element("purlory.workspace.navigator-toggle") as? NSButton)
+        XCTAssertTrue(expand.refusesFirstResponder)
+
+        // Stage 3: typing hides mini rail; after idle, left-edge Gaussian peek activates and restores it.
+        model.noteTyping(at: .zero)
+        await h.layout()
+        XCTAssertTrue(model.miniRailHiddenByWriting)
+        XCTAssertFalse(model.showsMiniRail)
+        model.noteWritingIdleForEdgePeek()
+        await h.layout()
+        XCTAssertTrue(model.showsLeftEdgePeek)
+
+        model.revealMiniRail()
+        await h.layout()
+        XCTAssertTrue(model.showsMiniRail)
+        XCTAssertFalse(model.showsLeftEdgePeek)
+
+        let restoredExpand = try XCTUnwrap(h.element("purlory.workspace.navigator-toggle") as? NSButton)
+        restoredExpand.performClick(nil)
+        await h.layout()
+        XCTAssertTrue(model.layout.contains(.navigator))
+        XCTAssertFalse(model.showsMiniRail)
+        if let close = h.window.standardWindowButton(.closeButton) {
+            XCTAssertFalse(close.isHidden, "Traffic lights must return when sidebar expands")
+            XCTAssertEqual(close.alphaValue, 1, accuracy: 0.01)
+        }
+    }
+
+    func testGaussianEdgeCurvePeaksAtCursorRatioAndClampsEdges() {
+        let mid = WorkspaceGaussianEdgeCurve.samplePoints(height: 1000, cursorRatio: 0.5)
+        XCTAssertEqual(mid.first, CGPoint(x: 0, y: 0))
+        XCTAssertEqual(mid.last, CGPoint(x: 0, y: 1000))
+        let peak = mid.max(by: { $0.x < $1.x })
+        XCTAssertEqual(peak?.x ?? 0, WorkspaceGaussianEdgeCurve.amplitude, accuracy: 0.5)
+        XCTAssertEqual(peak?.y ?? 0, 500, accuracy: 30)
+
+        let clampedTop = WorkspaceGaussianEdgeCurve.clampedCenterY(height: 1000, cursorRatio: 0.0)
+        XCTAssertEqual(clampedTop, 220, accuracy: 0.5)
+        let clampedBottom = WorkspaceGaussianEdgeCurve.clampedCenterY(height: 1000, cursorRatio: 1.0)
+        XCTAssertEqual(clampedBottom, 780, accuracy: 0.5)
+    }
+
+    func testBreadcrumbShowsOnlyWhenNavigatorCollapsedAndHidesDuringTyping() async throws {
+        XCTAssertFalse(SpatialBreadcrumbVisibility.showsLabel(navigatorVisible: true))
+        XCTAssertEqual(SpatialBreadcrumbVisibility.labelOpacity(navigatorVisible: true, whisperTyping: false), 0)
+        XCTAssertEqual(SpatialBreadcrumbVisibility.labelOpacity(navigatorVisible: true, whisperTyping: true), 0)
+        XCTAssertTrue(SpatialBreadcrumbVisibility.showsLabel(navigatorVisible: false))
+        XCTAssertEqual(SpatialBreadcrumbVisibility.labelOpacity(navigatorVisible: false, whisperTyping: false), 1)
+        XCTAssertEqual(SpatialBreadcrumbVisibility.labelOpacity(navigatorVisible: false, whisperTyping: true), 0)
+
+        let h = try await FramedWorkspaceHarness(width: 1180, reduceMotion: true, mode: .fiction)
+        defer { h.close() }
+        let model = try XCTUnwrap(h.requests.spatialWorkspace)
+        let id = try XCTUnwrap(h.fixture.session.selectedDocumentID)
+        await h.layout()
+        XCTAssertTrue(model.layout.contains(.navigator))
+        XCTAssertNotNil(h.element("purlory.binder.tab.\(id.rawValue.uuidString)"))
+
+        model.toggle(.navigator)
+        await h.layout()
+        XCTAssertFalse(model.layout.contains(.navigator))
+        XCTAssertNotNil(h.element("purlory.binder.tab.\(id.rawValue.uuidString)"))
+        XCTAssertNotNil(h.element("purlory.workspace.settings"))
+        XCTAssertNotNil(h.element("purlory.workspace.theme"))
     }
 }
 
@@ -619,13 +985,6 @@ final class FramedWorkspaceHarness {
             return result
         }
         var result: [any NSAccessibilityProtocol] = []
-        if root == nil {
-            for child in window.childWindows ?? [] where child is WorkspaceCapsuleRailHost.RailPanel {
-                if let content = child.contentView {
-                    result += walk(content)
-                }
-            }
-        }
         result += walk(root ?? host)
         if root == nil, let pouch = requests.pouch?.panel?.contentView { result += walk(pouch) }
         if root == nil, let index = requests.pouch?.index?.view { result += walk(index) }

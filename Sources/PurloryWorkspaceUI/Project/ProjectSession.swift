@@ -748,47 +748,6 @@ public final class ProjectSession {
         }
     }
 
-    /// Reloads structural changes fetched from the currently attached primary persistence without
-    /// falling back onto legacy `ProjectStore`.
-    package func reloadFromPrimaryPersistence(
-        _ project: WritingProject,
-        catalog: ProjectAssetCatalog?,
-        saveFirst: Bool,
-        excludedConflictedDocumentIDs: Set<WritingDocumentID> = []
-    ) async throws {
-        try beginTransition()
-        defer { finishTransition() }
-        cancelAutosave()
-        do {
-            if saveFirst {
-                let purgedIDs = snapshotPendingPurgedDocumentIDs()
-                let outcome = try await activePersistence.save(
-                    project,
-                    expectedDocumentHashes: nil,
-                    allowDocumentRemovalIDs: purgedIDs,
-                    excludedConflictedDocumentIDs: excludedConflictedDocumentIDs
-                )
-                clearPendingPurgedDocumentIDs(purgedIDs)
-                didCommitPersistence?(project, outcome)
-            }
-            if let catalog {
-                assetCatalog = catalog
-            }
-            adopt(project)
-            hasLoadedActiveProject = true
-            phase = .ready
-            savePhase = .saved
-            lastErrorMessage = nil
-            recordRecent(project)
-            mergeRecentSummary(project)
-        } catch {
-            phase = activeProject == nil ? .failed : .ready
-            lastErrorMessage = error.localizedDescription
-            if let snapshot = selectedDocumentSnapshot { documentDidChange?(snapshot) }
-            throw error
-        }
-    }
-
     /// Adopts remote `userData` and/or refreshed `assetCatalog` into the active session without
     /// disturbing editor selection or undo state.
     package func adoptRemoteMetadata(

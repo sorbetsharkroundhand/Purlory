@@ -11,6 +11,7 @@ import UniformTypeIdentifiers
 /// Keep all accepted text, IME and undo ownership on this single NSTextView instance.
 @MainActor
 final class BlockTextView: NSTextView {
+    var headingField: ManuscriptTitleField?
     var inputTraceRecorder: EditorInputTraceRecorder?
     var workspaceInteraction: (any EditorWorkspaceInteraction)?
     var workspaceTrackingArea: NSTrackingArea?
@@ -117,6 +118,14 @@ final class BlockTextView: NSTextView {
     var isTransforming = false
     /// Pure presentation restyle guard so theme/font updates do not dirty serialization or projection caches.
     var isRestylingPresentation = false
+    /// True while the workspace canvas is animating a reflow (e.g., sidebar collapse/expand or mini-rail glide).
+    /// Defers 230k-char `NSTextContainer` line re-wrapping until the glide settles so motion stays locked at 120Hz.
+    var isLiveReflowAnimating = false {
+        didSet {
+            guard oldValue, !isLiveReflowAnimating else { return }
+            commitDeferredTextContainerWidth()
+        }
+    }
 
     var mathFontSize: CGFloat {
         baseFontSize
@@ -201,23 +210,6 @@ final class BlockTextView: NSTextView {
 
     /// Workspace find delegation invoked by `performTextFinderAction(_:)`.
     var workspaceFind: ((NSTextFinder.Action) -> Bool)?
-
-    /// Hit-test transparent decoration view for the active paragraph highlight band.
-    final class PassthroughView: NSView {
-        override func hitTest(_ point: NSPoint) -> NSView? {
-            nil
-        }
-    }
-
-    /// One translucent background for the active paragraph, below other overlays.
-    lazy var activeLineView: PassthroughView = {
-        let view = PassthroughView(frame: .zero)
-        view.wantsLayer = true
-        view.layer?.cornerRadius = 6
-        view.isHidden = true
-        addSubview(view, positioned: .below, relativeTo: nil)
-        return view
-    }()
 
     /// Custom high-contrast caret view positioned by `syncCaretView()`.
     lazy var caretView: NSView = {

@@ -362,11 +362,6 @@ extension BlockTextView {
         scrollRangeToVisible(selectedRange())
     }
 
-    /// 저장해 둔 커서 위치로 되돌리고 그 자리로 스크롤한다 (저널 재방문, M6).
-    func restoreCaret(to location: Int) {
-        restoreSelection(to: NSRange(location: location, length: 0))
-    }
-
     func restoreSelection(to range: NSRange) {
         let textLength = (string as NSString).length
         let location = max(0, min(range.location, textLength))
@@ -409,9 +404,7 @@ extension BlockTextView {
             _ = indexedMediaParagraphs(in: NSRange(location: 0, length: 0))
         }
         if ns.length > 0,
-           serializationCache.isValid,
-           serializationCache.dirtyRange == nil,
-           !serializationCache.isFastDirty,
+           serializationCache.isClean,
            serializationCache.syncedLength == ns.length,
            let index = mediaState.paragraphIndex,
            index.utf16Length == ns.length,
@@ -517,9 +510,7 @@ extension BlockTextView {
             _ = indexedMediaParagraphs(in: NSRange(location: 0, length: 0))
         }
         if ns.length > 0,
-           serializationCache.isValid,
-           serializationCache.dirtyRange == nil,
-           !serializationCache.isFastDirty,
+           serializationCache.isClean,
            serializationCache.syncedLength == ns.length,
            let index = mediaState.paragraphIndex,
            index.utf16Length == ns.length,
@@ -896,12 +887,7 @@ extension BlockTextView {
         editedMask: NSTextStorageEditActions, editedRange: NSRange, delta: Int
     ) {
         let hasCharacterEdit = editedMask.contains(.editedCharacters)
-        let tracked = hasCharacterEdit ? serializationCache.pendingTracked : false
-        let removedNewlines = hasCharacterEdit ? serializationCache.pendingRemovedNewlines : 0
-        if hasCharacterEdit {
-            serializationCache.pendingTracked = false
-            serializationCache.pendingRemovedNewlines = 0
-        }
+        let (tracked, removedNewlines) = serializationCache.consumePendingEdit(hasCharacterEdit: hasCharacterEdit)
 
         guard serializationCache.isValid, !editedMask.isEmpty else { return }
 

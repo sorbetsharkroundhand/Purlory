@@ -353,16 +353,6 @@ package enum WritingProseProjection {
     package typealias Link = MarkdownLinkScanner.Link
     package typealias LinkScanResult = MarkdownLinkScanner.ScanResult
 
-    package static func isEscaped(_ index: Substring.Index, in body: Substring) -> Bool {
-        var previous = index, count = 0
-        while previous > body.startIndex {
-            previous = body.index(before: previous)
-            guard body[previous] == "\\" else { break }
-            count += 1
-        }
-        return count % 2 == 1
-    }
-
     /// Strictly O(N) Markdown link/image scanner sharing Purlory's balanced/escaped destination grammar
     /// coordinated in source order with inline code and math delimiters.
     package static func scanLinks(

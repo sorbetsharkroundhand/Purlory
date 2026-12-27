@@ -53,7 +53,6 @@ extension BlockTextView {
         guard !overlayState.refreshingEditingOverlays else { return nil }
         overlayState.refreshingEditingOverlays = true
         defer { overlayState.refreshingEditingOverlays = false }
-        syncActiveLineView()
         // 직전 선택 하이라이트 영역 무효화 — 공백·개행 선택 잔상 방지.
         let selection = selectionHighlightRect()
         if selection != overlayState.lastSelectionRect, let oldSelection = overlayState.lastSelectionRect {
@@ -101,58 +100,6 @@ extension BlockTextView {
         rect.origin.x = 0
         rect.size.width = textContainer.size.width
         return rect.offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
-    }
-
-    /// Highlight the native paragraph, including wraps and U+2028 line breaks.
-    /// TextKit's used fragments include first-line indents and author alignment;
-    /// a container-wide band starts too far left in indented manuscripts.
-    func activeParagraphRect() -> NSRect? {
-        guard let window, window.firstResponder === self,
-              selectedRange().length == 0,
-              selectedRange().location != NSNotFound,
-              mediaState.selectedImageLocation == nil,
-              !isEditingMath,
-              let layoutManager, let textContainer
-        else { return nil }
-        let ns = string as NSString
-        let caret = min(selectedRange().location, ns.length)
-        let paragraph = ns.paragraphRange(for: NSRange(location: caret, length: 0))
-        layoutManager.ensureLayout(forCharacterRange: paragraph)
-        let origin = textContainerOrigin
-        let padding = textContainer.lineFragmentPadding
-        var bounds: NSRect?
-        func include(_ fragment: NSRect, used: NSRect) {
-            guard fragment.height > 0 else { return }
-            let top = max(fragment.minY, used.minY - 2)
-            let bottom = min(fragment.maxY, used.maxY + 2)
-            let rect = NSRect(x: used.minX, y: top,
-                              width: max(1, fragment.maxX - padding - used.minX),
-                              height: max(1, bottom - top))
-            bounds = bounds.map { $0.union(rect) } ?? rect
-        }
-        if paragraph.length > 0 {
-            let glyphs = layoutManager.glyphRange(forCharacterRange: paragraph, actualCharacterRange: nil)
-            layoutManager.enumerateLineFragments(forGlyphRange: glyphs) { fragment, used, _, _, _ in
-                include(fragment, used: used)
-            }
-        }
-        // A terminal soft break has an empty visual line in the SAME paragraph.
-        // A terminal Enter instead belongs to the next, empty paragraph.
-        let endsWithSoftBreak = paragraph.upperBound == ns.length && ns.length > 0
-            && ns.character(at: ns.length - 1) == 0x2028
-        if paragraph.length == 0 || endsWithSoftBreak {
-            let tailRange = NSRange(location: max(0, ns.length - 1), length: ns.length > 0 ? 1 : 0)
-            layoutManager.ensureLayout(forCharacterRange: tailRange)
-            let extra = layoutManager.extraLineFragmentRect
-            if layoutManager.extraLineFragmentTextContainer === textContainer, extra.height > 0 {
-                var used = layoutManager.extraLineFragmentUsedRect
-                if caret == ns.length, let insertion = caretRectInView() {
-                    used.origin.x = insertion.minX - origin.x
-                }
-                include(extra, used: used)
-            }
-        }
-        return bounds?.offsetBy(dx: origin.x, dy: origin.y)
     }
 
     /// 선택이 생기면 잠깐 안정된 뒤 툴바를 띄우고, 사라지면 감춘다.
@@ -306,13 +253,6 @@ extension BlockTextView {
     /// 이 오버라이드는 시스템 캐럿을 비활성화하는 스위치 역할만 한다.
     override func drawInsertionPoint(in rect: NSRect, color: NSColor, turnedOn flag: Bool) {}
 
-    /// Ordinary editing has no persistent paragraph background.
-    func syncActiveLineView() {
-        // Source-navigation flashes are drawn by the workspace; ordinary editing
-        // shows only the caret, without a persistent paragraph background.
-        activeLineView.isHidden = true
-    }
-
     /// AppKit이 캐럿 상태를 갱신하는 모든 시점(커서 이동·포커스 변화·블링크
     /// 재시작)에 캐럿 뷰·커서 줄 하이라이트를 함께 맞춘다 — 선택 변경 알림이
     /// 오지 않는 경로까지 덮는 안전망.
@@ -324,6 +264,10 @@ extension BlockTextView {
     /// 줄바꿈 폭 변경 등 재배치 후에도 캐럿 뷰·하이라이트가 글자를 따라가게 한다.
     override func layout() {
         super.layout()
+        if let headingField {
+            let left = textContainerOrigin.x + (textContainer?.lineFragmentPadding ?? 0)
+            headingField.frame = CGRect(x: left - 2, y: 48, width: max(0, bounds.width - 2 * left + 4), height: 44)
+        }
         overlayState.lastDrawnOverlaySyncKey = nil
         refreshActiveLineHighlight(restartBlink: false)
         repositionMathPreviewIfNeeded()
@@ -492,9 +436,6 @@ extension BlockTextView {
         let recorder = inputTraceRecorder
         let traceToken = recorder?.drawBegan(dirtyRect)
         defer { if let traceToken { recorder?.drawEnded(traceToken) } }
-        // The single activeLineView covers the active paragraph and clears its
-        // old frame atomically when selection or layout changes.
-
         // 드래그 선택 영역 — 시스템 사각 하이라이트 대신 줄별 라운드 사각형을
         // 본문 아래에 깔아 그린다 (우리식 드래그 표시, 테마 selection 토큰).
         drawSelectionHighlight(in: dirtyRect)
@@ -921,14 +862,6 @@ extension BlockTextView {
             fragment: fragment.offsetBy(dx: origin.x, dy: origin.y),
             baselineY: origin.y + fragment.minY + baselineOffset
         )
-    }
-
-    func caretLineFragmentRectInView() -> NSRect? {
-        caretLineGeometry()?.fragment
-    }
-
-    func caretBaselineY() -> CGFloat? {
-        caretLineGeometry()?.baselineY
     }
 
     // MARK: 타자기 존 스크롤

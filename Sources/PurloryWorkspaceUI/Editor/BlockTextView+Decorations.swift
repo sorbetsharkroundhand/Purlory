@@ -6,6 +6,33 @@ import SwiftMath
 import SwiftUI
 import UniformTypeIdentifiers
 
+extension BlockTextView: @MainActor NSLayoutManagerDelegate {
+    /// A blank manuscript line separates paragraphs without adding characters or
+    /// changing typing attributes. Leave headings, code and marked text untouched.
+    func layoutManager(
+        _ manager: NSLayoutManager,
+        shouldSetLineFragmentRect line: UnsafeMutablePointer<NSRect>,
+        lineFragmentUsedRect used: UnsafeMutablePointer<NSRect>,
+        baselineOffset baseline: UnsafeMutablePointer<CGFloat>,
+        in container: NSTextContainer,
+        forGlyphRange glyphs: NSRange
+    ) -> Bool {
+        guard glyphs.length == 1, proseLayout == .manuscript, !isSourceMode,
+              let storage = manager.textStorage else { return false }
+        let index = manager.characterIndexForGlyph(at: glyphs.location)
+        let text = storage.string as NSString
+        guard index > 0, index < text.length, text.character(at: index) == 10,
+              text.character(at: index - 1) == 10,
+              storage.attribute(.purloryBlock, at: index, effectiveRange: nil) as? String == PurloryBlock.p.rawValue,
+              !NSLocationInRange(index, markedRange()) else { return false }
+        let height = line.pointee.height * 0.8
+        line.pointee.size.height = height
+        used.pointee.size.height = height
+        baseline.pointee = min(baseline.pointee, bodyFont.ascender)
+        return true
+    }
+}
+
 /// Attributed presentation and TextKit block drawing.
 extension BlockTextView {
     /// Horizontal step per nested quote level, shared between paragraph indent and bar drawing.
@@ -391,6 +418,11 @@ extension BlockTextView {
                 ps.alignment = .left
                 ps.lineBreakMode = .byWordWrapping
                 ps.lineBreakStrategy = .hangulWordPriority
+            } else if proseLayout == .manuscript {
+                // TextKit includes the Korean serif's leading. Keep a 30pt baseline at the
+                // 17pt default and let explicit blank lines provide the paragraph break.
+                ps.lineSpacing = max(0, lineSpacing - baseFontSize * (5.5 / 17))
+                ps.paragraphSpacing = 0
             } else {
                 ps.paragraphSpacing = round(baseFontSize * 0.65)
             }

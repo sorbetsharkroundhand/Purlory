@@ -683,7 +683,6 @@ struct WorkspacePouchAction {
 
     /// The card is always anchored to window chrome, independently of tile selection.
     func syncAttachment() {
-        model.syncRailPanel?()
         let indexChanged = updateIndex()
         guard !isCollapsed, !isDragging, window?.isVisible == true,
               let destination = attachmentFrame(), let content, let panel else {

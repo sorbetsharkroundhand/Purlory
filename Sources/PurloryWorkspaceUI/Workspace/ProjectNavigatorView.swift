@@ -226,6 +226,28 @@ final class ProjectNavigatorRowDragView: NSView {
 
 @MainActor
 enum ProjectNavigatorActions {
+    static func openBeside(_ id: WritingDocumentID, in session: ProjectSession, model: SpatialWorkspaceController) {
+        guard let project = session.projectPresentation, session.isEditorEditable else { return }
+        let tabs = model.layout.slot(containing: .document(id))?.tabs ?? []
+        guard model.activeDocumentID == id, tabs.count == 1 else {
+            model.openBeside(id)
+            return
+        }
+        let epoch = session.activationEpoch
+        let menu = NSMenu(title: "함께 볼 문서")
+        for document in project.documents where document.id != id && !project.trashedDocumentIDs.contains(document.id) {
+            menu.addItem(NavigatorMenuAction.item(document.title, symbol: document.kind.navigatorSymbol) {
+                guard session.activationEpoch == epoch, model.activeDocumentID == id else { return }
+                model.openBeside(document.id)
+            })
+        }
+        guard !menu.items.isEmpty else {
+            model.showToast("함께 볼 다른 문서가 없습니다")
+            return
+        }
+        menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+    }
+
     static func changeDate(_ documentID: WritingDocumentID, navigator: ProjectNavigatorController) {
         let picker = NSDatePicker(frame: NSRect(x: 0, y: 0, width: 300, height: 160))
         picker.datePickerStyle = .clockAndCalendar

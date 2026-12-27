@@ -111,12 +111,6 @@ extension BlockTextView {
         return contentHeight + textContainerInset.height * 2
     }
 
-    /// Computes the exact auto-sizing vertical height required to display all lines of this scene
-    /// at the given host width without nested scrollbars.
-    func scriveningsMeasuredHeight(forWidth width: CGFloat, minimumHeight: CGFloat = 56) -> CGFloat {
-        ceil(max(minimumHeight, scriveningsUnclampedHeight(forWidth: width)))
-    }
-
     /// Ensures container width matches `width` and measures ONLY `range` via `ensureLayout(forCharacterRange:)`,
     /// avoiding full-scene layout on per-keystroke edits in long Scrivenings scenes.
     func scriveningsSpanMeasuredHeight(forCharacterRange range: NSRange, width: CGFloat) -> CGFloat {

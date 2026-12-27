@@ -54,12 +54,16 @@ import XCTest
         h.window.makeKeyAndOrderFront(nil)
         await h.layout()
         h.requests.pouch?.syncAttachment()
-        // Replaced right-edge floating pouch index with the permanent left obsidian capsule rail.
+        // Both the right-edge floating pouch index and detached left rail panel are retired;
+        // tools and utilities live inside the unified window sidebar.
         XCTAssertNil(h.window.childWindows?.first {
             $0.contentView?.accessibilityIdentifier() == "purlory.workspace.pouch.index"
         })
-        let rail = try XCTUnwrap(h.element("purlory.workspace.rail") as? NSView)
-        XCTAssertEqual(rail.bounds.width, WorkspaceCapsuleRail.width, accuracy: 0.5)
+        XCTAssertNil(h.window.childWindows?.first {
+            $0.contentView?.accessibilityIdentifier() == "purlory.workspace.rail.panel"
+        })
+        XCTAssertNotNil(h.element("purlory.workspace.pouch.index.environment") as? NSButton)
+        XCTAssertNotNil(h.element("purlory.workspace.settings") as? NSButton)
     }
 
     func testHoverTranslatesSurfaceAndScreenEdgeOpensInward() {
@@ -227,8 +231,11 @@ import XCTest
         XCTAssertEqual(spatial.canvas?.geometry.tiles, tiles)
         let envButton = try XCTUnwrap(h.element("purlory.workspace.pouch.index.environment") as? NSButton)
         XCTAssertNotNil(envButton.image)
-        // DESIGN.md §4: 52pt rail with 40pt inner well.
-        XCTAssertEqual(envButton.bounds.size.width, 40, accuracy: 0.5)
+        XCTAssertEqual(envButton.bounds.width, 30, accuracy: 0.5)
+        let characters = try XCTUnwrap(h.element("purlory.workspace.characters") as? NSButton)
+        XCTAssertEqual(characters.bounds.height, 30, accuracy: 0.5)
+        let settings = try XCTUnwrap(h.element("purlory.workspace.settings") as? NSButton)
+        XCTAssertEqual(settings.bounds.width, 30, accuracy: 0.5)
         // Toggle closed then reopen via environment button while preserving Hangul IME marked text and undo manager.
         envButton.performClick(nil)
         await h.layout()

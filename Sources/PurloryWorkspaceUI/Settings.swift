@@ -13,7 +13,7 @@ public final class CompletionSettings: ObservableObject { // 입력이 멈춘 �
     /// 소설의 컨텍스트 창 상한 (Smart/Story, PLAN §10) — KV 재사용(PLAN §12)이
     /// 있어야 부담 없는 크기라 M5에서 함께 도입한다.
     public nonisolated static let defaultNovelContextCharacters = 4000
-    /// 본문 줄 간격 배율 기본값 — 글자 크기에 비례한 줄 간격(18.5pt 기준 11.5pt).
+    /// 본문 줄 간격 배율 기본값 — 글자 크기에 비례한 줄 간격(17pt 기준 10.5pt).
     public static let defaultLineHeightMultiple: Double = 1.62
     public static let minLineHeightMultiple: Double = 1.25
     public static let maxLineHeightMultiple: Double = 2.10
@@ -32,7 +32,7 @@ public final class CompletionSettings: ObservableObject { // 입력이 멈춘 �
     }
 
     /// 본문 기본 글자 크기(pt) 기본값 — 디자인 기준. 모든 블록이 이 값에 비례한다.
-    public static let defaultFontSize = 18.5
+    public static let defaultFontSize = 17.0
     /// 글자 크기 허용 범위 — ⌘+/⌘−·Settings 공용.
     public static let minFontSize = 14.0
     public static let maxFontSize = 30.0

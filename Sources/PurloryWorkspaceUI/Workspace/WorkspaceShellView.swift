@@ -2,156 +2,11 @@ import PurloryFoundation
 import PurloryInference
 import SwiftUI
 
-/// The shell owns presentation only; document lifetime, storage and indexing belong to the session.
-struct WorkspaceShellView<Navigator: View, Editor: View, Context: View, Rail: View>: View {
-    @Binding var navigatorWidth: Double
-    let presentation: WorkspacePresentationState
-    let onNavigatorCollapse: () -> Void
-    let railWidth: CGFloat
-    let theme: PurloryTheme
-    @ViewBuilder var navigator: () -> Navigator
-    @ViewBuilder var editor: () -> Editor
-    @ViewBuilder var context: () -> Context
-    @ViewBuilder var rail: () -> Rail
-    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
-    @Environment(\.purloryWorkspaceAccessibilityOptions) private var accessibilityOptions
-    @State private var navigatorDragProjectedWidth: CGFloat?
-    private var reduceMotion: Bool {
-        accessibilityOptions.resolvedReduceMotion(system: systemReduceMotion)
-    }
-
-    var body: some View {
-        GeometryReader { geometry in
-            let layout = WorkspaceLayoutPolicy.resolve(availableWidth: geometry.size.width,
-                                                       presentation: presentation, railWidth: railWidth,
-                                                       projectedNavigatorWidth: navigatorDragProjectedWidth)
-            let contextVisible = presentation.contextVisible
-            let effectiveDock = layout.toolDock
-            let height = max(0, geometry.size.height - 2 * WorkspaceLayoutPolicy.outerInset)
-            let railReservation = railWidth > 0 ? railWidth + WorkspaceLayoutPolicy.surfaceGap : 0
-            let navigatorLeading = WorkspaceLayoutPolicy.outerInset + railReservation
-                + (layout.navigatorPlacement == .overlay && contextVisible && effectiveDock == .left
-                    ? WorkspaceLayoutState.toolWidth + WorkspaceLayoutPolicy.toolSeparatorWidth : 0)
-
-            HStack(spacing: 0) {
-                if railWidth > 0 {
-                    rail().frame(width: railWidth)
-                    Color.clear.frame(width: WorkspaceLayoutPolicy.surfaceGap)
-                }
-                // This allocation changes width; the actual navigator keeps one overlay slot.
-                Color.clear.frame(width: layout.navigatorReservation)
-                HStack(spacing: 0) {
-                    if contextVisible, effectiveDock == .left {
-                        context().frame(width: WorkspaceLayoutState.toolWidth)
-                            .background(WorkspaceToolSurface(theme: theme, floating: false))
-                        Color.clear.frame(width: WorkspaceLayoutPolicy.toolSeparatorWidth)
-                    }
-                    VStack(spacing: 0) {
-                        WorkspaceFrame(theme: theme) {
-                            editor().frame(maxWidth: .infinity, maxHeight: .infinity)
-                        }
-                        if contextVisible, effectiveDock == .bottom {
-                            Color.clear.frame(height: WorkspaceLayoutPolicy.surfaceGap)
-                            context().frame(height: min(WorkspaceLayoutState.bottomToolMaxHeight, height * 0.4))
-                                .background(WorkspaceToolSurface(theme: theme, floating: false))
-                        }
-                    }
-                    .frame(width: layout.manuscriptWidth, height: height)
-                    if contextVisible, effectiveDock == .right {
-                        Color.clear.frame(width: WorkspaceLayoutPolicy.toolSeparatorWidth)
-                        context().frame(width: WorkspaceLayoutState.toolWidth)
-                            .background(WorkspaceToolSurface(theme: theme, floating: false))
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-            .padding(WorkspaceLayoutPolicy.outerInset)
-            .overlay(alignment: .topLeading) {
-                if presentation.navigatorVisible {
-                    navigator()
-                        .frame(width: layout.navigatorWidth, height: height)
-                        .opacity(navigatorDragOpacity)
-                        .background(theme.cardSurfaceC)
-                        .offset(x: navigatorLeading, y: WorkspaceLayoutPolicy.outerInset)
-                        .transition(.move(edge: .leading).combined(with: .opacity))
-                }
-            }
-            .overlay(alignment: .topLeading) {
-                if presentation.navigatorVisible {
-                    SidebarResizeDivider(
-                        width: Binding(get: { layout.navigatorWidth }, set: { navigatorWidth = Double($0) }),
-                        minWidth: WorkspaceLayoutState.navigatorMinWidth,
-                        maxWidth: max(WorkspaceLayoutState.navigatorMinWidth, layout.navigatorMaximumWidth),
-                        collapseThreshold: WorkspaceLayoutState.navigatorCollapseThreshold,
-                        collapseReleaseThreshold: WorkspaceLayoutState.navigatorCollapseReleaseThreshold,
-                        onCollapse: { settleNavigatorDrag(collapse: true) },
-                        onDragPreview: { navigatorDragProjectedWidth = $0 },
-                        onDragSettled: { settleNavigatorDrag(collapse: false) }, theme: theme
-                    )
-                    .frame(width: 24, height: height)
-                    .offset(x: navigatorLeading + layout.navigatorWidth - 12,
-                            y: WorkspaceLayoutPolicy.outerInset)
-                }
-            }
-            .overlay(alignment: .topTrailing) {
-                if contextVisible, effectiveDock == .floating {
-                    context()
-                        .frame(width: WorkspaceLayoutState.toolWidth,
-                               height: min(
-                                   WorkspaceLayoutState.floatingToolMaxHeight,
-                                   max(240, geometry.size.height - 36)
-                               ))
-                        .background(WorkspaceToolSurface(theme: theme, floating: true))
-                        .clipShape(RoundedRectangle(cornerRadius: PurloryRadius.lg, style: .continuous))
-                        .shadow(color: .black.opacity(PurloryElevation.floating.opacity),
-                                radius: PurloryElevation.floating.radius, y: PurloryElevation.floating.y)
-                        .padding(18)
-                }
-            }
-        }
-        .background(theme.workspaceSurfaceC)
-    }
-
-    private var navigatorDragOpacity: Double {
-        guard let projectedWidth = navigatorDragProjectedWidth else { return 1 }
-        let collapseRange =
-            WorkspaceLayoutState.navigatorMinWidth
-                - WorkspaceLayoutState.navigatorCollapseThreshold
-        let progress = min(
-            1,
-            max(
-                0,
-                (WorkspaceLayoutState.navigatorMinWidth - projectedWidth) / collapseRange
-            )
-        )
-        return 1 - Double(progress) * 0.2
-    }
-
-    private func settleNavigatorDrag(collapse: Bool) {
-        withAnimation(reduceMotion ? nil : WorkspaceMotion.navigator) {
-            navigatorDragProjectedWidth = nil
-            if collapse {
-                onNavigatorCollapse()
-            }
-        }
-    }
-}
-
 struct WorkspaceChromeSurface: View {
     let theme: PurloryTheme
 
     var body: some View {
         theme.workspaceSurfaceC
-    }
-}
-
-struct WorkspaceToolSurface: View {
-    let theme: PurloryTheme
-    let floating: Bool
-    var body: some View {
-        WorkspacePaperSurface(theme: theme, identifier: "purlory.workspace.tool",
-                              surface: floating ? theme.pill.withAlphaComponent(1) : theme.cardSurface,
-                              cornerRadius: floating ? PurloryRadius.lg : 0)
     }
 }
 
@@ -168,6 +23,8 @@ struct WorkspaceSurface: View {
     var vaultRuntime: VaultWorkspaceRuntime?
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.openSettings) private var openSettings
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.purloryWorkspaceAccessibilityOptions) private var accessibilityOptions
     @StateObject private var palette = PaletteSettings.shared
     @StateObject private var outlineBox = DocumentOutlineHolder()
     private var outline: DocumentOutlineController {
@@ -197,9 +54,10 @@ struct WorkspaceSurface: View {
 
     var body: some View {
         let theme = palette.theme(for: colorScheme)
-        let focusActive = spatial.focusDimming && spatial.layout.isSingleManuscript
-        // The main NSWindow itself is the real opaque frame body (no outer black box or transparent film).
-        // The 52pt obsidian capsule rail floats 16pt to the left in its own non-activating child NSPanel.
+        let showsMiniRail = spatial.showsMiniRail
+        let reduceMotion = accessibilityOptions.resolvedReduceMotion(system: systemReduceMotion)
+        // Fullscreen single-window shell: opaque desk backdrop with superellipse paper sheets
+        // and 3-stage sidebar collapse (full sidebar -> 46pt mini rail -> Gaussian edge peek).
         VStack(spacing: 0) {
             VaultConflictBannerView(
                 runtime: activeVaultRuntime,
@@ -210,8 +68,20 @@ struct WorkspaceSurface: View {
             )
             spatialWorkspace(theme: theme)
         }
-        .padding(10)
-        .background(theme.frameSurfaceC)
+        // Exact Stitch `#purlory-fullscreen-shell`: `padding: 10px 10px 10px 12px`.
+        .padding(EdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 10))
+        .overlay(alignment: .leading) {
+            WorkspaceGaussianEdgePeek(
+                active: spatial.showsLeftEdgePeek,
+                theme: theme,
+                reduceMotion: reduceMotion
+            ) {
+                spatial.revealMiniRail()
+                editorRequests.focusEditor()
+            }
+            .frame(width: WorkspaceGaussianEdgePeek.EdgePeekView.peekWidth)
+            .frame(maxHeight: .infinity)
+        }
         .overlay(alignment: .topLeading) {
             WorkspacePouchTrigger(model: spatial, theme: theme)
                 .frame(width: 28, height: 28)
@@ -220,45 +90,46 @@ struct WorkspaceSurface: View {
                 .allowsHitTesting(false)
                 .opacity(0.001)
         }
-        // Keep native top-edge drag hit-testing above the passive frame/header strip
-        // while avoiding the sidebar collapse chevron and trailing header action buttons.
+        // Confine native window dragging to the frame. A transparent NSView over the tabs still takes presses.
         .overlay(alignment: .topLeading) {
             let navWidth = spatial.layout.columns
                 .first(where: { $0.slots.contains { $0.tile == .navigator } })?.width ?? 0
-            let leadingClearance = navWidth > 0 ? CGFloat(navWidth) + 22 : 84
+            let leadingClearance: CGFloat = navWidth > 0
+                ? CGFloat(navWidth) + 22
+                : (showsMiniRail ? WorkspaceMiniRailView.totalReserve + 16 : 24)
             WorkspaceSpatialChrome(session: projectSession, model: spatial, theme: theme)
-                .frame(height: 30)
+                .frame(height: WorkspaceSpatialChrome.frameInset)
                 .padding(.leading, leadingClearance)
                 .padding(.trailing, 250)
         }
         .background {
+            // Exact Stitch `#binder-sidebar` rule: traffic lights sit inside the expanded sidebar header
+            // and fade/slide -12pt away with the sidebar when collapsed into `#mini-rail` or typing mode.
             WorkspaceDockedBackdrop(
                 theme: theme,
                 surface: theme.frameSurface,
-                topSurface: nil,
-                bottomSurface: nil,
-                trafficLightLeadingInset: 20
+                topSurface: theme.frameSurface.blended(withFraction: 0.04, of: theme.ink),
+                bottomSurface: theme.frameSurface,
+                trafficLightLeadingInset: 22,
+                trafficLightCenterFromTop: 30,
+                trafficLightSpacing: 20,
+                trafficLightsVisible: spatial.layout.contains(.navigator),
+                reduceMotion: reduceMotion
             )
         }
-        .background {
-            WorkspaceCapsuleRailHost(
-                visible: !focusActive,
-                session: projectSession,
-                spatial: spatial,
-                requests: editorRequests,
+        .overlay(alignment: .topLeading) {
+            WorkspaceSidebarUtilityButton(
+                identifier: "purlory.writer-tools.compatibility",
+                label: "주머니 열기",
+                symbol: "ellipsis",
                 theme: theme,
-                onToggleTheme: { appearance = colorScheme == .dark ? "light" : "dark" },
-                onOpenVersions: { versionsVisible = true },
-                onOpenSettings: { openSettings() },
-                onOpenEnvironment: {
-                    if spatial.pouchSection == .overview { editorRequests.pouch?.dismissTools() }
-                    else { editorRequests.pouch?.showTools(.overview) }
-                },
-                onCompatibilityTrigger: {
-                    editorRequests.pouch?.toggleTools()
-                }
-            )
-            .frame(width: 0, height: 0)
+                selected: spatial.pouchSection != nil
+            ) {
+                editorRequests.pouch?.toggleTools()
+            }
+            .frame(width: 1, height: 1)
+            .opacity(0.001)
+            .accessibilityHidden(false)
         }
         .overlay(alignment: .bottom) {
             if let toast = spatial.toast {
@@ -497,8 +368,74 @@ struct WorkspaceSurface: View {
         }
     }
 
+    private func toggleEnvironmentPouch() {
+        if spatial.pouchSection == .overview { editorRequests.pouch?.dismissTools() }
+        else { editorRequests.pouch?.showTools(.overview) }
+    }
+
+    private func toggleTheme(in window: NSWindow?, from screenPoint: CGPoint?) {
+        let nextDark = colorScheme != .dark
+        let reduceMotion = accessibilityOptions.resolvedReduceMotion(
+            system: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        )
+        WorkspaceThemeTransition.perform(
+            in: window ?? spatial.canvas?.window,
+            fromScreenPoint: screenPoint,
+            targetDark: nextDark,
+            reduceMotion: reduceMotion
+        ) {
+            appearance = nextDark ? "dark" : "light"
+        }
+    }
+
+    private func presentNewProject(mode: WritingMode) {
+        let alert = NSAlert()
+        alert.messageText = mode == .fiction ? "새 Fiction 프로젝트" : "새 General 프로젝트"
+        alert.informativeText = "프로젝트 이름을 입력하세요."
+        alert.addButton(withTitle: "만들기")
+        alert.addButton(withTitle: "취소")
+        let titleField = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
+        titleField.placeholderString = "프로젝트 이름"
+        alert.accessoryView = titleField
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+
+        let title = titleField.stringValue
+        Task { @MainActor in
+            do {
+                try await ProjectCreationCoordinator(session: projectSession)
+                    .createProject(title: title, mode: mode)
+                editorRequests.focusEditor()
+            } catch {
+                projectSession.reportError(error)
+            }
+        }
+    }
+
     private func spatialWorkspace(theme: PurloryTheme) -> some View {
-        SpatialWorkspaceCanvas(model: spatial, theme: theme) { tile in
+        SpatialWorkspaceCanvas(
+            model: spatial,
+            theme: theme,
+            miniRail: {
+                AnyView(
+                    WorkspaceMiniRailView(
+                        session: projectSession,
+                        spatial: spatial,
+                        requests: editorRequests,
+                        theme: theme,
+                        onExpandSidebar: {
+                            spatial.toggle(.navigator)
+                            sidebarVisible = spatial.layout.contains(.navigator)
+                            editorRequests.focusEditor()
+                        },
+                        onToggleTheme: { window, origin in
+                            toggleTheme(in: window, from: origin)
+                        },
+                        onOpenVersions: { versionsVisible = true },
+                        onOpenSettings: { openSettings() }
+                    )
+                )
+            }
+        ) { tile in
             switch tile {
             case .document(let id):
                 AnyView(SpatialDocumentTile(session: projectSession, requests: editorRequests,
@@ -514,7 +451,15 @@ struct WorkspaceSurface: View {
                                              onClose: { spatial.toggle(.navigator)
                                                  sidebarVisible = false
                                                  editorRequests.focusEditor()
-                                             }))
+                                             },
+                                             onToggleTheme: { window, origin in
+                                                 toggleTheme(in: window, from: origin)
+                                             },
+                                             onOpenVersions: { versionsVisible = true },
+                                             onOpenSettings: { openSettings() },
+                                             onOpenEnvironment: { toggleEnvironmentPouch() },
+                                             onCreateProject: { presentNewProject(mode: $0) },
+                                             onOpenVaultManagement: { vaultPanelVisible = true }))
             default:
                 AnyView(spatialTool(tile, theme: theme))
             }
@@ -1001,20 +946,6 @@ private struct SpatialToolTile<Content: View>: View {
         )
         .shadow(color: .black.opacity(theme.isDark ? 0.24 : 0.05), radius: 10, y: 2)
         .animation(WorkspaceHTMLStyle.animation(0.16), value: isActiveTool)
-    }
-}
-
-private struct ProjectToolUnavailableView: View {
-    let theme: PurloryTheme
-
-    var body: some View {
-        VStack(alignment: .leading) {
-            Text("이 프로젝트 도구는 아직 사용할 수 없어요.")
-                .purloryUIFont(11)
-                .foregroundStyle(theme.workspaceMutedC)
-                .padding(14)
-            Spacer(minLength: 0)
-        }
     }
 }
 

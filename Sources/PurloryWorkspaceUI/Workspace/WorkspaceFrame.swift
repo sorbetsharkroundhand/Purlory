@@ -4,24 +4,16 @@ import PurloryInference
 import PurloryIntelligence
 import SwiftUI
 
-struct WorkspaceFrame<Content: View>: View {
-    let theme: PurloryTheme
-    @ViewBuilder var content: () -> Content
-
-    var body: some View {
-        content()
-            .background(WorkspacePaperSurface(theme: theme))
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("purlory.workspace.frame")
-    }
-}
-
 /// The background is a sibling of the editor, so rounding never clips its transients.
 struct WorkspacePaperSurface: NSViewRepresentable {
     let theme: PurloryTheme
     var identifier = "purlory.workspace.frame"
     var surface: NSColor?
     var cornerRadius: CGFloat = 0
+    var preserveAlpha = false
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.purloryWorkspaceAccessibilityOptions) private var accessibilityOptions
+
     func makeNSView(context: Context) -> SurfaceView {
         let view = SurfaceView()
         view.wantsLayer = true
@@ -31,14 +23,44 @@ struct WorkspacePaperSurface: NSViewRepresentable {
 
     func updateNSView(_ view: SurfaceView, context: Context) {
         let resolved = surface ?? theme.editorSurface
-        view.layer?.backgroundColor = (resolved.alphaComponent == 0 ? NSColor.clear : resolved.withAlphaComponent(1))
-            .cgColor
-        view.layer?.cornerCurve = .continuous
-        view.layer?.cornerRadius = cornerRadius
-        view.layer?.masksToBounds = false
+        let color: NSColor = if resolved.alphaComponent == 0 {
+            .clear
+        } else if preserveAlpha {
+            resolved
+        } else {
+            resolved.withAlphaComponent(1)
+        }
+        let reduceMotion = accessibilityOptions.resolvedReduceMotion(system: systemReduceMotion)
+            || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        view.apply(color: color.cgColor, cornerRadius: cornerRadius, animated: !reduceMotion)
     }
 
     final class SurfaceView: NSView {
+        private var hasConfigured = false
+        private var lastColor: CGColor?
+
+        func apply(color: CGColor, cornerRadius: CGFloat, animated: Bool) {
+            guard let layer else { return }
+            let shouldAnimate = hasConfigured && animated && lastColor != color
+            if shouldAnimate {
+                let fade = CABasicAnimation(keyPath: "backgroundColor")
+                fade.fromValue = layer.presentation()?.backgroundColor ?? layer.backgroundColor
+                fade.toValue = color
+                fade.duration = WorkspaceHTMLStyle.surfaceInDuration
+                fade.timingFunction = WorkspaceHTMLStyle.calm
+                layer.add(fade, forKey: "stitch.paper-surface")
+            }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            layer.backgroundColor = color
+            layer.cornerCurve = .continuous
+            layer.cornerRadius = cornerRadius
+            layer.masksToBounds = false
+            CATransaction.commit()
+            lastColor = color
+            hasConfigured = true
+        }
+
         override func hitTest(_ point: NSPoint) -> NSView? {
             nil
         }
@@ -81,12 +103,13 @@ struct WorkspaceWindowChrome: View {
             openCount: openCount,
             increaseContrast: increaseContrast
         )
-        .opacity(increaseContrast ? 1.0 : (hoveringChrome ? 0.88 : 0.48))
+        // Only the passive title fades. The transparent drag handle must remain hit-testable.
+        .opacity(glass ? 0.001 : (increaseContrast ? 1.0 : (hoveringChrome ? 0.88 : 0.48)))
         .animation(WorkspaceHTMLStyle.animation(0.16), value: hoveringChrome)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.leading, WindowChromeGeometry.leadingContentInset(trafficLightMaxX: trafficLightMaxX))
         .padding(.trailing, trailingInset)
-        .frame(height: WorkspaceLayoutPolicy.chromeHeight)
+        .frame(height: glass ? WorkspaceSpatialChrome.frameInset : WorkspaceLayoutPolicy.chromeHeight)
         .background { if !glass { WorkspaceChromeSurface(theme: theme).allowsHitTesting(false) } }
         .background(WorkspaceWindowDragRegion(onHover: { hoveringChrome = $0 }))
         .background(WindowChromeProbe(trafficLightMaxX: $trafficLightMaxX))
@@ -176,7 +199,7 @@ private struct WorkspaceProjectTitle: NSViewRepresentable {
                 event.locationInWindow.y - press.locationInWindow.y
             ) > 3 else { return }
             dragged = true
-            window?.performDrag(with: press)
+            window?.dragFromWorkspaceFrame(with: press)
         }
 
         override func mouseUp(with event: NSEvent) {
@@ -190,11 +213,21 @@ private struct WorkspaceProjectTitle: NSViewRepresentable {
     }
 }
 
-private struct WorkspaceWindowDragRegion: NSViewRepresentable {
+private extension NSWindow {
+    func dragFromWorkspaceFrame(with event: NSEvent) {
+        let original = isMovable
+        isMovable = true
+        defer { isMovable = original }
+        performDrag(with: event)
+    }
+}
+
+struct WorkspaceWindowDragRegion: NSViewRepresentable {
+    var identifier = "purlory.workspace.chrome"
     var onHover: ((Bool) -> Void)?
     func makeNSView(context: Context) -> DragView {
         let view = DragView()
-        view.setAccessibilityIdentifier("purlory.workspace.chrome")
+        view.setAccessibilityIdentifier(identifier)
         view.onHover = onHover
         return view
     }
@@ -215,7 +248,7 @@ private struct WorkspaceWindowDragRegion: NSViewRepresentable {
         }
 
         override func mouseDown(with event: NSEvent) {
-            window?.performDrag(with: event)
+            window?.dragFromWorkspaceFrame(with: event)
         }
 
         /// Track chrome hover at the AppKit drag layer so hit-testing never detours through a SwiftUI overlay.
@@ -252,6 +285,7 @@ struct WorkspaceActionButton: NSViewRepresentable {
     let label: String
     let symbol: String
     let theme: PurloryTheme
+    var symbolSize: CGFloat?
     var selected: Bool?
     let action: () -> Void
     func makeCoordinator() -> Coordinator {
@@ -283,7 +317,11 @@ struct WorkspaceActionButton: NSViewRepresentable {
 
     func updateNSView(_ button: NSButton, context: Context) {
         context.coordinator.action = action
-        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
+        if let symbolSize {
+            button.image = WorkspaceIcons.image(symbol, size: symbolSize)
+        } else {
+            button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
+        }
         button.contentTintColor = selected == true ? theme.blue : theme.ink2
         button.toolTip = label
         button.setAccessibilityLabel(label)

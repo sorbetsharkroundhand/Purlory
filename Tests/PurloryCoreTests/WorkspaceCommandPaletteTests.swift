@@ -5,6 +5,105 @@ import AppKit
 import XCTest
 
 @MainActor final class WorkspaceCommandPaletteTests: XCTestCase {
+    private func escapeEvent(in window: NSWindow, flags: NSEvent.ModifierFlags = []) throws -> NSEvent {
+        try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber, context: nil, characters: "\u{1b}",
+            charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53
+        ))
+    }
+
+    func testEscapeDismissesSearchAndRestoresOriginalEditorSelection() async throws {
+        let h = try await FramedWorkspaceHarness(width: 1280, reduceMotion: true)
+        defer { h.close() }
+        h.window.makeKeyAndOrderFront(nil)
+        let editor = try await h.editor()
+        h.window.makeFirstResponder(editor)
+        let selection = NSRange(location: 2, length: 3)
+        editor.setSelectedRange(selection)
+        let model = try XCTUnwrap(h.requests.spatialWorkspace)
+        model.openSearch(scope: .document, query: "needle")
+        await h.layout()
+        let field = try XCTUnwrap(h.element("purlory.workspace.search.query") as? NSSearchField)
+        XCTAssertTrue(h.window.makeFirstResponder(field))
+        NSApp.sendEvent(try escapeEvent(in: h.window))
+        await h.layout()
+        XCTAssertFalse(model.layout.contains(.search))
+        XCTAssertTrue(h.window.firstResponder === editor)
+        XCTAssertEqual(editor.selectedRange(), selection)
+        XCTAssertTrue(h.window.isVisible)
+    }
+
+    func testEscapeTargetsOnlyTheSelectedToolOutsideTheSearchField() async throws {
+        let h = try await FramedWorkspaceHarness(width: 1440, reduceMotion: true)
+        defer { h.close() }
+        h.window.makeKeyAndOrderFront(nil)
+        let model = try XCTUnwrap(h.requests.spatialWorkspace)
+        let document = try XCTUnwrap(model.activeDocumentID)
+        model.toggle(.characters)
+        model.openSearch()
+        await h.layout()
+        let editor = try await h.editor()
+        h.window.makeFirstResponder(editor)
+        let canvas = try XCTUnwrap(model.canvas)
+        model.selectTile(.document(document))
+        XCTAssertFalse(canvas.handleEscape(try escapeEvent(in: h.window)))
+        XCTAssertTrue(model.layout.contains(.search))
+        XCTAssertTrue(model.layout.contains(.document(document)))
+        model.selectTile(.characters)
+        NSApp.sendEvent(try escapeEvent(in: h.window))
+        await h.layout()
+        XCTAssertFalse(model.layout.contains(.characters))
+        XCTAssertTrue(model.layout.contains(.search))
+        model.selectTile(.search)
+        NSApp.sendEvent(try escapeEvent(in: h.window))
+        await h.layout()
+        XCTAssertFalse(model.layout.contains(.search))
+        XCTAssertTrue(model.layout.contains(.document(document)))
+    }
+
+    func testEscapePreservesMarkedTextAndGivesAnOpenMenuPriority() async throws {
+        let h = try await FramedWorkspaceHarness(width: 1280, reduceMotion: true)
+        defer { h.close() }
+        h.window.makeKeyAndOrderFront(nil)
+        let model = try XCTUnwrap(h.requests.spatialWorkspace)
+        let canvas = try XCTUnwrap(model.canvas)
+        model.openSearch()
+        await h.layout()
+        let field = try XCTUnwrap(h.element("purlory.workspace.search.query") as? NSSearchField)
+        XCTAssertTrue(h.window.makeFirstResponder(field))
+        let text = try XCTUnwrap(field.currentEditor() as? NSTextView)
+        text.setMarkedText("한", selectedRange: NSRange(location: 1, length: 0),
+                           replacementRange: NSRange(location: 0, length: 0))
+        XCTAssertTrue(text.hasMarkedText())
+        XCTAssertFalse(canvas.handleEscape(try escapeEvent(in: h.window)))
+        XCTAssertTrue(text.hasMarkedText())
+        XCTAssertTrue(model.layout.contains(.search))
+        text.unmarkText()
+        XCTAssertFalse(canvas.handleEscape(try escapeEvent(in: h.window, flags: [.command])))
+        model.inlineDocumentMenu = try XCTUnwrap(model.activeDocumentID)
+        NSApp.sendEvent(try escapeEvent(in: h.window))
+        XCTAssertNil(model.inlineDocumentMenu)
+        XCTAssertTrue(model.layout.contains(.search))
+    }
+
+    func testEscapeClosesFloatingSearchWhenTheFieldIsNotFocused() async throws {
+        let h = try await FramedWorkspaceHarness()
+        defer { h.close() }
+        h.window.makeKeyAndOrderFront(nil)
+        let editor = try await h.editor()
+        h.window.makeFirstResponder(editor)
+        let panel = try XCTUnwrap(WorkspaceQuickCommandPanel.present(session: h.fixture.session, requests: h.requests,
+                                                                     theme: .light, toggleTheme: {}))
+        defer { panel.close() }
+        let window = try XCTUnwrap(panel.window)
+        window.makeFirstResponder(nil)
+        NSApp.sendEvent(try escapeEvent(in: window))
+        await h.layout()
+        XCTAssertFalse(window.isVisible)
+        XCTAssertTrue(h.window.isVisible)
+    }
+
     func testOriginalSearchExcludesCodeAndMathBlockContents() {
         let document = WritingDocument(id: WritingDocumentID(), title: "Draft",
                                        body: "```swift\nneedle in code\n```\n$$\nneedle in math\n$$\nVisible needle.",

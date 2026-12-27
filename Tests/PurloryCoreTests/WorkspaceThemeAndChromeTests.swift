@@ -7,6 +7,17 @@ import XCTest
 
 @MainActor
 final class WorkspaceThemeAndChromeTests: XCTestCase {
+    func testDefaultLightWorkspaceResolvesStitchPaperAndSteelSelection() {
+        let theme = PurloryTheme.of(.light, preset: .purlory)
+        XCTAssertEqual(theme.editorSurface.hexValue, 0xFAFBFC)
+        XCTAssertEqual(theme.frameSurface.hexValue, 0xE9EBEE)
+        XCTAssertEqual(theme.railSurface.hexValue, 0x202329)
+        XCTAssertEqual(theme.railIconIdle.hexValue, 0xC8CBD1)
+        XCTAssertEqual(theme.selectedRowBg.hexValue, 0x305C84)
+        XCTAssertEqual(theme.selectedRowBg.alphaComponent, 0.16, accuracy: 0.001)
+        XCTAssertEqual(theme.selectedRowInk.hexValue, 0x305C84)
+    }
+
     func testClaudeLightAndDarkExactHexTokensAndPresetLookup() {
         let light = PurloryTheme.claudeLight
         XCTAssertFalse(light.isDark)
@@ -111,15 +122,14 @@ final class WorkspaceThemeAndChromeTests: XCTestCase {
     }
 
     func testFourTierSurfaceLuminanceHierarchyAcrossAllPresets() {
-        // DESIGN.md §2 intentionally sets Obsidian dark paper (#111416) recessed below Aluminum frame (#191C1E) and
-        // tool well (#1D2022).
+        XCTAssertEqual(PurloryTheme.dark.selectedRowBg.hexValue, 0x30353B)
         XCTAssertEqual(PurloryTheme.dark.workspaceSurface.hexValue, 0x0C0F11)
         XCTAssertEqual(PurloryTheme.dark.cardSurface.hexValue, 0x191C1E)
-        XCTAssertEqual(PurloryTheme.dark.editorSurface.hexValue, 0x111416)
+        XCTAssertEqual(PurloryTheme.dark.editorSurface.hexValue, 0x1E2023)
         XCTAssertEqual(PurloryTheme.dark.activeToolSurface.hexValue, 0x1D2022)
         XCTAssertEqual(PurloryTheme.dark.blue.hexValue, 0xA6CFFF)
         XCTAssertEqual(PurloryTheme.dark.activeBg.hexValue, 0x223B50)
-        XCTAssertEqual(PurloryTheme.dark.selectedRowInk.hexValue, 0xD5EAFF)
+        XCTAssertEqual(PurloryTheme.dark.selectedRowInk.hexValue, 0xA9CDEE)
 
         for theme in [PurloryTheme.light, .claudeLight, .claudeDark, .sepiaLight, .sepiaDark, .sageLight, .sageDark] {
             let windowLum = theme.workspaceSurface.relativeLuminance
@@ -155,7 +165,7 @@ final class WorkspaceThemeAndChromeTests: XCTestCase {
 
     func testChromeGeometrySingleVsMultiTabBarAndActiveTileState() throws {
         XCTAssertEqual(SpatialWorkspaceGeometry.topInset, 0)
-        XCTAssertEqual(SpatialManilaTabBarView.height, 32)
+        XCTAssertEqual(SpatialManilaTabBarView.height, 46)
         XCTAssertEqual(SpatialTileHeaderView.height, 32)
 
         let docA = WritingDocument(id: WritingDocumentID(), title: "First Sheet", body: "", kind: .manuscript)
@@ -184,16 +194,16 @@ final class WorkspaceThemeAndChromeTests: XCTestCase {
         let soleTab = try XCTUnwrap(bar.tabs.first)
         XCTAssertTrue(soleTab.isSingleTab)
         XCTAssertTrue(soleTab.isActiveTile)
-        XCTAssertFalse(soleTab.showsTrailingSeparator)
+        XCTAssertEqual(soleTab.frame.height, SpatialManilaTabBarView.pillHeight, accuracy: 0.5)
 
-        // Single-tab header draws flush on the tile canvas without a recessed card strip.
+        // Stitch HybridMultiDoc sheet header stays transparent over the 24pt paper sheet (no recessed gray strip).
         let singleBitmap = try XCTUnwrap(bar.bitmapImageRepForCachingDisplay(in: bar.bounds))
         bar.cacheDisplay(in: bar.bounds, to: singleBitmap)
         let edgeColor = try XCTUnwrap(singleBitmap
             .colorAt(x: Int(bar.bounds.width - 10), y: Int(bar.bounds.height - 2))?.usingColorSpace(.sRGB))
-        XCTAssertEqual(edgeColor.hexValue, PurloryTheme.claudeLight.editorSurface.hexValue)
+        XCTAssertEqual(edgeColor.alphaComponent, 0, accuracy: 0.01)
 
-        // Switching to multi-tab + inactive tile updates configuration and switches to the recessed strip.
+        // Switching to multi-tab + inactive tile updates configuration while remaining transparent over the sheet.
         bar.configure(
             documents: [docA, docB],
             active: docA.id,
@@ -222,7 +232,7 @@ final class WorkspaceThemeAndChromeTests: XCTestCase {
         bar.cacheDisplay(in: bar.bounds, to: multiBitmap)
         let multiStripColor = try XCTUnwrap(multiBitmap.colorAt(x: Int(bar.bounds.width - 10), y: 4)?
             .usingColorSpace(.sRGB))
-        XCTAssertEqual(multiStripColor.hexValue, PurloryTheme.claudeLight.cardSurface.hexValue)
+        XCTAssertEqual(multiStripColor.alphaComponent, 0, accuracy: 0.01)
 
         // Updating only isActiveTile from false -> true must propagate through RenderedConfiguration.
         bar.configure(

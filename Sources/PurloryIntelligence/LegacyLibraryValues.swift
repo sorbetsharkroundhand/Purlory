@@ -152,16 +152,6 @@ public struct JournalEntry: Identifiable, Codable, Equatable, Sendable {
     public var resolvedKind: EntryKind {
         kind ?? .journal
     }
-
-    /// 자동으로 붙는 기본 제목들 — 이 이름이면 본문에서 파생해도 사용자 의도를 해치지 않는다.
-    package static let placeholderTitles: Set<String> = ["새 저널", "새 소설", "저널", "제목 없음", ""]
-
-    /// 본문에서 제목을 자동 파생해도 되는가.
-    package var allowsAutoTitle: Bool {
-        if let titleIsCustom { return !titleIsCustom }
-        // 레거시 파일: 기본 제목일 때만 자동 파생 — 직접 붙인 이름은 그대로 둔다.
-        return Self.placeholderTitles.contains(title)
-    }
 }
 
 /// 저널을 프로젝트처럼 묶는 폴더 (파일시스템 v1). parentID로 중첩된다.

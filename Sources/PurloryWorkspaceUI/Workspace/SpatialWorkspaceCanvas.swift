@@ -8,6 +8,7 @@ import SwiftUI
 struct SpatialWorkspaceCanvas: NSViewRepresentable {
     @Bindable var model: SpatialWorkspaceController
     let theme: PurloryTheme
+    var miniRail: (() -> AnyView)?
     let content: (WorkspaceTileID) -> AnyView
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @Environment(\.purloryWorkspaceAccessibilityOptions) private var accessibilityOptions
@@ -34,7 +35,7 @@ struct SpatialWorkspaceCanvas: NSViewRepresentable {
         view.canvas.reduceMotion = accessibilityOptions.resolvedReduceMotion(system: systemReduceMotion)
         view.canvas.accessibilityOptions = accessibilityOptions
         view.canvas.theme = theme
-        if view.canvas.updateHosts(content: content) {
+        if view.canvas.updateHosts(content: content, miniRail: miniRail) {
             view.needsLayout = true
         }
     }
@@ -67,14 +68,54 @@ final class SpatialWorkspaceCanvasView: NSView {
     private var lastLayout: SpatialWorkspaceLayout?
     private var geometryLayout: SpatialWorkspaceLayout?
     private var geometryViewport = CGSize.zero
+    private var geometryLeadingReserve: CGFloat = 0
     private var newTiles: Set<WorkspaceTileID> = []
     private var targetFrames: [WorkspaceTileID: CGRect] = [:]
+    private weak var exitingNavigator: NSView?
+    private var exitingNavigatorStartWidth: CGFloat = 254
+
+    // Unified single-clock Stitch `#mini-rail` host (exact Stitch DOM order: #binder-sidebar -> #mini-rail -> stage).
+    private var miniRailHost: NSHostingView<AnyView>?
+    private var lastShowsMiniRail: Bool?
+    private var miniRailWidth: CGFloat = 0
+    private var miniRailMargin: CGFloat = 0
+    private var miniRailTranslateX: CGFloat = -12
+    private var miniRailAlpha: CGFloat = 0
+    private var editorsInLiveReflow = false
+
+    private struct MiniRailTransition {
+        let fromWidth: CGFloat
+        let toWidth: CGFloat
+        let fromMargin: CGFloat
+        let toMargin: CGFloat
+        let fromTranslateX: CGFloat
+        let toTranslateX: CGFloat
+        let fromAlpha: CGFloat
+        let toAlpha: CGFloat
+        let started: Double
+    }
+
+    private var miniRailTransition: MiniRailTransition?
+
+    private enum FrameMotion {
+        /// Exact Stitch `--ease: cubic-bezier(0.22, 1, 0.36, 1)` ease-out curve.
+        case stitchBezier(from: CGRect, started: Double, duration: Double, translateDuration: Double)
+        /// Analytic critical damping used when reversing or retargeting an in-flight motion
+        /// so velocity carries smoothly before gently reversing.
+        case spring(WorkspaceSpringRect, updated: Double)
+    }
+
     private struct FrameTransition {
         let view: NSView
-        let target: CGRect
-        var spring: WorkspaceSpringRect
-        var updated: Double
+        var target: CGRect
+        var motion: FrameMotion
+        let started: Double
+        let alphaDuration: Double
+        let startAlpha: CGFloat
+        let targetAlpha: CGFloat
+        let hideOnComplete: Bool
         let remove: Bool
+        let clipsWhileTransitioning: Bool
     }
 
     // The resolved SwiftUI preference owns motion policy. The clock seam permits
@@ -84,6 +125,7 @@ final class SpatialWorkspaceCanvasView: NSView {
     private var frameTimer: WorkspaceDisplayClock?
     private var dragMonitor: Any?
     private var dragTracking = false
+    private weak var lockedWindow: NSWindow?
     private var draggingCursor = false
     private var dragSequence: UInt64 = 0
     private var grabbedTile: WorkspaceTileID?
@@ -117,7 +159,7 @@ final class SpatialWorkspaceCanvasView: NSView {
     }
 
     @discardableResult
-    func updateHosts(content: (WorkspaceTileID) -> AnyView) -> Bool {
+    func updateHosts(content: (WorkspaceTileID) -> AnyView, miniRail: (() -> AnyView)? = nil) -> Bool {
         guard let model else { return false }
         var changed = viewport == .zero
         if projectID != model.projectID {
@@ -127,6 +169,9 @@ final class SpatialWorkspaceCanvasView: NSView {
                 host.removeFromSuperview()
             }
             hosts.removeAll()
+            miniRailHost?.removeFromSuperview()
+            miniRailHost = nil
+            lastShowsMiniRail = nil
             projectID = model.projectID
             lastLayout = nil
             targetFrames.removeAll()
@@ -141,10 +186,60 @@ final class SpatialWorkspaceCanvasView: NSView {
         let updateExisting = lastTheme != theme
         if updateExisting { changed = true }
         lastTheme = theme
+
+        // Sync Stitch `#mini-rail` host on the exact same clock as `#binder-sidebar` and paper sheets.
+        let showsMiniRail = miniRail != nil && model.showsMiniRail
+        if let miniRail {
+            if let existing = miniRailHost {
+                if updateExisting { existing.rootView = miniRail() }
+            } else {
+                let host = NSHostingView(rootView: miniRail())
+                host.sizingOptions = []
+                host.wantsLayer = true
+                host.layer?.masksToBounds = true
+                host.layer?.cornerRadius = 0
+                host.isHidden = !showsMiniRail
+                host.alphaValue = showsMiniRail ? 1 : 0
+                miniRailHost = host
+                if let firstHandle = handles.values.first(where: { $0.superview === self }) {
+                    addSubview(host, positioned: .below, relativeTo: firstHandle)
+                } else {
+                    addSubview(host)
+                }
+                changed = true
+            }
+        }
+        let miniRailChanged = lastShowsMiniRail != showsMiniRail
+        if miniRailChanged {
+            let animateMiniRail = lastShowsMiniRail != nil && !motionReduced && resize == nil
+            lastShowsMiniRail = showsMiniRail
+            if animateMiniRail {
+                miniRailTransition = MiniRailTransition(
+                    fromWidth: miniRailWidth,
+                    toWidth: showsMiniRail ? WorkspaceMiniRailView.width : 0,
+                    fromMargin: miniRailMargin,
+                    toMargin: showsMiniRail ? WorkspaceMiniRailView.marginRight : 0,
+                    fromTranslateX: miniRailTranslateX,
+                    toTranslateX: showsMiniRail ? 0 : -12,
+                    fromAlpha: miniRailAlpha,
+                    toAlpha: showsMiniRail ? 1 : 0,
+                    started: frameAnimationTime()
+                )
+                ensureFrameTimerRunning()
+            } else {
+                miniRailTransition = nil
+                miniRailWidth = showsMiniRail ? WorkspaceMiniRailView.width : 0
+                miniRailMargin = showsMiniRail ? WorkspaceMiniRailView.marginRight : 0
+                miniRailTranslateX = showsMiniRail ? 0 : -12
+                miniRailAlpha = showsMiniRail ? 1 : 0
+            }
+            changed = true
+        }
+
         let nextLayout = model.presentationLayout
         let layoutChanged = lastLayout != nextLayout
         if layoutChanged { changed = true }
-        animateLayout = lastLayout != nil && layoutChanged && resize == nil
+        animateLayout = (lastLayout != nil && (layoutChanged || miniRailChanged)) && resize == nil
         lastLayout = nextLayout
         var retained = Set(model.retainedTiles)
         retained.formUnion(model.layout.allTiles)
@@ -152,8 +247,36 @@ final class SpatialWorkspaceCanvasView: NSView {
         for key in Array(hosts.keys) where !retained.contains(key) {
             guard let host = hosts.removeValue(forKey: key) else { continue }
             targetFrames.removeValue(forKey: key)
-            frameTransitions.removeValue(forKey: ObjectIdentifier(host))
-            host.removeFromSuperview()
+            if key == .navigator, animateLayout, !motionReduced, !host.isHidden {
+                // Stitch `#binder-sidebar` collapse: width 254->0 (240ms --ease), opacity 1->0 (180ms), translate -12px
+                // (260ms).
+                if let previousExiting = exitingNavigator, previousExiting !== host {
+                    frameTransitions.removeValue(forKey: ObjectIdentifier(previousExiting))
+                    previousExiting.removeFromSuperview()
+                }
+                exitingNavigator = host
+                exitingNavigatorStartWidth = max(1, host.frame.width)
+                let collapsedRect = CGRect(
+                    x: host.frame.minX - 12,
+                    y: host.frame.minY,
+                    width: 0,
+                    height: host.frame.height
+                )
+                transition(
+                    host,
+                    to: collapsedRect,
+                    duration: WorkspaceHTMLStyle.sidebarDuration,
+                    translateDuration: WorkspaceHTMLStyle.sidebarTranslateDuration,
+                    alphaDuration: WorkspaceHTMLStyle.surfaceInDuration,
+                    targetAlpha: 0,
+                    hideOnComplete: true,
+                    remove: true,
+                    clipsWhileTransitioning: true
+                )
+            } else {
+                frameTransitions.removeValue(forKey: ObjectIdentifier(host))
+                host.removeFromSuperview()
+            }
             changed = true
         }
         for tile in retained {
@@ -186,47 +309,177 @@ final class SpatialWorkspaceCanvasView: NSView {
             || revealedSequence != model.revealSequence
             || !newTiles.isEmpty
             || !frameTransitions.isEmpty
+            || miniRailTransition != nil
             || !dragOverlay.isHidden
         if needsLayoutPass, layoutTiles() { changed = true }
         return changed
+    }
+
+    private func currentSidebarSlotExtent() -> CGFloat {
+        if let exiting = exitingNavigator, let active = frameTransitions[ObjectIdentifier(exiting)] {
+            let ratio = max(0, min(1, exiting.frame.width / max(1, exitingNavigatorStartWidth)))
+            return exiting.frame.width + SpatialWorkspaceGeometry.columnGap * ratio + (active.remove ? 0 : 0)
+        }
+        if let nav = hosts[.navigator], !nav.isHidden {
+            let targetW = geometry.tiles[.navigator]?.width ?? max(1, nav.frame.width)
+            let ratio = max(0, min(1, nav.frame.width / max(1, targetW)))
+            return nav.frame.width + SpatialWorkspaceGeometry.columnGap * ratio
+        }
+        return 0
+    }
+
+    private func positionMiniRailHost() {
+        guard let miniRailHost else { return }
+        let sidebarExtent = currentSidebarSlotExtent()
+        if miniRailWidth > 0.1 || miniRailAlpha > 0.001 {
+            miniRailHost.isHidden = false
+            miniRailHost.alphaValue = miniRailAlpha
+            miniRailHost.layer?.masksToBounds = miniRailWidth < WorkspaceMiniRailView.width - 0.5
+            let targetFrame = CGRect(
+                x: sidebarExtent + miniRailTranslateX,
+                y: 0,
+                width: max(0, miniRailWidth),
+                height: max(0, viewport.height)
+            )
+            if miniRailHost.frame != targetFrame {
+                miniRailHost.frame = targetFrame
+            }
+        } else {
+            miniRailHost.isHidden = true
+            miniRailHost.alphaValue = 0
+            miniRailHost.layer?.masksToBounds = true
+            miniRailHost.frame = CGRect(x: sidebarExtent - 12, y: 0, width: 0, height: max(0, viewport.height))
+        }
+    }
+
+    private func setEditorsLiveReflowAnimating(_ active: Bool) {
+        guard editorsInLiveReflow != active else { return }
+        editorsInLiveReflow = active
+        func walk(_ view: NSView) {
+            if let editor = view as? BlockTextView {
+                editor.isLiveReflowAnimating = active
+                return
+            }
+            for child in view.subviews {
+                walk(child)
+            }
+        }
+        for host in hosts.values {
+            walk(host)
+        }
+    }
+
+    private func ensureFrameTimerRunning() {
+        setEditorsLiveReflowAnimating(true)
+        guard frameTimer == nil else { return }
+        frameTimer = WorkspaceDisplayClock(view: self) { [weak self] in
+            guard let self else { return false }
+            stepFrames()
+            return !frameTransitions.isEmpty || miniRailTransition != nil
+        }
     }
 
     @discardableResult
     func layoutTiles() -> Bool {
         guard let model, viewport.width > 0, viewport.height > 0 else { return false }
         var didMutate = false
+        let settledReserve: CGFloat = (miniRailHost != nil && model.showsMiniRail)
+            ? WorkspaceMiniRailView.totalReserve
+            : 0
         let presentation = model.presentationLayout
-        if geometryLayout != presentation || geometryViewport != viewport {
-            geometry = SpatialWorkspaceGeometry(layout: presentation, viewport: viewport)
+        if geometryLayout != presentation || geometryViewport != viewport ||
+            abs(geometryLeadingReserve - settledReserve) > 0.5 {
+            geometry = SpatialWorkspaceGeometry(
+                layout: presentation,
+                viewport: viewport,
+                leadingReserve: settledReserve
+            )
             geometryLayout = presentation
             geometryViewport = viewport
+            geometryLeadingReserve = settledReserve
             _ = updateContentSize()
             didMutate = true
         }
+        positionMiniRailHost()
         let cornerRadius: CGFloat = 0
         for (tile, host) in hosts {
+            let hostKey = ObjectIdentifier(host)
             if let layer = host.layer, layer.cornerRadius != cornerRadius {
                 layer.cornerRadius = cornerRadius
                 didMutate = true
             }
             let wasHidden = host.isHidden
             let nowHidden = geometry.tiles[tile] == nil
-            if wasHidden != nowHidden {
-                host.isHidden = nowHidden
-                didMutate = true
-            }
-            guard let rect = geometry.tiles[tile] else {
-                if frameTransitions.removeValue(forKey: ObjectIdentifier(host)) != nil {
+            if nowHidden {
+                if var active = frameTransitions[hostKey], active.hideOnComplete, !motionReduced {
+                    if abs(active.target.height - geometry.contentSize.height) > 0.5 {
+                        active.target.size.height = geometry.contentSize.height
+                        frameTransitions[hostKey] = active
+                    }
+                    continue
+                }
+                if !wasHidden, tile == .navigator, animateLayout, !motionReduced {
+                    let collapsedRect = CGRect(
+                        x: host.frame.minX - 12,
+                        y: host.frame.minY,
+                        width: 0,
+                        height: host.frame.height
+                    )
+                    targetFrames.removeValue(forKey: tile)
+                    host.layer?.masksToBounds = true
+                    transition(
+                        host,
+                        to: collapsedRect,
+                        duration: WorkspaceHTMLStyle.sidebarDuration,
+                        translateDuration: WorkspaceHTMLStyle.sidebarTranslateDuration,
+                        alphaDuration: WorkspaceHTMLStyle.surfaceInDuration,
+                        targetAlpha: 0,
+                        hideOnComplete: true,
+                        clipsWhileTransitioning: true
+                    )
                     didMutate = true
+                } else {
+                    if !wasHidden {
+                        host.isHidden = true
+                        host.alphaValue = 1
+                        host.layer?.masksToBounds = false
+                        didMutate = true
+                    }
+                    if frameTransitions.removeValue(forKey: hostKey) != nil {
+                        didMutate = true
+                    }
                 }
                 continue
             }
+            guard let rect = geometry.tiles[tile] else { continue }
             if wasHidden {
-                if frameTransitions.removeValue(forKey: ObjectIdentifier(host)) != nil {
+                host.isHidden = false
+                didMutate = true
+                if frameTransitions.removeValue(forKey: hostKey) != nil {
                     didMutate = true
                 }
-                if setFrame(rect, preservingViewportIn: host) {
-                    didMutate = true
+                if tile == .navigator, animateLayout, !motionReduced {
+                    let startRect = CGRect(x: rect.minX - 12, y: rect.minY, width: 0, height: rect.height)
+                    host.layer?.masksToBounds = true
+                    _ = setFrame(startRect, preservingViewportIn: host)
+                    host.alphaValue = 0
+                    targetFrames[tile] = rect
+                    transition(
+                        host,
+                        to: rect,
+                        duration: WorkspaceHTMLStyle.sidebarDuration,
+                        translateDuration: WorkspaceHTMLStyle.sidebarTranslateDuration,
+                        alphaDuration: WorkspaceHTMLStyle.surfaceInDuration,
+                        targetAlpha: 1,
+                        clipsWhileTransitioning: true
+                    )
+                    continue
+                } else {
+                    host.alphaValue = 1
+                    host.layer?.masksToBounds = false
+                    if setFrame(rect, preservingViewportIn: host) {
+                        didMutate = true
+                    }
                 }
             }
             if wasHidden && !model.isDragging && !motionReduced {
@@ -251,18 +504,55 @@ final class SpatialWorkspaceCanvasView: NSView {
             didMutate = true
             if animateLayout, !motionReduced {
                 if isNewTile {
-                    _ = setFrame(rect, preservingViewportIn: host)
-                    if tile.documentID != nil {
-                        WorkspaceHTMLStyle.animateInkIn(host.layer)
-                    } else if tile == .navigator {
-                        WorkspaceHTMLStyle.animateToolIn(host.layer, fromOffsetX: -12)
+                    if tile == .navigator {
+                        // Stitch `#binder-sidebar` expand: smoothly widen 0->254 (240ms --ease), fade 0->1 (180ms),
+                        // slide -12->0.
+                        var startWidth: CGFloat = 0
+                        var startAlpha: CGFloat = 0
+                        var startX = rect.minX - 12
+                        if let exiting = exitingNavigator {
+                            startWidth = max(0, exiting.frame.width)
+                            startAlpha = exiting.alphaValue
+                            startX = exiting.frame.minX
+                            frameTransitions.removeValue(forKey: ObjectIdentifier(exiting))
+                            exiting.removeFromSuperview()
+                            exitingNavigator = nil
+                        }
+                        host.layer?.masksToBounds = true
+                        _ = setFrame(
+                            CGRect(x: startX, y: rect.minY, width: startWidth, height: rect.height),
+                            preservingViewportIn: host
+                        )
+                        host.alphaValue = startAlpha
                     } else {
-                        WorkspaceHTMLStyle.animateToolIn(host.layer, fromOffsetX: 12)
+                        _ = setFrame(rect, preservingViewportIn: host)
+                        if tile.documentID != nil {
+                            WorkspaceHTMLStyle.animateInkIn(host.layer)
+                        } else {
+                            WorkspaceHTMLStyle.animateToolIn(host.layer, fromOffsetX: 12)
+                        }
                     }
                 }
-                transition(host, to: rect)
+                let isMiniRailOnly = !model.layout
+                    .contains(.navigator) && exitingNavigator == nil && miniRailTransition != nil
+                let tileDuration = isMiniRailOnly ? WorkspaceHTMLStyle.miniRailDuration : WorkspaceHTMLStyle
+                    .sidebarDuration
+                transition(
+                    host,
+                    to: rect,
+                    duration: tileDuration,
+                    translateDuration: tile == .navigator ? WorkspaceHTMLStyle.sidebarTranslateDuration : tileDuration,
+                    alphaDuration: WorkspaceHTMLStyle.surfaceInDuration,
+                    targetAlpha: 1,
+                    clipsWhileTransitioning: tile == .navigator
+                )
+            } else if !motionReduced, resize == nil, var active = frameTransitions[hostKey] {
+                active.target = rect
+                frameTransitions[hostKey] = active
             } else {
-                frameTransitions.removeValue(forKey: ObjectIdentifier(host))
+                frameTransitions.removeValue(forKey: hostKey)
+                host.alphaValue = 1
+                host.layer?.masksToBounds = false
                 _ = setFrame(rect, preservingViewportIn: host)
             }
         }
@@ -286,39 +576,161 @@ final class SpatialWorkspaceCanvasView: NSView {
         return true
     }
 
-    private func transition(_ view: NSView, to target: CGRect, remove: Bool = false) {
+    private func transition(
+        _ view: NSView,
+        to target: CGRect,
+        duration: Double = WorkspaceHTMLStyle.sidebarDuration,
+        translateDuration: Double? = nil,
+        alphaDuration: Double = WorkspaceHTMLStyle.surfaceInDuration,
+        targetAlpha: CGFloat = 1,
+        hideOnComplete: Bool = false,
+        remove: Bool = false,
+        clipsWhileTransitioning: Bool = false
+    ) {
         let key = ObjectIdentifier(view)
-        var spring = frameTransitions[key]?.spring ?? WorkspaceSpringRect(frame: view.frame)
-        spring.frame = view.frame
-        frameTransitions[key] = .init(view: view, target: target, spring: spring,
-                                      updated: frameAnimationTime(), remove: remove)
-        guard frameTimer == nil else { return }
-        frameTimer = WorkspaceDisplayClock(view: self) { [weak self] in
-            guard let self else { return false }
-            stepFrames()
-            return !frameTransitions.isEmpty
+        let now = frameAnimationTime()
+        let xDuration = max(0.01, translateDuration ?? duration)
+        let motion: FrameMotion
+        if let existing = frameTransitions[key], !existing.hideOnComplete, !hideOnComplete {
+            // Mid-flight layout retargeting: carry the exact instantaneous velocity into a
+            // critically damped spring so rapid reversals glide instead of jerking.
+            switch existing.motion {
+            case .spring(var spring, _):
+                spring.frame = view.frame
+                motion = .spring(spring, updated: now)
+            case .stitchBezier(let from, let started, let prevDuration, _):
+                let elapsed = max(0, now - started)
+                let raw = min(1, elapsed / max(0.01, prevDuration))
+                let eps = 0.002
+                let r0 = max(0, raw - eps)
+                let r1 = min(1, raw + eps)
+                let dpdt = (WorkspaceHTMLStyle.progress(r1) - WorkspaceHTMLStyle.progress(r0))
+                    / CGFloat(max(0.0001, (r1 - r0) * max(0.01, prevDuration)))
+                let velocity = (
+                    x: (existing.target.minX - from.minX) * dpdt,
+                    y: (existing.target.minY - from.minY) * dpdt,
+                    width: (existing.target.width - from.width) * dpdt,
+                    height: (existing.target.height - from.height) * dpdt
+                )
+                motion = .spring(WorkspaceSpringRect(frame: view.frame, velocity: velocity), updated: now)
+            }
+        } else {
+            motion = .stitchBezier(
+                from: view.frame,
+                started: now,
+                duration: max(0.01, duration),
+                translateDuration: xDuration
+            )
         }
+        if clipsWhileTransitioning { view.layer?.masksToBounds = true }
+        frameTransitions[key] = .init(
+            view: view,
+            target: target,
+            motion: motion,
+            started: now,
+            alphaDuration: max(0.01, alphaDuration),
+            startAlpha: view.alphaValue,
+            targetAlpha: targetAlpha,
+            hideOnComplete: hideOnComplete,
+            remove: remove,
+            clipsWhileTransitioning: clipsWhileTransitioning
+        )
+        ensureFrameTimerRunning()
     }
 
     func stepFrames() {
         let now = frameAnimationTime()
-        for (key, var value) in frameTransitions {
-            value.spring.advance(to: value.target, elapsed: now - value.updated)
-            value.updated = now
-            if motionReduced || value.spring.isSettled(at: value.target) {
-                setFrame(value.target, preservingViewportIn: value.view)
-                if value.remove { value.view.removeFromSuperview() }
-                frameTransitions.removeValue(forKey: key)
+        // 1. Step Stitch `#mini-rail` transition (`220ms` geometry/slide, `180ms` opacity,
+        // `cubic-bezier(.22,1,.36,1)`).
+        if let rail = miniRailTransition {
+            if motionReduced {
+                miniRailWidth = rail.toWidth
+                miniRailMargin = rail.toMargin
+                miniRailTranslateX = rail.toTranslateX
+                miniRailAlpha = rail.toAlpha
+                miniRailTransition = nil
             } else {
-                setFrame(value.spring.frame, preservingViewportIn: value.view)
-                frameTransitions[key] = value
+                let elapsed = max(0, now - rail.started)
+                let rawGeom = min(1, elapsed / WorkspaceHTMLStyle.miniRailDuration)
+                let rawAlpha = min(1, elapsed / WorkspaceHTMLStyle.surfaceInDuration)
+                if rawGeom >= 1, rawAlpha >= 1 {
+                    miniRailWidth = rail.toWidth
+                    miniRailMargin = rail.toMargin
+                    miniRailTranslateX = rail.toTranslateX
+                    miniRailAlpha = rail.toAlpha
+                    miniRailTransition = nil
+                } else {
+                    let eGeom = WorkspaceHTMLStyle.progress(rawGeom)
+                    let eAlpha = WorkspaceHTMLStyle.progress(rawAlpha)
+                    miniRailWidth = rail.fromWidth + (rail.toWidth - rail.fromWidth) * eGeom
+                    miniRailMargin = rail.fromMargin + (rail.toMargin - rail.fromMargin) * eGeom
+                    miniRailTranslateX = rail.fromTranslateX + (rail.toTranslateX - rail.fromTranslateX) * eGeom
+                    miniRailAlpha = rail.fromAlpha + (rail.toAlpha - rail.fromAlpha) * eAlpha
+                }
             }
         }
+
+        // 2. Step `#binder-sidebar` and stage tile transitions on the exact same display frame.
+        for (key, var value) in frameTransitions {
+            var finished = motionReduced
+            if !finished {
+                switch value.motion {
+                case .stitchBezier(let from, let started, let duration, let translateDuration):
+                    let elapsed = max(0, now - started)
+                    let rawProgress = min(1, elapsed / duration)
+                    let rawX = min(1, elapsed / translateDuration)
+                    if rawProgress >= 1, rawX >= 1 {
+                        finished = true
+                    } else {
+                        let eased = WorkspaceHTMLStyle.progress(rawProgress)
+                        let easedX = WorkspaceHTMLStyle.progress(rawX)
+                        let frame = CGRect(
+                            x: from.minX + (value.target.minX - from.minX) * easedX,
+                            y: from.minY + (value.target.minY - from.minY) * eased,
+                            width: from.width + (value.target.width - from.width) * eased,
+                            height: from.height + (value.target.height - from.height) * eased
+                        )
+                        _ = setFrame(frame, preservingViewportIn: value.view)
+                    }
+                case .spring(var spring, let updated):
+                    let elapsed = max(0, now - updated)
+                    spring.advance(to: value.target, elapsed: elapsed)
+                    if spring.isSettled(at: value.target) {
+                        finished = true
+                    } else {
+                        value.motion = .spring(spring, updated: now)
+                        frameTransitions[key] = value
+                        _ = setFrame(spring.frame, preservingViewportIn: value.view)
+                    }
+                }
+            }
+            if finished {
+                _ = setFrame(value.target, preservingViewportIn: value.view)
+                value.view.alphaValue = value.hideOnComplete ? 1 : value.targetAlpha
+                if value.clipsWhileTransitioning { value.view.layer?.masksToBounds = false }
+                if value.hideOnComplete { value.view.isHidden = true }
+                if value.remove {
+                    if value.view === exitingNavigator { exitingNavigator = nil }
+                    value.view.removeFromSuperview()
+                }
+                frameTransitions.removeValue(forKey: key)
+            } else if value.startAlpha != value.targetAlpha {
+                let alphaElapsed = max(0, now - value.started)
+                let alphaProgress = min(1, alphaElapsed / value.alphaDuration)
+                let alphaEased = WorkspaceHTMLStyle.progress(alphaProgress)
+                value.view.alphaValue = value.startAlpha + (value.targetAlpha - value.startAlpha) * alphaEased
+            }
+        }
+
+        // 3. Position `#mini-rail` right after the live `#binder-sidebar` edge (exact Stitch flex order).
+        positionMiniRailHost()
         updateResizeHandles()
         updateContentSize()
         model?.pouchGeometryDidChange?()
-        if frameTransitions.isEmpty { frameTimer?.invalidate()
+        if frameTransitions.isEmpty, miniRailTransition == nil {
+            frameTimer?.invalidate()
             frameTimer = nil
+            setEditorsLiveReflowAnimating(false)
         }
     }
 
@@ -375,10 +787,32 @@ final class SpatialWorkspaceCanvasView: NSView {
             }
         }
         for value in frameTransitions.values {
-            if value.remove { value.view.removeFromSuperview() }
-            else if finish { setFrame(value.target, preservingViewportIn: value.view) }
+            if value.clipsWhileTransitioning { value.view.layer?.masksToBounds = false }
+            if value.remove {
+                if value.view === exitingNavigator { exitingNavigator = nil }
+                value.view.removeFromSuperview()
+            } else if finish {
+                _ = setFrame(value.target, preservingViewportIn: value.view)
+                value.view.alphaValue = value.hideOnComplete ? 1 : value.targetAlpha
+                if value.hideOnComplete { value.view.isHidden = true }
+            }
+        }
+        if let rail = miniRailTransition {
+            if finish {
+                miniRailWidth = rail.toWidth
+                miniRailMargin = rail.toMargin
+                miniRailTranslateX = rail.toTranslateX
+                miniRailAlpha = rail.toAlpha
+                positionMiniRailHost()
+            }
+            miniRailTransition = nil
         }
         frameTransitions.removeAll()
+        if let exiting = exitingNavigator {
+            exiting.removeFromSuperview()
+            exitingNavigator = nil
+        }
+        setEditorsLiveReflowAnimating(false)
     }
 
     @discardableResult
@@ -702,16 +1136,6 @@ final class SpatialWorkspaceCanvasView: NSView {
         }
         navigatorController?.preview(nil)
         navigatorController = nil
-        func rows(_ view: NSView) -> [SpatialNavigatorDragView] {
-            (view as? SpatialNavigatorDragView).map { [$0] } ?? view.subviews.flatMap(rows)
-        }
-        for row in rows(navigator) where row.documentID != source {
-            let point = row.convert(canvasPoint(for: event), from: self)
-            if row.bounds.contains(point) {
-                model.previewNavigator(.init(source: source, target: row.documentID, after: point.y > row.bounds.midY))
-                return
-            }
-        }
         model.previewNavigator(nil)
     }
 
@@ -966,8 +1390,42 @@ final class SpatialWorkspaceCanvasView: NSView {
         }
     }
 
+    /// The selected tool can own the click while the manuscript still owns the first responder.
+    /// Dismiss through the header action so focus, layout persistence and mode changes stay in sync.
+    func handleEscape(_ event: NSEvent) -> Bool {
+        guard event.type == .keyDown, event.keyCode == 53,
+              event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift]),
+              let window, let model, window.attachedSheet == nil, NSApp.modalWindow == nil,
+              !dragTracking, !model.isDragging, resize == nil,
+              (window.firstResponder as? NSTextView)?.hasMarkedText() != true else { return false }
+        if model.inlineDocumentMenu != nil {
+            if !event.isARepeat { model.inlineDocumentMenu = nil }
+            return true
+        }
+        guard let tile = model.selectedTile, model.layout.contains(tile),
+              let dismiss = model.dismissObject,
+              model.pouchSection == nil, model.pouchController?.index?.isExpanded != true,
+              model.pouchController?.isDragging != true,
+              (window.firstResponder as? BlockTextView)?.ownsEscapeKey != true else { return false }
+        switch tile {
+        case .document, .scrivenings, .navigator, .insertionPreview:
+            return false
+        case .search, .characters, .narrative, .margin, .context, .outline, .map, .review, .inspector:
+            if !event.isARepeat { dismiss(tile) }
+            return true
+        }
+    }
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        // AppKit decides whether the transparent title bar can move before dispatching
+        // mouseDown. Opt into window dragging only from the explicit frame handles.
+        lockedWindow?.isMovable = true
+        lockedWindow = nil
+        if let window, window.isMovable {
+            lockedWindow = window
+            window.isMovable = false
+        }
         if window == nil {
             stopFrameTransitions()
             model?.cancelDrag()
@@ -984,10 +1442,21 @@ final class SpatialWorkspaceCanvasView: NSView {
         } else if wakeMonitor == nil {
             window?.acceptsMouseMovedEvents = true
             wakeMonitor = NSEvent.addLocalMonitorForEvents(matching: [
-                .mouseMoved,
-                .leftMouseDown
+                .mouseMoved, .leftMouseDown, .rightMouseDown, .keyDown
             ]) { [weak self] event in
-                if let self, event.window === self.window {
+                if let self,
+                   event.window === self.window || (event.type == .keyDown && self.window?.isKeyWindow == true) {
+                    if event.type == .keyDown { return handleEscape(event) ? nil : event }
+                    if model?.inlineDocumentMenu != nil, event.type != .mouseMoved {
+                        let point = convert(event.locationInWindow, from: nil)
+                        let insideMenu = model?.documentMenuBounds.map {
+                            $0.bounds.contains($0.convert(event.locationInWindow, from: nil))
+                        } ?? false
+                        if !insideMenu,
+                           hitTest(point)?.accessibilityIdentifier() != "purlory.document.menu" {
+                            model?.inlineDocumentMenu = nil
+                        }
+                    }
                     model?
                         .notePointer(at: window?.convertPoint(toScreen: event.locationInWindow) ?? event
                             .locationInWindow)
@@ -995,7 +1464,8 @@ final class SpatialWorkspaceCanvasView: NSView {
                         model?.whisperTyping = false
                         let point = convert(event.locationInWindow, from: nil)
                         if visibleRect.contains(point) {
-                            var hit = hitTest(point)
+                            let local = superview?.convert(event.locationInWindow, from: nil) ?? point
+                            var hit = hitTest(local)
                             while let view = hit, !(view is WorkspacePouchView) {
                                 hit = view.superview
                             }
@@ -1042,6 +1512,7 @@ final class SpatialWorkspaceCanvasView: NSView {
                     queue: .main
                 ) { [weak self] _ in
                     MainActor.assumeIsolated {
+                        self?.model?.inlineDocumentMenu = nil
                         guard let self, self.dragTracking else { return }
                         self.cancelInteraction()
                     }
@@ -1124,6 +1595,17 @@ final class SpatialDragIndicatorOverlayView: NSView {
     }
 }
 
+enum SpatialBreadcrumbVisibility {
+    static func showsLabel(navigatorVisible: Bool) -> Bool {
+        !navigatorVisible
+    }
+
+    static func labelOpacity(navigatorVisible: Bool, whisperTyping: Bool) -> Double {
+        guard showsLabel(navigatorVisible: navigatorVisible) else { return 0 }
+        return whisperTyping ? 0 : 1
+    }
+}
+
 struct SpatialDocumentTile: View {
     @Bindable var session: ProjectSession
     let requests: ProjectEditorRequests
@@ -1133,12 +1615,35 @@ struct SpatialDocumentTile: View {
     let theme: PurloryTheme
     var editorBridge: ProjectEditorBridge?
     let positionStore: WritingPositionStore
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @AppStorage(PurloryUserDefaultsKeys.chromeHidden) private var chromeHidden = false
     @State private var longParagraphOpen = false
+    @State private var hoveringSheet = false
+
+    private var increaseContrast: Bool {
+        colorSchemeContrast == .increased || NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+    }
 
     private var isActiveTile: Bool {
         model.selectedTile == nil ? session.selectedDocumentID == documentID : model
             .selectedTile == .document(documentID)
+    }
+
+    private var documentColumnIndex: Int? {
+        let docColumns = model.layout.columns.filter { $0.slots.contains { $0.tile.documentID != nil } }
+        return docColumns.firstIndex { $0.slots.contains { $0.contains(.document(documentID)) } }
+    }
+
+    private var isSecondarySplitColumn: Bool {
+        (documentColumnIndex ?? 0) > 0
+    }
+
+    private var visibleDocumentColumnCount: Int {
+        model.layout.columns.filter { $0.slots.contains { $0.tile.documentID != nil } }.count
+    }
+
+    private var isSecondarySheet: Bool {
+        visibleDocumentColumnCount > 1 && !isActiveTile
     }
 
     var body: some View {
@@ -1159,182 +1664,69 @@ struct SpatialDocumentTile: View {
                 documentID: documentID,
                 theme: theme,
                 chromeHidden: chromeHidden,
+                isActiveSheet: active,
+                folderPath: folderPath,
                 longParagraphOpen: $longParagraphOpen
             )
         }
-        .background(WorkspacePaperSurface(theme: theme, surface: paperSurface, cornerRadius: PurloryRadius.paper))
-        .overlay(
-            RoundedRectangle(cornerRadius: PurloryRadius.paper, style: .continuous)
-                .strokeBorder(theme.paperRimC, lineWidth: 1)
-                .allowsHitTesting(false)
-        )
-        .shadow(color: .black.opacity(theme.isDark ? 0.24 : 0.055), radius: 12, y: 2)
-        .animation(WorkspaceHTMLStyle.animation(0.16), value: active)
+        .background {
+            WorkspacePaperSurface(theme: theme, surface: paperSurface, cornerRadius: PurloryRadius.paper)
+                .shadow(color: .black.opacity(theme.isDark ? 0.24 : 0.06), radius: 14, y: 4)
+        }
+        .overlay {
+            if increaseContrast {
+                RoundedRectangle(cornerRadius: PurloryRadius.paper, style: .continuous)
+                    .strokeBorder(theme.paperRimC, lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
+        }
+        .opacity(isSecondarySheet ? (hoveringSheet ? 0.98 : 0.92) : 1.0)
+        .onHover { hoveringSheet = $0 }
+        .animation(WorkspaceHTMLStyle.animation(0.18), value: active)
+        .animation(WorkspaceHTMLStyle.animation(0.18), value: hoveringSheet)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("purlory.document-tile.\(documentID.rawValue.uuidString)")
     }
 
-    private var slotTabCount: Int {
-        model.layout.slot(containing: .document(documentID))?.tabs.count ?? 1
+    @State private var folderPath: String?
+
+    private func currentFolderPath() -> String? {
+        guard let project = session.projectPresentation, let navigation = try? ProjectNavigation.read(project),
+              let id = navigation.parent(of: .document(documentID)),
+              let folder = navigation.folders.first(where: { $0.id == id }) else { return nil }
+        if let split = folder.name.range(of: ". "), folder.name[..<split.lowerBound].last == "부" {
+            return folder.name.replacingCharacters(in: split, with: "    /    ")
+        }
+        return navigation.path(id)
     }
 
     @ViewBuilder
     private var documentHeader: some View {
-        let needsTrafficLightClearance = !model.layout.contains(.navigator)
-            && (model.layout.columns.first?.slots.contains { $0.tile == .document(documentID) } == true)
-        if slotTabCount > 1 {
-            SpatialManilaTabBar(
-                session: session,
-                model: model,
-                documentID: documentID,
-                theme: theme,
-                leadingInset: needsTrafficLightClearance ? 86 : 0,
-                showNavigator: needsTrafficLightClearance ? {
-                    model.toggle(.navigator)
-                    requests.focusEditor()
-                } : nil
-            )
-            .frame(height: SpatialManilaTabBarView.height)
-        } else {
-            // Stitch 03.png / 08.png minimal opaque sheet header: breadcrumb + search / focus / more.
-            let projectTitle = session.projectPresentation?.title ?? "프로젝트"
-            let docTitle = session.documentPresentation(documentID)?.title ?? "제목 없음"
-            let focusActive = model.focusDimming
-            HStack(spacing: 10) {
-                if !model.layout.contains(.navigator) {
-                    Button {
-                        model.toggle(.navigator)
-                        requests.focusEditor()
-                    } label: {
-                        Image(systemName: "sidebar.left")
-                            .font(.system(size: 12, weight: .medium))
-                            .frame(width: 26, height: 24)
-                    }
-                    .buttonStyle(WorkspacePillButtonStyle(theme: theme))
-                    .help("문서 목록 보이기")
-                    .accessibilityLabel("문서 목록 보이기")
-                }
-
-                HStack(spacing: 6) {
-                    Text(projectTitle)
-                        .foregroundStyle(theme.workspaceMutedC)
-                    Text("/")
-                        .foregroundStyle(theme.workspaceMutedC.opacity(0.6))
-                    Text(docTitle.isEmpty ? "제목 없음" : docTitle)
-                        .foregroundStyle(focusActive ? theme.inkC : theme.ink2C)
-                }
-                .purloryUIFont(12, .medium)
-                .lineLimit(1)
-                .opacity(model.whisperTyping ? 0.25 : 0.92)
-                .animation(WorkspaceHTMLStyle.animation(WorkspaceHTMLStyle.quickDuration), value: model.whisperTyping)
-                .overlay {
-                    SpatialBreadcrumbButton(documentID: documentID, title: docTitle.isEmpty ? "제목 없음" : docTitle) {
-                        model.open(documentID)
-                    }
-                    .id(documentID)
-                }
-
-                Spacer(minLength: 12)
-
-                if focusActive {
-                    Text("FOCUS · LOCAL GHOST \(completion.settings.autocompleteEnabled ? "ON" : "OFF")")
-                        .font(PurloryFonts.monoUI(9.5, .medium))
-                        .foregroundStyle(theme.workspaceMutedC)
-                        .padding(.trailing, 4)
-                }
-
-                Button {
-                    model.openSearch()
-                } label: {
-                    HStack(spacing: 5) {
-                        Text("검색")
-                            .purloryUIFont(12, .medium)
-                        Text("⌘F")
-                            .font(PurloryFonts.monoUI(10))
-                            .foregroundStyle(theme.workspaceMutedC)
-                    }
-                    .foregroundStyle(theme.ink2C)
-                    .padding(.horizontal, 10)
-                    .frame(height: 26)
-                    .background(model.layout.contains(.search) ? theme.activeBgC : .clear, in: Capsule())
-                }
-                .buttonStyle(WorkspacePillButtonStyle(theme: theme))
-                .accessibilityIdentifier("purlory.source-search.show")
-
-                if model.typewriter {
-                    WorkspaceActionButton(
-                        identifier: "purlory.binder.typewriter",
-                        label: "타자기 모드",
-                        symbol: "align.vertical.center",
-                        theme: theme,
-                        selected: true
-                    ) {
-                        model.typewriter.toggle()
-                        requests.focusEditor()
-                    }
-                    .frame(width: 26, height: 26)
-                    .background(theme.activeBgC, in: Capsule())
-                } else {
-                    WorkspaceActionButton(
-                        identifier: "purlory.binder.typewriter",
-                        label: "타자기 모드",
-                        symbol: "align.vertical.center",
-                        theme: theme,
-                        selected: false
-                    ) {
-                        model.typewriter.toggle()
-                        requests.focusEditor()
-                    }
-                    .frame(width: 0, height: 0)
-                    .opacity(0.001)
-                }
-
-                Button {
-                    model.focusDimming.toggle()
-                    requests.focusEditor()
-                } label: {
-                    Text(focusActive ? "집중 종료" : "집중 집필")
-                        .purloryUIFont(12, .medium)
-                        .foregroundStyle(focusActive ? theme.selectedRowInkC : theme.ink2C)
-                        .padding(.horizontal, 11)
-                        .frame(height: 26)
-                        .background(focusActive ? theme.activeBgC : .clear, in: Capsule())
-                }
-                .buttonStyle(WorkspacePillButtonStyle(theme: theme))
-                .background(
-                    WorkspaceActionButton(
-                        identifier: "purlory.binder.focus",
-                        label: focusActive ? "집중 종료" : "집중 집필",
-                        symbol: "circle.lefthalf.filled",
-                        theme: theme,
-                        selected: focusActive
-                    ) {
-                        model.focusDimming.toggle()
-                        requests.focusEditor()
-                    }
-                    .opacity(0.001)
-                )
-
-                Button {
-                    requests.pouch?.toggleTools()
-                } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(theme.ink2C)
-                        .frame(width: 28, height: 26)
-                        .background(model.pouchSection != nil ? theme.activeBgC : .clear, in: Capsule())
-                }
-                .buttonStyle(WorkspacePillButtonStyle(theme: theme))
-                .help("집필 도구")
-                .accessibilityLabel("집필 도구")
-            }
-            .padding(.leading, needsTrafficLightClearance ? 86 : 24)
-            .padding(.trailing, 24)
-            .frame(height: 44)
-            .contentShape(Rectangle())
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("purlory.binder.tabs")
+        let isSplitSecondary = visibleDocumentColumnCount > 1 && isSecondarySplitColumn
+        SpatialManilaTabBar(
+            session: session,
+            model: model,
+            documentID: documentID,
+            theme: theme,
+            leadingInset: 0,
+            showsCreateTab: !isSplitSecondary,
+            showsSplitActions: isSplitSecondary,
+            showNavigator: nil,
+            onToggleSplit: isSplitSecondary ? {
+                _ = model.close(.document(documentID))
+                requests.focusEditor()
+            } : nil,
+            onCloseSheet: isSplitSecondary ? {
+                _ = model.close(.document(documentID))
+                requests.focusEditor()
+            } : nil
+        )
+        .frame(height: SpatialManilaTabBarView.height)
+        .onChange(of: session.projectPresentation?.userData[ProjectNavigation.key], initial: true) { _, _ in
+            folderPath = currentFolderPath()
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("purlory.document.header")
     }
 }
 
@@ -1346,6 +1738,8 @@ private struct SpatialDocumentFooterBar: View {
     let documentID: WritingDocumentID
     let theme: PurloryTheme
     let chromeHidden: Bool
+    var isActiveSheet: Bool = true
+    var folderPath: String?
     @Binding var longParagraphOpen: Bool
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @State private var hoveringStats = false
@@ -1361,7 +1755,18 @@ private struct SpatialDocumentFooterBar: View {
     var body: some View {
         let isActive = session.selectedDocumentID == documentID
         let stats = statistics
+        let pathLabel = folderPath ?? session.projectPresentation?.title ?? ""
         HStack(spacing: 8) {
+            Circle()
+                .fill(isActiveSheet ? theme.selectedRowInkC : theme.workspaceMutedC.opacity(0.65))
+                .frame(width: isActiveSheet ? 6 : 5, height: isActiveSheet ? 6 : 5)
+                .accessibilityHidden(true)
+            if !pathLabel.isEmpty {
+                Text(pathLabel)
+                    .font(.system(size: 12))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
             if isActive && completion.longParagraph.count > 0 { // swiftlint:disable:this empty_count
                 Button { longParagraphOpen.toggle() } label: {
                     HStack(spacing: 4) {
@@ -1397,9 +1802,13 @@ private struct SpatialDocumentFooterBar: View {
                     .foregroundStyle(theme.blueC)
                     .lineLimit(1)
             } else if isActive {
+                if !pathLabel.isEmpty {
+                    Text("·")
+                        .font(.system(size: 12))
+                        .opacity(0.45)
+                }
                 Text(session.savePhase == .saving ? "저장 중…" : "이 Mac에 저장됨")
-                    .font(PurloryFonts.uiFont(11, .regular))
-                    .foregroundStyle(theme.workspaceMutedC)
+                    .font(.system(size: 12))
                     .lineLimit(1)
             }
             if isActive, case .failed(let msg) = completion.engineState, completion.settings.autocompleteEnabled {
@@ -1426,14 +1835,14 @@ private struct SpatialDocumentFooterBar: View {
                     ).rotationEffect(.degrees(-90))
                 }.frame(width: 11, height: 11).accessibilityLabel("집필 목표 \(Int(stats.progress * 100))퍼센트")
             }
-            Text("\(stats.characters.formatted())자").font(PurloryFonts.monoUI(10.5)).fixedSize()
+            Text("\(stats.characters.formatted())자").font(.system(size: 12)).fixedSize()
         }
         .foregroundStyle(hoveringStats ? theme
-            .footerInkHoverC : (increaseContrast ? theme.footerInkC : theme.workspaceMutedC))
-        .padding(.horizontal, 24)
-        .frame(height: 36)
+            .footerInkHoverC : (increaseContrast ? theme.inkC : theme.workspaceMutedC))
+        .padding(.horizontal, 18)
+        .frame(height: 40)
         .contentShape(Rectangle())
-        .opacity(quietChrome ? 0 : (hoveringStats || increaseContrast ? 1.0 : 0.72))
+        .opacity(quietChrome ? 0 : 1)
         .allowsHitTesting(!quietChrome)
         .onHover { hoveringStats = $0 }
         .help(stats.detail)

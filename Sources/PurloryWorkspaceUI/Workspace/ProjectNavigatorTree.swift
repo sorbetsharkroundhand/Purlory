@@ -12,6 +12,12 @@ struct ProjectNavigatorView: View {
     let onClose: () -> Void
     var spatial: SpatialWorkspaceController?
     var completion: CompletionController?
+    var onToggleTheme: ((NSWindow?, CGPoint?) -> Void)?
+    var onOpenVersions: (() -> Void)?
+    var onOpenSettings: (() -> Void)?
+    var onOpenEnvironment: (() -> Void)?
+    var onCreateProject: ((WritingMode) -> Void)?
+    var onOpenVaultManagement: (() -> Void)?
     @StateObject private var navigator = ProjectNavigatorController()
     @State private var searchText = ""
     @State private var searchResults: [ProjectSearchResult] = []
@@ -20,7 +26,8 @@ struct ProjectNavigatorView: View {
     @State private var editingEpoch: UInt64 = 0
     @State private var draftTitle = ""
     @State private var hovered: ProjectNavigationNode?
-    @State private var hoveringFooter = false
+    @State private var hoveredProjectID: WritingProjectID?
+    @State private var showingAllProjects = false
     @State private var showingTrash = false
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @AppStorage(PurloryUserDefaultsKeys.navigatorSortMode) private var sortModeRaw = NavigatorSortMode.titleAscending
@@ -53,9 +60,25 @@ struct ProjectNavigatorView: View {
         (session.projectPresentation?.trashedDocumentIDs.count ?? 0) + organization.trashBundles.count
     }
 
+    private var activeMode: WritingMode {
+        session.projectPresentation?.mode ?? .general
+    }
+
+    private var otherProjects: [RecentProjectSummary] {
+        guard let currentID = session.projectPresentation?.id else { return session.recentProjects }
+        return session.recentProjects.filter { $0.id != currentID }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             header
+            if let spatial {
+                toolsSection(spatial: spatial)
+                theme.sepC.frame(height: 1)
+                    .padding(.leading, 14)
+                    .padding(.trailing, 8)
+                    .padding(.vertical, 6)
+            }
             if searchVisible || spatial == nil { searchField }
             if let error = session.lastErrorMessage {
                 Text(error).purloryUIFont(11).foregroundStyle(theme.dangerC)
@@ -65,6 +88,8 @@ struct ProjectNavigatorView: View {
                 LazyVStack(alignment: .leading, spacing: 2) {
                     if isSearching { searchRows }
                     else if let project = session.projectPresentation {
+                        projectsSectionHeader
+                        activeProjectRow(title: project.title)
                         let rows = organization.rows(in: project, collapsed: navigator.collapsed, sortMode: sortMode)
                         ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
                             let nextDepth = index + 1 < rows.count ? rows[index + 1].depth : 0
@@ -76,10 +101,22 @@ struct ProjectNavigatorView: View {
                                         depth: row.depth
                                     ) }
                                 case .document(let id):
-                                    if let document = session.documentPresentation(id) { documentRow(
-                                        document,
-                                        depth: row.depth
-                                    ) }
+                                    if let document = session.documentPresentation(id) {
+                                        documentRow(document, depth: row.depth)
+                                        if let spatial, spatial.inlineDocumentMenu == id {
+                                            WorkspaceDocumentMenu(session: session, requests: editorRequests,
+                                                                  model: spatial, document: document, theme: theme,
+                                                                  dismiss: { spatial.inlineDocumentMenu = nil }) {
+                                                startRename(row.node, title: document.title)
+                                            }
+                                            .frame(maxWidth: .infinity, alignment: .trailing)
+                                            .padding(.vertical, 6)
+                                            .padding(.trailing, 8)
+                                            .onDisappear {
+                                                if spatial.inlineDocumentMenu == id { spatial.inlineDocumentMenu = nil }
+                                            }
+                                        }
+                                    }
                                 }
                                 if row.depth > 0, nextDepth < row.depth {
                                     let parents = organization.ancestors(of: row.node)
@@ -90,17 +127,23 @@ struct ProjectNavigatorView: View {
                                 }
                             }
                         }
-                        ProjectNavigatorDragRegion(node: nil, owner: navigator).frame(height: 44)
+                        ProjectNavigatorDragRegion(node: nil, owner: navigator).frame(height: 28)
                             .overlay(alignment: .top) {
                                 if navigator.dropIndicator == .root { theme.blueC.frame(height: 2) }
                             }
+                        if !otherProjects.isEmpty {
+                            otherProjectsSection
+                        }
                     }
-                }.padding(6)
+                }
+                .padding(.leading, spatial == nil ? 6 : 12)
+                .padding(.trailing, spatial == nil ? 6 : 6)
+                .padding(.vertical, 4)
             }
             .background { ProjectNavigatorDragRegion(node: nil, owner: navigator) }
             footer
         }
-        .background(theme.cardSurfaceC)
+        .background(spatial == nil ? theme.cardSurfaceC : .clear)
         .overlay {
             if spatial != nil {
                 WorkspaceTileRimOverlay(theme: theme, cornerRadius: PurloryRadius.lg, active: isActiveNavigator)
@@ -159,113 +202,349 @@ struct ProjectNavigatorView: View {
     }
 
     private var header: some View {
-        // Stitch 03.png two-row header:
-        // Row 1: quiet space for repositioned window controls (left) + collapse chevron `<` (right).
-        // Row 2: semibold project title (left) + only doc+ and folder+ icons (right).
-        VStack(spacing: 4) {
-            HStack(spacing: 0) {
-                Spacer(minLength: 0)
-                WorkspaceActionButton(
-                    identifier: "purlory.navigator.close",
-                    label: "파일 목록 숨기기",
-                    symbol: "chevron.left",
-                    theme: theme,
-                    action: onClose
-                )
-                .frame(width: 28, height: 28)
-            }
-            .frame(height: 28)
-
-            HStack(spacing: 6) {
-                Text(session.projectPresentation?.title ?? "프로젝트")
-                    .purloryUIFont(14, .semibold)
-                    .foregroundStyle(theme.inkC)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Spacer(minLength: 6)
-                WorkspaceActionButton(
-                    identifier: "purlory.navigator.new",
-                    label: "새 원고·메모·폴더",
-                    symbol: "doc.badge.plus",
-                    theme: theme,
-                    action: creationMenu
-                )
-                .frame(width: 26, height: 26)
-                WorkspaceActionButton(
-                    identifier: "purlory.navigator.new-folder",
-                    label: "새 폴더",
-                    symbol: "folder.badge.plus",
-                    theme: theme
-                ) {
-                    newFolder(in: nil)
-                }
-                .frame(width: 26, height: 26)
-            }
-            .padding(.top, 4)
+        // Stitch `#binder-sidebar` top row: macOS traffic lights (left) + collapse `<` (right).
+        HStack(spacing: 0) {
+            WorkspaceWindowDragRegion(identifier: "purlory.navigator.window-drag")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(.leading, 64)
+            WorkspaceActionButton(
+                identifier: "purlory.navigator.close",
+                label: "파일 목록 숨기기",
+                symbol: "chevron.left",
+                theme: theme, symbolSize: 11,
+                action: onClose
+            )
+            .frame(width: 28, height: 28)
         }
-        .padding(.horizontal, 14)
+        .frame(height: 28)
+        .padding(.leading, 14)
+        .padding(.trailing, 4)
+        .padding(.top, spatial == nil ? 2 : 8)
+        .padding(.bottom, 10)
+    }
+
+    private var isWritingPrimary: Bool {
+        guard let spatial else { return true }
+        return !spatial.layout.contains(.search)
+            && !spatial.layout.contains(.map)
+            && !spatial.layout.contains(.outline)
+            && !spatial.layout.contains(.characters)
+            && !spatial.layout.contains(.review)
+            && !spatial.layout.contains(.margin)
+    }
+
+    private func toolsSection(spatial: SpatialWorkspaceController) -> some View {
+        VStack(spacing: 2) {
+            WorkspaceSidebarToolRow(
+                identifier: "purlory.workspace.mode.write",
+                title: "집필 원고",
+                symbol: "book",
+                theme: theme,
+                selected: isWritingPrimary
+            ) {
+                WorkspaceModeSelection.select(.write, session: session) { editorRequests.focusEditor() }
+                for tile in [WorkspaceTileID.search, .characters, .review, .margin]
+                    where spatial.layout.contains(tile) {
+                    _ = spatial.close(tile)
+                }
+                editorRequests.focusEditor()
+            }
+            .frame(height: 30)
+
+            WorkspaceSidebarToolRow(
+                identifier: "purlory.workspace.sidebar.search",
+                title: "검색",
+                symbol: "magnifyingglass",
+                theme: theme,
+                selected: spatial.layout.contains(.search),
+                enabled: session.isEditorEditable
+            ) {
+                spatial.openSearch()
+            }
+            .frame(height: 30)
+
+            WorkspaceSidebarToolRow(
+                identifier: activeMode == .fiction ? "purlory.workspace.mode.map" : "purlory.workspace.mode.outline",
+                title: activeMode == .fiction ? "이야기 지도" : "문서 개요",
+                symbol: activeMode == .fiction ? "checklist" : "list.bullet.indent",
+                theme: theme,
+                selected: activeMode == .fiction ? spatial.layout.contains(.map) : spatial.layout.contains(.outline)
+            ) {
+                let target: WorkspaceMode = activeMode == .fiction
+                    ? (spatial.layout.contains(.map) ? .write : .map)
+                    : (spatial.layout.contains(.outline) ? .write : .outline)
+                WorkspaceModeSelection.select(target, session: session) { editorRequests.focusEditor() }
+            }
+            .frame(height: 30)
+
+            WorkspaceSidebarToolRow(
+                identifier: "purlory.workspace.characters",
+                title: "인물·작품 설정",
+                symbol: "person.2",
+                theme: theme,
+                selected: spatial.layout.contains(.characters)
+            ) {
+                spatial.toggle(.characters)
+                editorRequests.focusEditor()
+            }
+            .frame(height: 30)
+
+            WorkspaceSidebarToolRow(
+                identifier: "purlory.workspace.review",
+                title: "서사 검토",
+                symbol: "eye",
+                theme: theme,
+                selected: spatial.layout.contains(.review)
+            ) {
+                spatial.toggle(.review)
+                editorRequests.focusEditor()
+            }
+            .frame(height: 30)
+
+            WorkspaceSidebarToolRow(
+                identifier: "purlory.workspace.margin",
+                title: "마진 노트",
+                symbol: "square.and.pencil",
+                theme: theme,
+                selected: spatial.layout.contains(.margin)
+            ) {
+                spatial.toggle(.margin)
+                editorRequests.focusEditor()
+            }
+            .frame(height: 30)
+
+            WorkspaceSidebarToolRow(
+                identifier: "purlory.workspace.versions",
+                title: "버전 기록",
+                symbol: "clock.arrow.circlepath",
+                theme: theme,
+                selected: false,
+                enabled: session.isEditorEditable
+                    && session.selectedDocumentPresentation?.kind == .manuscript
+                    && editorRequests.nativeEditor?.hasMarkedText() != true
+            ) {
+                editorRequests.pouch?.dismissTools()
+                onOpenVersions?()
+            }
+            .frame(height: 30)
+        }
+        .padding(.horizontal, 8)
+    }
+
+    private var projectsSectionHeader: some View {
+        HStack(spacing: 4) {
+            Text("프로젝트")
+                .purloryUIFont(11, .medium)
+                .foregroundStyle(theme.workspaceMutedC)
+            Spacer(minLength: 4)
+            WorkspaceActionButton(
+                identifier: "purlory.navigator.new-project",
+                label: "새 프로젝트 · 보관함 관리",
+                symbol: "plus",
+                theme: theme,
+                symbolSize: 10.5,
+                action: projectManagementMenu
+            )
+            .frame(width: 22, height: 22)
+        }
+        .padding(.leading, 8)
+        .padding(.trailing, 2)
         .padding(.top, 2)
-        .padding(.bottom, 8)
+        .padding(.bottom, 4)
+    }
+
+    private func activeProjectRow(title: String) -> some View {
+        HStack(spacing: 6) {
+            Circle()
+                .fill(theme.blueC)
+                .frame(width: 6, height: 6)
+                .accessibilityHidden(true)
+            Text(title)
+                .purloryUIFont(13.5, .semibold)
+                .foregroundStyle(theme.inkC)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: 4)
+            WorkspaceActionButton(
+                identifier: "purlory.navigator.new",
+                label: "새 원고·메모·폴더",
+                symbol: "doc.badge.plus",
+                theme: theme, symbolSize: 11,
+                action: creationMenu
+            )
+            .frame(width: 24, height: 24)
+            WorkspaceActionButton(
+                identifier: "purlory.navigator.new-folder",
+                label: "새 폴더",
+                symbol: "folder.badge.plus",
+                theme: theme, symbolSize: 11
+            ) {
+                newFolder(in: nil)
+            }
+            .frame(width: 24, height: 24)
+        }
+        .padding(.leading, 8)
+        .padding(.trailing, 2)
+        .padding(.bottom, 4)
+    }
+
+    @ViewBuilder
+    private var otherProjectsSection: some View {
+        let visibleLimit = 3
+        let visibleProjects = showingAllProjects ? otherProjects : Array(otherProjects.prefix(visibleLimit))
+        let hiddenCount = max(0, otherProjects.count - visibleLimit)
+        VStack(alignment: .leading, spacing: 2) {
+            theme.sepC.frame(height: 1)
+                .padding(.horizontal, 6)
+                .padding(.bottom, 6)
+
+            ForEach(visibleProjects) { recent in
+                Button {
+                    Task {
+                        do {
+                            try await session.activateProject(id: recent.id)
+                            editorRequests.focusEditor()
+                        } catch {
+                            session.reportError(error)
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: recent.mode == .fiction ? "book.closed" : "doc.plaintext")
+                            .font(.system(size: 11))
+                            .foregroundStyle(theme.workspaceMutedC)
+                        Text(recent.title)
+                            .purloryUIFont(12.5, .regular)
+                            .foregroundStyle(theme.ink2C)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Spacer(minLength: 4)
+                    }
+                    .padding(.horizontal, 8)
+                    .frame(height: 28)
+                    .background(
+                        RoundedRectangle(cornerRadius: PurloryRadius.sm, style: .continuous)
+                            .fill(hoveredProjectID == recent.id ? theme.hoverC : .clear)
+                    )
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .onHover { hoveredProjectID = $0 ? recent.id : nil }
+                .accessibilityIdentifier("purlory.navigator.project.\(recent.id.rawValue.uuidString)")
+                .accessibilityLabel("프로젝트 열기: \(recent.title)")
+            }
+
+            if hiddenCount > 0 {
+                Button {
+                    showingAllProjects.toggle()
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: showingAllProjects ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 9, weight: .medium))
+                        Text(showingAllProjects ? "프로젝트 접기" : "숨겨진 프로젝트 \(hiddenCount)개")
+                            .purloryUIFont(11, .regular)
+                        Spacer(minLength: 0)
+                    }
+                    .foregroundStyle(theme.workspaceMutedC)
+                    .padding(.horizontal, 8)
+                    .frame(height: 24)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("purlory.navigator.projects.toggle-hidden")
+            }
+        }
+        .padding(.top, 4)
+    }
+
+    private func projectManagementMenu() {
+        let menu = NSMenu()
+        menu.addItem(NavigatorMenuAction.item("새 Fiction 프로젝트…", symbol: "book.closed") {
+            onCreateProject?(.fiction)
+        })
+        menu.addItem(NavigatorMenuAction.item("새 General 프로젝트…", symbol: "doc.plaintext") {
+            onCreateProject?(.general)
+        })
+        if onOpenVaultManagement != nil {
+            menu.addItem(.separator())
+            menu.addItem(NavigatorMenuAction.item("보관함 · 동기화 관리…", symbol: "folder.badge.gearshape") {
+                onOpenVaultManagement?()
+            })
+        }
+        menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
     }
 
     private var footer: some View {
-        HStack(spacing: 4) {
-            Menu {
-                ForEach(session.recentProjects) { recent in
-                    Button(recent.title) {
-                        Task { do { try await session.activateProject(id: recent.id)
-                            editorRequests.focusEditor()
-                        } catch { session.reportError(error) } }
+        // Stitch `#binder-sidebar` footer: exact 5 icons (left: settings, vault/environment, trash; right: sort,
+        // theme).
+        VStack(spacing: 0) {
+            theme.sepC.opacity(0.6).frame(height: 1)
+                .padding(.horizontal, 10)
+            HStack(spacing: 2) {
+                WorkspaceSidebarUtilityButton(
+                    identifier: "purlory.workspace.settings",
+                    label: "환경설정",
+                    symbol: "gearshape",
+                    theme: theme,
+                    symbolSize: 12.5
+                ) {
+                    onOpenSettings?()
+                }
+                .frame(width: 30, height: 30)
+
+                WorkspaceSidebarUtilityButton(
+                    identifier: "purlory.workspace.pouch.index.environment",
+                    label: "보관함 · 집필 환경",
+                    symbol: "folder",
+                    theme: theme,
+                    symbolSize: 12.5,
+                    selected: spatial?.pouchSection != nil,
+                    onAnchorView: { spatial?.pouchAnchor = $0 }
+                ) {
+                    onOpenEnvironment?()
+                }
+                .frame(width: 30, height: 30)
+
+                WorkspaceSidebarUtilityButton(
+                    identifier: "purlory.navigator.trash",
+                    label: "휴지통 · \(trashCount)개",
+                    symbol: "trash",
+                    theme: theme,
+                    symbolSize: 12
+                ) {
+                    showingTrash = true
+                }
+                .frame(width: 30, height: 30)
+
+                Spacer(minLength: 4)
+
+                WorkspaceSidebarUtilityButton(
+                    identifier: "purlory.navigator.sort",
+                    label: "정렬: \(sortMode.shortLabel)",
+                    symbol: "arrow.up.arrow.down",
+                    theme: theme,
+                    symbolSize: 12,
+                    action: sortMenu
+                )
+                .frame(width: 30, height: 30)
+
+                WorkspaceSidebarUtilityButton(
+                    identifier: "purlory.workspace.theme",
+                    label: "화면 테마 전환",
+                    symbol: "circle.lefthalf.filled",
+                    theme: theme,
+                    symbolSize: 12.5,
+                    rotatesOnDark: true,
+                    pulsesOnClick: true,
+                    actionWithOrigin: { window, point in
+                        onToggleTheme?(window, point)
                     }
-                }
-            } label: {
-                HStack(spacing: 4) {
-                    Text(session.projectPresentation?.title ?? "프로젝트")
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .purloryUIFont(10.5)
-                        .foregroundStyle(theme.ink2C)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 8, weight: .medium))
-                        .foregroundStyle(theme.footerInkC)
-                }
+                )
+                .frame(width: 30, height: 30)
             }
-            .menuStyle(.button)
-            .buttonStyle(.plain)
-            .menuIndicator(.hidden)
-            .tint(theme.ink2C)
-            .accessibilityLabel("최근 프로젝트")
-            Spacer(minLength: 2)
-            WorkspaceActionButton(
-                identifier: "purlory.navigator.sort",
-                label: "정렬: \(sortMode.shortLabel)",
-                symbol: "arrow.up.arrow.down",
-                theme: theme,
-                action: sortMenu
-            )
-            .frame(width: 24, height: 24)
-            WorkspaceActionButton(
-                identifier: "purlory.navigator.search-toggle",
-                label: "문서 검색",
-                symbol: "magnifyingglass",
-                theme: theme,
-                action: showSearch
-            )
-            .frame(width: 24, height: 24)
-            Button { showingTrash = true } label: {
-                Image(systemName: "trash")
-                    .font(.system(size: 11))
-                    .foregroundStyle(theme.footerInkC)
-                    .frame(width: 24, height: 24)
-            }.buttonStyle(.plain).help("휴지통 · \(trashCount)개").accessibilityLabel("휴지통")
-                .accessibilityIdentifier("purlory.navigator.trash")
+            .padding(.horizontal, 8)
+            .frame(height: 40)
         }
-        .padding(.horizontal, 14)
-        .frame(height: 30)
-        .contentShape(Rectangle())
-        .opacity(hoveringFooter || increaseContrast ? 0.92 : 0)
-        .onHover { hoveringFooter = $0 }
-        .animation(WorkspaceHTMLStyle.animation(0.20), value: hoveringFooter)
     }
 
     private var searchField: some View {
@@ -307,7 +586,7 @@ struct ProjectNavigatorView: View {
             Image(systemName: "chevron.right").font(.system(size: 8.5, weight: .semibold))
                 .rotationEffect(.degrees(expanded ? 90 : 0)).frame(width: 10)
             if editing == node { renameField("폴더 이름") }
-            else { Text(folder.name).purloryUIFont(12, .medium).lineLimit(1) }
+            else { Text(folder.name).purloryUIFont(13, .medium).lineLimit(1) }
             if completion?.namingFolderIDs.contains(folder.id) == true {
                 ProgressView().controlSize(.mini).scaleEffect(0.65).help("폴더 이름 짓는 중…")
             }
@@ -323,10 +602,9 @@ struct ProjectNavigatorView: View {
                 .opacity(hovered == node ? 1 : 0).allowsHitTesting(hovered == node)
             }
         }
-        .foregroundStyle(theme.ink2C.opacity(increaseContrast ? 1.0 : (hovered == node ? 0.96 : 0.78)))
-        .padding(.leading, CGFloat(depth) * 14 + 10).padding(.trailing, 6).frame(height: 30)
+        .foregroundStyle(theme.inkC)
+        .padding(.leading, CGFloat(depth) * 12 + 6).padding(.trailing, 6).frame(height: 30)
         .background(rowBackground(node, selected: false))
-        .overlay(alignment: .leading) { folderGuide(depth: depth) }
         .overlay { dropDecoration(node) }
         .overlay {
             if editing != node {
@@ -379,13 +657,12 @@ struct ProjectNavigatorView: View {
         let open = spatial?.layout.contains(.document(document.id)) == true
         return HStack(spacing: 7) {
             Image(systemName: document.kind.navigatorSymbol).font(.system(size: 11))
-                .foregroundStyle(selected ? theme.selectedRowInkC : theme.workspaceMutedC)
+                .foregroundStyle(selected ? theme.inkC : theme.ink2C)
             if editing == node { renameField("문서 이름") }
             else {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(document.title).purloryUIFont(12, selected ? .semibold : .regular)
-                        .foregroundStyle(selected ? theme.selectedRowInkC : theme.ink2C
-                            .opacity(increaseContrast ? 1.0 : (hovered == node ? 0.98 : 0.82)))
+                    Text(document.title).purloryUIFont(13, selected ? .semibold : .regular)
+                        .foregroundStyle(selected ? theme.selectedRowInkC : theme.ink2C)
                         .lineLimit(1)
                     if hovered == node, let date = organization.createdDates[document.id] {
                         Text(date.formatted(date: .abbreviated, time: .omitted)).purloryUIFont(9)
@@ -394,10 +671,17 @@ struct ProjectNavigatorView: View {
                 }
             }
             Spacer(minLength: 2)
-            if editing != node, selected {
+            if editing != node, selected, increaseContrast {
                 Image(systemName: "checkmark")
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(theme.selectedRowInkC)
+                    .accessibilityHidden(true)
+            }
+            if editing != node, open, !selected, hovered != node {
+                Circle()
+                    .fill(theme.workspaceMutedC.opacity(0.65))
+                    .frame(width: 5, height: 5)
+                    .padding(.trailing, 4)
                     .accessibilityHidden(true)
             }
             if editing != node, open, (spatial?.layout.openDocuments.count ?? 0) > 1 {
@@ -411,9 +695,8 @@ struct ProjectNavigatorView: View {
                     editorRequests.focusEditor()
                 }.frame(width: 22, height: 24).opacity(hovered == node ? 1 : 0)
             }
-        }.padding(.leading, CGFloat(depth) * 14 + 12).padding(.trailing, 8).frame(height: 32)
-            .background(rowBackground(node, selected: selected))
-            .overlay(alignment: .leading) { folderGuide(depth: depth) }
+        }.padding(.leading, CGFloat(depth) * 12 + 12).padding(.trailing, 8).frame(height: 34)
+            .background(rowBackground(node, selected: selected).padding(.leading, CGFloat(depth) * 12))
             .overlay { dropDecoration(node) }
             .overlay {
                 if editing != node {
@@ -432,6 +715,9 @@ struct ProjectNavigatorView: View {
             .accessibilityAction(named: Text("이름 바꾸기")) { startRename(node, title: document.title) }
             .contextMenu {
                 Button("열기") { openDocument(document.id) }
+                if let spatial {
+                    Button("옆에서 열기") { ProjectNavigatorActions.openBeside(document.id, in: session, model: spatial) }
+                }
                 Button("이름 바꾸기") { startRename(node, title: document.title) }
                 Button("작성일 바꾸기…") { ProjectNavigatorActions.changeDate(document.id, navigator: navigator) }
                 moveMenu(node)
@@ -454,29 +740,14 @@ struct ProjectNavigatorView: View {
             }
     }
 
-    @ViewBuilder private func folderGuide(depth: Int) -> some View {
-        if depth > 0 {
-            HStack(spacing: 0) {
-                ForEach(0 ..< depth, id: \.self) { _ in
-                    theme.sepStrongC
-                        .frame(width: 1)
-                        .padding(.leading, 13)
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(.vertical, 2)
-            .allowsHitTesting(false)
-        }
-    }
-
     private func folderBoundaryDivider(depth: Int, parent: UUID?) -> some View {
         let destination: ProjectNavigationDrop = parent.map { .inside(.folder($0)) } ?? .root
         return HStack(spacing: 0) {
-            (navigator.dropIndicator == destination ? theme.blueC : theme.sepStrongC).frame(height: 1)
+            (navigator.dropIndicator == destination ? theme.blueC : Color.clear).frame(height: 1)
         }
-        .padding(.leading, CGFloat(depth) * 14 + 10)
+        .padding(.leading, CGFloat(depth) * 12 + 6)
         .padding(.trailing, 10)
-        .padding(.vertical, 4)
+        .padding(.vertical, 1)
         .allowsHitTesting(false)
         .accessibilityIdentifier("purlory.navigator.folder-divider")
         .background(WorkspaceAccessibilityProbe(
@@ -484,11 +755,14 @@ struct ProjectNavigatorView: View {
             label: "폴더 영역 구분선",
             role: .splitter
         ))
-        .background { ProjectNavigatorDragRegion(node: nil, owner: navigator, backgroundDrop: destination) }
+        .background {
+            ProjectNavigatorDragRegion(node: nil, owner: navigator, backgroundDrop: destination)
+                .frame(height: 9)
+        }
     }
 
     private func rowBackground(_ node: ProjectNavigationNode, selected: Bool) -> some View {
-        Capsule(style: .continuous)
+        Capsule(style: .circular)
             .fill(selected || navigator.dropIndicator == .inside(node) ? theme
                 .selectedRowBgC : (hovered == node ? theme.hoverC : .clear))
             .animation(WorkspaceHTMLStyle.animation(WorkspaceHTMLStyle.quickDuration), value: selected)
@@ -497,7 +771,7 @@ struct ProjectNavigatorView: View {
 
     @ViewBuilder private func dropDecoration(_ node: ProjectNavigationNode) -> some View {
         if navigator
-            .dropIndicator == .inside(node) { Capsule(style: .continuous).strokeBorder(theme.blueC, lineWidth: 1) }
+            .dropIndicator == .inside(node) { Capsule(style: .circular).strokeBorder(theme.blueC, lineWidth: 1) }
         if navigator.dropIndicator == .before(node) { VStack { theme.blueC.frame(height: 2)
             Spacer(minLength: 0)
         } }
@@ -599,7 +873,7 @@ extension WritingDocument.Kind {
     }
 }
 
-private final class NavigatorMenuAction: NSObject {
+final class NavigatorMenuAction: NSObject {
     let action: () -> Void
     init(_ action: @escaping () -> Void) {
         self.action = action

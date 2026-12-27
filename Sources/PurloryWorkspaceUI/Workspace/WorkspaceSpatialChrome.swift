@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 
 struct WorkspaceSpatialChrome: View {
+    static let frameInset: CGFloat = 10
     @Bindable var session: ProjectSession
     @Bindable var model: SpatialWorkspaceController
     let theme: PurloryTheme
@@ -17,8 +18,5 @@ struct WorkspaceSpatialChrome: View {
                     }
                 }
             }
-            .opacity(model.whisperTyping ? 0 : 0.001)
-            .allowsHitTesting(!model.whisperTyping)
-            .animation(WorkspaceHTMLStyle.animation(WorkspaceHTMLStyle.quickDuration), value: model.whisperTyping)
     }
 }

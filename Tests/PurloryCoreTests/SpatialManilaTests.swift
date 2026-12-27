@@ -5,6 +5,116 @@ import AppKit
 import XCTest
 
 @MainActor final class SpatialManilaTests: XCTestCase {
+    func testTabPressThroughWindowSplitsDocumentWithoutMovingWindow() async throws {
+        let h = try await FramedWorkspaceHarness(width: 1200, reduceMotion: true)
+        defer { h.close() }
+        let a = try XCTUnwrap(h.fixture.session.selectedDocumentID)
+        let b = try XCTUnwrap(h.fixture.session.createDocument(title: "Second"))
+        await h.layout()
+        let model = try XCTUnwrap(h.requests.spatialWorkspace)
+        let canvas = try XCTUnwrap(model.canvas)
+        let host = try XCTUnwrap(canvas.hosts[.document(b)])
+        let tab = try XCTUnwrap(find("purlory.binder.tab.\(b.rawValue.uuidString)", in: host))
+        let start = tab.convert(CGPoint(x: tab.bounds.midX, y: tab.bounds.midY), to: nil)
+        let parent = try XCTUnwrap(h.host.superview)
+        let hit = try XCTUnwrap(h.host.hitTest(parent.convert(start, from: nil)))
+        XCTAssertTrue(hit === tab, "Header intercepted by \(hit)")
+        let initial = h.window.frame
+        XCTAssertFalse(h.window.isMovable)
+        let end = host.convert(CGPoint(x: host.bounds.maxX - 50, y: host.bounds.midY), to: nil)
+        func event(_ type: NSEvent.EventType, _ p: CGPoint) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.mouseEvent(with: type, location: p, modifierFlags: [],
+                                             timestamp: 1, windowNumber: h.window.windowNumber, context: nil,
+                                             eventNumber: 1, clickCount: 1, pressure: 1))
+        }
+        hit.mouseDown(with: try event(.leftMouseDown, start))
+        XCTAssertFalse(h.window.isMovable, "The transparent macOS title bar must not claim the drag")
+        hit.mouseDragged(with: try event(.leftMouseDragged, end))
+        hit.mouseUp(with: try event(.leftMouseUp, end))
+        await h.layout()
+        XCTAssertNil(h.window.lastDragEvent)
+        XCTAssertEqual(h.window.frame, initial)
+        XCTAssertFalse(h.window.isMovable)
+        XCTAssertEqual(model.layout.slot(containing: .document(a))?.tabs, [a])
+        XCTAssertEqual(model.layout.slot(containing: .document(b))?.tabs, [b])
+    }
+
+    func testStitchDocumentHeaderAndMenuPersistAcrossTabChanges() async throws {
+        let h = try await FramedWorkspaceHarness(width: 1280, reduceMotion: true, mode: .fiction)
+        defer { h.close() }
+        let model = try XCTUnwrap(h.requests.spatialWorkspace)
+        XCTAssertEqual(model.layout.columns.first?.width, 254)
+        XCTAssertEqual(h.completion.settings.editorFontSize, 17)
+        for i in 1 ... 2 {
+            if i == 2 { _ = h.fixture.session.createDocument(title: "Second") }
+            await h.layout()
+            let activeID = try XCTUnwrap(model.activeDocumentID)
+            XCTAssertNotNil(h.element("purlory.document.title"))
+            let host = try XCTUnwrap(model.canvas?.hosts[.document(activeID)])
+            let tab = try XCTUnwrap(find("purlory.binder.tab.\(activeID.rawValue.uuidString)", in: host))
+            let plus = try XCTUnwrap(find("purlory.binder.new", in: host))
+            let point = plus.convert(CGPoint(x: plus.bounds.midX, y: plus.bounds.midY), to: h.host.superview)
+            XCTAssertTrue(h.host.hitTest(point) === plus)
+            XCTAssertEqual(tab.frame.height, SpatialManilaTabBarView.pillHeight, accuracy: 0.5)
+            let editor = try await h.editor()
+            XCTAssertEqual(editor.proseLayout, .manuscript)
+            let paragraph = try XCTUnwrap(editor
+                .styleAttributes(for: .p, checked: false)[.paragraphStyle] as? NSParagraphStyle)
+            XCTAssertEqual(paragraph.firstLineHeadIndent, 0)
+            XCTAssertEqual(paragraph.paragraphSpacing, 0)
+        }
+    }
+
+    func testStitchMenuSeparatesTabsAndTitleEditsOnlyMetadata() async throws {
+        let h = try await FramedWorkspaceHarness(width: 1280, reduceMotion: true)
+        defer { h.close() }
+        let session = h.fixture.session
+        let first = try XCTUnwrap(session.selectedDocumentID)
+        let second = try XCTUnwrap(session.createDocument(title: "Second"))
+        session.updateSelectedDocumentBody("Body text")
+        await h.layout()
+        let model = try XCTUnwrap(h.requests.spatialWorkspace)
+        let host = try XCTUnwrap(model.canvas?.hosts[.document(second)])
+        let field = try XCTUnwrap(find("purlory.document.title", in: host) as? NSTextField)
+        XCTAssertEqual(field.stringValue, "Second")
+        field.selectText(nil)
+        let fieldEditor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+        fieldEditor.insertText("New title", replacementRange: NSRange(location: 0, length: 6))
+        h.window.makeFirstResponder(nil)
+        await h.layout()
+        XCTAssertEqual(session.selectedDocument?.title, "New title")
+        XCTAssertEqual(session.selectedDocument?.body, "Body text")
+        model.openBeside(second)
+        await h.layout()
+        XCTAssertEqual(model.layout.tiles.compactMap(\.documentID), [first, second])
+        let rightHost = try XCTUnwrap(model.canvas?.hosts[.document(second)])
+        let splitToggle = try XCTUnwrap(find("purlory.sheet.split-toggle", in: rightHost))
+        let closeSheet = try XCTUnwrap(find("purlory.sheet.close", in: rightHost))
+        XCTAssertFalse(splitToggle.isHidden)
+        XCTAssertFalse(closeSheet.isHidden)
+        let leftHost = try XCTUnwrap(model.canvas?.hosts[.document(first)])
+        XCTAssertTrue(find("purlory.sheet.split-toggle", in: leftHost)?.isHidden ?? true)
+        XCTAssertTrue(find("purlory.sheet.close", in: leftHost)?.isHidden ?? true)
+    }
+
+    func testOpenBesideNeedsADistinctTargetAndRestoresWindowPolicyOnDetach() async throws {
+        let h = try await FramedWorkspaceHarness(reduceMotion: true)
+        defer { h.close() }
+        let first = try XCTUnwrap(h.fixture.session.selectedDocumentID)
+        let second = try XCTUnwrap(h.fixture.session.createDocument(title: "Second"))
+        await h.layout()
+        let model = try XCTUnwrap(h.requests.spatialWorkspace)
+        XCTAssertTrue(model.close(.document(first)))
+        await h.layout()
+        model.openBeside(second)
+        XCTAssertEqual(model.layout.openDocuments, [second], "Do not silently choose another document")
+        model.openBeside(first)
+        XCTAssertEqual(model.layout.tiles.compactMap(\.documentID), [second, first])
+        XCTAssertFalse(h.window.isMovable)
+        h.window.contentView = nil
+        XCTAssertTrue(h.window.isMovable)
+    }
+
     func testSingleDocumentBreadcrumbProvidesNativeDragTarget() async throws {
         let h = try await FramedWorkspaceHarness(reduceMotion: true)
         defer { h.close() }
@@ -20,6 +130,8 @@ import XCTest
         XCTAssertEqual(button.documentID, id)
         XCTAssertFalse(button.mouseDownCanMoveWindow)
         XCTAssertGreaterThan(button.bounds.width, 0)
+        let point = button.convert(CGPoint(x: button.bounds.midX, y: button.bounds.midY), to: h.host.superview)
+        XCTAssertTrue(h.host.hitTest(point) === button)
     }
 
     func testTabSwitchRetainsEditorSelectionScrollAndUndo() async throws {
@@ -328,8 +440,7 @@ import XCTest
             XCTAssertGreaterThan(tab.visibleRect.width, 90)
             let plus = try XCTUnwrap(find("purlory.binder.new", in: bar))
             XCTAssertGreaterThan(plus.frame.minX, tab.frame.maxX)
-            let focus = try XCTUnwrap(find("purlory.binder.focus", in: bar))
-            XCTAssertTrue(bar.bounds.contains(focus.frame))
+            XCTAssertTrue(bar.bounds.contains(bar.convert(plus.frame, from: plus.superview)))
             let cgEvent = try XCTUnwrap(CGEvent(
                 mouseEventSource: nil,
                 mouseType: .otherMouseUp,

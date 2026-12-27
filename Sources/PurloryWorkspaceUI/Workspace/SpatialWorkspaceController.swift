@@ -71,6 +71,46 @@ struct WorkspaceEntityEvent: Equatable {
         }
     }
 
+    /// Stage 2 → Stage 3 of Stitch's 3-stage sidebar collapse:
+    /// typing while the full sidebar is collapsed auto-hides the 46pt mini rail.
+    private(set) var miniRailHiddenByWriting = false {
+        willSet {
+            guard miniRailHiddenByWriting != newValue else { return }
+            presentationWillChange.send()
+        }
+    }
+
+    private(set) var isActivelyTypingForEdgePeek = false {
+        willSet {
+            guard isActivelyTypingForEdgePeek != newValue else { return }
+            presentationWillChange.send()
+        }
+    }
+
+    @ObservationIgnored private var miniRailIdleTask: Task<Void, Never>?
+
+    var showsMiniRail: Bool {
+        !layout.contains(.navigator) && !miniRailHiddenByWriting && !focusDimming
+    }
+
+    var showsLeftEdgePeek: Bool {
+        !layout.contains(.navigator) && (miniRailHiddenByWriting || focusDimming) && !isActivelyTypingForEdgePeek
+    }
+
+    func revealMiniRail() {
+        miniRailIdleTask?.cancel()
+        miniRailIdleTask = nil
+        isActivelyTypingForEdgePeek = false
+        miniRailHiddenByWriting = false
+        whisperTyping = false
+    }
+
+    func noteWritingIdleForEdgePeek() {
+        miniRailIdleTask?.cancel()
+        miniRailIdleTask = nil
+        isActivelyTypingForEdgePeek = false
+    }
+
     var expandedItem: String? {
         willSet { presentationWillChange.send() }
     }
@@ -101,7 +141,6 @@ struct WorkspaceEntityEvent: Equatable {
     @ObservationIgnored weak var canvas: SpatialWorkspaceCanvasView?
     @ObservationIgnored weak var pouchController: WorkspacePouchController?
     @ObservationIgnored weak var pouchAnchor: NSView?
-    @ObservationIgnored var syncRailPanel: (() -> Void)?
     private(set) var pouchContentHeight: CGFloat = 0
     func setPouchContentHeight(_ height: CGFloat, for tile: WorkspaceTileID?) {
         guard height.isFinite, height > 0, abs(pouchContentHeight - ceil(height)) > 0.5 else { return }
@@ -177,6 +216,8 @@ struct WorkspaceEntityEvent: Equatable {
         }
     }
 
+    @ObservationIgnored weak var documentMenuBounds: NSView?
+    var inlineDocumentMenu: WritingDocumentID?
     private(set) var activeDocumentID: WritingDocumentID?
     private(set) var restoredPreference = false
     @ObservationIgnored private var whisperOrigin = CGPoint.zero
@@ -184,6 +225,16 @@ struct WorkspaceEntityEvent: Equatable {
         whisperOrigin = point
         if !whisperTyping { whisperTyping = true }
         if pouchSection != nil { pouchSection = nil }
+        if !layout.contains(.navigator) {
+            miniRailHiddenByWriting = true
+            isActivelyTypingForEdgePeek = true
+            miniRailIdleTask?.cancel()
+            miniRailIdleTask = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(1200))
+                guard !Task.isCancelled else { return }
+                self?.isActivelyTypingForEdgePeek = false
+            }
+        }
     }
 
     func notePointer(at point: CGPoint) {
@@ -276,6 +327,7 @@ struct WorkspaceEntityEvent: Equatable {
     func configure(project: WritingProject, selected: WritingDocumentID?, defaults: UserDefaults? = nil) {
         if let defaults { self.defaults = defaults }
         let previousDocument = projectID == project.id ? activeDocumentID : nil
+        if previousDocument != selected || projectID != project.id { inlineDocumentMenu = nil }
         activeDocumentID = selected
         let nextDocuments = project.documents.filter { !project.trashedDocumentIDs.contains($0.id) }.map(\.id)
         if nextDocuments != validDocuments { cancelDrag() }
@@ -323,6 +375,26 @@ struct WorkspaceEntityEvent: Equatable {
         }
         if normalized != layout { layout = normalized }
         persist()
+    }
+
+    /// Each document has one editor. Split a tab away from its siblings or place a closed document
+    /// next to the current one. Never pick an unopened manuscript on the user’s behalf.
+    func openBeside(_ id: WritingDocumentID) {
+        guard validDocuments.contains(id), let active = activeDocumentID, layout.contains(.document(active)),
+              !isDragging else { return }
+        inlineDocumentMenu = nil
+        let slot = layout.slot(containing: .document(id))
+        if id != active {
+            if slot == nil || slot?.tabs.contains(active) == true {
+                layout.move(.document(id), to: .after(.document(active)))
+            }
+        } else if let sibling = slot?.tabs.first(where: { $0 != id }) {
+            layout.move(.document(id), to: .after(.document(sibling)))
+        } else {
+            showToast("함께 볼 다른 문서를 문서 목록에서 선택하세요")
+            return
+        }
+        open(id)
     }
 
     func open(_ id: WritingDocumentID) {
@@ -391,6 +463,12 @@ struct WorkspaceEntityEvent: Equatable {
         }
         cancelDrag()
         layout.toggle(tile)
+        if tile == .navigator {
+            miniRailIdleTask?.cancel()
+            miniRailIdleTask = nil
+            isActivelyTypingForEdgePeek = false
+            miniRailHiddenByWriting = false
+        }
         if layout.contains(tile) { selectTile(tile)
             reveal(tile)
         } else if selectedTile == tile { selectTile(nil) }

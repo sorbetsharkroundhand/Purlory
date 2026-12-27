@@ -283,27 +283,83 @@ final class Phase1BThemesAndIconsTests: XCTestCase {
 
     // MARK: - SF Symbols Unification & SVG Retirement
 
-    func testAllWorkspaceIconIdentifiersResolveAsNativeSFSymbolsWithZeroSVGOverrides() throws {
-        XCTAssertFalse(WorkspaceIcons.usesCustomSVGOverrides)
-        XCTAssertFalse(WorkspaceIcons.canonicalSymbols.isEmpty)
+    private static let canonicalSymbols = [
+        "star",
+        "book",
+        "square.and.arrow.down",
+        "checklist",
+        "folder",
+        "folder.badge.plus",
+        "person",
+        "person.2",
+        "person.2.fill",
+        "arrow.triangle.branch",
+        "point.topleft.down.curvedto.point.bottomright.up",
+        "sparkles",
+        "magnifyingglass",
+        "circle.lefthalf.filled",
+        "rectangle.split.3x1",
+        "plus",
+        "minus",
+        "xmark",
+        "doc.text",
+        "doc.text.fill",
+        "doc.on.doc",
+        "doc.badge.arrow.up",
+        "doc.text.magnifyingglass",
+        "align.vertical.center",
+        "eye",
+        "text.quote",
+        "wand.and.stars",
+        "arrow.up.forward.square",
+        "chevron.up",
+        "chevron.down",
+        "line.3.horizontal",
+        "slider.horizontal.3",
+        "ellipsis",
+        "square.and.pencil",
+        "clock.arrow.circlepath",
+        "arrow.down.right.and.arrow.up.left",
+        "text.book.closed",
+        "checkmark.seal",
+        "command",
+        "text.magnifyingglass",
+        "gearshape",
+        "text.alignleft",
+        "text.bubble",
+        "pencil",
+        "map",
+        "arrow.up.arrow.down",
+        "square.grid.2x2",
+        "viewfinder",
+        "text.line.first.and.arrowtriangle.forward",
+        "bookmark",
+        "bookmark.fill",
+        "sun.max",
+        "moon",
+        "arrow.counterclockwise",
+        "book.closed",
+        "sidebar.right"
+    ]
 
-        for symbol in WorkspaceIcons.canonicalSymbols {
-            let resolvedName = WorkspaceIcons.resolvedSystemSymbolName(for: symbol)
-            XCTAssertNotNil(
-                NSImage(systemSymbolName: resolvedName, accessibilityDescription: nil),
-                "Workspace icon '\(symbol)' resolved to invalid SF Symbol '\(resolvedName)'"
-            )
-            let image = WorkspaceIcons.image(symbol, size: 14)
-            XCTAssertNotNil(image, "WorkspaceIcons.image failed for '\(symbol)'")
-            XCTAssertTrue(image?.isTemplate == true, "Workspace icon '\(symbol)' should be a template SF Symbol")
+    func testWorkspaceIconsOnlyAcceptNativeIdentifiers() {
+        for retired in ["grip-vertical", "file-symlink"] {
+            XCTAssertNil(WorkspaceIcons.image(retired))
         }
+    }
 
-        // Legacy Lucide identifiers fall back safely to valid SF Symbols without SVG files.
-        for legacy in ["grip-vertical", "file-symlink"] {
-            let resolved = WorkspaceIcons.resolvedSystemSymbolName(for: legacy)
-            XCTAssertNotEqual(resolved, legacy)
-            XCTAssertNotNil(NSImage(systemSymbolName: resolved, accessibilityDescription: nil))
-            XCTAssertNotNil(WorkspaceIcons.image(legacy, size: 14))
+    func testAllWorkspaceIconIdentifiersResolveAsNativeSFSymbolsWithZeroSVGOverrides() throws {
+        XCTAssertFalse(Self.canonicalSymbols.isEmpty)
+        for symbol in Self.canonicalSymbols {
+            XCTAssertNotNil(
+                NSImage(systemSymbolName: symbol, accessibilityDescription: nil),
+                "Invalid SF Symbol '\(symbol)'"
+            )
+            let image = try XCTUnwrap(WorkspaceIcons.image(symbol, size: 14))
+            XCTAssertTrue(image.isTemplate, "Workspace icon '\(symbol)' should be a template SF Symbol")
+            image.isTemplate = false
+            let next = try XCTUnwrap(WorkspaceIcons.image(symbol, size: 14))
+            XCTAssertTrue(next.isTemplate, "Changing one button should not change the cached template")
         }
 
         // Verify zero purlory-icon-*.svg files remain in the workspace UI source tree.

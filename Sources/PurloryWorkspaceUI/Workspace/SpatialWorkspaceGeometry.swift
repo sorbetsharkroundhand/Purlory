@@ -15,12 +15,14 @@ struct SpatialWorkspaceGeometry {
     var rowDividers: [CGRect] = []
     var contentSize: CGSize
 
-    init(layout: SpatialWorkspaceLayout, viewport: CGSize) {
-        let availableWidth = max(0, viewport.width.isFinite ? viewport.width : 0)
+    init(layout: SpatialWorkspaceLayout, viewport: CGSize, leadingReserve: CGFloat = 0) {
+        let reserve = max(0, leadingReserve.isFinite ? leadingReserve : 0)
+        let totalWidth = max(0, viewport.width.isFinite ? viewport.width : 0)
+        let availableWidth = max(0, totalWidth - reserve)
         let availableHeight = max(0, viewport.height.isFinite ? viewport.height : 0)
         if layout.isSingleManuscript, let tile = layout.tiles.first {
-            contentSize = CGSize(width: availableWidth, height: availableHeight)
-            let paper = CGRect(origin: .zero, size: contentSize)
+            contentSize = CGSize(width: totalWidth, height: availableHeight)
+            let paper = CGRect(x: reserve, y: 0, width: availableWidth, height: availableHeight)
             columns = [paper]
             tiles = [tile: paper]
             columnDividers = []
@@ -40,11 +42,11 @@ struct SpatialWorkspaceGeometry {
             return 95 / CGFloat(minimumWeight) + CGFloat(max(0, column.slots.count - 1)) * Self.rowGap
         }.max() ?? 0
         contentSize = CGSize(
-            width: max(availableWidth, requiredWidth),
+            width: max(totalWidth, reserve + requiredWidth),
             height: max(availableHeight, requiredHeight + Self.topInset + Self.bottomInset)
         )
         let height = max(0, contentSize.height - Self.topInset - Self.bottomInset)
-        var x = Self.inset
+        var x = reserve + Self.inset
         for (index, column) in layout.columns.enumerated() {
             var width = minimumWidths[index]
             if column.width == nil, flexible > 0 { width += excess / CGFloat(flexible) }

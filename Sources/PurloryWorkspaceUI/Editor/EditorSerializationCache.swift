@@ -16,8 +16,8 @@ struct EditorSerializationCache {
     var fastStart = 0
     var syncedLength = 0
     var dirtyRange: NSRange?
-    var pendingTracked = false
-    var pendingRemovedNewlines = 0
+    private var pendingTracked = false
+    private var pendingRemovedNewlines = 0
 
     var isClean: Bool {
         isValid && dirtyRange == nil && !isFastDirty

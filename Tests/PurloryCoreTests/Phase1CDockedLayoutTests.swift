@@ -197,29 +197,23 @@ final class Phase1CDockedLayoutTests: XCTestCase {
             in: activeHost
         ) as? SpatialManilaTabButton)
         let plusButton = try XCTUnwrap(find("purlory.binder.new", in: activeHost) as? NSButton)
-        let typewriterButton = try XCTUnwrap(find("purlory.binder.typewriter", in: activeHost) as? NSButton)
-        let focusButton = try XCTUnwrap(find("purlory.binder.focus", in: activeHost) as? NSButton)
 
-        // Docked tabs align flush with 0pt overlap (no manila folder shoulder offset or overlap).
+        // Docked pill tabs align flush with 0pt overlap inside the 28pt pill strip.
         XCTAssertEqual(firstTab.frame.minX, 0, accuracy: 0.01)
         XCTAssertEqual(secondTab.frame.minX, firstTab.frame.maxX, accuracy: 0.01)
-        XCTAssertEqual(firstTab.frame.height, tabBar.bounds.height, accuracy: 0.01)
-        XCTAssertEqual(secondTab.frame.height, tabBar.bounds.height, accuracy: 0.01)
+        XCTAssertEqual(firstTab.frame.height, SpatialManilaTabBarView.pillHeight, accuracy: 0.01)
+        XCTAssertEqual(secondTab.frame.height, SpatialManilaTabBarView.pillHeight, accuracy: 0.01)
 
         let baselineFrames = (
             tabBar.frame,
             firstTab.frame,
             secondTab.frame,
-            plusButton.frame,
-            typewriterButton.frame,
-            focusButton.frame
+            plusButton.frame
         )
         let baselineAlphas = (
             firstTab.alphaValue,
             secondTab.alphaValue,
-            plusButton.alphaValue,
-            typewriterButton.alphaValue,
-            focusButton.alphaValue
+            plusButton.alphaValue
         )
 
         // Typing and pointer wake must NOT cause tab dimming, alpha flicker, or layout jitter.
@@ -234,8 +228,6 @@ final class Phase1CDockedLayoutTests: XCTestCase {
         )
         XCTAssertEqual(secondTab.alphaValue, 1.0, accuracy: 0.001)
         XCTAssertEqual(plusButton.alphaValue, baselineAlphas.2, accuracy: 0.001)
-        XCTAssertEqual(typewriterButton.alphaValue, baselineAlphas.3, accuracy: 0.001)
-        XCTAssertEqual(focusButton.alphaValue, baselineAlphas.4, accuracy: 0.001)
         XCTAssertEqual(tabBar.frame, baselineFrames.0)
         XCTAssertEqual(firstTab.frame, baselineFrames.1)
         XCTAssertEqual(secondTab.frame, baselineFrames.2)
@@ -311,11 +303,11 @@ final class Phase1CDockedLayoutTests: XCTestCase {
         await h.layout()
         try await verifyFocusAndSelection("pouch dismiss")
 
-        // Toggle typewriter and focus dimming from the docked tab bar.
-        try XCTUnwrap(h.element("purlory.binder.typewriter") as? NSButton).performClick(nil)
+        // Toggle typewriter and focus dimming via model while keeping focus and selection intact.
+        h.requests.spatialWorkspace?.typewriter.toggle()
         await h.layout()
         try await verifyFocusAndSelection("typewriter toggle")
-        try XCTUnwrap(h.element("purlory.binder.focus") as? NSButton).performClick(nil)
+        h.requests.spatialWorkspace?.focusDimming.toggle()
         await h.layout()
         try await verifyFocusAndSelection("focus dimming toggle")
     }
@@ -333,21 +325,29 @@ final class Phase1CDockedLayoutTests: XCTestCase {
         let canvas = try XCTUnwrap(model.canvas)
         let id = try XCTUnwrap(h.fixture.session.selectedDocumentID)
 
-        // Switch to single-manuscript mode.
+        // Switch to Stage 2 collapsed mini-rail mode (56pt reserve for 46pt rail + 10pt gap).
         model.toggle(.navigator)
         await h.layout()
         XCTAssertTrue(model.layout.isSingleManuscript)
         let singleHost = try XCTUnwrap(canvas.hosts[.document(id)])
-        XCTAssertEqual(singleHost.frame.origin, .zero)
-        XCTAssertEqual(singleHost.frame.size, canvas.viewport)
+        XCTAssertEqual(singleHost.frame.minX, WorkspaceMiniRailView.totalReserve, accuracy: 0.5)
+        XCTAssertEqual(singleHost.frame.minY, 0, accuracy: 0.5)
+        XCTAssertEqual(
+            singleHost.frame.width,
+            canvas.viewport.width - WorkspaceMiniRailView.totalReserve,
+            accuracy: 0.5
+        )
+        XCTAssertEqual(singleHost.frame.height, canvas.viewport.height, accuracy: 0.5)
         XCTAssertEqual(singleHost.layer?.cornerRadius, 0)
 
-        // Enable typewriter mode and focus dimming.
+        // Enable typewriter mode and focus dimming (Stage 3: mini rail hides, full-bleed viewport).
         XCTAssertTrue(h.window.makeFirstResponder(editor))
         editor.setSelectedRange(NSRange(location: 0, length: 0))
         model.typewriter = true
         model.focusDimming = true
         await h.layout()
+        XCTAssertEqual(singleHost.frame.origin, .zero)
+        XCTAssertEqual(singleHost.frame.size, canvas.viewport)
 
         let scroll = try XCTUnwrap(editor.enclosingScrollView)
         XCTAssertEqual(scroll.contentInsets.top, scroll.bounds.height * 0.26, accuracy: 1)

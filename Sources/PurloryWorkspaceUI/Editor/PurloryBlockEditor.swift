@@ -10,6 +10,7 @@ import UniformTypeIdentifiers
 /// Presentation policy supplied by the workspace; storage stays independent of writing modes.
 public enum EditorProseLayout: Sendable {
     case spaced
+    case manuscript
     case continuous
 }
 
@@ -62,6 +63,8 @@ public struct PurloryBlockEditor: NSViewRepresentable {
     private let lineSpacing: CGFloat
     /// 본문 기본 글자 크기(pt) — 설정에서 조절(⌘+/⌘−).
     private let baseFontSize: CGFloat
+    private let documentTitle: String?
+    private let onRename: ((String) -> Void)?
     private let proseLayout: EditorProseLayout
     /// 현재 편집 중인 안정적인 문서 identity — runtime generation은 포함하지 않는다.
     private let documentIdentity: EditorDocumentIdentity
@@ -89,6 +92,8 @@ public struct PurloryBlockEditor: NSViewRepresentable {
         lineSpacing: CGFloat = CGFloat(CompletionSettings.defaultLineSpacing),
         baseFontSize: CGFloat = CGFloat(CompletionSettings.defaultFontSize),
         proseLayout: EditorProseLayout = .spaced,
+        documentTitle: String? = nil,
+        onRename: ((String) -> Void)? = nil,
         documentIdentity: EditorDocumentIdentity,
         positionStore: WritingPositionStore = .shared,
         isEditable: Bool = true,
@@ -108,6 +113,8 @@ public struct PurloryBlockEditor: NSViewRepresentable {
         self.theme = theme
         self.lineSpacing = lineSpacing
         self.baseFontSize = baseFontSize
+        self.documentTitle = documentTitle
+        self.onRename = onRename
         self.proseLayout = proseLayout
         self.documentIdentity = documentIdentity
         self.positionStore = positionStore
@@ -142,6 +149,9 @@ public struct PurloryBlockEditor: NSViewRepresentable {
         let textView = BlockTextView(frame: .zero, textContainer: container)
         if case .project = documentIdentity { textView.documentUndoManager = UndoManager()
             textView.editorialWorkspaceStyle = true
+            if documentTitle != nil {
+                layoutManager.delegate = textView
+            }
         }
         textView.automaticallyFocusOnAttachment = isActiveEditor
         textView.writingDocumentIdentity = documentIdentity
@@ -165,9 +175,9 @@ public struct PurloryBlockEditor: NSViewRepresentable {
         textView.isRichText = false
         textView.allowsUndo = true
         textView.drawsBackground = false
-        // Keep the first sentence clear of window chrome without changing the text origin logic.
+        // The metadata heading scrolls with the manuscript but never enters its text storage.
         textView.textContainerInset = textView.editorialWorkspaceStyle
-            ? NSSize(width: 48, height: 60) : NSSize(width: 56, height: 60)
+            ? NSSize(width: 48, height: documentTitle == nil ? 60 : 124) : NSSize(width: 56, height: 60)
         // Caret color follows the active theme (ink on default themes, accent on Claude).
         textView.insertionPointColor = theme.caret
         // 시스템 사각 선택 하이라이트는 끈다 — 선택 영역은 우리가 draw()에서
@@ -257,6 +267,19 @@ public struct PurloryBlockEditor: NSViewRepresentable {
         guard let textView = scrollView.documentView as? BlockTextView else { return }
         let activationChanged = context.coordinator.parent.isActiveEditor != isActiveEditor
         let documentChanged = documentIdentity != context.coordinator.loadedDocumentIdentity
+        if documentChanged || documentTitle == nil {
+            textView.headingField?.removeFromSuperview()
+            textView.headingField = nil
+        }
+        if let documentTitle, let onRename {
+            let field = textView.headingField ?? ManuscriptTitleField()
+            if textView.headingField == nil {
+                textView.headingField = field
+                textView.addSubview(field)
+                textView.needsLayout = true
+            }
+            field.configure(title: documentTitle, editable: isEditable, theme: theme, rename: onRename)
+        }
         textView
             .setAccessibilityIdentifier(isActiveEditor ? "purlory.editor" :
                 "purlory.editor.\(documentIdentity.documentID.rawValue.uuidString)")

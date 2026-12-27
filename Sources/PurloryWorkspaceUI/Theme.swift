@@ -157,9 +157,9 @@ public struct PurloryTheme: Equatable, @unchecked Sendable { // NSColor 불변 �
     private static let sageAccentLight = NSColor(hex: 0x2B5E42)
     private static let sageAccentDark = NSColor(hex: 0x8FBD9A)
 
-    /// Obsidian capsule rail tokens (DESIGN.md §2: Pearl #12151B, Obsidian #0C0F11; resting glyphs #E1E2E5).
+    /// The detached rail keeps a dark surface in both appearances.
     public var railSurface: NSColor {
-        NSColor(hex: isDark ? 0x0C0F11 : 0x12151B)
+        NSColor(hex: isDark ? 0x0C0F11 : 0x202329)
     }
 
     public var railSurfaceC: Color {
@@ -167,20 +167,14 @@ public struct PurloryTheme: Equatable, @unchecked Sendable { // NSColor 불변 �
     }
 
     public var railIconIdle: NSColor {
-        NSColor(hex: 0xE1E2E5)
+        NSColor(hex: isDark ? 0xE1E2E5 : 0xC8CBD1)
     }
 
-    public var railActiveBg: NSColor {
-        NSColor(hex: 0xF8F9FC)
-    }
-
-    public var railActiveInk: NSColor {
-        NSColor(hex: 0x191C1E)
-    }
-
-    /// Outer rounded 24pt Aluminum frame housing (DESIGN.md §2: Pearl #D8DADD / Obsidian #191C1E).
+    /// Stitch 03 places the dark writing surface above the surrounding frame.
     public var frameSurface: NSColor {
-        NSColor(hex: isDark ? 0x191C1E : 0xD8DADD)
+        if self == .light { return NSColor(hex: 0xE9EBEE) }
+        if self == .dark { return NSColor(hex: 0x151719) }
+        return cardSurface
     }
 
     public var frameSurfaceC: Color {
@@ -204,22 +198,27 @@ public struct PurloryTheme: Equatable, @unchecked Sendable { // NSColor 불변 �
         isDark ? NSColor.white.withAlphaComponent(0.10) : NSColor(hex: 0x12151B, alpha: 0.14)
     }
 
-    public var railRimC: Color {
-        Color(nsColor: railRim)
-    }
-
-    /// Obsidian uses a 6% white top edge; Pearl uses a hairline seam (DESIGN.md §2).
+    /// Keep the edge quiet on light paper.
     public var paperRim: NSColor {
-        isDark ? NSColor.white.withAlphaComponent(0.06) : NSColor(hex: 0xC6C6CB, alpha: 0.85)
+        isDark ? NSColor.white.withAlphaComponent(0.06) : NSColor(hex: 0xC6C6CB, alpha: 0.26)
     }
 
     public var paperRimC: Color {
         Color(nsColor: paperRim)
     }
 
-    /// Selected row surface & foreground (DESIGN.md §2: Pearl #DFEAF5/#193D5D, Obsidian #223B50/#D5EAFF).
+    /// Subtle wash and press tints matching the latest Stitch fullscreen shell tokens.
+    public var washSurface: NSColor {
+        isDark ? NSColor.white.withAlphaComponent(0.04) : NSColor(hex: 0x191C1E, alpha: 0.04)
+    }
+
+    public var pressSurface: NSColor {
+        isDark ? NSColor.white.withAlphaComponent(0.08) : NSColor(hex: 0x191C1E, alpha: 0.07)
+    }
+
+    /// Keep document selection quieter than action states.
     public var selectedRowBg: NSColor {
-        NSColor(hex: isDark ? 0x223B50 : 0xDFEAF5)
+        isDark ? NSColor(hex: 0x30353B) : selectedRowInk.withAlphaComponent(0.16)
     }
 
     public var selectedRowBgC: Color {
@@ -227,7 +226,7 @@ public struct PurloryTheme: Equatable, @unchecked Sendable { // NSColor 불변 �
     }
 
     public var selectedRowInk: NSColor {
-        NSColor(hex: isDark ? 0xD5EAFF : 0x193D5D)
+        NSColor(hex: isDark ? 0xA9CDEE : 0x305C84)
     }
 
     public var selectedRowInkC: Color {
@@ -261,7 +260,7 @@ public struct PurloryTheme: Equatable, @unchecked Sendable { // NSColor 불변 �
         pillBorder: NSColor(hex: 0x191C1E, alpha: 0.09),
         kbd: NSColor(hex: 0xECEEF1),
         codeBg: NSColor(hex: 0x191C1E, alpha: 0.045),
-        glassWin: NSColor(hex: 0xF8F9FC),
+        glassWin: NSColor(hex: 0xFAFBFC),
         toolbar: NSColor(hex: 0xC6C6CB, alpha: 1.0),
         sidebarTint: NSColor(hex: 0xD8DADD),
         statusbar: NSColor(hex: 0xECEEF1, alpha: 1.0),
@@ -301,7 +300,7 @@ public struct PurloryTheme: Equatable, @unchecked Sendable { // NSColor 불변 �
         pillBorder: NSColor(hex: 0xFFFFFF, alpha: 0.10),
         kbd: NSColor(hex: 0x282A2D),
         codeBg: NSColor(hex: 0xFFFFFF, alpha: 0.055),
-        glassWin: NSColor(hex: 0x111416),
+        glassWin: NSColor(hex: 0x1E2023),
         toolbar: NSColor(hex: 0x0C0F11, alpha: 1.0),
         sidebarTint: NSColor(hex: 0x191C1E),
         statusbar: NSColor(hex: 0x191C1E, alpha: 1.0),
@@ -1273,17 +1272,13 @@ public enum PurloryRadius {
     public static let sm: CGFloat = 7
     /// 행·카드 기본 (9–10).
     public static let md: CGFloat = 10
-    /// 원고지 베이·내부 패널 (Stitch 14px).
-    public static let paper: CGFloat = 14
+    /// 원고지 시트·내부 패널 (Stitch fullscreen-shell 24px superellipse).
+    public static let paper: CGFloat = 24
+    /// 최소화 아이콘 미니 레일 (Stitch 18px superellipse).
+    public static let miniRail: CGFloat = 18
     /// 패널·팝오버 (Stitch 18px).
     public static let lg: CGFloat = 18
-    /// 레일 선택 키 (DESIGN.md §4: 20 - 4 = 16pt).
-    public static let railSelectedKey: CGFloat = 16
-    /// 외곽 프레임 (DESIGN.md §4: 24pt).
     public static let frame: CGFloat = 24
-    /// 레일 외곽 캡슐 (DESIGN.md §4: 26pt).
-    public static let rail: CGFloat = 26
-    /// 모달 시트 (DESIGN.md §4: 26pt).
     public static let sheet: CGFloat = 26
     /// 버튼·액션 pill.
     public static let pill: CGFloat = 999

@@ -390,8 +390,13 @@ struct EditorPane: View {
                     theme: theme,
                     lineSpacing: CGFloat(settings.effectiveLineSpacing),
                     baseFontSize: CGFloat(settings.editorFontSize),
-                    proseLayout: projectSession.projectPresentation?.mode == .fiction
-                        && displayedDocument?.kind == .manuscript ? .continuous : .spaced,
+                    proseLayout: proseLayout,
+                    documentTitle: showsChrome ? nil : displayedDocument?.title,
+                    onRename: { [weak projectSession, epoch = projectSession.activationEpoch] title in
+                        guard case .project(let key) = identity, let projectSession,
+                              projectSession.activationEpoch == epoch else { return }
+                        projectSession.renameDocument(key, to: title)
+                    },
                     documentIdentity: identity,
                     positionStore: positionStore,
                     isEditable: projectSession.phase == .ready && !projectSession.isTransitioning,
@@ -512,6 +517,12 @@ struct EditorPane: View {
                   projectSession.projectPresentation?.id == projectID else { return nil }
             return projectSession.document(id)?.source
         }
+    }
+
+    private var proseLayout: EditorProseLayout {
+        guard displayedDocument?.kind == .manuscript else { return .spaced }
+        if !showsChrome { return .manuscript }
+        return projectSession.projectPresentation?.mode == .fiction ? .continuous : .spaced
     }
 
     private var displayedDocument: WritingDocument? {

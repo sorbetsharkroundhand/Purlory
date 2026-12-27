@@ -8,14 +8,20 @@ import SwiftUI
 /// All animations honor `accessibilityDisplayShouldReduceMotion`.
 enum WorkspaceHTMLStyle {
     static let quickDuration: Double = 0.12
-    static let pressDownDuration: Double = 0.12
-    static let pressReturnDuration: Double = 0.12
+    static let pressDownDuration: Double = 0.08
+    static let pressReturnDuration: Double = 0.16
+    static let pillTabDuration: Double = 0.14
     static let inkInDuration: Double = 0.12
-    static let toolInDuration: Double = 0.18
+    static let toolInDuration: Double = 0.26
     static let surfaceInDuration: Double = 0.18
     static let appearDuration: Double = 0.18
-    static let paletteInDuration: Double = 0.18
+    static let paletteInDuration: Double = 0.20
+    static let miniRailDuration: Double = 0.22
+    static let sidebarDuration: Double = 0.24
+    static let sidebarTranslateDuration: Double = 0.26
     static let railSelectionDuration: Double = 0.16
+    static let themeIconRotateDuration: Double = 0.68
+    static let themeButtonPulseDuration: Double = 0.52
     static let pressScale: CGFloat = 0.97
 
     /// Invert the CSS cubic-bezier X component, then evaluate Y.
@@ -44,10 +50,6 @@ enum WorkspaceHTMLStyle {
             1,
             duration: duration
         )
-    }
-
-    static func linearAnimation(_ duration: Double) -> Animation? {
-        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : .linear(duration: duration)
     }
 
     static func animate(_ duration: Double, changes: () -> Void, completion: (@MainActor @Sendable () -> Void)? = nil) {
@@ -92,21 +94,70 @@ enum WorkspaceHTMLStyle {
         layer.add(group, forKey: "stitch.tool-in")
     }
 
-    /// Stitch `@keyframes surface-in { from { opacity: 0; translate: 0 5px } }` (180ms --ease).
-    static func animateSurfaceIn(_ layer: CALayer?, fromOffsetY: CGFloat = 5) {
-        guard let layer, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
-        let opacity = CABasicAnimation(keyPath: "opacity")
-        opacity.fromValue = 0
-        opacity.toValue = 1
-        let slide = CABasicAnimation(keyPath: "transform.translation.y")
-        slide.fromValue = fromOffsetY
-        slide.toValue = 0
-        let group = CAAnimationGroup()
-        group.animations = [opacity, slide]
-        group.duration = surfaceInDuration
-        group.timingFunction = calm
-        group.fillMode = .backwards
-        layer.add(group, forKey: "stitch.surface-in")
+    /// Centered `CATransform3D` scale around a layer's own bounds midpoint (safe for AppKit non-centered anchors).
+    static func centeredScaleTransform(scale: CGFloat, bounds: CGRect) -> CATransform3D {
+        guard scale != 1, bounds.width > 0, bounds.height > 0 else { return CATransform3DIdentity }
+        let cx = bounds.midX
+        let cy = bounds.midY
+        var t = CATransform3DMakeTranslation(cx, cy, 0)
+        t = CATransform3DScale(t, scale, scale, 1)
+        t = CATransform3DTranslate(t, -cx, -cy, 0)
+        return t
+    }
+
+    /// Centered `CATransform3D` rotation around a layer's own bounds midpoint.
+    static func centeredRotationTransform(radians: CGFloat, bounds: CGRect) -> CATransform3D {
+        guard radians != 0, bounds.width > 0, bounds.height > 0 else { return CATransform3DIdentity }
+        let cx = bounds.midX
+        let cy = bounds.midY
+        var t = CATransform3DMakeTranslation(cx, cy, 0)
+        t = CATransform3DRotate(t, radians, 0, 0, 1)
+        t = CATransform3DTranslate(t, -cx, -cy, 0)
+        return t
+    }
+
+    /// Stitch `:active { scale: .97 }` (`80ms ease-out` down, `160ms var(--ease)` return).
+    static func applyPressScale(_ layer: CALayer?, pressed: Bool, bounds: CGRect, reduceMotion: Bool = false) {
+        guard let layer else { return }
+        let motionReduced = reduceMotion || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let target = (!motionReduced && pressed)
+            ? centeredScaleTransform(scale: pressScale, bounds: bounds)
+            : CATransform3DIdentity
+        if motionReduced {
+            layer.removeAnimation(forKey: "stitch.press-scale")
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            layer.transform = target
+            CATransaction.commit()
+            return
+        }
+        let anim = CABasicAnimation(keyPath: "transform")
+        anim.fromValue = layer.presentation()?.transform ?? layer.transform
+        anim.toValue = target
+        anim.duration = pressed ? pressDownDuration : pressReturnDuration
+        anim.timingFunction = pressed ? CAMediaTimingFunction(name: .easeOut) : calm
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.transform = target
+        CATransaction.commit()
+        layer.add(anim, forKey: "stitch.press-scale")
+    }
+
+    /// Stitch `#theme-toggle-btn.is-rippling`: `@keyframes purlory-btn-pulse`
+    /// `0%{scale(1)} 32%{scale(.88)} 68%{scale(1.06)} 100%{scale(1)}` over `520ms var(--ease)`.
+    static func animateThemeButtonPulse(_ layer: CALayer?, bounds: CGRect, reduceMotion: Bool = false) {
+        guard let layer, !reduceMotion, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        let keyframe = CAKeyframeAnimation(keyPath: "transform")
+        keyframe.values = [
+            CATransform3DIdentity,
+            centeredScaleTransform(scale: 0.88, bounds: bounds),
+            centeredScaleTransform(scale: 1.06, bounds: bounds),
+            CATransform3DIdentity
+        ].map(NSValue.init(caTransform3D:))
+        keyframe.keyTimes = [0, 0.32, 0.68, 1.0]
+        keyframe.duration = themeButtonPulseDuration
+        keyframe.timingFunction = calm
+        layer.add(keyframe, forKey: "stitch.theme-pulse")
     }
 
     /// Stitch `@keyframes ink-in { from { opacity: 0 } }` (120ms linear).
@@ -240,15 +291,7 @@ class WorkspaceHTMLButton: NSButton {
 
     override func highlight(_ flag: Bool) {
         super.highlight(flag)
-        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            let scale: CGFloat = flag ? WorkspaceHTMLStyle.pressScale : 1.0
-            let anim = CABasicAnimation(keyPath: "transform.scale")
-            anim.toValue = scale
-            anim.duration = flag ? WorkspaceHTMLStyle.pressDownDuration : WorkspaceHTMLStyle.pressReturnDuration
-            anim.timingFunction = WorkspaceHTMLStyle.calm
-            layer?.add(anim, forKey: "stitch.press")
-            layer?.transform = CATransform3DMakeScale(scale, scale, 1)
-        }
+        WorkspaceHTMLStyle.applyPressScale(layer, pressed: flag && isEnabled, bounds: bounds)
         refresh()
     }
 
@@ -261,37 +304,6 @@ class WorkspaceHTMLButton: NSButton {
         layer?.backgroundColor = fill.cgColor
         contentTintColor = selected ? theme.blue : (hovered ? theme.ink : theme.workspaceMuted)
         needsDisplay = true
-    }
-}
-
-struct WorkspaceTextAction: NSViewRepresentable {
-    let title: String
-    var symbol: String?
-    let identifier: String
-    let theme: PurloryTheme
-    var chip = true
-    let action: () -> Void
-    func makeCoordinator() -> WorkspaceActionButton.Coordinator {
-        .init(action: action)
-    }
-
-    func makeNSView(context: Context) -> WorkspaceHTMLButton {
-        let button = WorkspaceHTMLButton(frame: .zero)
-        button.target = context.coordinator
-        button.action = #selector(WorkspaceActionButton.Coordinator.invokeAction)
-        return button
-    }
-
-    func updateNSView(_ button: WorkspaceHTMLButton, context: Context) {
-        context.coordinator.action = action
-        button.title = title
-        button.font = PurloryFonts.ui(10.5, weight: .medium)
-        button.image = symbol.flatMap { WorkspaceIcons.image($0, size: 12) }
-        button.theme = theme
-        button.chip = chip
-        button.refresh()
-        button.setAccessibilityIdentifier(identifier)
-        button.setAccessibilityLabel(title)
     }
 }
 

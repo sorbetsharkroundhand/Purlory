@@ -40,7 +40,7 @@ final class WorkspaceCraftPolishTests: XCTestCase {
     }
 
     func testHeaderAndTabBarShareUnifiedHeightAndCenteredControls() throws {
-        XCTAssertEqual(SpatialManilaTabBarView.height, 32)
+        XCTAssertEqual(SpatialManilaTabBarView.height, 46)
         XCTAssertEqual(SpatialTileHeaderView.height, 32)
         let bar = SpatialManilaTabBarView(frame: CGRect(x: 0, y: 0, width: 740, height: SpatialManilaTabBarView.height))
         let doc = WritingDocument(id: WritingDocumentID(), title: "Chapter 1", body: "", kind: .manuscript)
@@ -51,7 +51,8 @@ final class WorkspaceCraftPolishTests: XCTestCase {
             quiet: false,
             typewriter: false,
             focus: false,
-            canCreate: true,
+            canCreate: false,
+            showsSplitActions: true,
             activate: { _ in },
             close: { _ in },
             create: {},
@@ -59,9 +60,10 @@ final class WorkspaceCraftPolishTests: XCTestCase {
             toggleFocus: {}
         )
         bar.layoutSubtreeIfNeeded()
-        for identifier in ["purlory.binder.typewriter", "purlory.binder.focus"] {
+        for identifier in ["purlory.sheet.split-toggle", "purlory.sheet.close"] {
             let button = try XCTUnwrap(find(identifier, in: bar))
-            XCTAssertEqual(button.frame.minY, bar.bounds.height - button.frame.maxY, accuracy: 0.5)
+            XCTAssertEqual(button.frame.minY, SpatialManilaTabBarView.topPadding, accuracy: 0.5)
+            XCTAssertEqual(button.frame.height, SpatialManilaTabBarView.pillHeight, accuracy: 0.5)
         }
     }
 
@@ -106,12 +108,13 @@ final class WorkspaceCraftPolishTests: XCTestCase {
 
     func testDarkSurfacesMaintainThreeStepElevationAndReadableChromeTokens() {
         let dark = PurloryTheme.dark
-        // Finalized DESIGN.md Obsidian dark tokens: desk #0C0F11 < paper #111416 < frame/card #191C1E.
+        XCTAssertEqual(dark.frameSurface.hexValue, 0x151719)
         XCTAssertEqual(dark.workspaceSurface.hexValue, 0x0C0F11)
-        XCTAssertEqual(dark.editorSurface.hexValue, 0x111416)
+        XCTAssertEqual(dark.editorSurface.hexValue, 0x1E2023)
         XCTAssertEqual(dark.cardSurface.hexValue, 0x191C1E)
-        XCTAssertLessThan(dark.workspaceSurface.relativeLuminance, dark.editorSurface.relativeLuminance)
-        XCTAssertLessThan(dark.editorSurface.relativeLuminance, dark.cardSurface.relativeLuminance)
+        XCTAssertLessThan(dark.workspaceSurface.relativeLuminance, dark.frameSurface.relativeLuminance)
+        XCTAssertLessThan(dark.frameSurface.relativeLuminance, dark.cardSurface.relativeLuminance)
+        XCTAssertLessThan(dark.cardSurface.relativeLuminance, dark.editorSurface.relativeLuminance)
 
         for theme in [PurloryTheme.light, .dark] {
             XCTAssertGreaterThanOrEqual(theme.footerInk.contrastRatio(against: theme.editorSurface), 4.5)

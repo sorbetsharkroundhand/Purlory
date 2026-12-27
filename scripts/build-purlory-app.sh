@@ -78,9 +78,32 @@ if [ -n "${PURLORY_GITHUB_OAUTH_CLIENT_ID:-}" ]; then
     plutil -insert PurloryGitHubOAuthClientID -string "$PURLORY_GITHUB_OAUTH_CLIENT_ID" "$APP/Contents/Info.plist"
 fi
 
-# 로컬 실행용 애드혹 서명 — `open` 실행과 TCC 권한 대화의 엉킴을 줄인다.
-# --deep 필요: Contents/MacOS/mlx.metallib은 무서명 코드 객체라 번들 단독
-# 서명이 거절된다 (서브컴포넌트 먼저 서명).
-codesign --force --deep -s - "$APP" >/dev/null 2>&1 || echo "⚠ 애드혹 서명 실패 — 직접 실행에는 지장 없음" >&2
+# 로컬 실행용 코드 서명 — 고정 인증서(Apple Development / Developer ID / Purlory Local Dev)가
+# 있으면 우선 사용해 재빌드 후에도 로그인 키체인 허용이 유지되게 하고, 없을 때만 애드혹(`-`) fallback.
+# --deep 필요: Contents/MacOS/mlx.metallib은 무서명 코드 객체라 번들 단독 서명이 거절된다.
+resolve_codesign_identity() {
+    if [ -n "${PURLORY_CODESIGN_IDENTITY:-}" ]; then
+        printf '%s\n' "$PURLORY_CODESIGN_IDENTITY"
+        return 0
+    fi
+    IDENTITIES=$(security find-identity -v -p codesigning 2>/dev/null || true)
+    for PATTERN in "Apple Development:" "Developer ID Application:" "Purlory Local Dev"; do
+        MATCH=$(printf '%s\n' "$IDENTITIES" | sed -n 's/^[[:space:]]*[0-9]*)[[:space:]]*[A-F0-9]*[[:space:]]*"\([^"]*\)".*/\1/p' | grep -F "$PATTERN" | head -n 1 || true)
+        if [ -n "$MATCH" ]; then
+            printf '%s\n' "$MATCH"
+            return 0
+        fi
+    done
+    printf '%s\n' "-"
+}
+
+SIGN_IDENTITY=$(resolve_codesign_identity)
+if [ "$SIGN_IDENTITY" = "-" ]; then
+    codesign --force --deep -s - "$APP" >/dev/null 2>&1 || echo "⚠ 애드혹 서명 실패 — 직접 실행에는 지장 없음" >&2
+    echo "ℹ 코드 서명 인증서가 없어 애드혹(-) 서명을 사용했습니다."
+else
+    codesign --force --deep -s "$SIGN_IDENTITY" "$APP"
+    echo "✓ 코드 서명: $SIGN_IDENTITY"
+fi
 
 echo "✓ $APP"

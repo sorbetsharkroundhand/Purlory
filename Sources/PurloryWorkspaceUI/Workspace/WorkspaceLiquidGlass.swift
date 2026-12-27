@@ -9,6 +9,10 @@ struct WorkspaceDockedBackdrop: NSViewRepresentable {
     var topSurface: NSColor?
     var bottomSurface: NSColor?
     var trafficLightLeadingInset: CGFloat?
+    var trafficLightCenterFromTop: CGFloat = 24
+    var trafficLightSpacing: CGFloat = 20
+    var trafficLightsVisible: Bool = true
+    var reduceMotion: Bool = false
 
     func makeNSView(context: Context) -> Surface {
         Surface()
@@ -19,7 +23,11 @@ struct WorkspaceDockedBackdrop: NSViewRepresentable {
             surface: surface,
             topSurface: topSurface,
             bottomSurface: bottomSurface,
-            trafficLightLeadingInset: trafficLightLeadingInset
+            trafficLightLeadingInset: trafficLightLeadingInset,
+            trafficLightCenterFromTop: trafficLightCenterFromTop,
+            trafficLightSpacing: trafficLightSpacing,
+            trafficLightsVisible: trafficLightsVisible,
+            reduceMotion: reduceMotion
         )
     }
 
@@ -27,6 +35,12 @@ struct WorkspaceDockedBackdrop: NSViewRepresentable {
         private var surfaceColor: NSColor = PurloryTheme.light.workspaceSurface
         private var gradientLayer: CAGradientLayer?
         private var trafficLightLeadingInset: CGFloat?
+        private var trafficLightCenterFromTop: CGFloat = 24
+        private var trafficLightSpacing: CGFloat = 20
+        private var trafficLightsVisible = true
+        private var reduceMotion = false
+        private var hasPositionedTrafficLights = false
+        private var trafficLightAnimationGeneration: UInt64 = 0
         private weak var observedWindow: NSWindow?
         override var isFlipped: Bool {
             true
@@ -44,18 +58,30 @@ struct WorkspaceDockedBackdrop: NSViewRepresentable {
         }
 
         @objc private func handleWindowDidResize() {
-            repositionTrafficLights()
+            repositionTrafficLights(animated: false)
         }
 
         func configure(
             surface: NSColor,
             topSurface: NSColor?,
             bottomSurface: NSColor?,
-            trafficLightLeadingInset: CGFloat?
+            trafficLightLeadingInset: CGFloat?,
+            trafficLightCenterFromTop: CGFloat,
+            trafficLightSpacing: CGFloat = 20,
+            trafficLightsVisible: Bool = true,
+            reduceMotion: Bool = false
         ) {
             let isClear = surface.alphaComponent == 0 && topSurface == nil && bottomSurface == nil
             surfaceColor = isClear ? .clear : (bottomSurface ?? surface).withAlphaComponent(1)
+            let trafficLightTargetChanged = self.trafficLightLeadingInset != trafficLightLeadingInset
+                || abs(self.trafficLightCenterFromTop - trafficLightCenterFromTop) > 0.5
+                || abs(self.trafficLightSpacing - trafficLightSpacing) > 0.5
+                || self.trafficLightsVisible != trafficLightsVisible
             self.trafficLightLeadingInset = trafficLightLeadingInset
+            self.trafficLightCenterFromTop = trafficLightCenterFromTop
+            self.trafficLightSpacing = trafficLightSpacing
+            self.trafficLightsVisible = trafficLightsVisible
+            self.reduceMotion = reduceMotion
             if let top = topSurface?.withAlphaComponent(1),
                let bottom = bottomSurface?.withAlphaComponent(1) {
                 let gradient = gradientLayer ?? {
@@ -77,7 +103,7 @@ struct WorkspaceDockedBackdrop: NSViewRepresentable {
                 gradientLayer = nil
                 layer?.backgroundColor = surfaceColor.cgColor
             }
-            applyWindowChrome()
+            applyWindowChrome(animateTrafficLights: hasPositionedTrafficLights && trafficLightTargetChanged)
         }
 
         override func layout() {
@@ -88,19 +114,19 @@ struct WorkspaceDockedBackdrop: NSViewRepresentable {
                 gradientLayer.frame = bounds
                 CATransaction.commit()
             }
-            repositionTrafficLights()
+            repositionTrafficLights(animated: false)
         }
 
-        private func applyWindowChrome() {
+        private func applyWindowChrome(animateTrafficLights: Bool = false) {
             let transparent = surfaceColor.alphaComponent == 0
             window?.isOpaque = !transparent
             window?.hasShadow = !transparent
             window?.backgroundColor = surfaceColor
             window?.titlebarAppearsTransparent = true
-            repositionTrafficLights()
+            repositionTrafficLights(animated: animateTrafficLights)
         }
 
-        private func repositionTrafficLights() {
+        private func repositionTrafficLights(animated: Bool) {
             guard let window,
                   let leading = trafficLightLeadingInset,
                   window.styleMask.contains(.titled),
@@ -109,8 +135,8 @@ struct WorkspaceDockedBackdrop: NSViewRepresentable {
                   let mini = window.standardWindowButton(.miniaturizeButton),
                   let zoom = window.standardWindowButton(.zoomButton),
                   let titlebarView = close.superview else { return }
-            let desiredTitlebarHeight: CGFloat = 42
-            if let container = titlebarView.superview, container.frame.height < desiredTitlebarHeight {
+            let desiredTitlebarHeight = max(44, trafficLightCenterFromTop + 18)
+            if let container = titlebarView.superview, abs(container.frame.height - desiredTitlebarHeight) > 0.5 {
                 let topY = window.frame.height
                 var containerFrame = container.frame
                 containerFrame.size.height = desiredTitlebarHeight
@@ -121,19 +147,68 @@ struct WorkspaceDockedBackdrop: NSViewRepresentable {
                 titlebarFrame.origin.y = 0
                 titlebarView.frame = titlebarFrame
             }
-            let spacing: CGFloat = 20
+            let spacing = trafficLightSpacing
             let buttons = [close, mini, zoom]
-            // Center horizontally opposite the sidebar collapse chevron (`frame pad 10 + row half 14 = 24pt`).
-            let targetCenterFromTop: CGFloat = 24
             let targetY = titlebarView.isFlipped
-                ? max(4, targetCenterFromTop - close.frame.height * 0.5)
-                : max(4, titlebarView.bounds.height - targetCenterFromTop - close.frame.height * 0.5)
-            for (index, button) in buttons.enumerated() {
-                let targetX = leading + CGFloat(index) * spacing
-                if abs(button.frame.origin.x - targetX) > 0.5 || abs(button.frame.origin.y - targetY) > 0.5 {
-                    button.setFrameOrigin(NSPoint(x: targetX, y: targetY))
+                ? max(4, trafficLightCenterFromTop - close.frame.height * 0.5)
+                : max(4, titlebarView.bounds.height - trafficLightCenterFromTop - close.frame.height * 0.5)
+            // Exact Stitch `#binder-sidebar` rule: traffic lights belong inside the sidebar header,
+            // sliding -12pt left (260ms var(--ease)) and fading out (180ms var(--ease)) when collapsed.
+            let visible = trafficLightsVisible
+            let xOffset: CGFloat = visible ? 0 : -12
+            let shouldAnimate = animated
+                && !reduceMotion
+                && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            trafficLightAnimationGeneration &+= 1
+            let generation = trafficLightAnimationGeneration
+
+            if shouldAnimate {
+                if visible {
+                    for (index, button) in buttons.enumerated() where button.isHidden {
+                        button.isHidden = false
+                        button.alphaValue = 0
+                        button.setFrameOrigin(NSPoint(x: leading - 12 + CGFloat(index) * spacing, y: targetY))
+                    }
+                }
+                NSAnimationContext.runAnimationGroup { context in
+                    context.duration = visible ? WorkspaceHTMLStyle.sidebarDuration : WorkspaceHTMLStyle
+                        .sidebarTranslateDuration
+                    context.timingFunction = WorkspaceHTMLStyle.calm
+                    for (index, button) in buttons.enumerated() {
+                        let targetX = leading + xOffset + CGFloat(index) * spacing
+                        if abs(button.frame.origin.x - targetX) > 0.5 || abs(button.frame.origin.y - targetY) > 0.5 {
+                            button.animator().setFrameOrigin(NSPoint(x: targetX, y: targetY))
+                        }
+                    }
+                }
+                NSAnimationContext.runAnimationGroup { context in
+                    context.duration = WorkspaceHTMLStyle.surfaceInDuration
+                    context.timingFunction = WorkspaceHTMLStyle.calm
+                    for button in buttons {
+                        button.animator().alphaValue = visible ? 1 : 0
+                    }
+                } completionHandler: { [weak self] in
+                    MainActor.assumeIsolated {
+                        guard let self, self.trafficLightAnimationGeneration == generation,
+                              !self.trafficLightsVisible else {
+                            return
+                        }
+                        for button in buttons {
+                            button.isHidden = true
+                        }
+                    }
+                }
+            } else {
+                for (index, button) in buttons.enumerated() {
+                    let targetX = leading + xOffset + CGFloat(index) * spacing
+                    button.isHidden = !visible
+                    button.alphaValue = visible ? 1 : 0
+                    if abs(button.frame.origin.x - targetX) > 0.5 || abs(button.frame.origin.y - targetY) > 0.5 {
+                        button.setFrameOrigin(NSPoint(x: targetX, y: targetY))
+                    }
                 }
             }
+            hasPositionedTrafficLights = true
         }
 
         override func viewDidMoveToWindow() {

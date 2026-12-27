@@ -124,6 +124,58 @@ import XCTest
         XCTAssertEqual(host.frame, original)
     }
 
+    func testSidebarCollapseGlidesSmoothlyAcrossMiniRailViewportSteps() async throws {
+        let h = try await FramedWorkspaceHarness(width: 1440, reduceMotion: false, mode: .fiction)
+        defer { h.close() }
+        h.window.makeKeyAndOrderFront(nil)
+        let model = try XCTUnwrap(h.requests.spatialWorkspace)
+        let canvas = try XCTUnwrap(model.canvas)
+        let id = try XCTUnwrap(h.fixture.session.selectedDocumentID)
+        let editor = try await h.editor()
+        let docHost = try XCTUnwrap(canvas.hosts[.document(id)])
+        let navHost = try XCTUnwrap(canvas.hosts[.navigator])
+        let expandedNavWidth = navHost.frame.width
+        let expandedDocMinX = docHost.frame.minX
+        XCTAssertGreaterThan(expandedNavWidth, 200)
+        XCTAssertGreaterThan(expandedDocMinX, 200)
+
+        var time = 0.0
+        canvas.frameAnimationTime = { time }
+        model.toggle(.navigator)
+        await h.layout()
+
+        // Mid-flight at 60ms: sidebar narrows smoothly, paper glides smoothly, and editor defers text re-wrap.
+        time = 0.06
+        canvas.stepFrames()
+        let midNavWidth = navHost.frame.width
+        let midDocMinX = docHost.frame.minX
+        XCTAssertTrue(
+            editor.isLiveReflowAnimating,
+            "Editor must defer 230k-char line re-wrapping while reflow animates"
+        )
+        XCTAssertFalse(navHost.isHidden, "Sidebar must glide closed over 240ms instead of vanishing on frame 1")
+        XCTAssertGreaterThan(midNavWidth, 0.5)
+        XCTAssertLessThan(midNavWidth, expandedNavWidth)
+        XCTAssertGreaterThan(midDocMinX, WorkspaceMiniRailView.totalReserve + 1)
+        XCTAssertLessThan(midDocMinX, expandedDocMinX)
+
+        // Simulate viewport step mid-animation: must NOT abort the transition.
+        canvas.viewport = CGSize(width: canvas.viewport.width - 24, height: canvas.viewport.height)
+        canvas.layoutTiles()
+        XCTAssertFalse(navHost.isHidden, "Viewport step must not kill in-flight sidebar collapse")
+        XCTAssertGreaterThan(docHost.frame.minX, WorkspaceMiniRailView.totalReserve + 1,
+                             "Viewport step must not snap paper sheet to destination")
+
+        // After Stitch 260ms sidebar translate duration: sidebar hidden, mini-rail at 56pt reserve, reflow flag
+        // cleared.
+        time = 0.30
+        canvas.stepFrames()
+        XCTAssertTrue(navHost.isHidden)
+        XCTAssertFalse(editor.isLiveReflowAnimating, "Editor must commit final text container width once glide settles")
+        XCTAssertEqual(docHost.frame, canvas.geometry.tiles[.document(id)])
+        XCTAssertEqual(docHost.frame.minX, WorkspaceMiniRailView.totalReserve, accuracy: 0.5)
+    }
+
     func testEnablingReducedMotionFinishesAnActiveReflow() async throws {
         let h = try await FramedWorkspaceHarness(width: 1440, reduceMotion: false)
         defer { h.close() }

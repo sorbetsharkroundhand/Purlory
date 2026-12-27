@@ -85,8 +85,6 @@ struct WorkspaceLayoutState {
     }
 
     static let toolWidth: CGFloat = 340
-    static let bottomToolMaxHeight: CGFloat = 320
-    static let floatingToolMaxHeight: CGFloat = 520
 
     static func toolbarDensity(forEditorWidth width: CGFloat) -> WorkspaceToolbarDensity {
         width < 840 ? .compact : .standard

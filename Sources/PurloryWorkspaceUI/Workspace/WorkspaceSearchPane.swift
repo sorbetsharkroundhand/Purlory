@@ -432,7 +432,7 @@ struct WorkspaceSearchPane: View {
                         onFocusChange: { searchFieldFocused = $0 },
                         activate: activate,
                         move: { search.move($0) },
-                        cancel: { requests.focusEditor() }
+                        cancel: { spatial.dismissObject?(.search) }
                     )
                     if !search.query.isEmpty {
                         Button {

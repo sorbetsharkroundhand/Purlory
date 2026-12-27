@@ -168,7 +168,10 @@ import PurloryFoundation
     /// Includes the gutter grip and background bleed, clipped to the viewport.
     func paragraphDamage(at offset: Int) -> CGRect? {
         guard let editor, let paragraph = paragraphRect(at: offset) else { return nil }
-        var rect = paragraph.insetBy(dx: -16, dy: -12)
+        // The manuscript layout has no extra paragraph spacing. Invalidate just the wash,
+        // including a small antialiasing margin, to leave the adjacent lines untouched.
+        let padding: CGFloat = editor.proseLayout == .manuscript ? 3 : 10
+        var rect = paragraph.insetBy(dx: -16, dy: -(padding + 2))
         if let grip = paragraphGrip(at: offset) { rect = rect.union(grip) }
         rect = rect.intersection(editor.visibleRect)
         return rect.isEmpty || rect.isNull ? nil : rect
@@ -480,7 +483,7 @@ import PurloryFoundation
             // Focus mode (08 Option 2): calm 16pt rounded background wash with zero border.
             let activeRange = nativeParagraph(at: editor.selectedRange().location)
             if let rect = paragraphRect(at: activeRange.location) {
-                let washRect = rect.insetBy(dx: -14, dy: -10)
+                let washRect = rect.insetBy(dx: -14, dy: editor.proseLayout == .manuscript ? -3 : -10)
                 if washRect.intersects(dirtyRect) {
                     editor.palette.focusParagraphWash.setFill()
                     NSBezierPath(roundedRect: washRect, xRadius: 16, yRadius: 16).fill()

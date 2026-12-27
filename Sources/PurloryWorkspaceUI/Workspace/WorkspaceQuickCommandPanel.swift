@@ -356,12 +356,20 @@ import PurloryIntelligence
 
         applyTheme(theme)
         if let monitor = NSEvent.addLocalMonitorForEvents(
-            matching: [.leftMouseDown, .rightMouseDown],
+            matching: [.leftMouseDown, .rightMouseDown, .keyDown],
             handler: { [weak self] event in
-                if let self, event.window !== self.window { self.close()
+                guard let self, let window = self.window else { return event }
+                if event.type == .keyDown {
+                    guard event.window === window, event.keyCode == 53,
+                          event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift]),
+                          window.attachedSheet == nil, NSApp.modalWindow == nil,
+                          (window.firstResponder as? NSTextView)?.hasMarkedText() != true else { return event }
+                    if !event.isARepeat { self.close() }
                     return nil
                 }
-                return event
+                guard event.window !== window else { return event }
+                self.close()
+                return nil
             }
         ) { monitors.append(monitor) }
         NotificationCenter.default.publisher(for: NSWindow.willCloseNotification).sink { [weak self] notification in
@@ -655,8 +663,10 @@ import PurloryIntelligence
         guard items.indices.contains(table.selectedRow) else { return }
         switch items[table.selectedRow].action {
         case .document(let id):
-            requests.spatialWorkspace?.open(id)
             close()
+            if let model = requests.spatialWorkspace {
+                ProjectNavigatorActions.openBeside(id, in: session, model: model)
+            }
         case .source(let ref):
             guard requests.jump(to: ref, inspection: inspection, token: token, in: session) else { return }
             close()

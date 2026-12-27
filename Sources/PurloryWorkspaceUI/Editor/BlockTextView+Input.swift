@@ -1633,15 +1633,64 @@ extension BlockTextView {
         return super.menu(for: event)
     }
 
+    func commitDeferredTextContainerWidth() {
+        guard let container = textContainer, frame.width > 0 else { return }
+        let savedOrigin = enclosingScrollView?.contentView.bounds.origin
+        let inset = resolvedHorizontalInset(forWidth: frame.width, container: container)
+        let targetContainerWidth = max(0, frame.width - inset * 2)
+        let widthChanged = abs(container.size.width - targetContainerWidth) > 0.5
+        container.widthTracksTextView = false
+        if abs(textContainerInset.width - inset) > 0.5 {
+            textContainerInset = NSSize(width: inset, height: textContainerInset.height)
+        }
+        if widthChanged {
+            container.size = NSSize(width: targetContainerWidth, height: container.size.height)
+        }
+        container.widthTracksTextView = true
+        if let scroll = enclosingScrollView as? WritingScrollView,
+           !scroll.workspaceTypewriter,
+           let savedOrigin {
+            let clip = scroll.contentView
+            var bounds = clip.bounds
+            bounds.origin = savedOrigin
+            clip.scroll(to: clip.constrainBoundsRect(bounds).origin)
+            scroll.reflectScrolledClipView(clip)
+        }
+        workspaceInteraction?.layoutDidChange()
+        if widthChanged, !mediaState.mathRenders.isEmpty || !mediaState.imageRenders.isEmpty {
+            DispatchQueue.main.async { [weak self] in self?.refreshRenderedBlocks() }
+        }
+    }
+
+    private func resolvedHorizontalInset(forWidth width: CGFloat, container: NSTextContainer) -> CGFloat {
+        if editorialWorkspaceStyle {
+            let margin = EditorMetrics.workspaceSideInset(forWidth: width, windowWidth: window?.frame.width ?? 640)
+            // The single manuscript measures the ink column. Stacked scenes
+            // share the container width used by their incremental height cache.
+            return proseLayout == .manuscript ? max(0, margin - container.lineFragmentPadding) : margin
+        }
+        return EditorMetrics.sideInset(forWidth: width)
+    }
+
     /// 폭이 바뀌면 수식·이미지 축소 배율이 달라진다 — 줄 높이를 다시 맞춘다.
     override func setFrameSize(_ newSize: NSSize) {
         let widthChanged = abs(frame.width - newSize.width) > 0.5
-        if widthChanged, let container = textContainer {
-            let inset = editorialWorkspaceStyle
-                ? EditorMetrics.workspaceSideInset(forWidth: newSize.width, windowWidth: window?.frame.width ?? 640)
-                : EditorMetrics.sideInset(forWidth: newSize.width)
+        if widthChanged, let container = textContainer, container.widthTracksTextView {
+            let inset = resolvedHorizontalInset(forWidth: newSize.width, container: container)
+            if isLiveReflowAnimating, container.size.width > 0 {
+                // Stitch DESIGN.md §6: never interpolate line width across intermediate animation frames.
+                // Keep laid-out container width fixed and recenter inset smoothly at 120Hz.
+                let centeredInset = max(inset, (newSize.width - container.size.width) * 0.5)
+                container.widthTracksTextView = false
+                if abs(textContainerInset.width - centeredInset) > 0.5 {
+                    textContainerInset = NSSize(width: centeredInset, height: textContainerInset.height)
+                }
+                super.setFrameSize(newSize)
+                container.widthTracksTextView = true
+                workspaceInteraction?.layoutDidChange()
+                return
+            }
             let targetContainerWidth = max(0, newSize.width - inset * 2)
-            let wasTracking = container.widthTracksTextView
             container.widthTracksTextView = false
             if abs(textContainerInset.width - inset) > 0.5 {
                 textContainerInset = NSSize(width: inset, height: textContainerInset.height)
@@ -1650,7 +1699,7 @@ extension BlockTextView {
             if abs(container.size.width - targetContainerWidth) > 0.5 {
                 container.size = NSSize(width: targetContainerWidth, height: container.size.height)
             }
-            container.widthTracksTextView = wasTracking
+            container.widthTracksTextView = true
         } else {
             super.setFrameSize(newSize)
         }

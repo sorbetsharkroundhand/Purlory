@@ -34,6 +34,7 @@ final class SpatialResizeHandle: NSView {
     }
 
     private var hovered = false
+    private var dragging = false
     private var area: NSTrackingArea?
     private let hairline = CALayer()
     private let indicator = CAShapeLayer()
@@ -42,7 +43,7 @@ final class SpatialResizeHandle: NSView {
         wantsLayer = true
         layer?.addSublayer(hairline)
         layer?.addSublayer(indicator)
-        indicator.opacity = 0
+        indicator.opacity = 0.22
     }
 
     required init?(coder: NSCoder) {
@@ -136,38 +137,70 @@ final class SpatialResizeHandle: NSView {
         let thickness = SpatialWorkspaceGeometry.dividerThickness
         let hairlineFrame: CGRect
         let rect: CGRect
-        let activeHover = hovered && isInteractive
-        let length: CGFloat = activeHover ? 42 : 28
+        let activeHover = (hovered || dragging) && isInteractive
+        let pillThickness: CGFloat = 3
+        let length: CGFloat = activeHover ? 52 : 36
+        let isNavigatorEdge: Bool = {
+            guard case .column(let index) = axis,
+                  let columns = canvas?.model?.presentationLayout.columns,
+                  columns.indices.contains(index) else { return false }
+            return columns[index].slots.contains { $0.tile == .navigator }
+        }()
         if case .column = axis {
             hairlineFrame = CGRect(x: floor(bounds.midX), y: 0, width: thickness, height: bounds.height)
-            rect = CGRect(x: bounds.midX - 1, y: bounds.midY - length / 2, width: 2, height: length)
+            rect = CGRect(
+                x: bounds.midX - pillThickness / 2,
+                y: bounds.midY - length / 2,
+                width: pillThickness,
+                height: length
+            )
         } else {
             hairlineFrame = CGRect(x: 0, y: floor(bounds.midY), width: bounds.width, height: thickness)
-            rect = CGRect(x: bounds.midX - length / 2, y: bounds.midY - 1, width: length, height: 2)
+            rect = CGRect(
+                x: bounds.midX - length / 2,
+                y: bounds.midY - pillThickness / 2,
+                width: length,
+                height: pillThickness
+            )
         }
         let increaseContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
-        let path = CGPath(roundedRect: rect, cornerWidth: 1, cornerHeight: 1, transform: nil)
-        if animated && canvas?.reduceMotion != true && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+        let path = CGPath(
+            roundedRect: rect,
+            cornerWidth: pillThickness / 2,
+            cornerHeight: pillThickness / 2,
+            transform: nil
+        )
+        let restingOpacity: Float = isInteractive ? (isNavigatorEdge ? 0.0 : 0.22) : 0.0
+        let targetOpacity: Float = activeHover ? 0.85 : restingOpacity
+        let targetColor = (activeHover ? theme.selectedRowInk : theme.workspaceMuted).cgColor
+        if animated, canvas?.reduceMotion != true, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            let ease = CAMediaTimingFunction(name: .easeInEaseOut)
             let shape = CABasicAnimation(keyPath: "path")
             shape.fromValue = indicator.presentation()?.path ?? indicator.path
             shape.toValue = path
-            shape.duration = 0.26
-            shape.timingFunction = WorkspaceHTMLStyle.calm
+            shape.duration = 0.14
+            shape.timingFunction = ease
             let fade = CABasicAnimation(keyPath: "opacity")
             fade.fromValue = indicator.presentation()?.opacity ?? indicator.opacity
-            fade.toValue = activeHover ? 1 : 0
-            fade.duration = 0.22
-            fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            fade.toValue = targetOpacity
+            fade.duration = 0.14
+            fade.timingFunction = ease
+            let color = CABasicAnimation(keyPath: "fillColor")
+            color.fromValue = indicator.presentation()?.fillColor ?? indicator.fillColor
+            color.toValue = targetColor
+            color.duration = 0.14
+            color.timingFunction = ease
             indicator.add(shape, forKey: "resize.length")
             indicator.add(fade, forKey: "resize.opacity")
+            indicator.add(color, forKey: "resize.color")
         }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         hairline.frame = hairlineFrame
         hairline.backgroundColor = (increaseContrast ? theme.sepStrong : .clear).cgColor
         indicator.path = path
-        indicator.fillColor = theme.blue.cgColor
-        indicator.opacity = activeHover ? 1 : 0
+        indicator.fillColor = targetColor
+        indicator.opacity = targetOpacity
         CATransaction.commit()
     }
 
@@ -180,6 +213,8 @@ final class SpatialResizeHandle: NSView {
             canvas?.layoutTiles()
             return
         }
+        dragging = true
+        updateIndicator(animated: true)
         canvas?.beginResize(axis, event: event)
     }
 
@@ -190,10 +225,14 @@ final class SpatialResizeHandle: NSView {
 
     override func mouseUp(with event: NSEvent) {
         guard isInteractive else { return }
+        dragging = false
+        updateIndicator(animated: true)
         canvas?.finishResize()
     }
 
     override func cancelOperation(_ sender: Any?) {
+        dragging = false
+        updateIndicator(animated: true)
         canvas?.cancelInteraction()
     }
 }
