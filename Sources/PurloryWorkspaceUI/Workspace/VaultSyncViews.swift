@@ -137,7 +137,7 @@ struct VaultExternalConflictSheet: View {
                 }
             }
         }
-        .frame(width: 640, height: 520)
+        .frame(width: 680, height: 520)
         .background(theme.editorSurfaceC)
         .foregroundStyle(theme.inkC)
         .accessibilityElement(children: .contain)
@@ -157,32 +157,29 @@ struct VaultExternalConflictSheet: View {
                     .foregroundStyle(theme.ink3C)
             }
 
-            HStack(alignment: .top, spacing: 12) {
-                previewColumn("이 앱에서 편집 중인 내용", text: conflict.localUnsavedBody)
-                previewColumn(
-                    "디스크의 외부 파일 내용",
-                    text: conflict.externalDiskBody.isEmpty ? "(외부에서 파일이 비워졌거나 삭제됨)" : conflict.externalDiskBody
-                )
-            }
+            VaultConflictComparisonView(comparison: .init(external: conflict), theme: theme)
 
             HStack(spacing: 8) {
+                Spacer(minLength: 0)
                 Button("이 앱 내용 유지") {
                     resolve(conflict, with: .keepLocal)
                 }
                 .buttonStyle(EditorialSecondaryButtonStyle(theme: theme))
 
-                Button("외부 파일 적용") {
+                Button(conflict.isExternalDeletion ? "삭제 반영" : "외부 파일 적용") {
                     resolve(conflict, with: .acceptExternal)
                 }
                 .buttonStyle(EditorialSecondaryButtonStyle(theme: theme))
 
-                Button("둘 다 사본으로 보존") {
-                    resolve(conflict, with: .saveBothAsCopy(copyTitle: "\(baseTitle) (외부 사본)"))
+                if !conflict.isExternalDeletion {
+                    Button("둘 다 사본으로 보존 (권장)") {
+                        resolve(conflict, with: .saveBothAsCopy(copyTitle: "\(baseTitle) (외부 사본)"))
+                    }
+                    .buttonStyle(EditorialPrimaryButtonStyle(theme: theme))
+                    .padding(.horizontal, 10)
                 }
-                .buttonStyle(EditorialPrimaryButtonStyle(theme: theme))
-                .padding(.horizontal, 10)
             }
-            .disabled(resolvingID == conflict.id)
+            .disabled(resolvingID != nil)
         }
         .padding(14)
         .background(theme.cardSurfaceC, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -192,28 +189,14 @@ struct VaultExternalConflictSheet: View {
         )
     }
 
-    private func previewColumn(_ heading: String, text: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(heading)
-                .purloryUIFont(10.5, .semibold)
-                .foregroundStyle(theme.ink2C)
-            Text(text.prefix(400))
-                .purloryUIFont(11)
-                .foregroundStyle(theme.inkC)
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(8)
-                .background(theme.editorSurfaceC, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
     private func resolve(_ conflict: VaultV2Conflict, with resolution: VaultV2ConflictResolution) {
         resolvingID = conflict.id
         errorMessage = nil
         Task { @MainActor in
             defer { resolvingID = nil }
             do {
+                guard runtime.externalChanges.pendingConflicts.first(where: { $0.id == conflict.id }) == conflict,
+                      session.activeProject?.id == conflict.projectID else { throw ProjectSessionError.staleRuntime }
                 try await runtime.resolveExternalConflict(conflict.id, resolution: resolution, session: session)
             } catch {
                 errorMessage = error.localizedDescription

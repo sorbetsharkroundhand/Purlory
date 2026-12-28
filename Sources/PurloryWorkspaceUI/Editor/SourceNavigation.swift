@@ -10,6 +10,7 @@ struct SourceWritingPosition: Equatable {
     let selection: NSRange
     let scrollOrigin: NSPoint
     let sourceCursor: Int
+    let occurrence: WorkspaceTileID?
 }
 
 enum SourceNavigationIntent: Equatable {
@@ -79,7 +80,7 @@ extension ProjectEditorRequests {
         return SourceWritingPosition(key: key, manuscript: manuscript, nativeText: view.string,
                                      selection: view.selectedRange(),
                                      scrollOrigin: view.enclosingScrollView?.contentView.bounds.origin ?? .zero,
-                                     sourceCursor: view.sourceCursorOffset())
+                                     sourceCursor: view.sourceCursorOffset(), occurrence: spatialWorkspace?.activeView)
     }
 
     @discardableResult
@@ -109,6 +110,13 @@ extension ProjectEditorRequests {
             sourceNavigationError = "이전 집필 위치의 문서가 변경되었습니다."
             return false
         }
+        if let target = point.occurrence, let spatialWorkspace,
+           !spatialWorkspace.layout.contains(target),
+           spatialWorkspace.layout.occurrence(of: point.key.documentID) != nil {
+            sourceReturnPoint = nil
+            sourceNavigationError = "이전 집필 보기가 닫혔습니다."
+            return false
+        }
         session.selectDocument(point.key.documentID)
         sourceNavigationError = nil
         issueSourceNavigation(.returnTo(point))
@@ -118,7 +126,12 @@ extension ProjectEditorRequests {
     func issueSourceNavigation(_ source: SourceNavigationIntent) {
         var resolved = source
         if let spatialWorkspace, let session = registeredSession {
-            spatialWorkspace.open(source.key.documentID)
+            if case .returnTo(let point) = source, let view = point.occurrence,
+               spatialWorkspace.layout.contains(view) {
+                spatialWorkspace.openView(view)
+            } else {
+                spatialWorkspace.open(source.key.documentID)
+            }
             // Opening a middle file can persist a new column reading order. That
             // synchronous mutation advances the runtime without changing its original.
             if case .original(let target) = source, let identity = session.runtimeIdentity,
@@ -130,7 +143,7 @@ extension ProjectEditorRequests {
         searchJump = EditorSearchJump(documentID: source.key.documentID, query: "",
                                       sequence: (searchJump?.sequence ?? 0) + 1, source: resolved)
         if spatialWorkspace != nil, let identity = registeredSession?.runtimeIdentity, let searchJump {
-            pendingSpatialJump = (searchJump, identity)
+            pendingSpatialJump = (searchJump, identity, spatialWorkspace?.activeView)
             scheduleSpatialNavigation()
         }
         focusEditor()
@@ -141,8 +154,19 @@ extension ProjectEditorRequests {
         DispatchQueue.main.async { [weak self] in
             guard let self, pendingSpatialJump?.jump == pending.jump,
                   let session = registeredSession, session.runtimeIdentity == pending.identity,
-                  session.isEditorEditable, let editor = editor(for: pending.identity.key),
-                  editor.window != nil, !editor.hasMarkedText() else { return }
+                  session.isEditorEditable else { return }
+            guard pending.view == spatialWorkspace?.activeView else {
+                pendingSpatialJump = nil
+                return
+            }
+            let target: BlockTextView? = if let view = pending.view {
+                peers(for: pending.identity.key).first {
+                    ($0.delegate as? PurloryBlockEditor.Coordinator)?.occurrenceID == view.viewID
+                }
+            } else {
+                editor(for: pending.identity.key)
+            }
+            guard let editor = target, editor.window != nil, !editor.hasMarkedText() else { return }
             // New tiles initialize their native source projection during attachment. Leave
             // the fresh request pending until that exact runtime has a proven mapping.
             if case .original = pending.jump.source, !editor.ownsOriginalSource(pending.identity) { return }

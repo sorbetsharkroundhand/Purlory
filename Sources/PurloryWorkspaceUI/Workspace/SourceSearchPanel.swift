@@ -3,6 +3,7 @@ import Combine
 import PurloryDocumentEngine
 import PurloryFoundation
 import PurloryIntelligence
+import SwiftUI
 
 /// Temporary original-source inspection. The manuscript keeps its native view and undo owner.
 @MainActor
@@ -17,6 +18,10 @@ final class SourceSearchPanel: NSWindowController, NSWindowDelegate, NSSearchFie
     let askButton = NSButton(title: "이 결과로 질문", target: nil, action: nil)
     let loadMoreButton = NSButton(title: "더 보기", target: nil, action: nil)
     private(set) var questionView: AskQuestionView?
+    private let inspection = NSView()
+    private let occurrence: WorkspaceTileID?
+    private var draft: WorkspaceAssistance?
+    private var draftHeight: NSLayoutConstraint?
     private var searchStack: NSStackView?
     private var subscriptions: Set<AnyCancellable> = []
     private let session: ProjectSession
@@ -30,7 +35,8 @@ final class SourceSearchPanel: NSWindowController, NSWindowDelegate, NSSearchFie
     static func present(session: ProjectSession, requests: ProjectEditorRequests) -> SourceSearchPanel? {
         guard let point = requests.captureSourcePosition(in: session), let identity = session.runtimeIdentity,
               let parent = requests.nativeEditor?.window else { return nil }
-        if let active, active.identity == identity, !active.model.isInvalidated {
+        if let active, active.session === session, active.requests === requests,
+           active.identity == identity, active.occurrence == point.occurrence, !active.model.isInvalidated {
             active.window?.makeKeyAndOrderFront(nil)
             return active
         }
@@ -58,6 +64,7 @@ final class SourceSearchPanel: NSWindowController, NSWindowDelegate, NSSearchFie
         self.session = session
         self.requests = requests
         self.identity = identity
+        occurrence = point.occurrence
         model = SourceSearchController(session: session, origin: identity, cursor: point.sourceCursor)
         let window = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 640, height: 420),
                              styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
@@ -68,6 +75,12 @@ final class SourceSearchPanel: NSWindowController, NSWindowDelegate, NSSearchFie
         super.init(window: window)
         window.delegate = self
         configure()
+        requests.spatialWorkspace?.presentationWillChange
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self, requests.spatialWorkspace?.activeView != occurrence else { return }
+                close()
+            }.store(in: &subscriptions)
         requests.askSupport?.$available.sink { [weak self] _ in
             Task { @MainActor [weak self] in self?.reload() }
         }.store(in: &subscriptions)
@@ -142,7 +155,18 @@ final class SourceSearchPanel: NSWindowController, NSWindowDelegate, NSSearchFie
         stack.alignment = .leading
         stack.spacing = 10
         stack.translatesAutoresizingMaskIntoConstraints = false
-        guard let content = window?.contentView else { return }
+        guard let root = window?.contentView else { return }
+        let content = inspection
+        content.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(content)
+        let height = root.bottomAnchor.constraint(equalTo: content.bottomAnchor)
+        draftHeight = height
+        NSLayoutConstraint.activate([
+            content.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            content.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            content.topAnchor.constraint(equalTo: root.topAnchor),
+            height
+        ])
         content.addSubview(stack)
         NSLayoutConstraint.activate([
             stack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 16),
@@ -221,6 +245,7 @@ final class SourceSearchPanel: NSWindowController, NSWindowDelegate, NSSearchFie
     }
 
     @objc private func scopeChanged() {
+        draft?.cancel()
         updateSearch()
     }
 
@@ -300,6 +325,66 @@ final class SourceSearchPanel: NSWindowController, NSWindowDelegate, NSSearchFie
         close()
     }
 
+    func prepareDraftGeneration() -> Bool {
+        guard !isClosing, let draft, draft.mode == .coauthor, !draft.generating,
+              occurrence == requests.spatialWorkspace?.activeView,
+              session.runtimeIdentity == identity, let editor = requests.nativeEditor,
+              (window?.firstResponder as? NSTextView)?.hasMarkedText() != true else { return false }
+        do {
+            try draft.capture(.coauthor, editor: editor)
+            return true
+        } catch { return false }
+    }
+
+    /// Evidence and draft generators share a window, never an input packet.
+    func showDraft(_ assistance: WorkspaceAssistance, theme: PurloryTheme, focus: Bool) {
+        guard draft == nil, !isClosing, let window, let root = window.contentView,
+              let editor = requests.nativeEditor, occurrence == requests.spatialWorkspace?.activeView,
+              (window.firstResponder as? NSTextView)?.hasMarkedText() != true else { return }
+        do { try assistance.openCoauthor(editor: editor) } catch { return }
+        draft = assistance
+        assistance.$mode.dropFirst().sink { [weak self] mode in
+            guard mode != .coauthor else { return }
+            self?.draft = nil
+            self?.close()
+        }.store(in: &subscriptions)
+        assistance.$contextVersion.dropFirst().sink { [weak self] _ in self?.close() }.store(in: &subscriptions)
+        let view = WorkspaceAssistanceView(model: assistance, theme: theme,
+                                           close: { [weak self] in self?.close() },
+                                           embedded: true, focusPrompt: focus,
+                                           prepareGeneration: { [weak self] in self?.prepareDraftGeneration() == true })
+        let host = NSHostingView(rootView: ScrollView {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("공동 집필 초안 (자동 삽입 안 됨)").font(.headline)
+                    Spacer()
+                    Text("커서 이전 원문만 · 로컬 전용").font(.caption)
+                }
+                view
+            }.padding(16)
+        }.foregroundStyle(theme.inkC).background(theme.editorSurfaceC))
+        host.sizingOptions = []
+        host.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(host)
+        window.title = "원문 질문 · 공동 집필"
+        window.appearance = NSAppearance(named: theme.isDark ? .darkAqua : .aqua)
+        let height: CGFloat = 220
+        let size = root.bounds.size
+        window.contentMinSize.height += height
+        window.setContentSize(NSSize(width: size.width, height: size.height + height))
+        draftHeight?.constant = height
+        NSLayoutConstraint.activate([
+            host.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            host.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            host.topAnchor.constraint(equalTo: inspection.bottomAnchor),
+            host.bottomAnchor.constraint(equalTo: root.bottomAnchor)
+        ])
+        if let parent = window.parent {
+            window.setFrameOrigin(NSPoint(x: parent.frame.midX - window.frame.width / 2,
+                                          y: parent.frame.midY - window.frame.height / 2))
+        }
+    }
+
     @objc private func openQuestion() {
         guard questionView == nil, let support = requests.askSupport, support.available,
               let input = model.preparedInput, !model.isInvalidated else { return }
@@ -307,9 +392,7 @@ final class SourceSearchPanel: NSWindowController, NSWindowDelegate, NSSearchFie
         view.onBack = { [weak self] in self?.showSearch() }
         view.onInvalidated = { [weak self] in self?.close() }
         view.answerView.onSource = { [weak self] packetID, id in self?.openAnswerSource(packetID: packetID, id: id) }
-        guard let content = window?.contentView else { view.model.dismiss()
-            return
-        }
+        let content = inspection
         questionView = view
         searchStack?.isHidden = true
         view.translatesAutoresizingMaskIntoConstraints = false
@@ -323,11 +406,14 @@ final class SourceSearchPanel: NSWindowController, NSWindowDelegate, NSSearchFie
                 constant: -16
             )
         ])
-        window?.title = "Ask Purlory"
-        window?.contentMinSize.height = 420
+        if let assistance = requests.workspaceAssistance, let editor = requests.nativeEditor {
+            showDraft(assistance, theme: editor.palette, focus: false)
+        }
+        if draft == nil { window?.title = "Ask Purlory" }
+        window?.contentMinSize.height = 420 + (draftHeight?.constant ?? 0)
         if let size = window?.contentView?.bounds.size { window?.setContentSize(NSSize(
             width: size.width,
-            height: max(460, size.height)
+            height: max(460 + (draftHeight?.constant ?? 0), size.height)
         )) }
         window?.makeFirstResponder(view.questionField)
     }
@@ -339,8 +425,8 @@ final class SourceSearchPanel: NSWindowController, NSWindowDelegate, NSSearchFie
         questionView?.removeFromSuperview()
         questionView = nil
         searchStack?.isHidden = false
-        window?.title = "원문 검색"
-        window?.contentMinSize.height = 300
+        if draft == nil { window?.title = "원문 검색" }
+        window?.contentMinSize.height = 300 + (draftHeight?.constant ?? 0)
         window?.makeFirstResponder(searchField)
         reload()
     }
@@ -371,6 +457,8 @@ final class SourceSearchPanel: NSWindowController, NSWindowDelegate, NSSearchFie
     func windowWillClose(_ notification: Notification) {
         guard !isClosing else { return }
         isClosing = true
+        draft?.cancel()
+        draft = nil
         questionView?.answerView.update(packet: nil, blocks: [])
         questionView?.model.didChange = nil
         questionView?.model.dismiss()

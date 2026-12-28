@@ -64,6 +64,13 @@ final class AskPurloryPanelTests: XCTestCase {
         let editor = try await h.editor(), before = h.fixture.session.activeProject
         editor.setSelectedRange(NSRange(location: 0, length: 3))
         let selection = editor.selectedRange(), undo = editor.undoManager?.canUndo
+        let draft = WorkspaceAssistance(session: h.fixture.session, requests: h.requests,
+                                        margin: LivingMarginModel()) { _, prompt in
+            XCTAssertFalse(prompt.contains("needle"), "Project evidence must never enter the draft prompt")
+            XCTAssertFalse(prompt.contains("Where is"))
+            return AskAnswerGeneration { emit in try emit("시작") }
+        }
+        h.requests.workspaceAssistance = draft
         var calls = 0
         h.requests.askSupport = AskPurlorySupport(available: true) { packet, _ in
             calls += 1
@@ -90,6 +97,11 @@ final class AskPurloryPanelTests: XCTestCase {
         await fulfillment(of: [done], timeout: 2)
         XCTAssertEqual(calls, 1)
         XCTAssertEqual(question.model.blocks.count, 1)
+        XCTAssertEqual(panel.window?.title, "원문 질문 · 공동 집필")
+        XCTAssertTrue(draft.coauthorPrompt.isEmpty)
+        await draft.generate(prompt: "이어 쓰기")
+        XCTAssertEqual(draft.result, "시작")
+        XCTAssertEqual(h.fixture.session.activeProject, before)
         let packet = try XCTUnwrap(question.model.packet)
         XCTAssertTrue(question.answerView.activateSourceLink(AskAnswerView.sourceURL(
             packetID: packet.id,

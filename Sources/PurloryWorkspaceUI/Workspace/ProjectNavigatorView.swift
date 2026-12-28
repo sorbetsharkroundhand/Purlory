@@ -13,12 +13,13 @@ public final class ProjectEditorRequests: ObservableObject {
     @Published var sourceNavigationError: String?
     weak var nativeEditor: BlockTextView?
     var nativeEditorKey: ProjectDocumentKey?
+    weak var workspaceAssistance: WorkspaceAssistance?
     var askSupport: AskPurlorySupport?
     var judgeSupport: ContinuityJudgeSupport?
     weak var spatialWorkspace: SpatialWorkspaceController?
     weak var pouch: WorkspacePouchController?
     weak var registeredSession: ProjectSession?
-    var pendingSpatialJump: (jump: EditorSearchJump, identity: ProjectRuntimeIdentity)?
+    var pendingSpatialJump: (jump: EditorSearchJump, identity: ProjectRuntimeIdentity, view: WorkspaceTileID?)?
     private final class EditorReference { weak var editor: BlockTextView?
         init(_ editor: BlockTextView) {
             self.editor = editor
@@ -170,7 +171,7 @@ public final class ProjectEditorRequests: ObservableObject {
         if let spatialWorkspace, let session = registeredSession {
             spatialWorkspace.open(documentID)
             if let identity = session.runtimeIdentity, identity.key.documentID == documentID, let searchJump {
-                pendingSpatialJump = (searchJump, identity)
+                pendingSpatialJump = (searchJump, identity, spatialWorkspace.activeView)
                 scheduleSpatialNavigation()
             }
         }

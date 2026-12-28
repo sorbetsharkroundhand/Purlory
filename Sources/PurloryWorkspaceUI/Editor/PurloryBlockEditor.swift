@@ -489,6 +489,10 @@ public struct PurloryBlockEditor: NSViewRepresentable {
     @MainActor
     public final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: PurloryBlockEditor
+        var occurrenceID: UUID? {
+            parent.viewID
+        }
+
         /// 스크롤 경계 관찰자 소유 (#18 2단계) — 뷰 수명과 함께 해제.
         var scrollObserver: NSObjectProtocol?
         var contrastObserver: NSObjectProtocol?

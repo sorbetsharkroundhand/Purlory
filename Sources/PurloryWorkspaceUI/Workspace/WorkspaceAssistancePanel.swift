@@ -27,10 +27,13 @@ import SwiftUI
     ) {
         guard let editor = requests.nativeEditor, editor.window != nil else { return }
         active?.close()
-        do {
-            if mode == .coauthor { try model.openCoauthor(editor: editor) }
-            else { try model.capture(mode, editor: editor) }
-        } catch { return }
+        if mode == .coauthor {
+            guard let session = requests.registeredSession else { return }
+            SourceSearchPanel.present(session: session, requests: requests)?
+                .showDraft(model, theme: theme, focus: true)
+            return
+        }
+        do { try model.capture(mode, editor: editor) } catch { return }
         presentCaptured(mode, model: model, requests: requests, editor: editor, theme: theme, palette: palette)
     }
 
@@ -170,6 +173,7 @@ struct WorkspaceAssistanceView: View {
     let theme: PurloryTheme
     let close: () -> Void
     var embedded = false
+    var focusPrompt = false
     var canGenerate = true
     var prepareGeneration: (() -> Bool)?
     @FocusState private var promptFocused: Bool
@@ -273,7 +277,12 @@ struct WorkspaceAssistanceView: View {
                 }
                 Button(model.generating ? "중단" : "생성") {
                     if model.generating { model.cancel() }
-                    else if prepareGeneration?() ?? true { Task { await model.generate(prompt: model.coauthorPrompt) } }
+                    else {
+                        Task { @MainActor in
+                            guard prepareGeneration?() ?? true else { return }
+                            await model.generate(prompt: model.coauthorPrompt)
+                        }
+                    }
                 }.buttonStyle(.plain).purloryUIFont(12, .semibold).foregroundStyle(theme.novelC.accessibleForegroundC)
                     .padding(.horizontal, 12).padding(.vertical, 4).background(
                         theme.novelC,
@@ -290,7 +299,7 @@ struct WorkspaceAssistanceView: View {
                 .background(embedded ? Color.clear : theme.statusbarC)
         }.foregroundStyle(theme.inkC).background(embedded ? Color.clear : theme.editorSurfaceC)
             .clipShape(RoundedRectangle(cornerRadius: embedded ? 0 : 16))
-            .onAppear { promptFocused = !embedded && model.mode == .coauthor }
+            .onAppear { promptFocused = (!embedded || focusPrompt) && model.mode == .coauthor }
     }
 
     private var resultText: some View {

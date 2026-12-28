@@ -314,6 +314,7 @@ struct WorkspaceSurface: View {
             margin: livingMargin,
             palette: palette
         ) }
+        editorRequests.workspaceAssistance = assistance
         if entities == nil { entities = WorkspaceEntityController(session: projectSession, requests: editorRequests) }
         editorRequests.workspaceHover = { [weak entities] editor, key, offset in entities?.hover(
             editor: editor,

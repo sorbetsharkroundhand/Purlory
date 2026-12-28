@@ -103,12 +103,18 @@ import XCTest
             }
             WorkspaceAssistancePanel.present(.coauthor, model: assistance, requests: h.requests, theme: theme)
             await h.layout()
-            let coauthor = try XCTUnwrap(NSApp.windows.first { $0.title == "공동 집필" && $0.isVisible })
-            try capture(try XCTUnwrap(coauthor.contentView), path: directory + "/coauthor-idle-\(suffix).png")
+            let coauthor = try XCTUnwrap(NSApp.windows.first { $0.title == "원문 질문 · 공동 집필" && $0.isVisible })
+            try capture(
+                try XCTUnwrap(coauthor.contentView?.superview),
+                path: directory + "/coauthor-idle-\(suffix).png"
+            )
             assistance.coauthorPrompt = "등대의 아침을 이어 써 주세요."
             await assistance.generate(prompt: assistance.coauthorPrompt)
             await h.layout()
-            try capture(try XCTUnwrap(coauthor.contentView), path: directory + "/coauthor-result-\(suffix).png")
+            try capture(
+                try XCTUnwrap(coauthor.contentView?.superview),
+                path: directory + "/coauthor-result-\(suffix).png"
+            )
             coauthor.close()
             await h.layout()
             h.window.makeFirstResponder(activeEditor)

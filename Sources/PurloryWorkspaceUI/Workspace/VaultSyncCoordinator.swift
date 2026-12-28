@@ -303,7 +303,7 @@ struct VaultCloudKitConflictSheet: View {
 
     @State private var resolvingID: UUID?
     @State private var errorMessage: String?
-    @State private var rebaselinePreview: VaultCloudKitRebaselinePreview?
+    @State private var inspected: (conflict: VaultCloudKitConflict, preview: VaultCloudKitRebaselinePreview)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -351,7 +351,7 @@ struct VaultCloudKitConflictSheet: View {
                 }
             }
         }
-        .frame(width: 640, height: 520)
+        .frame(width: 680, height: 520)
         .background(theme.editorSurfaceC)
         .foregroundStyle(theme.inkC)
     }
@@ -367,27 +367,15 @@ struct VaultCloudKitConflictSheet: View {
                     .foregroundStyle(theme.ink3C)
             }
 
-            HStack(alignment: .top, spacing: 12) {
-                previewColumn("이 기기 원고", text: conflict.localText ?? "(바이너리 데이터)")
-                previewColumn(
-                    "다른 기기 원고",
-                    text: conflict.isRemoteDeletion
-                        ? "(다른 기기에서 삭제됨)"
-                        : (conflict.remoteText ?? "(바이너리 데이터)")
-                )
-            }
+            VaultConflictComparisonView(comparison: .init(cloud: conflict), theme: theme)
 
-            if conflict.diskBaselineHash == nil || rebaselinePreview?.conflictID == conflict.id {
+            if conflict.diskBaselineHash == nil || inspected?.conflict == conflict {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("기준 파일 해시가 없거나 변경되어 3개 버전을 직접 확인해야 합니다.")
                         .purloryUIFont(11, .medium)
                         .foregroundStyle(theme.warningC)
-                    if let preview = rebaselinePreview, preview.conflictID == conflict.id {
-                        HStack(alignment: .top, spacing: 10) {
-                            previewColumn("보존된 로컬 초안", text: preview.localDraftText)
-                            previewColumn("현재 디스크 파일", text: preview.currentDiskText)
-                            previewColumn("다른 기기 원고", text: preview.remoteText)
-                        }
+                    if inspected?.conflict == conflict, let preview = inspected?.preview {
+                        VaultConflictComparisonView(comparison: .init(rebaseline: preview), theme: theme)
                         HStack(spacing: 8) {
                             Button("확인 후 이 기기 유지") {
                                 confirmRebaseline(conflict, preview: preview, resolution: .keepLocal)
@@ -408,13 +396,13 @@ struct VaultCloudKitConflictSheet: View {
                                 .buttonStyle(EditorialPrimaryButtonStyle(theme: theme))
                             }
                         }
-                        .disabled(resolvingID == conflict.id)
+                        .disabled(resolvingID != nil)
                     } else {
                         Button("현재 디스크 파일과 3자 비교하기") {
                             loadRebaselinePreview(for: conflict)
                         }
                         .buttonStyle(EditorialSecondaryButtonStyle(theme: theme))
-                        .disabled(resolvingID == conflict.id)
+                        .disabled(resolvingID != nil)
                     }
                 }
             } else {
@@ -437,7 +425,7 @@ struct VaultCloudKitConflictSheet: View {
                         .padding(.horizontal, 10)
                     }
                 }
-                .disabled(resolvingID == conflict.id)
+                .disabled(resolvingID != nil)
                 if !conflict.isRemoteDeletion, conflict.recordID.recordType == .projectMetadata {
                     Text("프로젝트 메타데이터 충돌은 사본 복제를 지원하지 않으므로 ‘이 기기 내용 유지’ 또는 ‘다른 기기 내용 적용’을 선택하세요.")
                         .purloryUIFont(11)
@@ -453,20 +441,8 @@ struct VaultCloudKitConflictSheet: View {
         )
     }
 
-    private func previewColumn(_ heading: String, text: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(heading)
-                .purloryUIFont(10.5, .semibold)
-                .foregroundStyle(theme.ink2C)
-            Text(text.prefix(400))
-                .purloryUIFont(11)
-                .foregroundStyle(theme.inkC)
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(8)
-                .background(theme.editorSurfaceC, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
+    private func requireCurrent(_ conflict: VaultCloudKitConflict) throws {
+        guard coordinator.cloudKitConflicts.contains(conflict) else { throw ProjectSessionError.staleRuntime }
     }
 
     private func resolve(_ conflict: VaultCloudKitConflict, with resolution: VaultCloudKitConflictResolution) {
@@ -475,6 +451,7 @@ struct VaultCloudKitConflictSheet: View {
         Task { @MainActor in
             defer { resolvingID = nil }
             do {
+                try requireCurrent(conflict)
                 if let onResolve {
                     try await onResolve(conflict, resolution)
                 } else {
@@ -493,11 +470,15 @@ struct VaultCloudKitConflictSheet: View {
         Task { @MainActor in
             defer { resolvingID = nil }
             do {
-                if let onInspectRebaseline {
-                    rebaselinePreview = try await onInspectRebaseline(conflict.id)
+                try requireCurrent(conflict)
+                let preview: VaultCloudKitRebaselinePreview = if let onInspectRebaseline {
+                    try await onInspectRebaseline(conflict.id)
                 } else {
-                    rebaselinePreview = try await coordinator.inspectCloudKitConflictForRebaseline(id: conflict.id)
+                    try await coordinator.inspectCloudKitConflictForRebaseline(id: conflict.id)
                 }
+                guard preview.conflictID == conflict.id else { throw ProjectSessionError.staleRuntime }
+                try requireCurrent(conflict)
+                inspected = (conflict, preview)
             } catch {
                 errorMessage = error.localizedDescription
             }
@@ -514,6 +495,7 @@ struct VaultCloudKitConflictSheet: View {
         Task { @MainActor in
             defer { resolvingID = nil }
             do {
+                try requireCurrent(conflict)
                 if let onConfirmRebaseline {
                     try await onConfirmRebaseline(conflict.id, preview.currentDiskHash, resolution)
                 } else {
@@ -523,7 +505,7 @@ struct VaultCloudKitConflictSheet: View {
                         resolution: resolution
                     )
                 }
-                rebaselinePreview = nil
+                inspected = nil
                 await onResolved?()
             } catch {
                 errorMessage = error.localizedDescription

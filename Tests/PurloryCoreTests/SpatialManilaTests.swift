@@ -63,6 +63,47 @@ import XCTest
         }
     }
 
+    func testReturnToWritingRestoresTheCapturedOccurrenceOnly() async throws {
+        let h = try await FramedWorkspaceHarness(width: 1280, reduceMotion: true)
+        defer { h.close() }
+        let session = h.fixture.session
+        let key = try XCTUnwrap(session.runtimeIdentity?.key)
+        let model = try XCTUnwrap(h.requests.spatialWorkspace)
+        let first = try await h.editor()
+        model.openBeside(key.documentID)
+        await h.layout()
+        let mirror = try XCTUnwrap(h.requests.peers(for: key).first { $0 !== first })
+        h.window.makeFirstResponder(mirror)
+        await h.layout()
+        let origin = try XCTUnwrap(model.activeView)
+        XCTAssertNotNil(origin.viewID)
+        let selected = NSRange(location: 2, length: 3)
+        mirror.setSelectedRange(selected)
+        h.requests.sourceReturnPoint = try XCTUnwrap(h.requests.captureSourcePosition(in: session))
+        mirror.setSelectedRange(NSRange(location: 8, length: 0))
+        h.window.makeFirstResponder(first)
+        let untouched = NSRange(location: 4, length: 1)
+        first.setSelectedRange(untouched)
+        await h.layout()
+        XCTAssertEqual(model.activeView, .document(key.documentID))
+        XCTAssertTrue(h.requests.returnToWriting(in: session))
+        await h.layout()
+        XCTAssertEqual(model.activeView, origin)
+        XCTAssertTrue(h.window.firstResponder === mirror)
+        XCTAssertEqual(mirror.selectedRange(), selected)
+        XCTAssertEqual(first.selectedRange(), untouched)
+        h.requests.sourceReturnPoint = try XCTUnwrap(h.requests.captureSourcePosition(in: session))
+        XCTAssertTrue(model.close(origin))
+        await h.layout()
+        XCTAssertFalse(h.requests.returnToWriting(in: session))
+        XCTAssertNil(h.requests.sourceReturnPoint)
+        h.requests.sourceReturnPoint = try XCTUnwrap(h.requests.captureSourcePosition(in: session))
+        first.setSelectedRange(NSRange(location: 0, length: 0))
+        XCTAssertTrue(h.requests.returnToWriting(in: session))
+        await h.layout()
+        XCTAssertEqual(first.selectedRange(), untouched)
+    }
+
     func testMarkedPeerBlocksEditsAndStaleBindingCannotOverwrite() async throws {
         let h = try await FramedWorkspaceHarness(width: 1280, reduceMotion: true)
         defer { h.close() }

@@ -7,6 +7,63 @@ import XCTest
 
 @MainActor
 final class SourceSearchPanelTests: XCTestCase {
+    func testCoauthorSharesSourceWindowAndClosesWhenChangingOccurrence() async throws {
+        let h = try await FramedWorkspaceHarness(width: 1280, reduceMotion: true)
+        defer { h.close() }
+        let session = h.fixture.session
+        let editor = try await h.editor()
+        let before = editor.string
+        let spatial = try XCTUnwrap(h.requests.spatialWorkspace)
+        let key = try XCTUnwrap(session.runtimeIdentity?.key)
+        let draft = WorkspaceAssistance(session: session, requests: h.requests,
+                                        margin: LivingMarginModel()) { _, _ in
+            XCTFail("Opening a draft must not start generation")
+            return AskAnswerGeneration { _ in }
+        }
+        let panel = try XCTUnwrap(SourceSearchPanel.present(session: session, requests: h.requests))
+        defer { panel.close()
+            WorkspaceAssistancePanel.active?.close()
+        }
+        panel.searchField.stringValue = "ending-only"
+        panel.scopePicker.selectItem(at: 2)
+        WorkspaceAssistancePanel.present(.coauthor, model: draft, requests: h.requests, theme: .light)
+        await h.layout()
+        XCTAssertEqual(panel.window?.title, "원문 질문 · 공동 집필")
+        XCTAssertNil(WorkspaceAssistancePanel.active)
+        XCTAssertFalse(panel.searchField.isHiddenOrHasHiddenAncestor)
+        XCTAssertEqual(draft.coauthorPrompt, "")
+        XCTAssertEqual(editor.string, before)
+        spatial.openBeside(key.documentID)
+        await h.layout()
+        XCTAssertFalse(panel.window?.isVisible == true)
+    }
+
+    func testDraftCanRegenerateAfterReopeningAndReleasesModelForInlineActions() async throws {
+        let h = try await FramedWorkspaceHarness(width: 1280, reduceMotion: true)
+        defer { h.close() }
+        let session = h.fixture.session
+        let editor = try await h.editor()
+        let model = WorkspaceAssistance(session: session, requests: h.requests,
+                                        margin: LivingMarginModel()) { _, _ in
+            AskAnswerGeneration { emit in try emit("제안") }
+        }
+        editor.setSelectedRange(NSRange(location: 0, length: 0))
+        try model.openCoauthor(editor: editor)
+        model.coauthorPrompt = "이어 쓰기"
+        await model.generate(prompt: model.coauthorPrompt)
+        editor.setSelectedRange(NSRange(location: 3, length: 0))
+        let panel = try XCTUnwrap(SourceSearchPanel.present(session: session, requests: h.requests))
+        defer { panel.close() }
+        panel.showDraft(model, theme: .light, focus: true)
+        XCTAssertFalse(model.canInsertResult)
+        XCTAssertTrue(panel.prepareDraftGeneration())
+        await model.generate(prompt: model.coauthorPrompt)
+        XCTAssertTrue(model.canInsertResult)
+        XCTAssertEqual(model.coauthorPrompt, "이어 쓰기")
+        try model.capture(.margin, editor: editor)
+        XCTAssertFalse(panel.window?.isVisible == true)
+    }
+
     func testNativePanelUsesAccessibleControlsAndCancelRestoresWritingWithoutMutation() async throws {
         let h = try await SourceNavigationHarness(short: true)
         defer { h.close() }
