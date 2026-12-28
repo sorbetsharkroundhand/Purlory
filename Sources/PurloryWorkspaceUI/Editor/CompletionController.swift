@@ -80,6 +80,11 @@ public final class CompletionController {
     /// The transition barrier runs before the session publishes the next identity.
     public func prepareForProjectTransition() {
         runtimeIdentity = nil
+        cancelProjectWork()
+        if settings.suggestionProject != nil {
+            settings.selectSuggestionProject(nil)
+            contextConfigurationDidChange?()
+        }
         lastContextReport = nil
         conversationCoordinator.resetForDocumentSwitch { [weak self] in
             self?.clearPublishedConversationSuggestion()
@@ -87,8 +92,24 @@ public final class CompletionController {
         invalidate(forceNotifyForeground: true)
     }
 
+    private func cancelProjectWork() {
+        preloadToken = nil
+        preloadTask?.cancel()
+        preloadTask = nil
+        cancelAllFolderNaming()
+        if !isMemoryPressurePaused {
+            engineState = .idle
+            failedModelID = nil
+        }
+    }
+
     public func noteDocumentSwitch(to identity: ProjectRuntimeIdentity) {
         guard runtimeIdentity != identity else { return }
+        let changeProject = settings.suggestionProject != identity.key.projectID
+        if changeProject {
+            if settings.suggestionProject != nil { cancelProjectWork() }
+            settings.selectSuggestionProject(identity.key.projectID)
+        }
         if runtimeIdentity?.key != identity.key {
             conversationCoordinator.resetForDocumentSwitch { [weak self] in
                 self?.clearPublishedConversationSuggestion()
@@ -97,6 +118,10 @@ public final class CompletionController {
         runtimeIdentity = identity
         if lastContextReport != nil { lastContextReport = nil }
         invalidate()
+        if changeProject {
+            contextConfigurationDidChange?()
+            preloadEngine()
+        }
     }
 
     public func noteDocumentChange(_ snapshot: ProjectDocumentSnapshot) {
@@ -506,6 +531,7 @@ public final class CompletionController {
         isManagingModel = true
         modelOperationError = nil
         defer { isManagingModel = false }
+        let owner = settings.suggestionProject
         let active = settings.modelID == id, resume = settings.autocompleteEnabled
         do {
             try await suspendModelWork()
@@ -513,7 +539,7 @@ public final class CompletionController {
             try await store.remove(id)
             if active { settings.modelID = "" }
             isManagingModel = false
-            if !active, resume { setAutocompleteEnabled(true) }
+            if !active, resume, settings.suggestionProject == owner { setAutocompleteEnabled(true) }
         } catch { modelOperationError = error.localizedDescription
             throw error
         }
@@ -535,6 +561,13 @@ public final class CompletionController {
         isManagingModel = true
         modelOperationError = nil
         defer { isManagingModel = false }
+        let owner = settings.suggestionProject
+        defer {
+            if let owner, owner == settings.suggestionProject {
+                settings.selectSuggestionProject(owner)
+                contextConfigurationDidChange?()
+            }
+        }
         let previous = settings.modelID, resume = settings.autocompleteEnabled
         do {
             try await suspendModelWork()
@@ -543,7 +576,7 @@ public final class CompletionController {
             else { _ = try await store.replace(previous, with: manifest, download: download) }
             settings.modelID = manifest.id
             isManagingModel = false
-            if resume { setAutocompleteEnabled(true) }
+            if resume, owner == nil, settings.suggestionProject == nil { setAutocompleteEnabled(true) }
         } catch { modelOperationError = error.localizedDescription
             throw error
         }
@@ -554,7 +587,13 @@ public final class CompletionController {
         preloadToken = nil
         previous?.cancel()
         preloadTask = nil
-        setAutocompleteEnabled(false)
+        if settings.suggestionProject == nil {
+            setAutocompleteEnabled(false)
+        } else {
+            // Suspension is temporary and cannot revoke a project preference.
+            settings.autocompleteEnabled = false
+            contextConfigurationDidChange?()
+        }
         shutdown()
         lastContextReport = nil
         cachedCounter = nil
@@ -587,6 +626,7 @@ public final class CompletionController {
         preloadTask?.cancel()
         let task = Task { [engine] in
             do {
+                try Task.checkCancellation()
                 try await engine.preload(parameters: parameters) { fraction in
                     guard throttle.shouldEmit(fraction) else { return }
                     Task { @MainActor [weak self] in

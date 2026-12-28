@@ -20,8 +20,8 @@ import PurloryFoundation
         let scroll: CGPoint
     }
 
-    private var beforePositions: [ProjectDocumentKey: Position] = [:]
-    private var afterPositions: [ProjectDocumentKey: Position] = [:]
+    private var beforePositions: [ObjectIdentifier: Position] = [:]
+    private var afterPositions: [ObjectIdentifier: Position] = [:]
 
     @discardableResult static func perform(_ edits: [ProjectDocumentEdit], in session: ProjectSession,
                                            requests: ProjectEditorRequests, undoManager: UndoManager? = nil,
@@ -62,7 +62,7 @@ import PurloryFoundation
             return (edit.key, document.body, edit.body)
         }
         for change in changes {
-            guard requests.editor(for: change.key)?.hasMarkedText() != true
+            guard !requests.peers(for: change.key).contains(where: { $0.hasMarkedText() })
             else { throw ProjectSessionError.transitionInProgress }
         }
     }
@@ -88,7 +88,8 @@ import PurloryFoundation
             body: applied ? $0.before : $0.after
         ) }
         do {
-            for change in changes where requests?.editor(for: change.key)?.hasMarkedText() == true {
+            for change in changes
+                where requests?.peers(for: change.key).contains(where: { $0.hasMarkedText() }) == true {
                 _ = change
                 throw ProjectSessionError.transitionInProgress
             }
@@ -104,11 +105,11 @@ import PurloryFoundation
         } catch { session.reportError(error) }
     }
 
-    private func capturePositions() -> [ProjectDocumentKey: Position] {
-        var result: [ProjectDocumentKey: Position] = [:]
+    private func capturePositions() -> [ObjectIdentifier: Position] {
+        var result: [ObjectIdentifier: Position] = [:]
         for change in changes {
-            if let editor = requests?.editor(for: change.key) {
-                result[change.key] = Position(
+            for editor in requests?.peers(for: change.key) ?? [] {
+                result[ObjectIdentifier(editor)] = Position(
                     selection: editor.selectedRange(),
                     scroll: editor.enclosingScrollView?.contentView.bounds.origin ?? .zero
                 )
@@ -117,22 +118,24 @@ import PurloryFoundation
         return result
     }
 
-    private func synchronize(positions: [ProjectDocumentKey: Position]) {
+    private func synchronize(positions: [ObjectIdentifier: Position]) {
         for change in changes {
-            guard let editor = requests?.editor(for: change.key),
-                  let body = session?.document(change.key.documentID)?.body else { continue }
-            let manager = editor.undoManager, enabled = manager?.isUndoRegistrationEnabled == true
-            if enabled { manager?.disableUndoRegistration() }
-            if let coordinator = editor.delegate as? PurloryBlockEditor.Coordinator { coordinator.applyWorkspaceSource(
-                body,
-                to: editor
-            ) } else { editor.load(markdown: body) }
-            if enabled { manager?.enableUndoRegistration() }
-            if let position = positions[change.key] {
-                editor.restoreSelection(to: position.selection)
-                if let scrollView = editor.enclosingScrollView {
-                    scrollView.contentView.scroll(to: position.scroll)
-                    scrollView.reflectScrolledClipView(scrollView.contentView)
+            guard let body = session?.document(change.key.documentID)?.body else { continue }
+            for editor in requests?.peers(for: change.key) ?? [] {
+                let manager = editor.undoManager, enabled = manager?.isUndoRegistrationEnabled == true
+                if enabled { manager?.disableUndoRegistration() }
+                if let coordinator = editor.delegate as? PurloryBlockEditor
+                    .Coordinator { coordinator.applyWorkspaceSource(
+                    body,
+                    to: editor
+                ) } else { editor.load(markdown: body) }
+                if enabled { manager?.enableUndoRegistration() }
+                if let position = positions[ObjectIdentifier(editor)] {
+                    editor.restoreSelection(to: position.selection)
+                    if let scrollView = editor.enclosingScrollView {
+                        scrollView.contentView.scroll(to: position.scroll)
+                        scrollView.reflectScrolledClipView(scrollView.contentView)
+                    }
                 }
             }
         }

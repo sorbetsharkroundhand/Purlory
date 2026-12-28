@@ -1,4 +1,5 @@
 import AppKit
+import PurloryDocumentEngine
 import PurloryIntelligence
 import SwiftMath
 import SwiftUI
@@ -8,7 +9,7 @@ import UniformTypeIdentifiers
 extension BlockTextView {
     /// 접근성 경로가 쓰는 현재 제안 스냅샷 — 시각 드로잉과 **같은 원천**이다 (#24).
     func ghostSnapshotForAccessibility() -> (text: String, generation: Int)? {
-        guard let ghost = ghostText, !ghost.isEmpty else { return nil }
+        guard let ghost = ghostText, !ghost.isEmpty, !hasMarkedText(), selectedRange().length == 0 else { return nil }
         return (ghost, overlayState.ghostGeneration)
     }
 
@@ -17,6 +18,10 @@ extension BlockTextView {
     func finishNativeTextUpdate() {
         nativeTextUpdateDepth -= 1
         guard nativeTextUpdateDepth == 0 else { return }
+        if !hasMarkedText(), let deferredPresentation {
+            self.deferredPresentation = nil
+            deferredPresentation()
+        }
         scheduleEditingOverlayRefresh(restartBlink: true)
     }
 
@@ -161,6 +166,8 @@ extension BlockTextView {
 
         let view = SelectionToolbarView(
             theme: palette, state: currentSelectionState(), onAction: { [weak self] action in self?.perform(action) },
+            onAnnotate: workspaceInteraction
+                .map { interaction in { [weak interaction] in interaction?.annotateSelection() } },
             onPolish: workspaceInteraction
                 .map { interaction in { [weak interaction] in interaction?.polishSelection() } }
         )
@@ -266,7 +273,13 @@ extension BlockTextView {
         super.layout()
         if let headingField {
             let left = textContainerOrigin.x + (textContainer?.lineFragmentPadding ?? 0)
-            headingField.frame = CGRect(x: left - 2, y: 48, width: max(0, bounds.width - 2 * left + 4), height: 44)
+            let isManuscript = proseLayout == .manuscript
+            let size: CGFloat = isManuscript ? 29 : 25
+            if headingField.font?.pointSize != size, headingField.currentEditor() == nil {
+                headingField.font = PurloryFonts.serif(size, weight: .bold)
+            }
+            headingField.frame = CGRect(x: left - 2, y: 29, width: max(0, bounds.width - 2 * left + 4),
+                                        height: isManuscript ? 40 : 34)
         }
         overlayState.lastDrawnOverlaySyncKey = nil
         refreshActiveLineHighlight(restartBlink: false)
@@ -496,6 +509,7 @@ extension BlockTextView {
             textWidth: attributed.size().width, availableWidth: inlineAvailable
         ) {
             attributed.draw(at: NSPoint(x: caretRect.maxX, y: y))
+            drawGhostHints(below: max(caretRect.maxY, y + attributed.size().height))
             return
         }
         // 줄바꿈 — 다음 줄 시작(컨테이너 좌측)에서 최대 3줄로 감싸 그린다.
@@ -523,6 +537,39 @@ extension BlockTextView {
             ),
             options: [.usesLineFragmentOrigin]
         )
+        drawGhostHints(below: wrappedY + bounding.height)
+    }
+
+    private func drawGhostHints(below bottom: CGFloat) {
+        let attributes: [NSAttributedString.Key: Any] = [.font: PurloryFonts.ui(11), .foregroundColor: palette.ink2]
+        let labels = CommandCatalog.ghost.flatMap { [$0.0, $0.1, "·"] }.dropLast()
+        let spans = labels.enumerated().map { index, label in
+            let text = NSAttributedString(string: label, attributes: attributes)
+            let isKey = index.isMultiple(of: 3)
+            return (text, isKey, ceil(text.size().width) + (isKey ? 12 : 0))
+        }
+        let width = spans.reduce(14) { $0 + $1.2 + 10 }
+        let area = visibleRect.insetBy(dx: 4, dy: 4)
+        guard width <= area.width else { return }
+        let frame = NSRect(x: max(area.minX, min(textContainerOrigin.x, area.maxX - width)),
+                           y: bottom + 12, width: width, height: 30)
+        guard area.contains(frame) else { return }
+        func box(_ rect: NSRect, radius: CGFloat, fill: NSColor) {
+            let path = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
+            fill.setFill()
+            path.fill()
+            NSColor.separatorColor.setStroke()
+            path.stroke()
+        }
+        box(frame, radius: 8, fill: palette.hover)
+        var x = frame.minX + 12
+        for (text, key, size) in spans {
+            if key {
+                box(NSRect(x: x, y: frame.minY + 6, width: size, height: 18), radius: 4, fill: palette.editorSurface)
+            }
+            text.draw(at: NSPoint(x: x + (key ? 6 : 0), y: frame.midY - text.size().height / 2))
+            x += size + 10
+        }
     }
 
     /// Whether the Ghost suggestion still fits to the right of the caret.
@@ -582,7 +629,7 @@ extension BlockTextView {
             return super.accessibilityValue()
         }
         let base = super.accessibilityValue() ?? ""
-        return base + "\n[AI 제안 #\(snapshot.generation) · Tab 수락 · Esc 거절] "
+        return base + "\n[AI 제안 #\(snapshot.generation) · Tab 전체 수락 · → 한 단어 · Esc 닫기] "
             + snapshot.text
     }
 

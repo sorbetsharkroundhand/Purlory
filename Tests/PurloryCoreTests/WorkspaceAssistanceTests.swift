@@ -6,6 +6,30 @@ import AppKit
 import XCTest
 
 @MainActor final class WorkspaceAssistanceTests: XCTestCase {
+    func testCoauthorRespectsCaretAndRejectsMovedCursor() async throws {
+        let h = try await FramedWorkspaceHarness(reduceMotion: true)
+        defer { h.close() }
+        let session = h.fixture.session
+        session.updateSelectedDocumentBody("시작\n미래비밀")
+        let editor = try await h.editor()
+        let model = WorkspaceAssistance(session: session, requests: h.requests,
+                                        margin: LivingMarginModel()) { _, prompt in
+            XCTAssertTrue(prompt.contains("시작"))
+            XCTAssertFalse(prompt.contains("미래비밀"))
+            return AskAnswerGeneration { emit in try emit(" 이어쓰기") }
+        }
+        editor.setSelectedRange(NSRange(location: 2, length: 0))
+        try model.capture(.coauthor, editor: editor)
+        await model.generate(prompt: "계속")
+        editor.setSelectedRange(NSRange(location: 0, length: 0))
+        XCTAssertFalse(model.insert())
+        editor.setSelectedRange(NSRange(location: 2, length: 0))
+        try model.capture(.coauthor, editor: editor)
+        await model.generate(prompt: "계속")
+        XCTAssertTrue(model.insert())
+        XCTAssertTrue(session.selectedDocument?.body.hasSuffix("\n미래비밀") == true)
+    }
+
     func testInlinePolishAppliesCapturedSelectionAndPreservesUndo() async throws {
         let h = try await FramedWorkspaceHarness()
         defer { h.close() }
@@ -198,12 +222,12 @@ import XCTest
         XCTAssertNotNil(model.errorMessage)
     }
 
-    func testExplicitCoauthorReadsTheDocumentAndAppendsAfterItsEnd() async throws {
+    func testCoauthorAtEndReadsTheDocumentAndAppendsAfterItsEnd() async throws {
         let h = try await FramedWorkspaceHarness()
         defer { h.close() }
         h.fixture.session.updateSelectedDocumentBody("First paragraph.\n\nLast paragraph.")
         let editor = try await h.editor()
-        editor.setSelectedRange(NSRange(location: 0, length: 0))
+        editor.setSelectedRange(NSRange(location: editor.string.utf16.count, length: 0))
         var suppliedContext = ""
         let model = WorkspaceAssistance(session: h.fixture.session, requests: h.requests,
                                         margin: LivingMarginModel()) { _, prompt in

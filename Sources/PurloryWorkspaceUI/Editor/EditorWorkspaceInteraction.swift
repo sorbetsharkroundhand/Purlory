@@ -14,6 +14,7 @@ import AppKit
     func drawBackground(_ dirtyRect: CGRect)
     func draw(_ dirtyRect: CGRect)
     func detach()
+    func annotateSelection()
     func polishSelection()
     func flash(_ range: NSRange)
 }

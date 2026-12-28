@@ -61,6 +61,9 @@ final class GhostAccessibilityTests: XCTestCase {
         XCTAssertTrue(value.contains("AI 제안"), "제안 헤더가 없다: \(value)")
         XCTAssertTrue(value.contains("이어질 문장 제안"), "내용이 없다")
         XCTAssertTrue(value.contains("#\(editor.ghostGeneration)"), "세대 불일치")
+        XCTAssertTrue(value.contains("→ 한 단어"))
+        editor.setSelectedRange(NSRange(location: 0, length: 1))
+        XCTAssertNil(editor.ghostSnapshotForAccessibility())
         XCTAssertTrue(value.contains("Tab"), "수락 조작법이 없다")
 
         // IME 조합 중 — hasMarkedText 가드로 스냅샷 노출이 막힌다는 규약은

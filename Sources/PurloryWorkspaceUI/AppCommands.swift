@@ -121,6 +121,8 @@ public struct PurloryCommands: Commands {
             Button("새 General 프로젝트…") { presentNewProject(mode: .general) }
                 .keyboardShortcut("n", modifiers: [.command, .option])
                 .disabled(session.isTransitioning || session.phase == .loading)
+            Button("현재 프로젝트 글쓰기 모드 변경…") { presentModeChange() }
+                .disabled(!hasWorkspace || session.isTransitioning || session.phase != .ready)
             Button("프로젝트 가져오기…") { presentFolderImport() }
                 .disabled(session.isTransitioning || session.phase == .loading)
             Button("평문 보관함(Vault v2) 열기…") { presentVaultV2Open() }
@@ -235,9 +237,9 @@ public struct PurloryCommands: Commands {
                 Divider()
 
                 Button("문단 위로 이동") { send(#selector(BlockTextView.purloryMoveParagraphUp(_:))) }
-                    .keyboardShortcut(.upArrow, modifiers: [.option])
+                    .keyboardShortcut(.upArrow, modifiers: [.option, .command])
                 Button("문단 아래로 이동") { send(#selector(BlockTextView.purloryMoveParagraphDown(_:))) }
-                    .keyboardShortcut(.downArrow, modifiers: [.option])
+                    .keyboardShortcut(.downArrow, modifiers: [.option, .command])
 
                 Divider()
 
@@ -358,6 +360,24 @@ public struct PurloryCommands: Commands {
         }
     }
 
+    private func presentModeChange() {
+        guard let project = session.projectPresentation else { return }
+        let target: WritingMode = project.mode == .fiction ? .general : .fiction
+        let alert = NSAlert()
+        alert.messageText = target == .general ? "일반 글쓰기로 바꿀까요?" : "소설 프로젝트로 바꿀까요?"
+        alert.informativeText = target == .general
+            ? "이 프로젝트에서 소설 전용 도구가 숨겨집니다. 문서와 인물·작품 설정은 보존되며 언제든 다시 열 수 있습니다."
+            : "이 프로젝트에서 소설 전용 도구를 사용할 수 있습니다. 기존 문서의 종류와 내용은 유지됩니다."
+        alert.addButton(withTitle: "변경")
+        alert.addButton(withTitle: "취소")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        do {
+            try session.changeWritingMode(to: target, for: project.id)
+        } catch {
+            presentError(title: "글쓰기 모드를 바꾸지 못했습니다", error: error)
+        }
+    }
+
     private func presentNewProject(mode: WritingMode) {
         let alert = NSAlert()
         alert.messageText = mode == .fiction ? "새 Fiction 프로젝트" : "새 General 프로젝트"
@@ -381,8 +401,12 @@ public struct PurloryCommands: Commands {
     }
 
     private func presentFolderImport(legacyArchive: Bool = false) {
-        guard let selection = legacyArchive ? ProjectImportPanel.selectLegacyArchive() : ProjectImportPanel.select()
-        else { return }
+        guard legacyArchive else {
+            ImportPreviewSheet.present(coordinator: ImportProjectCoordinator(store: projectStore, session: session),
+                                       requests: editorRequests, runtime: vaultRuntime)
+            return
+        }
+        guard let selection = ProjectImportPanel.selectLegacyArchive() else { return }
         Task { @MainActor in
             do {
                 try await ImportProjectCoordinator(store: projectStore, session: session)
@@ -429,55 +453,13 @@ public struct PurloryCommands: Commands {
     }
 
     private func presentProjectExport(epub: Bool) {
-        guard let document = session.selectedDocument, let assets = session.assetCatalog,
-              assets.projectID == session.activeProject?.id else { return }
-        let panel = NSSavePanel()
-        let ext = epub ? "epub" : "md"
-        panel.allowedContentTypes = [UTType(filenameExtension: ext) ?? .plainText]
-        let title = document.title.replacingOccurrences(of: "/", with: "-")
-        panel.nameFieldStringValue = (title.isEmpty ? "Untitled" : title) + "." + ext
-        panel.canCreateDirectories = true
-        guard panel.runModal() == .OK, let destination = panel.url else { return }
-        let author = CompletionSettings.shared.authorName
-        Task {
-            do {
-                if epub {
-                    try await EpubExporter.exportAsync(document, assets: assets, to: destination, author: author)
-                } else {
-                    let report = try await Task.detached(priority: .userInitiated) {
-                        try MarkdownExporter.export(document, assets: assets, to: destination)
-                    }.value
-                    if !report.missingSources.isEmpty {
-                        let alert = NSAlert()
-                        alert.messageText = "일부 이미지 없이 내보냈습니다"
-                        alert.informativeText = report.missingSources.joined(separator: "\n")
-                        alert.runModal()
-                    }
-                }
-            } catch is CancellationError {} catch {
-                presentError(title: "내보내지 못했습니다", error: error)
-            }
-        }
+        guard let id = session.selectedDocumentID else { return }
+        ExportPreview.present(session: session, documentID: id, format: epub ? .epub : .markdown)
     }
 
     private func printActiveManuscript() {
-        guard let body = session.selectedDocument?.body else { return }
-        let page = NSTextView(
-            frame: NSRect(x: 0, y: 0, width: 620, height: 792)
-        )
-        page.textStorage?.setAttributedString(NSAttributedString(
-            string: body.isEmpty ? "(빈 원고)" : body,
-            attributes: [
-                .font: PurloryFonts.serif(12),
-                .foregroundColor: NSColor.black,
-                .paragraphStyle: {
-                    let ps = NSMutableParagraphStyle()
-                    ps.lineSpacing = 6
-                    return ps
-                }()
-            ]
-        ))
-        page.printView(nil)
+        guard let id = session.selectedDocumentID else { return }
+        ExportPreview.present(session: session, documentID: id, format: .print)
     }
 
     private func presentError(title: String, error: Error) {

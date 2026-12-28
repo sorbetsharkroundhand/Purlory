@@ -6,6 +6,11 @@ import PurloryFoundation
 /// Workspace-owned gestures/decorations. The editor exposes only native presentation hooks.
 @MainActor final class WorkspaceEditorInteraction: EditorWorkspaceInteraction {
     let key: ProjectDocumentKey
+    private var annotations: AnnotationOverlay?
+    func annotateSelection() {
+        annotations?.compose()
+    }
+
     func polishSelection() {
         if let editor { requests?.workspacePolish?(editor) }
     }
@@ -92,6 +97,7 @@ import PurloryFoundation
         self.session = session
         self.requests = requests
         self.model = model
+        annotations = AnnotationOverlay(editor, key: key, session: session, model: model)
         modifierMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
             if let self, event.window === self.editor?.window {
                 setOptionHeld(event.modifierFlags.contains(.option))
@@ -415,6 +421,7 @@ import PurloryFoundation
     }
 
     func layoutDidChange() {
+        annotations?.scheduleLayout()
         guard let editor else { return }
         let typewriter = model?.typewriter == true
         let changed = previousTypewriter != typewriter || previousEditorSize != editor.bounds.size
@@ -476,6 +483,7 @@ import PurloryFoundation
     }
 
     func drawBackground(_ dirtyRect: CGRect) {
+        annotations?.drawBackground(in: dirtyRect)
         if let editor,
            model?.focusDimming == true,
            session?.selectedDocumentID == key.documentID,
@@ -653,6 +661,8 @@ import PurloryFoundation
     }
 
     func detach() {
+        annotations?.detach()
+        editor?.workspaceInteraction = nil
         if let modifierMonitor { NSEvent.removeMonitor(modifierMonitor)
             self.modifierMonitor = nil
         }

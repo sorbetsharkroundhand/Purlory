@@ -56,7 +56,7 @@ public struct ManuscriptComparison: Sendable {
         return result
     }
 
-    private static func compare(_ saved: String, _ current: String, offset: Int) -> [Change] {
+    fileprivate static func compare(_ saved: String, _ current: String, offset: Int) -> [Change] {
         guard !saved.utf8.elementsEqual(current.utf8) else { return [] }
         let a = paragraphs(saved), b = paragraphs(current)
         // Bound worst-case edit-distance work; a whole-section comparison remains exact.
@@ -100,5 +100,26 @@ public struct ManuscriptComparison: Sendable {
             } else { break }
         }
         return result
+    }
+}
+
+/// This comparison owns no live runtime identity and cannot be passed to a restore action.
+package struct ManuscriptHistoryPair {
+    package let first: ManuscriptVersion
+    package let second: ManuscriptVersion
+    package let changes: [ManuscriptComparison.Change]
+
+    package init(_ first: ManuscriptVersion, _ second: ManuscriptVersion) throws {
+        guard first.documentID == second.documentID, first.id != second.id,
+              first.scope == second.scope, first.headingPath == second.headingPath else {
+            throw ManuscriptVersionError.staleTarget
+        }
+        self.first = first
+        self.second = second
+        changes = ManuscriptComparison.compare(first.text, second.text, offset: 0)
+    }
+
+    package func compareWithLive(_ snapshot: ProjectDocumentSnapshot) throws -> ManuscriptComparison {
+        try first.comparison(with: snapshot)
     }
 }

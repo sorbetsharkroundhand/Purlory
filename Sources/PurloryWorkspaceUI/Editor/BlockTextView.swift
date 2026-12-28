@@ -16,6 +16,10 @@ final class BlockTextView: NSTextView {
     var workspaceInteraction: (any EditorWorkspaceInteraction)?
     var workspaceTrackingArea: NSTrackingArea?
     var documentUndoManager: UndoManager?
+    weak var peerRegistry: ProjectEditorRequests?
+    var deferredPresentation: (() -> Void)?
+    var pendingPeerEdit: (range: NSRange, delta: Int)?
+    var needsPeerSnapshot = false
     override var undoManager: UndoManager? {
         documentUndoManager ?? super.undoManager
     }

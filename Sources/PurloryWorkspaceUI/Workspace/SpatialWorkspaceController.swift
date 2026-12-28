@@ -165,12 +165,11 @@ struct WorkspaceEntityEvent: Equatable {
     func selectTile(_ tile: WorkspaceTileID?) {
         guard selectedTile != tile else { return }
         selectedTile = tile
+        if tile?.documentID != nil { lastManuscript = tile }
     }
 
     func openSearch(scope: WorkspaceSearchScope = .project, query: String? = nil) {
-        if !layout.contains(.search) { layout.toggle(.search)
-            commit()
-        }
+        if !layout.contains(.search) { toggle(.search) }
         selectTile(.search)
         searchRequest = .init(sequence: searchRequest.sequence + 1, scope: scope,
                               query: query, documentID: activeDocumentID)
@@ -265,7 +264,8 @@ struct WorkspaceEntityEvent: Equatable {
     }
 
     private struct Preference: Codable {
-        var version = 1
+        var version = 2
+        var lastManuscript: WorkspaceTileID?
         var layout: SpatialWorkspaceLayout
         var typewriter: Bool
         var focusDimming: Bool
@@ -339,13 +339,15 @@ struct WorkspaceEntityEvent: Equatable {
             undoStack.removeAll()
             redoStack.removeAll()
             selectedTile = nil
+            lastManuscript = nil
             scriveningsScope = nil
             pouchSection = nil
             searchRequest = .init()
             advanceSearch = nil
             if let data = self.defaults.data(forKey: preferenceKey),
-               let saved = try? JSONDecoder().decode(Preference.self, from: data), saved.version == 1 {
+               let saved = try? JSONDecoder().decode(Preference.self, from: data), (1 ... 2).contains(saved.version) {
                 layout = saved.layout
+                if let view = saved.lastManuscript, layout.tiles.contains(view) { lastManuscript = view }
                 typewriter = saved.typewriter
                 focusDimming = saved.focusDimming
                 restoredPreference = true
@@ -377,24 +379,38 @@ struct WorkspaceEntityEvent: Equatable {
         persist()
     }
 
-    /// Each document has one editor. Split a tab away from its siblings or place a closed document
-    /// next to the current one. Never pick an unopened manuscript on the user’s behalf.
     func openBeside(_ id: WritingDocumentID) {
-        guard validDocuments.contains(id), let active = activeDocumentID, layout.contains(.document(active)),
-              !isDragging else { return }
+        guard validDocuments.contains(id), let active = activeDocumentID,
+              let anchor = activeView ?? layout.occurrence(of: active), !isDragging else { return }
         inlineDocumentMenu = nil
-        let slot = layout.slot(containing: .document(id))
-        if id != active {
-            if slot == nil || slot?.tabs.contains(active) == true {
-                layout.move(.document(id), to: .after(.document(active)))
-            }
-        } else if let sibling = slot?.tabs.first(where: { $0 != id }) {
-            layout.move(.document(id), to: .after(.document(sibling)))
+        let next: WorkspaceTileID
+        if active == id {
+            next = .mirror(id, UUID())
+            layout.move(next, to: .after(anchor))
         } else {
-            showToast("함께 볼 다른 문서를 문서 목록에서 선택하세요")
-            return
+            next = layout.occurrence(of: id) ?? .document(id)
+            if !layout.contains(next) || layout.slot(containing: anchor)?.contains(next) == true {
+                layout.move(next, to: .after(anchor))
+            }
         }
-        open(id)
+        openView(next)
+    }
+
+    private(set) var lastManuscript: WorkspaceTileID?
+    var activeView: WorkspaceTileID? {
+        guard let activeDocumentID else { return nil }
+        if let lastManuscript, lastManuscript.documentID == activeDocumentID,
+           layout.tiles.contains(lastManuscript) { return lastManuscript }
+        return layout.occurrence(of: activeDocumentID)
+    }
+
+    func openView(_ view: WorkspaceTileID) {
+        guard let id = view.documentID, validDocuments.contains(id), layout.activate(view) else { return }
+        activeDocumentID = id
+        selectTile(view)
+        commit()
+        reveal(view)
+        onActivate?(id)
     }
 
     func open(_ id: WritingDocumentID) {
@@ -404,12 +420,11 @@ struct WorkspaceEntityEvent: Equatable {
             scriveningsScope = nil
             layout.closeScrivenings(restoring: id)
         }
+        if activeDocumentID == id, let activeView { openView(activeView)
+            return
+        }
         layout.openDocument(id, in: activeDocumentID)
-        activeDocumentID = id
-        selectTile(.document(id))
-        commit()
-        reveal(.document(id))
-        onActivate?(id)
+        if let view = layout.occurrence(of: id) { openView(view) }
     }
 
     func openScrivenings(_ scope: ScriveningsScope) {
@@ -462,7 +477,9 @@ struct WorkspaceEntityEvent: Equatable {
             return
         }
         cancelDrag()
+        let previous = tile.isTool ? layout.tiles.first(where: { $0.isTool }) : nil
         layout.toggle(tile)
+        if let previous, !layout.contains(previous) { onClose?(previous) }
         if tile == .navigator {
             miniRailIdleTask?.cancel()
             miniRailIdleTask = nil
@@ -478,16 +495,17 @@ struct WorkspaceEntityEvent: Equatable {
     @discardableResult func close(_ tile: WorkspaceTileID) -> Bool {
         cancelDrag()
         guard layout.contains(tile) else { return false }
-        let siblings = layout.slot(containing: tile)?.tabs ?? []
+        let wasActive = activeView == tile
+        let siblings = layout.slot(containing: tile)?.views ?? []
         guard layout.close(tile) else { showToast("최소 1개의 원고는 열려 있어야 합니다")
             return false
         }
         if selectedTile == tile { selectTile(nil) }
-        if let closed = tile.documentID, activeDocumentID == closed {
-            let next = siblings.compactMap { layout.slot(containing: .document($0))?.tile.documentID }.first
+        if wasActive {
+            let next = siblings.compactMap { layout.slot(containing: $0)?.tile.documentID }.first
                 ?? layout.tiles.compactMap(\.documentID).first
             activeDocumentID = next
-            if let next { selectTile(.document(next))
+            if let next { selectTile(layout.occurrence(of: next))
                 onActivate?(next)
             }
         }
@@ -544,10 +562,10 @@ struct WorkspaceEntityEvent: Equatable {
         }
         var hitGeometry = drag.baseGeometrySnapshot ?? geometry
         if let source = drag.originLayout.slot(containing: drag.draggedTileID), source.tabs.count > 1,
-           let sibling = source.tabs.first(where: { $0 != drag.draggedTileID.documentID }),
+           let sibling = source.views.first(where: { $0 != drag.draggedTileID }),
            let rect = hitGeometry.tiles[drag.draggedTileID] {
             hitGeometry.tiles.removeValue(forKey: drag.draggedTileID)
-            hitGeometry.tiles[.document(sibling)] = rect
+            hitGeometry.tiles[sibling] = rect
         }
         let originLayout = drag.originLayout
         let draggedTileID = drag.draggedTileID
@@ -660,6 +678,7 @@ struct WorkspaceEntityEvent: Equatable {
     private func persist() {
         guard projectID != nil, !loading, !isDragging else { return }
         if let data = try? JSONEncoder().encode(Preference(
+            lastManuscript: activeView,
             layout: layout,
             typewriter: typewriter,
             focusDimming: focusDimming

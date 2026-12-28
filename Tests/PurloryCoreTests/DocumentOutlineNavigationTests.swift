@@ -206,10 +206,11 @@ final class DocumentOutlineWorkspaceTests: XCTestCase {
         let item = try XCTUnwrap(menu.items.first { $0.accessibilityIdentifier() == "purlory.workspace.context" })
         _ = (item.target as? NSObject)?.perform(try XCTUnwrap(item.action), with: item)
         await h.layout()
-        XCTAssertEqual(h.fixture.session.workspaceMode, .outline)
-        XCTAssertNotNil(h.element("purlory.document-outline"))
+        XCTAssertEqual(h.fixture.session.workspaceMode, .write)
+        XCTAssertNil(h.element("purlory.document-outline"))
         XCTAssertTrue(h.requests.spatialWorkspace?.layout.contains(.context) == true)
-        XCTAssertTrue(h.requests.spatialWorkspace?.layout.contains(.characters) == true)
+        XCTAssertTrue(h.requests.spatialWorkspace?.layout.contains(.characters) == false)
+        XCTAssertTrue(current.undoManager === undo)
         XCTAssertEqual(editor.selectedRange(), selection)
     }
 }

@@ -7,23 +7,34 @@ import UniformTypeIdentifiers
 
 /// Native commands, IME, undo and text-storage edit routing.
 extension BlockTextView {
+    var peerIsComposing: Bool {
+        guard let peerRegistry, case .project(let key) = writingDocumentIdentity else { return false }
+        return peerRegistry.peers(for: key).contains { $0 !== self && $0.hasMarkedText() }
+    }
+
     @objc func undo(_ sender: Any?) {
-        guard isEditable, !hasMarkedText(), let manager = undoManager, manager.canUndo else { return }
+        guard isEditable, !peerIsComposing, !hasMarkedText(), let manager = undoManager, manager.canUndo else { return }
         breakUndoCoalescing()
         manager.undo()
         if !isSourceMode { refreshRenderedBlocks(collapseInlineMath: false) }
     }
 
     @objc func redo(_ sender: Any?) {
-        guard isEditable, !hasMarkedText(), let manager = undoManager, manager.canRedo else { return }
+        guard isEditable, !peerIsComposing, !hasMarkedText(), let manager = undoManager, manager.canRedo else { return }
         breakUndoCoalescing()
         manager.redo()
         if !isSourceMode { refreshRenderedBlocks(collapseInlineMath: false) }
     }
 
     func historyCommandEnabled(_ action: Selector?) -> Bool? {
-        if action == #selector(undo(_:)) { return isEditable && !hasMarkedText() && undoManager?.canUndo == true }
-        if action == #selector(redo(_:)) { return isEditable && !hasMarkedText() && undoManager?.canRedo == true }
+        if action ==
+            #selector(undo(_:)) {
+            return isEditable && !peerIsComposing && !hasMarkedText() && undoManager?.canUndo == true
+        }
+        if action ==
+            #selector(redo(_:)) {
+            return isEditable && !peerIsComposing && !hasMarkedText() && undoManager?.canRedo == true
+        }
         return nil
     }
 
@@ -136,6 +147,7 @@ extension BlockTextView {
 
     override func shouldChangeText(in affectedCharRange: NSRange, replacementString: String?)
         -> Bool {
+        guard !peerIsComposing else { return false }
         if replacementString != nil {
             let ns = string as NSString
             let removedNewlines: Int
@@ -149,6 +161,9 @@ extension BlockTextView {
         } else {
             serializationCache.notePendingEdit(tracked: false, removedNewlines: 0)
         }
+        let manager = !allowsUndo && documentUndoManager?.isUndoRegistrationEnabled == true ? documentUndoManager : nil
+        manager?.disableUndoRegistration()
+        defer { manager?.enableUndoRegistration() }
         return super.shouldChangeText(in: affectedCharRange, replacementString: replacementString)
     }
 
@@ -156,8 +171,12 @@ extension BlockTextView {
         inRanges affectedRanges: [NSValue],
         replacementStrings: [String]?
     ) -> Bool {
+        guard !peerIsComposing else { return false }
         let isOutermost = activeTextChangeDepth == 0
         let priorCleanCaret = cleanTypingCaretLocation
+        let manager = !allowsUndo && documentUndoManager?.isUndoRegistrationEnabled == true ? documentUndoManager : nil
+        manager?.disableUndoRegistration()
+        defer { manager?.enableUndoRegistration() }
         let allowed = super.shouldChangeText(
             inRanges: affectedRanges, replacementStrings: replacementStrings
         )
@@ -194,6 +213,7 @@ extension BlockTextView {
 
     override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
         let recorder = inputTraceRecorder
+        guard !peerIsComposing else { return }
         let traceToken = recorder?.beginOperation(kind: .setMarkedText, composing: hasMarkedText())
         defer { if let traceToken { recorder?.endOperation(traceToken) } }
         nativeTextUpdateDepth += 1
@@ -2594,6 +2614,10 @@ extension BlockTextView: @preconcurrency NSTextStorageDelegate {
             storage: textStorage
         )
         if editedMask.contains(.editedCharacters) {
+            if peerRegistry != nil {
+                if pendingPeerEdit != nil { needsPeerSnapshot = true }
+                pendingPeerEdit = (editedRange, delta)
+            }
             storageEditGeneration &+= 1
             mediaState.lastEditedCharacterRange = editedRange
             cleanTypingCaretLocation = nil

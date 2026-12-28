@@ -1,11 +1,35 @@
 import AppKit
 @testable import PurloryCore
+import PurloryDocumentEngine
 @testable import PurloryStorage
 import PurloryStorageTestSupport
 @testable import PurloryWorkspaceUI
 import XCTest
 
 @MainActor final class ManuscriptVersionWorkspaceTests: XCTestCase {
+    func testHistoryPairNeverAppliesOffsetsToLiveManuscript() async throws {
+        let root = try temporaryProjectRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let session = ProjectSession(store: ProjectStore(root: root),
+                                     defaults: try XCTUnwrap(UserDefaults(suiteName: UUID().uuidString)))
+        try await session.saveAndActivate(projectFixture())
+        session.updateSelectedDocumentBody("A")
+        let a = try ManuscriptVersion.capture(XCTUnwrap(session.selectedDocumentSnapshot))
+        session.updateSelectedDocumentBody("B")
+        let b = try ManuscriptVersion.capture(XCTUnwrap(session.selectedDocumentSnapshot))
+        let pair = try ManuscriptHistoryPair(a, b)
+        XCTAssertEqual(pair.changes.first?.saved, "A")
+        XCTAssertEqual(pair.changes.first?.current, "B")
+        session.updateSelectedDocumentBody("C")
+        let fresh = try pair.compareWithLive(XCTUnwrap(session.selectedDocumentSnapshot))
+        XCTAssertEqual(fresh.changes.first?.current, "C")
+        session.updateSelectedDocumentBody("C edited")
+        XCTAssertThrowsError(try ManuscriptVersionActions.restore(fresh, change: 0, session: session,
+                                                                  requests: ProjectEditorRequests(),
+                                                                  undoManager: UndoManager()))
+        XCTAssertEqual(session.selectedDocument?.body, "C edited")
+    }
+
     func testRestoreWithoutAnUndoOwnerRefusesToMutateTheManuscript() async throws {
         let root = try temporaryProjectRoot()
         defer { try? FileManager.default.removeItem(at: root) }

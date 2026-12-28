@@ -55,7 +55,7 @@ public final class WritingPositionStore {
     private let defaults: UserDefaults
     private let key = "purlory.writingPositions"
     private(set) var positions: [UUID: Position] = [:]
-    private var projectPositions: [ProjectDocumentKey: Position] = [:]
+    private var projectPositions: [String: Position] = [:]
     private var persistTask: Task<Void, Never>?
     private var needsPersistence = false
     /// 디스크 쓰기 디바운스 — 타이핑마다 UserDefaults를 치지 않게.
@@ -67,8 +67,8 @@ public final class WritingPositionStore {
         if let data = defaults.data(forKey: key) {
             if let decoded = try? JSONDecoder().decode([String: Position].self, from: data) {
                 for (rawKey, position) in decoded {
-                    if let projectKey = Self.projectKey(from: rawKey) {
-                        projectPositions[projectKey] = position
+                    if Self.projectKey(from: rawKey) != nil {
+                        projectPositions[rawKey] = position
                     } else if let legacyID = UUID(uuidString: rawKey) {
                         positions[legacyID] = position
                     }
@@ -86,7 +86,7 @@ public final class WritingPositionStore {
     /// 프로젝트 문서는 복합 키를 우선하고, 해당 키가 없을 때만 UUID-only legacy
     /// 위치를 읽는다. 읽기는 저장 형식을 바꾸거나 legacy 값을 지우지 않는다.
     func position(for key: ProjectDocumentKey) -> Position? {
-        projectPositions[key] ?? positions[key.documentID.rawValue]
+        projectPositions[Self.storageKey(for: key)] ?? positions[key.documentID.rawValue]
     }
 
     /// 현재 위치를 기록한다. `marked`가 true면(IME 조합 중) 무시한다 (#36).
@@ -108,11 +108,11 @@ public final class WritingPositionStore {
     /// 프로젝트/문서 복합 키로 이미 추출된 주변 문맥 조각을 사용해 선택 위치를 기록한다.
     func record(
         location: Int, selectionLength: Int, before: String, after: String,
-        for key: ProjectDocumentKey, marked: Bool = false
+        for key: ProjectDocumentKey, marked: Bool = false, viewID: UUID? = nil
     ) {
         guard !marked else { return }
-        trimIfNeeded(isNew: projectPositions[key] == nil)
-        projectPositions[key] = Position(
+        trimIfNeeded(isNew: projectPositions[Self.storageKey(for: key, viewID: viewID)] == nil)
+        projectPositions[Self.storageKey(for: key, viewID: viewID)] = Position(
             location: max(0, location),
             selectionLength: max(0, selectionLength),
             before: String(before.suffix(24)),
@@ -128,14 +128,14 @@ public final class WritingPositionStore {
         marked: Bool = false
     ) {
         guard !marked else { return }
-        trimIfNeeded(isNew: projectPositions[key] == nil)
+        trimIfNeeded(isNew: projectPositions[Self.storageKey(for: key)] == nil)
         let ns = body as NSString
         let safeLocation = max(0, min(location, ns.length))
         let safeSelectionLength = max(0, min(selectionLength, ns.length - safeLocation))
         let beforeStart = max(0, safeLocation - 24)
         let selectionEnd = safeLocation + safeSelectionLength
         let afterEnd = min(ns.length, selectionEnd + 24)
-        projectPositions[key] = Position(
+        projectPositions[Self.storageKey(for: key)] = Position(
             location: safeLocation,
             selectionLength: safeSelectionLength,
             before: ns.substring(
@@ -160,8 +160,8 @@ public final class WritingPositionStore {
 
     /// 프로젝트 위치를 현재 본문에 재안착한다. 복합 레코드가 있으면 그것만 사용하고,
     /// 없을 때에만 동일 UUID의 legacy 레코드를 fallback으로 읽는다.
-    func restore(in text: String, for key: ProjectDocumentKey) -> Position? {
-        guard let stored = projectPositions[key] ?? positions[key.documentID.rawValue],
+    func restore(in text: String, for key: ProjectDocumentKey, viewID: UUID? = nil) -> Position? {
+        guard let stored = projectPositions[Self.storageKey(for: key, viewID: viewID)] ?? position(for: key),
               let location = Self.resolve(stored, in: text)
         else { return nil }
         let length = (text as NSString).length
@@ -220,9 +220,7 @@ public final class WritingPositionStore {
         let legacyTarget = targetCount - projectTarget
         let projectRemovalCount = projectPositions.count - projectTarget
         let legacyRemovalCount = positions.count - legacyTarget
-        let projectKeys = projectPositions.keys.sorted {
-            Self.storageKey(for: $0) < Self.storageKey(for: $1)
-        }
+        let projectKeys = projectPositions.keys.sorted()
         let legacyIDs = positions.keys.sorted { $0.uuidString < $1.uuidString }
         for projectKey in projectKeys.prefix(projectRemovalCount) {
             projectPositions.removeValue(forKey: projectKey)
@@ -232,13 +230,14 @@ public final class WritingPositionStore {
         }
     }
 
-    private static func storageKey(for key: ProjectDocumentKey) -> String {
-        "\(key.projectID.rawValue.uuidString)/\(key.documentID.rawValue.uuidString)"
+    private static func storageKey(for key: ProjectDocumentKey, viewID: UUID? = nil) -> String {
+        "\(key.projectID.rawValue.uuidString)/\(key.documentID.rawValue.uuidString)" +
+            (viewID.map { "/" + $0.uuidString } ?? "")
     }
 
     private static func projectKey(from rawValue: String) -> ProjectDocumentKey? {
         let parts = rawValue.split(separator: "/", omittingEmptySubsequences: false)
-        guard parts.count == 2,
+        guard parts.count == 2 || (parts.count == 3 && UUID(uuidString: String(parts[2])) != nil),
               let projectID = UUID(uuidString: String(parts[0])),
               let documentID = UUID(uuidString: String(parts[1]))
         else { return nil }
@@ -266,7 +265,7 @@ public final class WritingPositionStore {
             ($0.key.uuidString, $0.value)
         })
         for (projectKey, position) in projectPositions {
-            encoded[Self.storageKey(for: projectKey)] = position
+            encoded[projectKey] = position
         }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]

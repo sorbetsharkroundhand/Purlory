@@ -11,21 +11,28 @@ public struct FirstRunFlow {
     private let session: ProjectSession
     private let creationCoordinator: ProjectCreationCoordinator
     private let importCoordinator: ImportProjectCoordinator
+    private let vaultRuntime: VaultWorkspaceRuntime?
     private let editorRequests: ProjectEditorRequests
 
     public init(
         session: ProjectSession,
         store: ProjectStore,
-        editorRequests: ProjectEditorRequests
+        editorRequests: ProjectEditorRequests,
+        vaultRuntime: VaultWorkspaceRuntime? = nil
     ) {
         self.session = session
         creationCoordinator = ProjectCreationCoordinator(session: session)
         importCoordinator = ImportProjectCoordinator(store: store, session: session)
         self.editorRequests = editorRequests
+        self.vaultRuntime = vaultRuntime
     }
 
     public var recentProjects: [RecentProjectSummary] {
         session.recentProjects
+    }
+
+    func recentExcerpt(for id: WritingProjectID) async -> String? {
+        await session.recentExcerpt(for: id)
     }
 
     public func createProject(mode: WritingMode) async throws {
@@ -34,8 +41,13 @@ public struct FirstRunFlow {
     }
 
     public func openProject(id: WritingProjectID) async throws {
+        guard recentProjects.contains(where: { $0.id == id }) else { throw ProjectSessionError.staleRuntime }
         try await session.activateProject(id: id)
         editorRequests.focusEditor()
+    }
+
+    func presentImport() {
+        ImportPreviewSheet.present(coordinator: importCoordinator, requests: editorRequests, runtime: vaultRuntime)
     }
 
     func importFolder(selection: ProjectFolderSelection?) async throws {
@@ -97,6 +109,9 @@ public struct FirstRunView: View {
     @State private var vaultQuery = ""
     @State private var vaultFilter: VaultFilter = .all
     @State private var selectedVaultID: WritingProjectID?
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var recentPreview: (id: WritingProjectID, text: String)?
+    @AppStorage private var hideRecentExcerpt: Bool
     @State private var favoriteVaultIDs: Set<String>
 
     public init(
@@ -106,6 +121,7 @@ public struct FirstRunView: View {
     ) {
         self.flow = flow
         self.favoritesDefaults = favoritesDefaults
+        _hideRecentExcerpt = AppStorage(wrappedValue: false, "purlory.hideRecentExcerpt", store: favoritesDefaults)
         _palette = ObservedObject(wrappedValue: palette)
         _favoriteVaultIDs = State(initialValue: Set(
             favoritesDefaults.stringArray(forKey: FirstRunView.favoritesDefaultsKey) ?? []
@@ -173,7 +189,8 @@ public struct FirstRunView: View {
                     .disabled(operation != nil)
                     .padding(.trailing, 20)
                     .accessibilityIdentifier("purlory.first-run.next")
-                } else if step == .openVault, let id = selectedVaultID {
+                } else if step == .openVault, let id = selectedVaultID,
+                          filteredVaultProjects.contains(where: { $0.id == id }) {
                     edgeCircleButton(symbol: "chevron.right", label: "선택한 보관함 열기", prominent: true, theme: theme) {
                         perform(.openVaultProject(id)) {
                             try await flow.openProject(id: id)
@@ -188,6 +205,9 @@ public struct FirstRunView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(theme.editorSurfaceC)
         .tint(theme.blueC)
+        .onChange(of: filteredVaultProjects.map(\.id)) { _, ids in
+            if let selectedVaultID, !ids.contains(selectedVaultID) { self.selectedVaultID = nil }
+        }
         .onDisappear { generalAnimationTask?.cancel() }
     }
 
@@ -237,6 +257,11 @@ public struct FirstRunView: View {
 
     // MARK: - 01 · 처음 열기와 이어쓰기
 
+    private var previewID: WritingProjectID? {
+        guard scenePhase == .active, !hideRecentExcerpt, step == .home else { return nil }
+        return flow.recentProjects.first?.id
+    }
+
     private func homeStep(theme: PurloryTheme) -> some View {
         HStack(alignment: .center, spacing: 56) {
             VStack(alignment: .leading, spacing: 26) {
@@ -262,7 +287,18 @@ public struct FirstRunView: View {
                             .purloryUIFont(12.5, .medium)
                             .foregroundStyle(theme.mutedInkC)
                     }
-                    Text("무엇을 쓰든, 먼저 원고부터 여세요.\nAI 자동완성은 설정에서 직접 켤 때까지 내려받지 않습니다.")
+                    let excerpt = recentPreview.flatMap { $0.id == previewID ? $0.text : nil }
+                    Text(excerpt ?? "무엇을 쓰든, 먼저 원고부터 여세요.\nAI 자동완성은 설정에서 직접 켤 때까지 내려받지 않습니다.")
+                        .lineLimit(excerpt == nil ? nil : 2)
+                        .task(id: previewID) {
+                            recentPreview = nil
+                            guard let id = previewID, let text = await flow.recentExcerpt(for: id),
+                                  !Task.isCancelled, previewID == id else { return }
+                            recentPreview = (id, text)
+                        }
+                        .contextMenu {
+                            Toggle("마지막 장면 숨기기", isOn: $hideRecentExcerpt)
+                        }
                         .purlorySerifFont(16.5)
                         .lineSpacing(10)
                         .foregroundStyle(theme.inkC)
@@ -338,10 +374,7 @@ public struct FirstRunView: View {
                     busy: operation == .folderImport,
                     theme: theme
                 ) {
-                    guard let selection = ProjectImportPanel.select() else { return }
-                    perform(.folderImport) {
-                        try await flow.importFolder(selection: selection)
-                    }
+                    flow.presentImport()
                 }
                 .disabled(operation != nil)
                 .accessibilityIdentifier("purlory.first-run.import")
@@ -645,10 +678,7 @@ public struct FirstRunView: View {
 
             HStack {
                 Button {
-                    guard let selection = ProjectImportPanel.select() else { return }
-                    perform(.folderImport) {
-                        try await flow.importFolder(selection: selection)
-                    }
+                    flow.presentImport()
                 } label: {
                     HStack(spacing: 8) {
                         Image(systemName: "folder.badge.plus")

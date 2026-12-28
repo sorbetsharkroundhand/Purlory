@@ -438,9 +438,10 @@ struct WorkspaceSurface: View {
             }
         ) { tile in
             switch tile {
-            case .document(let id):
+            case .document(let id), .mirror(let id, _):
                 AnyView(SpatialDocumentTile(session: projectSession, requests: editorRequests,
                                             completion: completion, model: spatial, documentID: id, theme: theme,
+                                            occurrence: tile,
                                             editorBridge: editorBridge, positionStore: positionStore))
             case .scrivenings:
                 AnyView(SpatialScriveningsTile(session: projectSession, requests: editorRequests,
@@ -817,6 +818,7 @@ struct WorkspaceSurface: View {
                     .padding(.vertical, 8)
                 Divider()
             }
+            DetachedAnnotations(session: projectSession, requests: editorRequests)
             LivingMarginView(model: livingMargin, mode: activeWritingMode, theme: theme,
                              onJumpToEvidence: navigateMarginEvidence,
                              onAction: writingQualityAction, supportsAction: { $0.kind == .writingQuality },

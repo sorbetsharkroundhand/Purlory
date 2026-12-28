@@ -6,6 +6,19 @@ import XCTest
 
 @MainActor
 final class ProjectFolderImportTests: XCTestCase {
+    func testDeeplyNestedImportIsRejectedBeforeCreatingDestination() async throws {
+        let f = try await fixture()
+        defer { try? FileManager.default.removeItem(at: f.root) }
+        let nested = f.source.appendingPathComponent(String(repeating: "a/", count: 65))
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+        do {
+            _ = try await f.store.prepareProjectImport(from: f.source)
+            XCTFail("Excessive nesting was copied")
+        } catch {}
+        XCTAssertFalse(FileManager.default.fileExists(atPath: f.imported.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: nested.path))
+    }
+
     func testPreservesProjectTreeAndReopensWithoutSource() async throws {
         for mode in [WritingMode.general, .fiction] {
             let f = try await fixture(mode: mode)

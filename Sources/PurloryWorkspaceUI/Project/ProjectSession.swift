@@ -200,10 +200,11 @@ public final class ProjectSession {
               !project.trashedDocumentIDs.contains(key.documentID),
               let index = project.documents.firstIndex(where: { $0.id == key.documentID }),
               !project.documents[index].source.isSameVersion(as: source) else { return }
+        let annotations = AnnotationStore.rebase(&project, index: index, to: source)
         project.documents[index].source = source
         publishProject(project, metadataChanged: false)
         noteDocumentChange()
-        markDirty(structural: false, bodyDocumentIDs: [key.documentID])
+        markDirty(structural: annotations, bodyDocumentIDs: [key.documentID])
     }
 
     /// Validate every source before publishing any replacement. Selection is not a write address.
@@ -224,14 +225,16 @@ public final class ProjectSession {
         guard !replacements.isEmpty else { return }
         var editedIDs: [WritingDocumentID] = []
         editedIDs.reserveCapacity(replacements.count)
+        var annotations = false
         for (index, body) in replacements {
+            annotations = AnnotationStore.rebase(&project, index: index, to: DocumentSource(body)) || annotations
             project.documents[index].body = body
             editedIDs.append(project.documents[index].id)
         }
         externalSourceRevision &+= 1
         publishProject(project, metadataChanged: false)
         noteDocumentChange()
-        markDirty(structural: false, bodyDocumentIDs: editedIDs)
+        markDirty(structural: annotations, bodyDocumentIDs: editedIDs)
     }
 
     func reorderDocuments(_ ids: some Sequence<WritingDocumentID>, projectID: WritingProjectID) {
@@ -800,6 +803,25 @@ public final class ProjectSession {
         noteDocumentChange()
     }
 
+    /// A confirmed change affects tool availability. Preserve every document and writer record.
+    func changeWritingMode(to mode: WritingMode, for id: WritingProjectID) throws {
+        guard phase == .ready, !isTransitioning, activeProject?.id == id else {
+            throw ProjectSessionError.staleRuntime
+        }
+        guard activeProject?.mode != mode else { return }
+        // Composition commits may update the body. Take the mutable snapshot afterwards.
+        willTransition?()
+        guard phase == .ready, !isTransitioning, var project = activeProject, project.id == id else {
+            throw ProjectSessionError.staleRuntime
+        }
+        project.mode = mode
+        activeProject = project
+        selectWorkspaceMode(workspaceMode)
+        mergeRecentSummary(project)
+        noteDocumentChange()
+        markDirty()
+    }
+
     public func selectWorkspaceMode(_ requested: WorkspaceMode) {
         guard !isTransitioning else { return }
         guard let project = activeProject else {
@@ -819,11 +841,12 @@ public final class ProjectSession {
               !project.documents[index].body.utf16.elementsEqual(body.utf16)
         else { return }
 
+        let annotations = AnnotationStore.rebase(&project, index: index, to: DocumentSource(body))
         project.documents[index].body = body
         externalSourceRevision &+= 1
         publishProject(project, metadataChanged: false)
         noteDocumentChange()
-        markDirty(structural: false, bodyDocumentIDs: [selectedDocumentID])
+        markDirty(structural: annotations, bodyDocumentIDs: [selectedDocumentID])
     }
 
     /// Captured ownership gates writer edits exactly like other project-scoped work.
@@ -1065,6 +1088,7 @@ public final class ProjectSession {
         guard phase == .ready, !isTransitioning, var project = activeProject, project.id == projectID else { return }
         if let existingIndex = project.documents.firstIndex(where: { $0.id == document.id }) {
             guard project.documents[existingIndex] != document else { return }
+            _ = AnnotationStore.rebase(&project, index: existingIndex, to: document.source)
             project.documents[existingIndex] = document
         } else {
             project.documents.append(document)
@@ -1547,6 +1571,32 @@ public final class ProjectSession {
         recentProjects.insert(summary, at: 0)
     }
 
+    func recentExcerpt(for id: WritingProjectID) async -> String? {
+        func permitted() -> Bool {
+            !Task.isCancelled && !isTransitioning && recentProjects.first?.id == id
+                && !defaults.bool(forKey: "purlory.hideRecentExcerpt")
+        }
+        guard permitted(), let selection = defaults.string(forKey: selectionPreferenceKey(id)),
+              let document = UUID(uuidString: selection) else { return nil }
+        do {
+            let registry = try vaultRegistry.load()
+            let project: WritingProject
+            if let entry = registry.registeredVault(for: id) {
+                let location = try vaultRegistry.resolveVaultLocation(for: entry)
+                defer { location.securityScopedURL?.stopAccessingSecurityScopedResource() }
+                project = try await VaultV2Store(vaultRoot: location.url).loadStrict()
+            } else {
+                project = try await store.load(id: id)
+            }
+            guard permitted(), project.id == id,
+                  defaults.string(forKey: selectionPreferenceKey(id)) == selection,
+                  let scene = project.documents.first(where: { $0.id.rawValue == document }),
+                  scene.kind == .manuscript, !project.trashedDocumentIDs.contains(scene.id) else { return nil }
+            let excerpt = String(scene.body.suffix(100)).trimmingCharacters(in: .whitespacesAndNewlines)
+            return excerpt.isEmpty ? nil : excerpt
+        } catch { return nil }
+    }
+
     private func resolveRecentProjects(activeProject: WritingProject?) async {
         let stored = defaults.stringArray(forKey: Self.recentProjectsPreferenceKey) ?? []
         let registry = (try? vaultRegistry.load()) ?? VaultV2ActiveRegistry()
@@ -1576,6 +1626,7 @@ public final class ProjectSession {
                     let meta = try await store.projectSummary(id: id)
                     summary = RecentProjectSummary(id: meta.id, title: meta.title, mode: meta.mode)
                 }
+                guard summary.id == id else { throw ProjectStoreError.invalidManifest }
                 guard !resolved.contains(where: { $0.id == id }) else { continue }
                 resolved.append(summary)
             } catch {

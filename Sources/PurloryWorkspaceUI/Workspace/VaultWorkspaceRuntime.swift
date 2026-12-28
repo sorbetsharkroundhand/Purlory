@@ -321,6 +321,11 @@ public final class VaultWorkspaceRuntime {
         session: ProjectSession,
         keepSecurityScope: Bool = false
     ) async throws {
+        try await openVaultV2(at: vaultURL, session: session, keepSecurityScope: keepSecurityScope, review: nil)
+    }
+
+    func openVaultV2(at vaultURL: URL, session: ProjectSession, keepSecurityScope: Bool,
+                     review: ImportPreview?) async throws {
         guard !isBusy else {
             throw ProjectSessionError.transitionInProgress
         }
@@ -348,7 +353,13 @@ public final class VaultWorkspaceRuntime {
 
             let payload = try await session.performSingleTransitionOpenAndAdopt(
                 load: {
-                    let openResult = try await store.reconcileDiskBaselineOnOpen()
+                    if let review {
+                        guard review.url == vaultURL, review.kind == .vault, review.reviewedID != nil else {
+                            throw ImportPreview.Failure.changed
+                        }
+                        try await review.validate()
+                    }
+                    let openResult = try await store.reconcileDiskBaselineOnOpen(expectedProjectID: review?.reviewedID)
                     let ckConflicts = try await store.loadCloudKitConflicts()
                     let persistence = VaultV2ProjectPersistence(store: store)
                     await persistence.seedBaseline(project: openResult.project, manifest: openResult.manifest)

@@ -90,6 +90,53 @@ final class ImageObjectPasteboardTests: XCTestCase {
         editor.undoManager?.endUndoGrouping()
     }
 
+    @MainActor
+    func testCaptionedOccurrencesSurviveMoveUndoSourceAndPaste() throws {
+        let line = #"![표지](images/a.png "제목"){custom=y}"#
+        let editor = makeEditor(text: "")
+        editor.load(markdown: line + "\n" + line + "\n본문")
+        let undo = UndoManager()
+        undo.groupsByEvent = false
+        editor.documentUndoManager = undo
+        let para = { (location: Int) in
+            (editor.string as NSString).paragraphRange(for: NSRange(location: location, length: 0))
+        }
+        grouped(editor) { editor.rewriteImage(para(0), setCaption: "처음") }
+        grouped(editor) { editor.rewriteImage(para(NSMaxRange(para(0))), setCaption: "두 번째") }
+        let first = try XCTUnwrap(BlockTextView.imageAttrs(from: editor.paragraphContent(para(0)))?.caption)
+        grouped(editor) { editor.rewriteImage(para(0), setCaption: "수정 * & <그림> [한글] 👒") }
+        let saved = editor.serialize()
+        let second = para(NSMaxRange(para(0)))
+        editor.selectedImageLocation = second.location
+        grouped(editor) { editor.moveImageParagraph(second, offset: 1) }
+        XCTAssertNotEqual(editor.serialize(), saved)
+        editor.undoManager?.undo()
+        XCTAssertEqual(editor.serialize(), saved)
+        grouped(editor) { editor.deleteImageParagraph(para(0)) }
+        XCTAssertEqual(AssetJanitor.collectReferenced(in: [editor.serialize()]), ["images/a.png"])
+        undo.undo()
+        XCTAssertEqual(editor.serialize(), saved)
+        grouped(editor) { editor.setSourceMode(true) }
+        grouped(editor) { editor.setSourceMode(false) }
+        let reopened = makeEditor(text: "")
+        reopened.load(markdown: editor.serialize())
+        let images = reopened.serialize().components(separatedBy: "\n")
+            .compactMap { BlockTextView.imageAttrs(from: $0) }
+        XCTAssertEqual(images.count, 2)
+        XCTAssertEqual(images.compactMap { $0.caption?.text }, ["수정 * & <그림> [한글] 👒", "두 번째"])
+        XCTAssertEqual(images.first?.caption?.id, first.id)
+        XCTAssertNotEqual(images.last?.caption?.id, first.id)
+        XCTAssertTrue(images.allSatisfy { $0.alt == "표지" && $0.title == "제목" && $0.extraOptions == ["custom=y"] })
+        let pb = NSPasteboard.withUniqueName()
+        defer { pb.releaseGlobally() }
+        XCTAssertTrue(reopened.copyImageObject(atParagraph: 0, to: pb))
+        let other = makeEditor(text: "")
+        XCTAssertTrue(other.pasteImageObject(from: pb))
+        let pasted = try XCTUnwrap(BlockTextView.imageAttrs(from: other.string.trimmingCharacters(in: .newlines)))
+        XCTAssertEqual(pasted.caption?.text, images.first?.caption?.text)
+        XCTAssertNotEqual(pasted.caption?.id, first.id)
+    }
+
     // MARK: - 페이스트보드 왕복
 
     @MainActor

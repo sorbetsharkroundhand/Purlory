@@ -69,6 +69,25 @@ final class ModelLifecycleIntegrationTests: XCTestCase {
         XCTAssertEqual(controller.engineState, .idle)
     }
 
+    func testFailedReplacementRestoresProjectPreference() async throws {
+        let (root, pin, store, settings) = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        _ = try await store.install(pin, download: download)
+        settings.selectSuggestionProject(WritingProjectID())
+        settings.setCompletionEnabled(true)
+        let controller = CompletionController(settings: settings)
+        var target = pin
+        target.id = "fixture/new"
+        do {
+            try await controller.replaceModel(manifest: target, store: store) { _, _, _ in
+                throw CancellationError()
+            }
+            XCTFail("Should reject an incomplete model")
+        } catch {}
+        XCTAssertTrue(settings.autocompleteEnabled)
+        XCTAssertEqual(settings.modelID, pin.id)
+    }
+
     func testReplacementCommitsOnlyVerifiedTargetAndDropsPriorContext() async throws {
         let (root, pin, store, settings) = try fixture()
         defer { try? FileManager.default.removeItem(at: root) }

@@ -89,7 +89,8 @@ struct WorkspaceSearchResult: Identifiable {
         let origin = documentID.flatMap { session.document($0) != nil ? $0 : nil } ?? identity.key.documentID
         documentID = origin
         let key = ProjectDocumentKey(projectID: project.id, documentID: origin)
-        let native = requests.editor(for: key)?.string
+        let editor = requests.editor(for: key)
+        let native = editor?.hasMarkedText() == true ? nil : editor?.string
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines), scope = scope
         guard query.utf16.count <= 500 else { message = "검색어를 조금 줄여 주세요."
             return
@@ -126,6 +127,29 @@ struct WorkspaceSearchResult: Identifiable {
                     task = nil
                     return
                 }
+                if scope == .document, !query.isEmpty {
+                    results = built.results
+                    await Task.yield()
+                    try Task.checkCancellation()
+                    guard ticket == current, session.runtimeIdentity == identity else { return }
+                    let page = try await Self.buildFirstPage(
+                        project: project, origin: origin, native: nil, query: query, scope: .project,
+                        typewriter: typewriter, focus: focus, sourceIndex: sourceIndex
+                    )
+                    try Task.checkCancellation()
+                    guard ticket == current, session.runtimeIdentity == identity else { return }
+                    results.append(contentsOf: page.results.filter { result in
+                        guard case .command(.source(let reference)) = result.action else { return false }
+                        return native == nil || reference.key.documentID != origin
+                    })
+                    hasMore = page.hasMore
+                    totalSourceCount = page.totalSourceCount
+                    loadedSourceCount = page.loadedSourceCount
+                    parsedQuery = page.parsedQuery
+                    searching = false
+                    task = nil
+                    return
+                }
                 results = built.results
                 hasMore = built.hasMore
                 totalSourceCount = built.totalSourceCount
@@ -143,7 +167,7 @@ struct WorkspaceSearchResult: Identifiable {
     }
 
     func loadMore(session: ProjectSession) {
-        guard scope == .project,
+        guard scope != .commands,
               !searching,
               !loadingMore,
               hasMore,
@@ -187,6 +211,9 @@ struct WorkspaceSearchResult: Identifiable {
                 var seen = Set(results.map(\.id))
                 var merged = results
                 for hit in page.hits {
+                    if scope == .document, hit.documentID == origin, results.first?.id.hasPrefix("native.") == true {
+                        continue
+                    }
                     let mapped = Self.makeResult(from: hit, projectID: project.id)
                     if seen.insert(mapped.id).inserted {
                         merged.append(mapped)

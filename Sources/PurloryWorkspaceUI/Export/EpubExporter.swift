@@ -122,6 +122,12 @@ public enum EpubExporter {
         }, onCancel: { work.cancel() })
     }
 
+    static func publish(_ document: WritingDocument, assets: ProjectAssetCatalog, to destination: URL, author: String,
+                        expected: ExportDestination.Identity) throws {
+        try ManuscriptExportSnapshot.validateMedia(in: document.body, assets: assets)
+        try buildEPUB(document, assetURLs: [:], assets: assets, to: destination, author: author, expected: expected)
+    }
+
     private static func document(from entry: JournalEntry) -> WritingDocument {
         WritingDocument(id: WritingDocumentID(rawValue: entry.id),
                         title: entry.title, body: entry.body, kind: .manuscript)
@@ -157,7 +163,8 @@ public enum EpubExporter {
     /// 진행률 콜백과 취소 협조를 갖춘다 (백그라운드 3요건, AGENTS §4).
     private static func buildEPUB(
         _ entry: WritingDocument, assetURLs: [String: URL], assets: ProjectAssetCatalog? = nil, to destination: URL,
-        author: String, progress: (@Sendable (Double) -> Void)? = nil
+        author: String, progress: (@Sendable (Double) -> Void)? = nil,
+        expected: ExportDestination.Identity? = nil
     ) throws {
         let destination = try ExportDestination.validatedFile(destination)
         let fm = FileManager.default
@@ -206,12 +213,20 @@ public enum EpubExporter {
         )
 
         try Task.checkCancellation()
+        if expected != nil {
+            let pages = chapters.indices.map(chapterFile) + ["nav.xhtml", "content.opf"]
+            try StagedPublication.validate(root: oebps, pages: pages, assets: images + ["style.css"])
+        }
         progress?(0.75)
         try runZip(["-X", "-0", "book.epub", "mimetype"], in: staging)
         try runZip(["-rX", "book.epub", "META-INF", "OEBPS"], in: staging)
         progress?(0.95)
 
-        try ExportDestination.replaceCompletedFile(staging.appendingPathComponent("book.epub"), to: destination)
+        try ExportDestination.replaceCompletedFile(
+            staging.appendingPathComponent("book.epub"),
+            to: destination,
+            expected: expected
+        )
         progress?(1)
     }
 
@@ -465,6 +480,7 @@ public enum EpubExporter {
                 var attrs = ImageAttrs(src: url.absoluteString)
                 attrs.alt = ref.alt
                 attrs.title = ref.title
+                attrs.caption = ImageCaption.split(line.trimmingCharacters(in: .whitespaces)).caption
                 html += imageTag(src: attrs.src, attrs: attrs)
             } else if isReferenceDefinitionLine(line.trimmingCharacters(in: .whitespaces), in: definitions) {
                 closeList()
@@ -819,8 +835,11 @@ public enum EpubExporter {
     /// 살린다 (이슈 #14). 속성값은 attrEscape 필수.
     private static func imageTag(src: String, attrs: ImageAttrs) -> String {
         let titlePart = attrs.title.map { " title=\"\(attrEscape($0))\"" } ?? ""
-        return "<p class=\"image\"><img src=\"\(attrEscape(src))\""
-            + " alt=\"\(attrEscape(attrs.alt))\"\(titlePart)/></p>\n"
+        let image = "<img src=\"\(attrEscape(src))\" alt=\"\(attrEscape(attrs.alt))\"\(titlePart)/>"
+        if let caption = attrs.caption {
+            return "<figure class=\"image\">\(image)<figcaption>\(escape(caption.text))</figcaption></figure>\n"
+        }
+        return "<p class=\"image\">\(image)</p>\n"
     }
 
     // MARK: - 인라인 변환
@@ -1231,5 +1250,52 @@ public enum EpubExporter {
             .joined(separator: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         return cleaned.isEmpty ? "소설" : String(cleaned.prefix(60))
+    }
+}
+
+/// Inspect the generated XML and package members before the archive can replace an approved file.
+/// Remote links are never fetched by the publisher.
+private final class StagedPublication: NSObject, XMLParserDelegate {
+    private let members: Set<String>
+    private var invalidReference = false
+
+    private init(members: Set<String>) {
+        self.members = members
+    }
+
+    static func validate(root: URL, pages: [String], assets: [String]) throws {
+        let checker = StagedPublication(members: Set(pages + assets))
+        for member in checker.members {
+            try Task.checkCancellation()
+            let file = try ProjectPaths.checked(member, under: root)
+            let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
+            guard attributes[.type] as? FileAttributeType == .typeRegular else {
+                throw ProjectStoreError.unsafePath(member)
+            }
+        }
+        for page in pages {
+            try Task.checkCancellation()
+            let file = try ProjectPaths.checked(page, under: root)
+            let parser = try XMLParser(data: Data(contentsOf: file))
+            parser.shouldResolveExternalEntities = false
+            parser.delegate = checker
+            guard parser.parse(), !checker.invalidReference else {
+                throw EpubExporter.ExportError.zipFailed("전자책 문서의 연결 경로와 형식을 확인해 주세요.")
+            }
+        }
+    }
+
+    func parser(_ parser: XMLParser, didStartElement _: String, namespaceURI _: String?,
+                qualifiedName _: String?, attributes: [String: String] = [:]) {
+        guard let ref = attributes["href"] ?? attributes["src"], !ref.hasPrefix("#") else { return }
+        if let scheme = URL(string: ref)?.scheme?.lowercased(), ["http", "https", "mailto"].contains(scheme) {
+            return
+        }
+        let path = String(ref.prefix { $0 != "#" && $0 != "?" })
+        guard let decoded = path.removingPercentEncoding, members.contains(decoded) else {
+            invalidReference = true
+            parser.abortParsing()
+            return
+        }
     }
 }

@@ -139,7 +139,7 @@ final class SpatialTileHeaderView: NSView {
         for button in buttons.reversed() {
             button.isHidden = false
             if actions[button.tag].symbol == "xmark", tile.documentID != nil {
-                let label = canvas?.model?.layout.openDocuments.count == 1 ? "원고 창 닫기" : "원고 객체 닫기"
+                let label = canvas?.model?.layout.allTiles.filter(\.manuscriptView).count == 1 ? "원고 창 닫기" : "원고 객체 닫기"
                 button.toolTip = label
                 button.setAccessibilityLabel(label)
             }
@@ -157,7 +157,7 @@ final class SpatialTileHeaderView: NSView {
         case .characters: "person.2"
         case .narrative: "arrow.triangle.branch"
         case .margin: "sparkles"
-        case .document: nil
+        case .document, .mirror: nil
         default: "square.grid.2x2" }
         icon.isHidden = symbol == nil
         icon.image = symbol.flatMap { WorkspaceIcons.image($0, size: 12) }

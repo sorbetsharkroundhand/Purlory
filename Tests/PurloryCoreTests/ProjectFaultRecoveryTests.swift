@@ -7,6 +7,25 @@ import XCTest
 
 @MainActor
 final class ProjectFaultRecoveryTests: XCTestCase {
+    func testOlderWriterPreservesFutureAnnotationPayloadOnUnrelatedSave() async throws {
+        let root = try temporaryProjectRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ProjectStore(root: root)
+        var project = projectFixture()
+        let id = project.documents[0].id
+        let key = AnnotationStore.key(id)
+        let payload = Data(#"{"version":10,"notes":[],"owner":"future"}"#.utf8)
+        project.userData[key] = payload
+        try await store.save(project)
+        var older = try await store.load(id: project.id)
+        XCTAssertThrowsError(try AnnotationStore.read(older.userData[key], for: id))
+        older.documents[1].body += " changed"
+        try await store.save(older, replacing: project)
+        let restored = try await store.load(id: project.id)
+        XCTAssertEqual(restored.userData[key], payload)
+        XCTAssertEqual(restored.documents[0], project.documents[0])
+    }
+
     func testInterruptedSavePreservesEveryDurableRecordAndActiveMarker() async throws {
         for phase in ProjectFaultFiles.Phase.allCases {
             for target in ["UserData/records/", "Documents/", "Notes/", "previous-project.json", "project.json"] {

@@ -64,30 +64,42 @@ final class WorkspaceDockedLayoutTests: XCTestCase {
         ])
         XCTAssertTrue(threePane.rowDividers.isEmpty)
 
-        // Navigator + editor + stacked tools (.characters above .margin) maintain 10pt tonal gaps.
+        // A replacement tool occupies the full height of the previous host.
         var toolLayout = SpatialWorkspaceLayout(documents: [a], selected: a, navigatorVisible: true)
         toolLayout.toggle(.characters)
+        let size = CGSize(width: 1440, height: 760)
+        let old = SpatialWorkspaceGeometry(layout: toolLayout, viewport: size)
         toolLayout.toggle(.margin)
-        let toolGeom = SpatialWorkspaceGeometry(layout: toolLayout, viewport: CGSize(width: 1440, height: 760))
-        let navT = try XCTUnwrap(toolGeom.tiles[.navigator])
-        let docT = try XCTUnwrap(toolGeom.tiles[.document(a)])
-        let charsT = try XCTUnwrap(toolGeom.tiles[.characters])
-        let marginT = try XCTUnwrap(toolGeom.tiles[.margin])
+        let replacement = SpatialWorkspaceGeometry(layout: toolLayout, viewport: size)
+        XCTAssertNil(replacement.tiles[.characters])
+        XCTAssertEqual(try XCTUnwrap(replacement.tiles[.margin]), old.tiles[.characters])
+        XCTAssertTrue(replacement.rowDividers.isEmpty)
+
+        // Stacked manuscripts retain row and column gaps independently of the tool policy.
+        let c = WritingDocumentID()
+        var stack = SpatialWorkspaceLayout(documents: [a, b, c], selected: a, navigatorVisible: true)
+        stack.move(.document(b), to: .after(.document(a)))
+        stack.move(.document(c), to: .below(.document(b)))
+        let stackGeometry = SpatialWorkspaceGeometry(layout: stack, viewport: size)
+        let navT = try XCTUnwrap(stackGeometry.tiles[.navigator])
+        let docT = try XCTUnwrap(stackGeometry.tiles[.document(a)])
+        let top = try XCTUnwrap(stackGeometry.tiles[.document(b)])
+        let bottom = try XCTUnwrap(stackGeometry.tiles[.document(c)])
         XCTAssertEqual(navT.minX, 0, accuracy: 0.01)
         XCTAssertEqual(docT.minX, navT.maxX + colGap, accuracy: 0.01)
-        XCTAssertEqual(charsT.minX, docT.maxX + colGap, accuracy: 0.01)
-        XCTAssertEqual(charsT.maxX, 1440, accuracy: 0.01)
-        XCTAssertEqual(charsT.minY, 0, accuracy: 0.01)
-        XCTAssertEqual(marginT.minY, charsT.maxY + rowGap, accuracy: 0.01)
-        XCTAssertEqual(marginT.maxY, 760, accuracy: 0.01)
-        XCTAssertEqual(marginT.minX, charsT.minX, accuracy: 0.01)
-        XCTAssertEqual(marginT.width, charsT.width, accuracy: 0.01)
-        XCTAssertEqual(toolGeom.columnDividers, [
+        XCTAssertEqual(top.minX, docT.maxX + colGap, accuracy: 0.01)
+        XCTAssertEqual(top.maxX, 1440, accuracy: 0.01)
+        XCTAssertEqual(top.minY, 0, accuracy: 0.01)
+        XCTAssertEqual(bottom.minY, top.maxY + rowGap, accuracy: 0.01)
+        XCTAssertEqual(bottom.maxY, 760, accuracy: 0.01)
+        XCTAssertEqual(bottom.minX, top.minX, accuracy: 0.01)
+        XCTAssertEqual(bottom.width, top.width, accuracy: 0.01)
+        XCTAssertEqual(stackGeometry.columnDividers, [
             CGRect(x: navT.maxX, y: 0, width: 1, height: 760),
             CGRect(x: docT.maxX, y: 0, width: 1, height: 760)
         ])
-        XCTAssertEqual(toolGeom.rowDividers, [
-            CGRect(x: charsT.minX, y: charsT.maxY, width: charsT.width, height: 1)
+        XCTAssertEqual(stackGeometry.rowDividers, [
+            CGRect(x: top.minX, y: top.maxY, width: top.width, height: 1)
         ])
     }
 

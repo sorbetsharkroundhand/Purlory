@@ -134,10 +134,10 @@ public struct ContentView: View {
         .frame(minWidth: 860, minHeight: 540)
         .preferredColorScheme(preferredScheme)
         .onAppear {
-            // The controller itself enforces explicit completion authorization.
+            // Bootstrap may select a fresh project. Admit model work only after its snapshot arrives.
+            if projectSession.selectedDocumentSnapshot == nil { completion.settings.selectSuggestionProject(nil) }
             editorRequests.askSupport = completion.makeAskPurlorySupport()
             editorRequests.judgeSupport = completion.makeContinuityJudgeSupport()
-            completion.preloadEngine()
             Self.connectProjectConsumers(session: projectSession, completion: completion, indexer: indexer,
                                          writingDiagnostics: writingDiagnostics, editorBridge: projectEditorBridge,
                                          livingMargin: livingMargin)
@@ -357,6 +357,13 @@ struct EditorPane: View {
     var editorBridge: ProjectEditorBridge?
     var positionStore: WritingPositionStore = .shared
     var documentID: WritingDocumentID?
+    var occurrence: WorkspaceTileID?
+    private var ownsFocus: Bool {
+        guard displayedDocument?.id == projectSession.selectedDocumentID else { return false }
+        guard let occurrence, let active = editorRequests.spatialWorkspace?.activeView else { return true }
+        return occurrence == active
+    }
+
     var showsChrome = true
     var canvasSurface: Color?
     /// 집중 모드 — 툴바·상태 바를 숨겨 글에만 집중 (L10). 본문 상단 inset(44pt)이
@@ -407,6 +414,7 @@ struct EditorPane: View {
                     },
                     documentIdentity: identity,
                     positionStore: positionStore,
+                    viewID: occurrence?.viewID,
                     isEditable: projectSession.phase == .ready && !projectSession.isTransitioning,
                     focusRequest: editorRequests.editorFocusRequest,
                     searchJump: editorRequests.spatialWorkspace != nil ? nil : editorRequests.searchJump,
@@ -430,7 +438,8 @@ struct EditorPane: View {
                                     session: projectSession
                                 ) }
                             }
-                            guard editor.writingDocumentIdentity?.documentID == projectSession?.selectedDocumentID
+                            guard ownsFocus,
+                                  editor.writingDocumentIdentity?.documentID == projectSession?.selectedDocumentID
                             else { return }
                             editorBridge?.connect(editor, currentSnapshot: { [weak projectSession] in
                                 projectSession?.selectedDocumentSnapshot
@@ -439,20 +448,22 @@ struct EditorPane: View {
                             editorRequests?.nativeEditorKey = projectSession?.runtimeIdentity?.key
                             // Read the live gate even if this representable update was queued earlier.
                             editor.isEditable = projectSession?.isEditorEditable == true
-                        } else if editorBridge?.editor === editor {
+                        } else {
+                            editorRequests?.unregister(editor)
+                            guard editorBridge?.editor === editor else { return }
                             editorBridge?.disconnect(editor)
                             if editorRequests?.nativeEditor === editor { editorRequests?.nativeEditor = nil }
                         }
                     },
                     onSourceNavigation: { [weak editorRequests] succeeded, jump in
                         editorRequests?.didNavigateSource(succeeded, jump: jump)
-                    }, isActiveEditor: displayedDocument?.id == projectSession.selectedDocumentID,
+                    }, isActiveEditor: ownsFocus,
                     onEditorActivation: { [weak projectSession, weak editorBridge, weak editorRequests] view in
                         guard let editor = view as? BlockTextView,
                               case .project(let key) = editor.writingDocumentIdentity,
                               key.projectID == projectSession?.activeProject?.id else { return }
                         projectSession?.selectDocument(key.documentID)
-                        editorRequests?.spatialWorkspace?.selectTile(.document(key.documentID))
+                        editorRequests?.spatialWorkspace?.selectTile(occurrence ?? .document(key.documentID))
                         editorBridge?.connect(
                             editor,
                             currentSnapshot: { [weak projectSession] in projectSession?.selectedDocumentSnapshot }

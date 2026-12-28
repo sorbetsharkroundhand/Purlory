@@ -33,6 +33,43 @@ public struct ImageReference: Equatable {
     public let bodyRange: Range<String.Index>
 }
 
+/// Visible Markdown plus a versioned occurrence ID for source editing and export.
+package struct ImageCaption: Equatable {
+    package let id: UUID
+    package let text: String
+    private static let marker = " <!--purlory-caption-v1:"
+
+    package init?(id: UUID = UUID(), text: String) {
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty, !value.contains(where: \.isNewline) else { return nil }
+        self.id = id
+        self.text = value
+    }
+
+    package var markdown: String {
+        var value = Self.marker + id.uuidString + "--> *"
+        for c in text {
+            if "\\*_<>&[]!$\u{60}~".contains(c) { value.append("\\") }
+            value.append(c)
+        }
+        return value + "*"
+    }
+
+    package static func split(_ line: String) -> (image: String, caption: ImageCaption?) {
+        guard line.hasPrefix("!["), line.hasSuffix("*"),
+              let start = line.range(of: marker, options: .backwards),
+              let end = line.range(of: "--> *", range: start.upperBound ..< line.endIndex),
+              let id = UUID(uuidString: String(line[start.upperBound ..< end.lowerBound])),
+              end.upperBound < line.endIndex,
+              let caption = ImageCaption(
+                  id: id,
+                  text: ImageReferenceParser.unescape(String(line[end.upperBound...].dropLast()))
+              ),
+              line[start.lowerBound...] == caption.markdown else { return (line, nil) }
+        return (String(line[..<start.lowerBound]), caption)
+    }
+}
+
 /// CommonMark 규칙의 이미지 참조 파서 — 편집기 렌더·직렬화·EPUB·asset GC가
 /// 같은 결과를 쓰는 단일 진실 (이슈 #12). 한 줄 정규식이 놓치던 angle
 /// destination·공백·균형 괄호·title 세 형식·reference 정의를 전부 처리한다.
@@ -53,7 +90,7 @@ public enum ImageReferenceParser {
         _ line: String, definitions: [String: Definition] = [:]
     ) -> ImageReference? {
         let trimmed = line.trimmingCharacters(in: .whitespaces)
-        guard let (body, options) = splitOptions(trimmed) else { return nil }
+        guard let (body, options) = splitOptions(ImageCaption.split(trimmed).image) else { return nil }
 
         if let inline = parseInline(body) { return inline }
         return parseReferenceForm(body, definitions: definitions, optionsRangeHint: options != nil)

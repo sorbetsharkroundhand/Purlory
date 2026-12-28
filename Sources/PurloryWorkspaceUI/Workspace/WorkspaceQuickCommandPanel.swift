@@ -700,7 +700,8 @@ import PurloryIntelligence
         case .openAll: requests.spatialWorkspace?.openAll()
         case .theme: toggleTheme()
         case .tool(let tile):
-            if tile == .inspector { requests.spatialWorkspace?.openPouchTools() }
+            if tile == .search { requests.spatialWorkspace?.openSearch(scope: .document) }
+            else if tile == .inspector { requests.spatialWorkspace?.openPouchTools() }
             else if requests.spatialWorkspace?.layout
                 .contains(tile) == false { requests.spatialWorkspace?.toggle(tile) }
         case .document(let id): session.selectDocument(id)

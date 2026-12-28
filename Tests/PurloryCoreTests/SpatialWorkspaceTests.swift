@@ -17,7 +17,7 @@ final class SpatialWorkspaceTests: XCTestCase {
         layout.toggle(.narrative)
         layout.toggle(.margin)
         XCTAssertEqual(layout.openDocuments, [a, b, c])
-        XCTAssertEqual(layout.columns.last?.slots.map(\.tile), [.characters, .narrative, .margin])
+        XCTAssertEqual(layout.columns.last?.slots.map(\.tile), [.margin])
         XCTAssertEqual(layout.columns.last?.width, 256)
         XCTAssertEqual(Set(layout.tiles).count, layout.tiles.count)
         XCTAssertEqual(try XCTUnwrap(layout.columns.last?.slots.reduce(0) { $0 + $1.weight }), 1, accuracy: 0.0001)
@@ -169,5 +169,70 @@ final class SpatialWorkspaceTests: XCTestCase {
         XCTAssertEqual(Set(layout.tiles).count, layout.tiles.count)
         XCTAssertTrue(layout.columns.allSatisfy { $0.width == nil || $0.width!.isFinite })
         XCTAssertTrue(layout.columns.flatMap(\.slots).allSatisfy { $0.weight.isFinite && $0.weight > 0 })
+    }
+
+    func testClosingSplitDocumentResetsRemainingManuscriptWidthAndKeepsNavigatorFixed() throws {
+        // Reproduce exact bug: dual mode resized -> collapse navigator -> close second doc -> re-open navigator
+        // on a maximized 1728pt window.
+        var layout = SpatialWorkspaceLayout(documents: [a, b], selected: a)
+        layout.move(.document(b), to: .after(.document(a)))
+        layout.setColumnWidth(1, width: 688)
+        XCTAssertEqual(layout.columns[1].width, 688)
+
+        layout.toggle(.navigator) // collapse sidebar -> [docA(688), docB(nil)]
+        XCTAssertTrue(layout.close(.document(b))) // close second document -> [docA]
+        XCTAssertNil(
+            layout.columns.first?.width,
+            "Sole remaining editorial column must clear stale split width so it fills the stage"
+        )
+
+        layout.toggle(.navigator) // re-expand sidebar -> [navigator(254), docA(nil)]
+        let geometry = SpatialWorkspaceGeometry(layout: layout, viewport: CGSize(width: 1706, height: 1060))
+        XCTAssertEqual(try XCTUnwrap(geometry.tiles[.navigator]).width, 254, accuracy: 0.01)
+        XCTAssertEqual(
+            try XCTUnwrap(geometry.tiles[.document(a)]).width,
+            1706 - 254 - SpatialWorkspaceGeometry.columnGap,
+            accuracy: 0.01
+        )
+    }
+
+    func testTabMergeStackingAndNormalizationSelfHealFixedEditorialWidths() throws {
+        // 1. Merging the second split column back as a tab clears the sole column's fixed width.
+        var tabMerged = SpatialWorkspaceLayout(documents: [a, b], selected: a)
+        tabMerged.move(.document(b), to: .after(.document(a)))
+        tabMerged.setColumnWidth(1, width: 640)
+        tabMerged.move(.document(b), to: .tab(.document(a), index: 1))
+        XCTAssertNil(tabMerged.columns[1].width)
+
+        // 2. Vertically stacking the second split column under the first clears the sole column's fixed width.
+        var stacked = SpatialWorkspaceLayout(documents: [a, b], selected: a)
+        stacked.move(.document(b), to: .after(.document(a)))
+        stacked.setColumnWidth(1, width: 640)
+        stacked.move(.document(b), to: .below(.document(a)))
+        XCTAssertNil(stacked.columns[1].width)
+
+        // 3. Restoring an already-persisted layout where the sole manuscript had a fixed width self-heals on normalize.
+        var persisted = SpatialWorkspaceLayout(documents: [a], selected: a)
+        persisted.columns = [
+            .init(width: 165, slots: [.init(tile: .navigator)]),
+            .init(width: 688, slots: [.init(tile: .document(a))])
+        ]
+        persisted.normalize(validDocuments: [a, b])
+        XCTAssertNil(persisted.columns[1].width)
+
+        // 4. Defense-in-depth: even if SpatialWorkspaceGeometry receives all-fixed columns directly,
+        // excess viewport width belongs to editorial columns, never to `.navigator`.
+        var rawAllFixed = SpatialWorkspaceLayout(documents: [a], selected: a)
+        rawAllFixed.columns = [
+            .init(width: 254, slots: [.init(tile: .navigator)]),
+            .init(width: 688, slots: [.init(tile: .document(a))])
+        ]
+        let geom = SpatialWorkspaceGeometry(layout: rawAllFixed, viewport: CGSize(width: 1706, height: 1060))
+        XCTAssertEqual(try XCTUnwrap(geom.tiles[.navigator]).width, 254, accuracy: 0.01)
+        XCTAssertEqual(
+            try XCTUnwrap(geom.tiles[.document(a)]).width,
+            1706 - 254 - SpatialWorkspaceGeometry.columnGap,
+            accuracy: 0.01
+        )
     }
 }

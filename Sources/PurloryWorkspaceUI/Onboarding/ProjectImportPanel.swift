@@ -9,25 +9,28 @@ struct ProjectFolderSelection {
 
 @MainActor
 enum ProjectImportPanel {
-    static func selectLegacyArchive() -> ProjectFolderSelection? {
-        select(legacyArchive: true)
+    static func chooseSources() -> [URL] {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = true
+        panel.resolvesAliases = false
+        panel.treatsFilePackagesAsDirectories = true
+        panel.prompt = "선택"
+        panel.message = "Markdown, UTF-8 텍스트 원고 또는 프로젝트 폴더를 선택하세요."
+        return panel.runModal() == .OK ? panel.urls : []
     }
 
-    static func select(legacyArchive: Bool = false) -> ProjectFolderSelection? {
+    static func selectLegacyArchive() -> ProjectFolderSelection? {
         let panel = NSOpenPanel()
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
         panel.prompt = "가져오기"
-        panel.message = legacyArchive
-            ? "이전 원고 또는 복구 파일이 들어 있는 폴더를 선택하세요. 다음 단계에서 파일을 고릅니다. 원본과 이미지는 보존됩니다."
-            : "프로젝트 폴더 또는 이전 앱의 저장 폴더를 선택하세요. 원본은 보존됩니다."
+        panel.message = "이전 원고 또는 복구 파일이 들어 있는 폴더를 선택하세요. 다음 단계에서 파일을 고릅니다. 원본과 이미지는 보존됩니다."
         guard panel.runModal() == .OK, let directory = panel.url else { return nil }
         let scoped = directory.startAccessingSecurityScopedResource()
         defer { if scoped { directory.stopAccessingSecurityScopedResource() } }
-        if !legacyArchive, ImportProjectCoordinator.containsProjectManifest(in: directory) {
-            return ProjectFolderSelection(directory: directory, legacyMode: .general)
-        }
         let names = ((try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? [])
             .filter { ($0.hasPrefix("entries") && $0.hasSuffix(".json")) || $0 == "journal.md" }.sorted()
         guard !names.isEmpty else {

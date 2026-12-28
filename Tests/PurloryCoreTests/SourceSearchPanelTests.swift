@@ -18,6 +18,7 @@ final class SourceSearchPanelTests: XCTestCase {
         XCTAssertTrue(panel.searchField.delegate === panel)
         XCTAssertEqual(panel.searchField.accessibilityIdentifier(), "purlory.source-search.query")
         XCTAssertEqual(panel.scopePicker.numberOfItems, 3)
+        XCTAssertEqual(panel.scopePicker.indexOfSelectedItem, 0, "Project inspection requires explicit scope")
         XCTAssertEqual(panel.resultTable.accessibilityIdentifier(), "purlory.source-search.results")
         XCTAssertEqual(panel.searchField.maximumRecents, 0)
         XCTAssertLessThanOrEqual(try XCTUnwrap(panel.window).frame.width, h.window.frame.width)
@@ -40,6 +41,7 @@ final class SourceSearchPanelTests: XCTestCase {
         view.setSelectedRange(NSRange(location: 0, length: 0))
         let panel = try XCTUnwrap(SourceSearchPanel.present(session: h.fixture.session, requests: h.requests))
         defer { panel.close() }
+        panel.scopePicker.selectItem(at: 2)
         let ready = expectation(description: "Original results")
         let sub = panel.model.$hits.filter { $0.count == 2 }.prefix(1).sink { _ in ready.fulfill() }
         panel.searchField.stringValue = "needle"

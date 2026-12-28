@@ -160,6 +160,7 @@ extension BlockTextView {
         var parts: [String] = ["이미지"]
         if failure != nil { parts.append("표시 불가") }
         parts.append(attrs.alt.isEmpty ? (attrs.src as NSString).lastPathComponent : attrs.alt)
+        if let caption = attrs.caption { parts.append(caption.text) }
         parts.append("너비 \(attrs.width)%")
         let alignName =
             ["left": "왼쪽", "center": "가운데", "right": "오른쪽"][attrs.align]
@@ -1048,8 +1049,8 @@ extension BlockTextView {
         case .editMetadata: presentImageAltEditor(for: para)
         case .locateFile: locateBrokenImage(para)
         case .revealInFinder: revealBrokenImage(para)
-        case .metadata(let alt, let title):
-            rewriteImage(para, setAlt: alt, setTitle: .some(title))
+        case .metadata(let alt, let title, let caption):
+            rewriteImage(para, setAlt: alt, setTitle: .some(title), setCaption: caption)
             hideImageAltEditor() // 적용 후 카드를 닫는다 — 툴바 갱신은 rewrite가 한다
         case .lineBreak: imageLineBreak(after: para)
         case .delete: deleteImageParagraph(para)
@@ -1143,9 +1144,10 @@ extension BlockTextView {
     /// internal — 이름 있는 undo·왕복 보존의 회귀 테스트용 (이슈 #14·#17).
     func rewriteImage(
         _ para: NSRange, setAlign: String? = nil, setWidth: Int? = nil,
-        setAlt: String? = nil, setTitle: String?? = nil, setSrc: String? = nil
+        setAlt: String? = nil, setTitle: String?? = nil, setSrc: String? = nil, setCaption: String? = nil
     ) {
-        guard let storage = textStorage else { return }
+        guard let storage = textStorage, !hasMarkedText(), para.location >= 0, para.location < storage.length,
+              para.length <= storage.length - para.location else { return }
         let content = paragraphContent(para)
         guard var attrs = Self.imageAttrs(
             from: content.trimmingCharacters(in: .whitespaces),
@@ -1154,14 +1156,21 @@ extension BlockTextView {
         else { return }
         if let a = setAlign { attrs.align = a }
         if let w = setWidth { attrs.width = w }
-        if let alt = setAlt { attrs.alt = alt }
+        if let alt = setAlt, alt != attrs.alt {
+            attrs.alt = alt
+            attrs.optionsPrefix = nil
+        }
+        if let setCaption {
+            guard !setCaption.contains(where: \.isNewline) else { return }
+            attrs.caption = ImageCaption(id: attrs.caption?.id ?? UUID(), text: setCaption)
+        }
         if let newSrc = setSrc {
             attrs.src = newSrc
             // destination을 다시 쓰는 것이므로 원문 스플라이스를 내린다 —
             // 합성 경로의 escape 규칙(#14)으로 새 src가 안전하게 직렬화된다.
             attrs.optionsPrefix = nil
         }
-        if let newTitle = setTitle {
+        if let newTitle = setTitle, newTitle != attrs.title {
             attrs.title = newTitle
             // optionsPrefix 스플라이스 경로는 원문을 그대로 쓰므로, title이
             // 바뀌면 prefix를 내려 새로 합성해야 반영된다.
@@ -1171,6 +1180,7 @@ extension BlockTextView {
         // 어떤 속성을 바꿨는지로 이력 이름을 정한다 — 이력 줄이 동작을 말하게.
         let actionName: String = if setAlign != nil { "이미지 정렬" }
         else if setWidth != nil { "이미지 크기 조절" }
+        else if setCaption != nil { "이미지 설명 편집" }
         else if setAlt != nil || setTitle != nil { "대체 텍스트 편집" }
         else if setSrc != nil { "이미지 경로 변경" }
         else { "이미지 서식" }
@@ -1293,10 +1303,22 @@ extension BlockTextView {
         ),
             let toolbarFrame = overlayState.imageToolbarHost?.frame
         else { return }
+        let owner = writingDocumentIdentity
+        let original = paragraphContent(para)
         let view = ImageAltEditorView(
             theme: palette, initialAlt: attrs.alt, initialTitle: attrs.title,
-            onApply: { [weak self] alt, title in
-                self?.performImage(.metadata(alt: alt, title: title))
+            initialCaption: attrs.caption?.text,
+            onApply: { [weak self] alt, title, caption in
+                guard let self, writingDocumentIdentity == owner, !self.hasMarkedText(),
+                      mediaState.selectedImageLocation == para.location,
+                      let storage = textStorage, NSMaxRange(para) <= storage.length,
+                      (self.string as NSString)
+                      .paragraphRange(for: NSRange(location: para.location, length: 0)) == para,
+                      paragraphContent(para).utf16.elementsEqual(original.utf16) else {
+                    self?.hideImageAltEditor()
+                    return
+                }
+                performImage(.metadata(alt: alt, title: title, caption: caption))
             },
             onCancel: { [weak self] in self?.hideImageAltEditor() }
         )
@@ -1340,12 +1362,13 @@ extension BlockTextView {
     /// 핸들 히트 테스트·그리기의 기준.
     func imageDrawnRect(forParagraphAt loc: Int) -> NSRect? {
         guard let render = mediaState.imageRenders.first(where: { $0.range.location == loc }),
-              let row = paragraphRectInView(
+              let fullRow = paragraphRectInView(
                   (string as NSString).paragraphRange(
                       for: NSRange(location: min(loc, (string as NSString).length), length: 0)
                   )
               )
         else { return nil }
+        let row = render.imageArea(in: fullRow)
         let box = row.insetBy(dx: 8, dy: 6)
         guard render.size.width > 0, render.size.height > 0 else { return nil }
         let scale = min(box.width / render.size.width, box.height / render.size.height, 1)
@@ -2040,7 +2063,8 @@ extension BlockTextView {
             mediaState.imageRenders = mediaState.imageRenders.compactMap { item in
                 guard !edited(item.range) else { return nil }
                 return ImageRender(range: moved(item.range), image: item.image, size: item.size,
-                                   align: item.align, selected: item.selected, failure: item.failure)
+                                   align: item.align, selected: item.selected, failure: item.failure,
+                                   caption: item.caption)
             }
         }
         if !mediaState.mathRenderErrors.isEmpty {
@@ -2204,7 +2228,7 @@ extension BlockTextView {
         let previousClearSnapshot = mediaState.previousClearRanges
         let previousMathSnapshot = mediaState.mathRenders.map { ($0.range, ObjectIdentifier($0.image)) }
         let previousImageSnapshot = mediaState.imageRenders.map {
-            ($0.range, ObjectIdentifier($0.image), $0.size, $0.align, $0.selected, $0.failure)
+            ($0.range, ObjectIdentifier($0.image), $0.size, $0.align, $0.selected, $0.failure, $0.caption)
         }
         let previousMathErrorsSnapshot = mediaState.mathRenderErrors
         let previousMathGroupsSnapshot = mediaState.previousMathGroups
@@ -2460,10 +2484,14 @@ extension BlockTextView {
                         images.append(
                             ImageRender(
                                 range: para, image: placeholder, size: size,
-                                align: a.align, selected: objectSelected, failure: failure
+                                align: a.align, selected: objectSelected, failure: failure, caption: a.caption?.text
                             )
                         )
-                        updateRenderedLineHeight(size.height, block: .image, in: para)
+                        updateRenderedLineHeight(
+                            size.height + (images.last?.captionHeight ?? 0),
+                            block: .image,
+                            in: para
+                        )
                         mediaState.previousClearRanges.append(para)
                         layoutManager.addTemporaryAttribute(
                             .foregroundColor, value: NSColor.clear, forCharacterRange: para
@@ -2483,10 +2511,10 @@ extension BlockTextView {
                 images.append(
                     ImageRender(
                         range: para, image: image, size: size, align: a.align,
-                        selected: objectSelected
+                        selected: objectSelected, caption: a.caption?.text
                     )
                 )
-                updateRenderedLineHeight(size.height, block: .image, in: para)
+                updateRenderedLineHeight(size.height + (images.last?.captionHeight ?? 0), block: .image, in: para)
                 mediaState.previousClearRanges.append(para)
                 layoutManager.addTemporaryAttribute(
                     .foregroundColor, value: NSColor.clear, forCharacterRange: para
@@ -2545,6 +2573,7 @@ extension BlockTextView {
                     || $0.0.align != $0.1.3
                     || $0.0.selected != $0.1.4
                     || $0.0.failure != $0.1.5
+                    || $0.0.caption != $0.1.6
             }
         let clearAttributesChanged = removedAnyClearAttribute
             || mediaState.previousClearRanges != previousClearSnapshot
@@ -2798,8 +2827,10 @@ extension BlockTextView {
         attrs.alt = ref.alt
         attrs.title = ref.title
         // {width align} 확장 적용 — splitOptions가 검증토큰만 남겨 두었다.
-        if let trimmed = line.trimmingCharacters(in: .whitespaces) as String?,
-           let open = trimmed.lastIndex(of: "{"),
+        let (trimmed, caption) = ImageCaption.split(line.trimmingCharacters(in: .whitespaces))
+        attrs.caption = caption
+        attrs.optionsPrefix = trimmed
+        if let open = trimmed.lastIndex(of: "{"),
            trimmed.hasSuffix("}") {
             let inner = trimmed[trimmed.index(after: open) ..< trimmed.index(before: trimmed.endIndex)]
             for token in inner.split(separator: " ") where !token.isEmpty {
@@ -2815,9 +2846,7 @@ extension BlockTextView {
                 }
             }
             // 재합성 대신 스플라이스 — alt·title을 보존한 채 속성만 바꾼다.
-            attrs.optionsPrefix = String(trimmed[..<open])
-        } else {
-            attrs.optionsPrefix = nil
+            attrs.optionsPrefix = trimmed[..<open].trimmingCharacters(in: .whitespaces)
         }
         return attrs
     }

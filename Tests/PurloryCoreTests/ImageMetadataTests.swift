@@ -128,6 +128,34 @@ final class ImageMetadataTests: XCTestCase {
         XCTAssertEqual(parsed.alt, "사진")
     }
 
+    @MainActor
+    func testMigration14() throws {
+        let firstID = UUID(), secondID = UUID()
+        let line = #"![대체](images/a.png "제목"){width=72 custom=x}"#
+        let first = line + " <!--purlory-caption-v1:\(firstID.uuidString)--> *하나 \\& 둘*"
+        let second = line + " <!--purlory-caption-v1:\(secondID.uuidString)--> *다른 설명*"
+        let entry = JournalEntry(title: "예시", body: first + "\n" + second)
+        let dir = try XCTUnwrap(root).appendingPathComponent("publication")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let destination = dir.appendingPathComponent("test.md")
+        try MarkdownExporter.export(entry, to: destination)
+        XCTAssertEqual(try String(contentsOf: destination, encoding: .utf8), entry.body)
+        let attrs = try XCTUnwrap(BlockTextView.imageAttrs(from: first))
+        XCTAssertEqual(attrs.alt, "대체")
+        XCTAssertEqual(attrs.title, "제목")
+        XCTAssertEqual(attrs.extraOptions, ["custom=x"])
+        var collected: [String] = []
+        var missing: [String] = []
+        let html = EpubExporter.makeChapters(
+            from: entry, copyingImagesInto: dir, collected: &collected, missing: &missing,
+            assetURLs: EpubExporter.resolveAssetURLs(in: entry.body)
+        )[0].html
+        XCTAssertEqual(html.components(separatedBy: "<figcaption>하나 &amp; 둘</figcaption>").count, 2)
+        XCTAssertEqual(html.components(separatedBy: "<figcaption>다른 설명</figcaption>").count, 2)
+        XCTAssertEqual(html.components(separatedBy: "alt=\"대체\" title=\"제목\"").count, 3)
+        XCTAssertFalse(html.contains("purlory-caption-v1"))
+    }
+
     // MARK: - EPUB 반영
 
     @MainActor

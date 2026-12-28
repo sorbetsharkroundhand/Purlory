@@ -10,7 +10,7 @@ enum ImageObjectAction {
     /// 표시 너비(%) — 컬럼 폭 대비.
     case width(Int)
     /// 대체 텍스트(alt)와 마우스오버 제목 저장 (이슈 #14).
-    case metadata(alt: String, title: String?)
+    case metadata(alt: String, title: String?, caption: String)
     /// alt·title 편집 카드를 연다 — 저장은 `metadata`로 돌아온다.
     case editMetadata
     /// 깨진 이미지 복구 — 파일을 다시 골라 원래 참조 위치에 심는다 (이슈 #15).
@@ -63,7 +63,7 @@ struct ImageObjectToolbarView: View {
                 .help("크기 조절: 모서리 핸들 드래그")
                 .accessibilityLabel(Text("표시 너비 \(width)%"))
             divider
-            iconButton("text.below.photo", active: false, help: "대체 텍스트·제목 편집") {
+            iconButton("text.below.photo", active: false, help: "대체 텍스트·제목·캡션 편집") {
                 onAction(.editMetadata)
             }
             iconButton("return", active: false, help: "줄바꿈 (아래 새 줄)") {
@@ -111,10 +111,12 @@ struct ImageAltEditorView: View {
     let theme: PurloryTheme
     let initialAlt: String
     let initialTitle: String?
-    let onApply: (_ alt: String, _ title: String?) -> Void
+    let initialCaption: String?
+    let onApply: (_ alt: String, _ title: String?, _ caption: String) -> Void
     let onCancel: () -> Void
     @State private var alt: String = ""
     @State private var title: String = ""
+    @State private var caption = ""
     @FocusState private var focusedField: Int?
 
     var body: some View {
@@ -128,6 +130,16 @@ struct ImageAltEditorView: View {
                 .focused($focusedField, equals: 0)
                 .onSubmit { submit() }
                 .accessibilityLabel(Text("대체 텍스트"))
+            Text("캡션 · CAPTION")
+                .purloryUIFont(10, .semibold)
+                .foregroundStyle(theme.ink2C)
+            TextField("이미지 아래에 표시할 설명", text: $caption)
+                .textFieldStyle(.roundedBorder)
+                .purloryUIFont(11)
+                .focused($focusedField, equals: 2)
+                .onSubmit { submit() }
+                .accessibilityLabel(Text("캡션"))
+                .accessibilityIdentifier("purlory.image.caption")
             Text("마우스오버 제목 (선택)")
                 .purloryUIFont(10, .semibold)
                 .foregroundStyle(theme.ink2C)
@@ -165,6 +177,7 @@ struct ImageAltEditorView: View {
         .onAppear {
             alt = initialAlt
             title = initialTitle ?? ""
+            caption = initialCaption ?? ""
             focusedField = 0
         }
     }
@@ -173,7 +186,7 @@ struct ImageAltEditorView: View {
         let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         onApply(
             alt.trimmingCharacters(in: .whitespacesAndNewlines),
-            trimmedTitle.isEmpty ? nil : trimmedTitle
+            trimmedTitle.isEmpty ? nil : trimmedTitle, caption
         )
     }
 }

@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import PurloryDocumentEngine
 import PurloryFoundation
@@ -53,16 +54,36 @@ public enum MarkdownExporter {
     public static func export(
         _ document: WritingDocument, assets: ProjectAssetCatalog, to destination: URL
     ) throws -> Report {
-        try exportBody(document.body, to: destination, resolve: assets.data(for:))
+        try ManuscriptExportSnapshot.validateMedia(in: document.body, assets: assets)
+        return try exportBody(document.body, to: destination, resolve: assets.data(for:))
+    }
+
+    /// Publish only complete media generations. Never remove existing shared image directories.
+    static func publish(_ document: WritingDocument, assets: ProjectAssetCatalog, to destination: URL,
+                        expected: ExportDestination.Identity) throws {
+        let file = try ExportDestination.validatedFile(destination)
+        let media = file.deletingLastPathComponent()
+            .appendingPathComponent("media-\(UUID().uuidString)", isDirectory: true)
+        try ManuscriptExportSnapshot.validateMedia(in: document.body, assets: assets)
+        try Task.checkCancellation()
+        try FileManager.default.createDirectory(at: media, withIntermediateDirectories: false)
+        var published = false
+        defer {
+            if !published { try? FileManager.default.removeItem(at: media) }
+            else { _ = rmdir(media.path) }
+        }
+        _ = try exportBody(document.body, to: file, generation: media, expected: expected, resolve: assets.data(for:))
+        published = true
     }
 
     private static func exportBody(
-        _ body: String, to destination: URL, resolve: (String) -> Data?
+        _ body: String, to destination: URL, generation: URL? = nil, expected: ExportDestination.Identity? = nil,
+        resolve: (String) -> Data?
     ) throws -> Report {
         let destination = try ExportDestination.validatedFile(destination)
         let definitions = ImageReferenceParser.collectDefinitions(in: body)
         let destinationDir = destination.deletingLastPathComponent()
-        let imagesDir = destinationDir.appendingPathComponent("images", isDirectory: true)
+        let imagesDir = generation ?? destinationDir.appendingPathComponent("images", isDirectory: true)
 
         // 1단계 — 계획과 복사. 소스별 새 이름을 정하고, 필요한 만큼만 images/를 만든다.
         // 키는 이스케이프를 벗긴 원래 경로 — 다른 표기(`<>`, escape)로 쓰인 같은
@@ -112,7 +133,10 @@ public enum MarkdownExporter {
         }
         let exported = out.joined(separator: "\n")
 
-        try ExportDestination.write(Data(exported.utf8), to: destination)
+        if generation != nil, !report.missingSources.isEmpty {
+            throw EpubExporter.ExportError.missingAssets(report.missingSources)
+        }
+        try ExportDestination.write(Data(exported.utf8), to: destination, expected: expected)
         return report
     }
 
@@ -147,18 +171,18 @@ public enum MarkdownExporter {
             if fm.fileExists(atPath: target.path) {
                 if (try? Data(contentsOf: target)) == bytes {
                     // 같은 내용이 이미 있다 — 복사 없이 재사용 (재내보내기 멱등성).
-                    newPaths[sourceRaw] = "images/\(candidate)"
+                    newPaths[sourceRaw] = "\(imagesDir.lastPathComponent)/\(candidate)"
                     report.reusedAssets += 1
-                    return "images/\(candidate)"
+                    return "\(imagesDir.lastPathComponent)/\(candidate)"
                 }
                 candidate = "\(stem)-\(index)\(ext)"
                 index += 1
                 continue
             }
             try bytes.write(to: target, options: .atomic)
-            newPaths[sourceRaw] = "images/\(candidate)"
+            newPaths[sourceRaw] = "\(imagesDir.lastPathComponent)/\(candidate)"
             report.copiedAssets += 1
-            return "images/\(candidate)"
+            return "\(imagesDir.lastPathComponent)/\(candidate)"
         }
     }
 

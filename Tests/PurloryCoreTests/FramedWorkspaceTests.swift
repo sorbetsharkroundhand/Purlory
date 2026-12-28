@@ -61,7 +61,9 @@ final class FramedWorkspaceTests: XCTestCase {
         XCTAssertEqual(background.alpha, 0)
         let title = try XCTUnwrap(editor.headingField)
         let scroll = try XCTUnwrap(editor.enclosingScrollView)
-        XCTAssertEqual(title.frame.minY - scroll.contentView.bounds.minY, 48, accuracy: 1)
+        XCTAssertEqual(title.frame.minY - scroll.contentView.bounds.minY, 29, accuracy: 1)
+        XCTAssertEqual(title.font?.pointSize, 29)
+        XCTAssertEqual(editor.textContainerInset.height, 95, accuracy: 1)
         XCTAssertEqual(title.frame.width, 624, accuracy: 2)
         let manager = try XCTUnwrap(editor.layoutManager)
         let container = try XCTUnwrap(editor.textContainer)
@@ -86,7 +88,7 @@ final class FramedWorkspaceTests: XCTestCase {
             }
         }
         let top = CGFloat(try XCTUnwrap(inkRows.first)) / scale + area.minY
-        XCTAssertEqual(top, 113, accuracy: 3)
+        XCTAssertEqual(top, 93, accuracy: 3)
         if let directory = ProcessInfo.processInfo.environment["PURLORY_WRITING_CAPTURE_DIR"] {
             try await Task.sleep(for: .milliseconds(500))
             let view = try XCTUnwrap(h.window.contentView)
@@ -109,6 +111,7 @@ final class FramedWorkspaceTests: XCTestCase {
                 강도현 (편지의 발신인)
                 마지막으로 남긴 엽서에는 날짜만 적혀 있고 소인은 북쪽 종착역의 것이다. 서진에게만 통하는 약호로 여백에 짧은 숫자를 남긴다.
                 """)
+                h.window.setContentSize(NSSize(width: 1280, height: 1024))
                 session.selectDocument(id)
                 spatial.open(fourth)
                 spatial.open(id)
@@ -158,7 +161,7 @@ final class FramedWorkspaceTests: XCTestCase {
                 defer { darkHarness.close() }
                 darkHarness.window.styleMask.insert(.fullSizeContentView)
                 darkHarness.window.titleVisibility = .hidden
-                darkHarness.window.setFrame(NSRect(x: 90, y: 40, width: 1174, height: 984), display: true)
+                darkHarness.window.setContentSize(NSSize(width: 1280, height: 1024))
                 let dSession = darkHarness.fixture.session
                 let dProjectID = try XCTUnwrap(dSession.activeProject?.id)
                 let dManuscript = ProjectFolder(name: "원고")
@@ -179,6 +182,7 @@ final class FramedWorkspaceTests: XCTestCase {
                 let dMain = try XCTUnwrap(dSession.createDocument(title: "05. 돌아오지 않는 편지", in: dSecond.id))
                 dSession
                     .updateSelectedDocumentBody("우체통 안쪽에는 붉은 소인이 찍힌 봉투 하나가 비스듬히 기대어 있었다.\n\n눈이 그친 뒤 골목의 공기는 유난히 맑았다.")
+                await darkHarness.layout()
                 let dSpatial = try XCTUnwrap(darkHarness.requests.spatialWorkspace)
                 dSpatial.open(dFirst)
                 dSpatial.open(dMain)
@@ -189,7 +193,9 @@ final class FramedWorkspaceTests: XCTestCase {
                 darkHarness.window.orderFrontRegardless()
                 await darkHarness.layout()
                 try await Task.sleep(for: .milliseconds(300))
-                let darkView = try XCTUnwrap(darkHarness.window.contentView)
+                XCTAssertNotNil(dSpatial.canvas?.geometry.tiles[.document(dMain)])
+                XCTAssertNotNil(dSpatial.canvas?.geometry.tiles[.document(dChar)])
+                let darkView = try XCTUnwrap(darkHarness.window.contentView?.superview)
                 let darkBitmap = try XCTUnwrap(darkView.bitmapImageRepForCachingDisplay(in: darkView.bounds))
                 darkView.cacheDisplay(in: darkView.bounds, to: darkBitmap)
                 try XCTUnwrap(darkBitmap.representation(using: .png, properties: [:]))
@@ -892,6 +898,129 @@ final class FramedWorkspaceTests: XCTestCase {
         XCTAssertNotNil(h.element("purlory.binder.tab.\(id.rawValue.uuidString)"))
         XCTAssertNotNil(h.element("purlory.workspace.settings"))
         XCTAssertNotNil(h.element("purlory.workspace.theme"))
+    }
+
+    func testDualModeResizeCollapseCloseAndExpandKeepsSidebarAt254OnMaximizedWindow() async throws {
+        let captureDir = ProcessInfo.processInfo.environment["PURLORY_WORKSPACE_CAPTURE_DIR"]
+        if let captureDir {
+            try FileManager.default.createDirectory(atPath: captureDir, withIntermediateDirectories: true)
+        }
+        let cases: [(reduceMotion: Bool, scheme: ColorScheme)] = [
+            (true, .light),
+            (false, .light),
+            (true, .dark)
+        ]
+        for (reduceMotion, scheme) in cases {
+            let h = try await FramedWorkspaceHarness(
+                width: 1180,
+                appearance: scheme,
+                reduceMotion: reduceMotion,
+                mode: .fiction
+            )
+            defer { h.close() }
+            let model = try XCTUnwrap(h.requests.spatialWorkspace)
+            let canvas = try XCTUnwrap(model.canvas)
+            var now = 100.0
+            canvas.frameAnimationTime = { now }
+
+            let docA = try XCTUnwrap(h.fixture.session.selectedDocumentID)
+            let docB = try XCTUnwrap(h.fixture.session.createDocument(title: "Second"))
+            await h.layout()
+
+            // 1. Enter dual split mode and maximize window (1728x1080), resizing the split divider.
+            model.open(docA)
+            model.openBeside(docB)
+            h.window.setContentSize(NSSize(width: 1728, height: 1080))
+            await h.layout()
+            now += 1.0
+            canvas.stepFrames()
+
+            func mouse(_ type: NSEvent.EventType, x: CGFloat) throws -> NSEvent {
+                try XCTUnwrap(NSEvent.mouseEvent(
+                    with: type,
+                    location: CGPoint(x: x, y: 400),
+                    modifierFlags: [],
+                    timestamp: now,
+                    windowNumber: h.window.windowNumber,
+                    context: nil,
+                    eventNumber: 1,
+                    clickCount: 1,
+                    pressure: 1
+                ))
+            }
+            canvas.beginResize(.column(1), event: try mouse(.leftMouseDown, x: 960))
+            canvas.continueResize(try mouse(.leftMouseDragged, x: 900))
+            canvas.finishResize()
+            await h.layout()
+
+            func capture(_ name: String) throws {
+                guard let captureDir, reduceMotion else { return }
+                let frame = try XCTUnwrap(h.window.contentView?.superview)
+                let bitmap = try XCTUnwrap(frame.bitmapImageRepForCachingDisplay(in: frame.bounds))
+                frame.cacheDisplay(in: frame.bounds, to: bitmap)
+                let suffix = scheme == .dark ? "dark" : "light"
+                let file = URL(fileURLWithPath: captureDir).appendingPathComponent("\(name)-\(suffix).png")
+                try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: file)
+            }
+            if captureDir != nil { h.window.orderFront(nil)
+                await h.layout()
+            }
+            try capture("split")
+            // 2. Collapse the sidebar into the mini rail.
+            model.toggle(.navigator)
+            await h.layout()
+            now += 1.0
+            canvas.stepFrames()
+            XCTAssertFalse(model.layout.contains(.navigator))
+
+            try capture("split-mini")
+            // 3. Close one of the dual-mode documents while sidebar is collapsed.
+            XCTAssertTrue(model.close(.document(docB)))
+            await h.layout()
+            now += 1.0
+            canvas.stepFrames()
+
+            try capture("single-mini")
+            // 4. Re-expand the sidebar and verify mid-flight & settled geometry.
+            model.toggle(.navigator)
+            await h.layout()
+            if !reduceMotion {
+                now += 0.12
+                canvas.stepFrames()
+                let midNav = try XCTUnwrap(canvas.hosts[.navigator])
+                XCTAssertLessThanOrEqual(midNav.frame.width, 254.5)
+            }
+            now += 1.0
+            canvas.stepFrames()
+            await h.layout()
+
+            let settledNav = try XCTUnwrap(canvas.hosts[.navigator])
+            let settledDoc = try XCTUnwrap(canvas.hosts[.document(docA)])
+            let chromeReserve: CGFloat = 22
+            let expectedDocWidth = 1728 - chromeReserve - 254 - SpatialWorkspaceGeometry.columnGap
+            XCTAssertEqual(
+                settledNav.frame.width,
+                254,
+                accuracy: 0.5,
+                "Re-expanded sidebar must stay fixed at 254pt instead of absorbing excess window width"
+            )
+            XCTAssertEqual(
+                settledDoc.frame.width,
+                expectedDocWidth,
+                accuracy: 1.0,
+                "Remaining manuscript sheet must fill the stage beside the 254pt sidebar"
+            )
+            if let captureDir, reduceMotion {
+                h.window.orderFront(nil)
+                await h.layout()
+                let frameView = h.window.contentView?.superview ?? h.host
+                let bitmap = try XCTUnwrap(frameView.bitmapImageRepForCachingDisplay(in: frameView.bounds))
+                frameView.cacheDisplay(in: frameView.bounds, to: bitmap)
+                let suffix = scheme == .dark ? "dark" : "light"
+                let url = URL(fileURLWithPath: captureDir).appendingPathComponent("reexpanded-\(suffix).png")
+                try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: url)
+            }
+        }
     }
 }
 

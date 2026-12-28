@@ -15,6 +15,7 @@ public struct SettingsView: View {
     @State private var fallbackVaultRuntime = VaultWorkspaceRuntime()
     @State private var externalConflictSheetVisible = false
     @State private var cloudKitConflictSheetVisible = false
+    @State private var shortcutCategory = CommandCatalog.Category.all
     @State private var metrics = AcceptanceMetrics.Summary()
     @AppStorage(PurloryUserDefaultsKeys.appearance) private var appearance = ""
     @Environment(\.colorScheme) private var colorScheme
@@ -647,30 +648,21 @@ public struct SettingsView: View {
 
     private func helpAndShortcutsContent(theme: PurloryTheme) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            shortcutGroup("제안 다루기", rows: [("Tab", "제안 전체 수락"), ("→", "한 단어만 수락"), ("Esc", "제안 무시")], theme: theme)
-            shortcutGroup(
-                "글쓰기",
-                rows: [
-                    ("⌘B / ⌘I / ⇧⌘C", "굵게 · 기울임 · 인라인 코드"),
-                    ("⌥⌘1~6 / ⌥⌘0", "제목 1~6 · 본문"),
-                    ("⇧⌘I", "이미지 삽입"),
-                    ("⌘+ / ⌘− / ⌘0", "글자 크기 조절")
-                ],
-                theme: theme
-            )
-            shortcutGroup(
-                "찾기 · 이동",
-                rows: [
-                    ("⌘F / ⌘G / ⇧⌘G", "문서 찾기 · 다음 · 이전"),
-                    ("⇧⌘P", "빠른 명령 팔레트"),
-                    ("⇧⌘F", "프로젝트 검색"),
-                    ("⇧⌘D", "집중 모드")
-                ],
-                theme: theme
-            )
-            MarkdownCheatSheet(theme: theme)
-                .padding(14)
-                .background(theme.hoverC.opacity(0.5), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            Picker("단축키 분류", selection: $shortcutCategory) {
+                ForEach(CommandCatalog.Category.allCases, id: \.self) { category in
+                    Text(category.rawValue).tag(category)
+                }
+            }.pickerStyle(.segmented).labelsHidden()
+            ForEach(CommandCatalog.groups, id: \.0) { category, title, rows in
+                if shortcutCategory == .all || category == shortcutCategory {
+                    shortcutGroup(title, rows: rows, theme: theme)
+                }
+            }
+            if shortcutCategory == .all || shortcutCategory == .markdown {
+                MarkdownCheatSheet(theme: theme)
+                    .padding(14)
+                    .background(theme.hoverC.opacity(0.5), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
         }
     }
 

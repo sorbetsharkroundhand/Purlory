@@ -30,6 +30,7 @@ final class AskPurloryPanelTests: XCTestCase {
     private func search(_ panel: SourceSearchPanel) async {
         let ready = expectation(description: "Source search ready")
         let sub = panel.model.$hits.filter { !$0.isEmpty }.prefix(1).sink { _ in ready.fulfill() }
+        panel.scopePicker.selectItem(at: 2)
         panel.searchField.stringValue = "needle"
         panel.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: panel.searchField))
         await fulfillment(of: [ready], timeout: 2)

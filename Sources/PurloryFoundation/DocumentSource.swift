@@ -51,10 +51,15 @@ public struct DocumentSource: Sendable, Equatable {
     private final class Storage: @unchecked Sendable {
         let root: Node?
         let random: UInt64
+        // A weak predecessor avoids retaining an entire editing session.
+        weak var previous: Storage?
+        let replaced: NSRange?
         private let lock = NSLock()
         private var cached: String?
         private var builds = 0
-        init(root: Node?, random: UInt64, cached: String? = nil) {
+        init(root: Node?, random: UInt64, cached: String? = nil, previous: Storage? = nil, replaced: NSRange? = nil) {
+            self.previous = previous
+            self.replaced = replaced
             self.root = root
             self.random = random
             self.cached = cached
@@ -138,8 +143,12 @@ public struct DocumentSource: Sendable, Equatable {
         lastMutationVisits = 0
     }
 
-    private init(root: Node?, random: UInt64, visits: Int) {
-        storage = Storage(root: root, random: random)
+    package func replacementRange(since base: DocumentSource) -> NSRange? {
+        storage.previous === base.storage ? storage.replaced : nil
+    }
+
+    private init(root: Node?, random: UInt64, visits: Int, previous: Storage, replaced: NSRange) {
+        storage = Storage(root: root, random: random, previous: previous, replaced: replaced)
         lastMutationVisits = visits
     }
 
@@ -283,7 +292,7 @@ public struct DocumentSource: Sendable, Equatable {
         let (_, after) = Self.split(rest, at: range.length, random: &random, visits: &visits)
         let replacement = Self.tree(Self.chunks(text), random: &random, visits: &visits)
         let root = Tree.merge(Tree.merge(before, replacement, visits: &visits), after, visits: &visits)
-        return DocumentSource(root: root, random: random, visits: visits)
+        return DocumentSource(root: root, random: random, visits: visits, previous: storage, replaced: range)
     }
 
     /// Returns the cumulative UTF-16 offset before the chunk at `rank` in `O(log C)` time.
@@ -397,7 +406,13 @@ public struct DocumentSource: Sendable, Equatable {
         let (_, after) = Tree.split(rest, count: 1, visits: &visits)
         let replacement = Node(text, priority: Tree.nextPriority(&random))
         let root = Tree.merge(Tree.merge(before, replacement, visits: &visits), after, visits: &visits)
-        return DocumentSource(root: root, random: random, visits: visits)
+        return DocumentSource(
+            root: root,
+            random: random,
+            visits: visits,
+            previous: storage,
+            replaced: NSRange(location: chunkOffset(at: rank), length: current?.textLength ?? 0)
+        )
     }
 
     package func replacingChunks(in range: Range<Int>, with texts: [String]) throws -> DocumentSource {
@@ -410,7 +425,16 @@ public struct DocumentSource: Sendable, Equatable {
         let (_, after) = Tree.split(rest, count: range.count, visits: &visits)
         let replacement = Self.tree(texts, random: &random, visits: &visits)
         let root = Tree.merge(Tree.merge(before, replacement, visits: &visits), after, visits: &visits)
-        return DocumentSource(root: root, random: random, visits: visits)
+        return DocumentSource(
+            root: root,
+            random: random,
+            visits: visits,
+            previous: storage,
+            replaced: NSRange(
+                location: chunkOffset(at: range.lowerBound),
+                length: chunkOffset(at: range.upperBound) - chunkOffset(at: range.lowerBound)
+            )
+        )
     }
 
     private func validate(_ range: NSRange) throws {

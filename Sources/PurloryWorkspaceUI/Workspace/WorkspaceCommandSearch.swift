@@ -77,6 +77,9 @@ enum WorkspaceCommandSearch {
             .init(id: "all", title: "모든 파일 나란히 펼치기", detail: "프로젝트의 모든 문서를 나란히 비교", kind: .command, action: .openAll),
             .init(id: "theme", title: "라이트 / 다크 테마 전환", detail: "에디토리얼 양피지 · 흑연 테마 전환", kind: .command, action: .theme)
         ]
+        let find = CommandCatalog.find
+        items.append(.init(id: "tool.search", title: find.1, detail: find.0,
+                           kind: .command, action: .tool(.search)))
         if !includeSources {
             for (tile, title) in [
                 (WorkspaceTileID.navigator, "문서 목록"),

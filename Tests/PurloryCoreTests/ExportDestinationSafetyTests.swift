@@ -97,6 +97,19 @@ final class ExportDestinationSafetyTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: prior), Data([8, 7, 6]))
     }
 
+    func testMissingProjectAssetDoesNotReplacePriorMarkdownOrPublishOtherAssets() async throws {
+        let root = try temporaryProjectRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (original, catalog) = try await fixture(root)
+        var document = original
+        document.body += "![Missing](images/gone.png)\n"
+        let destination = root.appendingPathComponent("book.md")
+        try Data("prior".utf8).write(to: destination)
+        XCTAssertThrowsError(try MarkdownExporter.export(document, assets: catalog, to: destination))
+        XCTAssertEqual(try String(contentsOf: destination, encoding: .utf8), "prior")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("images/a.png").path))
+    }
+
     private func fixture(_ root: URL) async throws -> (WritingDocument, ProjectAssetCatalog) {
         let store = ProjectStore(root: root.appendingPathComponent("store"))
         let document = WritingDocument(

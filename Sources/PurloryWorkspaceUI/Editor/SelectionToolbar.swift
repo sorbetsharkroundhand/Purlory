@@ -30,6 +30,7 @@ struct SelectionToolbarView: View {
     let theme: PurloryTheme
     let state: SelectionStyleState
     let onAction: (SelectionToolbarAction) -> Void
+    var onAnnotate: (() -> Void)?
     var onPolish: (() -> Void)?
 
     var body: some View {
@@ -60,6 +61,10 @@ struct SelectionToolbarView: View {
                 active: false, help: "링크 삽입 (⌘L / [텍스트](주소))",
                 id: "purlory.selection.link"
             ) { onAction(.insertLink) }
+            if let onAnnotate {
+                iconButton("note.text.badge.plus", active: false, help: "선택 구절 메모",
+                           id: "purlory.selection.annotation", action: onAnnotate)
+            }
             if let onPolish {
                 divider
                 iconButton("text.quote", active: state.block == .quote, help: "인용", id: "purlory.selection.quote") {

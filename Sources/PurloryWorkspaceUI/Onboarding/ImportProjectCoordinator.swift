@@ -27,10 +27,24 @@ public final class ImportProjectCoordinator {
 
     @discardableResult
     public func importProject(from sourceDirectory: URL) async throws -> WritingProjectID {
+        try await importReviewedProject(ImportPreview.inspect(sourceDirectory))
+    }
+
+    private func importReviewedProject(_ ticket: ImportPreview) async throws -> WritingProjectID {
+        guard ticket.kind == .project,
+              let reviewedID = ticket.reviewedID else { throw ProjectStoreError.invalidManifest }
         var imported: WritingProjectID?
         try await session.activateProject(preparing: {
-            let id = try await self.store.prepareProjectImport(from: sourceDirectory)
+            try await ticket.validate()
+            guard try self.session.vaultRegistry.registeredVault(for: reviewedID) == nil else {
+                throw ProjectStoreError.projectAlreadyExists
+            }
+            let id = try await self.store.prepareProjectImport(from: ticket.url)
             try await self.cancellationCheckpoint()
+            try await ticket.validate()
+            guard id == reviewedID, try self.session.vaultRegistry.registeredVault(for: id) == nil else {
+                throw ImportPreview.Failure.changed
+            }
             imported = id
             return id
         })
@@ -41,23 +55,40 @@ public final class ImportProjectCoordinator {
     @discardableResult
     public func importFolder(from directory: URL, legacyMode: WritingMode,
                              legacyFileName: String? = nil) async throws -> WritingProjectID {
-        let scoped = directory.startAccessingSecurityScopedResource()
-        defer { if scoped { directory.stopAccessingSecurityScopedResource() } }
-        try ProjectPaths.rejectSymlink(directory)
-        if legacyFileName == nil, Self.containsProjectManifest(in: directory) {
-            return try await importProject(from: directory)
-        }
-        let selectedSource = try legacyFileName.map { try ProjectPaths.checked($0, under: directory) }
-        guard let source = try selectedSource ?? LegacyProjectMigrator.source(in: directory)
-        else { throw LegacyStartupError.noLegacyLibrary }
-        return try await importLegacy(from: source,
-                                      mode: legacyMode, title: "Imported Project").projectID
+        let ticket = try await ImportPreview.inspect(directory, legacyFileName: legacyFileName)
+        return try await commit(ticket, mode: legacyMode)
     }
 
-    static func containsProjectManifest(in directory: URL) -> Bool {
-        // lstat-style attributes also recognize dangling links; never fall back past a bad manifest.
-        (try? FileManager.default.attributesOfItem(atPath:
-            directory.appendingPathComponent("project.json").path)) != nil
+    @discardableResult
+    func commit(_ ticket: ImportPreview, mode: WritingMode, direct: VaultWorkspaceRuntime? = nil) async throws
+        -> WritingProjectID {
+        try await ticket.validate()
+        let directory = ticket.url
+        let scoped = directory.startAccessingSecurityScopedResource()
+        defer { if scoped { directory.stopAccessingSecurityScopedResource() } }
+        if let direct {
+            guard ticket.kind == .vault else { throw ImportPreview.Failure.unsupported }
+            try await direct.openVaultV2(at: directory, session: session, keepSecurityScope: true, review: ticket)
+            guard let id = session.activeProject?.id else { throw ProjectStoreError.invalidManifest }
+            return id
+        }
+        switch ticket.kind {
+        case .project: return try await importReviewedProject(ticket)
+        case .legacy:
+            guard let name = ticket.legacyFileName else { throw LegacyStartupError.noLegacyLibrary }
+            let source = try ProjectPaths.checked(name, under: directory)
+            return try await importLegacy(from: source, mode: mode, title: "Imported Project", ticket: ticket).projectID
+        case .manuscript, .vault:
+            var copied: WritingProjectID?
+            try await session.activateProject(preparing: {
+                try await self.cancellationCheckpoint()
+                let id = try await ticket.stageCopy(into: self.store, mode: mode)
+                copied = id
+                return id
+            })
+            guard let copied else { throw ProjectStoreError.invalidManifest }
+            return copied
+        }
     }
 
     @discardableResult
@@ -66,10 +97,20 @@ public final class ImportProjectCoordinator {
         mode: WritingMode,
         title: String
     ) async throws -> LegacyMigrationResult {
+        try await importLegacy(from: sourceURL, mode: mode, title: title, ticket: nil)
+    }
+
+    private func importLegacy(from sourceURL: URL, mode: WritingMode, title: String,
+                              ticket: ImportPreview?) async throws -> LegacyMigrationResult {
         var prepared: LegacyMigrationResult?
         try await session.activateProject(preparing: {
+            try await ticket?.validate()
             let result = try await self.store.prepareLegacyMigration(from: sourceURL, mode: mode, title: title)
             try await self.cancellationCheckpoint()
+            try await ticket?.validate()
+            guard try self.session.vaultRegistry.registeredVault(for: result.projectID) == nil else {
+                throw ProjectStoreError.projectAlreadyExists
+            }
             prepared = result
             return result.projectID
         })

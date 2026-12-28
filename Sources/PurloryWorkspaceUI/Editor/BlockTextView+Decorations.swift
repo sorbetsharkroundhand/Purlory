@@ -866,9 +866,18 @@ final class PurloryLayoutManager: NSLayoutManager {
                         where: { $0.range.location == paraLocation }
                     ) else { return false }
                     Self.drawImage(
-                        render.image, in: rect, display: render.size,
+                        render.image, in: render.imageArea(in: rect), display: render.size,
                         align: render.align, selected: render.selected, theme: theme
                     )
+                    if let caption = render.caption {
+                        let style = NSMutableParagraphStyle()
+                        style.alignment = .center
+                        style.lineBreakMode = .byTruncatingTail
+                        let label = NSAttributedString(string: caption, attributes: [
+                            .font: PurloryFonts.ui(11), .foregroundColor: theme.ink2, .paragraphStyle: style
+                        ])
+                        label.draw(in: NSRect(x: rect.minX, y: rect.maxY - 22, width: rect.width, height: 16))
+                    }
                     return true
                 }
                 if !drewImage {

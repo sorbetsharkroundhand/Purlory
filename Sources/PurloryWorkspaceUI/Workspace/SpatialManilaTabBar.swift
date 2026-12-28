@@ -8,6 +8,7 @@ struct SpatialManilaTabBar: NSViewRepresentable {
     @Bindable var model: SpatialWorkspaceController
     let documentID: WritingDocumentID
     let theme: PurloryTheme
+    var occurrence: WorkspaceTileID?
     var leadingInset: CGFloat = 0
     var showsCreateTab: Bool = true
     var showsSplitActions: Bool = false
@@ -20,11 +21,13 @@ struct SpatialManilaTabBar: NSViewRepresentable {
     }
 
     func updateNSView(_ view: SpatialManilaTabBarView, context: Context) {
-        let slot = model.layout.slot(containing: .document(documentID))
+        let viewID = occurrence ?? .document(documentID)
+        let slot = model.layout.slot(containing: viewID)
+        view.occurrence = viewID
         let activeID = slot?.tile.documentID ?? documentID
         let isActiveTile = (model.selectedTile == nil ? session.selectedDocumentID == activeID : model
-            .selectedTile == .document(activeID))
-        let editorFocused = (model.selectedTile == nil || model.selectedTile == .document(activeID))
+            .selectedTile == viewID)
+        let editorFocused = (model.selectedTile == nil || model.selectedTile == viewID)
             && session.selectedDocumentID == activeID
         view.configure(
             documents: (slot?.tabs ?? [documentID]).compactMap { session.documentPresentation($0) },
@@ -41,11 +44,11 @@ struct SpatialManilaTabBar: NSViewRepresentable {
             showNavigator: showNavigator,
             activate: {
                 model.whisperTyping = false
-                model.open($0)
+                model.openView(slot?.view(for: $0) ?? .document($0))
             },
-            close: { _ = model.close(.document($0)) },
+            close: { _ = model.close(slot?.view(for: $0) ?? .document($0)) },
             create: {
-                model.open(documentID)
+                model.openView(viewID)
                 _ = session.createDocument()
             },
             toggleTypewriter: { model.typewriter.toggle() },
@@ -53,6 +56,9 @@ struct SpatialManilaTabBar: NSViewRepresentable {
             toggleSplit: onToggleSplit,
             closeSheet: onCloseSheet
         )
+        for tab in view.tabs {
+            tab.occurrence = slot?.view(for: tab.documentID)
+        }
         if case .tab(let anchor, let index) = model.previewTarget, slot?.contains(anchor) == true {
             view.showInsertion(at: index)
         } else {
@@ -77,6 +83,7 @@ final class SpatialManilaTabBarView: NSView {
     private let splitToggle = TabBarActionButton(frame: .zero)
     private let closeSheetButton = TabBarActionButton(frame: .zero)
     private(set) var tabs: [SpatialManilaTabButton] = []
+    var occurrence: WorkspaceTileID?
     private var active: WritingDocumentID?
     private(set) var isActiveTile = true
     private var theme: PurloryTheme = .light
@@ -411,7 +418,7 @@ final class SpatialManilaTabBarView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         guard let active else { return }
-        enclosingSpatialCanvas?.beginPanelDrag(.document(active), event: event)
+        enclosingSpatialCanvas?.beginPanelDrag(occurrence ?? .document(active), event: event)
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -430,7 +437,7 @@ final class SpatialManilaTabBarView: NSView {
         guard bounds.contains(point), let active else { return nil }
         let local = strip.convert(point, from: self)
         let index = tabs.firstIndex { local.x < $0.frame.midX } ?? tabs.count
-        return .tab(.document(active), index: index)
+        return .tab(occurrence ?? .document(active), index: index)
     }
 
     @objc private func openNavigator() {
@@ -524,6 +531,7 @@ struct SpatialBreadcrumbButton: NSViewRepresentable {
 
 final class SpatialManilaTabButton: NSButton {
     let documentID: WritingDocumentID
+    var occurrence: WorkspaceTileID?
     var documentKind: WritingDocument.Kind = .manuscript
     var active = false
     var editorFocused = true
@@ -693,7 +701,7 @@ final class SpatialManilaTabButton: NSButton {
     override func mouseDown(with event: NSEvent) {
         let canvas = enclosingSpatialCanvas
         activate?()
-        canvas?.beginPanelDrag(.document(documentID), event: event)
+        canvas?.beginPanelDrag(occurrence ?? .document(documentID), event: event)
     }
 
     override func mouseDragged(with event: NSEvent) {

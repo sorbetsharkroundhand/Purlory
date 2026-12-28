@@ -1,4 +1,5 @@
 import Foundation
+import PurloryFoundation
 import PurloryInference
 import PurloryIntelligence
 import SwiftUI
@@ -41,6 +42,11 @@ public final class CompletionSettings: ObservableObject { // 입력이 멈춘 �
 
     private enum Keys {
         static let enabled = "completion.enabled"
+        static let migratedProjects = "purlory.projectSuggestions.v1.migrated"
+        static func suggestions(_ id: UUID) -> String {
+            "purlory.projectSuggestions.v1.\(id.uuidString)"
+        }
+
         static let authorization = "completion.authorization"
         static let modelID = "completion.modelID"
         static let promptStyle = "completion.promptStyle"
@@ -65,10 +71,14 @@ public final class CompletionSettings: ObservableObject { // 입력이 멈춘 �
     }
 
     private let defaults: UserDefaults
+    private(set) var suggestionProject: WritingProjectID?
+    private var projectScoped = false
 
     /// 자동완성 마스터 스위치 — 끄면 제안 트리거·모델 로드를 모두 멈춘다.
     @Published public var autocompleteEnabled: Bool {
-        didSet { defaults.set(autocompleteEnabled, forKey: Keys.enabled) }
+        didSet {
+            if !projectScoped { defaults.set(autocompleteEnabled, forKey: Keys.enabled) }
+        }
     }
 
     @Published public private(set) var authorization: CompletionAuthorization {
@@ -266,11 +276,39 @@ public final class CompletionSettings: ObservableObject { // 입력이 멈춘 �
             defaults.object(forKey: Keys.showsWritingDiagnosticsInEditor) as? Bool
                 ?? true
         authorName = defaults.string(forKey: Keys.authorName) ?? ""
+
+        // Freeze the pre-upgrade local inventory before bootstrap can add new or imported work.
+        // No project payload or installed model grants permission on this device.
+        if !defaults.bool(forKey: Keys.migratedProjects) {
+            if authorization == .enabled {
+                for value in defaults.stringArray(forKey: "purlory.recentProjects") ?? [] {
+                    guard let id = UUID(uuidString: value),
+                          defaults.object(forKey: Keys.suggestions(id)) == nil else { continue }
+                    defaults.set(true, forKey: Keys.suggestions(id))
+                }
+            }
+            defaults.set(true, forKey: Keys.migratedProjects)
+        }
     }
 
-    /// Records a deliberate Settings choice and keeps the legacy Boolean in sync.
+    /// Project activation only reads local consent. Transitions never overwrite the writer's choice.
+    func selectSuggestionProject(_ project: WritingProjectID?) {
+        projectScoped = true
+        suggestionProject = project
+        let enabled = authorization == .enabled && project.map {
+            defaults.bool(forKey: Keys.suggestions($0.rawValue))
+        } == true
+        if autocompleteEnabled != enabled { autocompleteEnabled = enabled }
+    }
+
     public func setCompletionEnabled(_ enabled: Bool) {
-        authorization = enabled ? .enabled : .disabled
+        if projectScoped {
+            guard let suggestionProject else { return }
+            defaults.set(enabled, forKey: Keys.suggestions(suggestionProject.rawValue))
+            if enabled { authorization = .enabled }
+        } else {
+            authorization = enabled ? .enabled : .disabled
+        }
         autocompleteEnabled = enabled
     }
 

@@ -50,7 +50,8 @@ struct PurloryApp: App {
                 firstRunFlow: FirstRunFlow(
                     session: projectSession,
                     store: PurloryApp.projectStore,
-                    editorRequests: editorRequests
+                    editorRequests: editorRequests,
+                    vaultRuntime: vaultRuntime
                 ),
                 writingDiagnostics: writingDiagnostics,
                 vaultRuntime: vaultRuntime

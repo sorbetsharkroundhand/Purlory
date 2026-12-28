@@ -18,6 +18,9 @@ final class MathRoundTripTests: XCTestCase {
         var project = projectFixture()
         project.documents[0].body = "![그림](images/a.png){width=60}\n\n$x^2$\n\n$$\ny=2x\n$$\n"
         try await store.save(project)
+        let png = try XCTUnwrap(Data(base64Encoded:
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="))
+        try await store.addAsset(png, reference: "images/a.png", to: project.id)
         let catalog = try await store.assetCatalog(id: project.id)
         let view = makeEditor()
         view.projectAssetCatalog = catalog
@@ -25,6 +28,7 @@ final class MathRoundTripTests: XCTestCase {
         XCTAssertEqual(view.serialize(), "![그림](images/a.png){width=60}\n\n$x^2$\n\n$$\ny=2x\n$$\n")
         let destination = root.appendingPathComponent("math.md")
         try MarkdownExporter.export(project.documents[0], assets: catalog, to: destination)
+        XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent("images/a.png")), png)
         XCTAssertEqual(
             try String(contentsOf: destination, encoding: .utf8),
             "![그림](images/a.png){width=60}\n\n$x^2$\n\n$$\ny=2x\n$$\n"

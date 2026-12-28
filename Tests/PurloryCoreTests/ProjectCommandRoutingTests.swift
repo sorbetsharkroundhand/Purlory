@@ -7,6 +7,14 @@ import XCTest
 
 @MainActor
 final class ProjectCommandRoutingTests: XCTestCase {
+    func testPaletteAlsoFindsTheCanonicalDocumentSearchShortcut() async throws {
+        let h = try await FramedWorkspaceHarness(width: 1280, reduceMotion: true)
+        defer { h.close() }
+        let project = try XCTUnwrap(h.fixture.session.activeProject)
+        let hits = WorkspaceCommandSearch.search(in: project, query: "⌘F", includeSources: false)
+        XCTAssertEqual(hits.filter { $0.id == "tool.search" }.count, 1)
+    }
+
     private func root() -> URL {
         FileManager.default.temporaryDirectory
             .appendingPathComponent("Purlory-ProjectCommands-\(UUID().uuidString)", isDirectory: true)

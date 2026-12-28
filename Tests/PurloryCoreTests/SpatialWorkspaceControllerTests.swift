@@ -5,6 +5,41 @@ import AppKit
 import XCTest
 
 @MainActor final class SpatialWorkspaceControllerTests: XCTestCase {
+    func testExplicitBesideKeepsBothOccurrences() throws {
+        let id = WritingDocumentID()
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: UUID().uuidString))
+        let model = SpatialWorkspaceController(defaults: defaults)
+        let manuscript = project([id])
+        model.configure(project: manuscript, selected: id)
+        model.openBeside(id)
+        let views = model.layout.tiles.filter { $0.documentID == id }
+        XCTAssertEqual(Set(views).count, 2)
+        XCTAssertEqual(model.layout.openDocuments, [id])
+        let restored = SpatialWorkspaceController(defaults: defaults)
+        restored.configure(project: manuscript, selected: id)
+        XCTAssertEqual(restored.layout, model.layout)
+        XCTAssertEqual(restored.activeView, model.activeView)
+        restored.open(id)
+        XCTAssertEqual(restored.layout.tiles, model.layout.tiles)
+        XCTAssertTrue(restored.close(.document(id)))
+        XCTAssertEqual(restored.layout.tiles.compactMap(\.documentID), [id])
+        restored.open(id)
+        XCTAssertEqual(restored.layout.tiles.compactMap(\.documentID), [id])
+        XCTAssertFalse(restored.close(try XCTUnwrap(views.last)))
+    }
+
+    func testActiveEditorWinsOverLaterRegistration() {
+        let key = ProjectDocumentKey(projectID: WritingProjectID(), documentID: WritingDocumentID())
+        let requests = ProjectEditorRequests()
+        let first = BlockTextView(frame: .zero)
+        let second = BlockTextView(frame: .zero)
+        requests.register(first, for: key)
+        requests.nativeEditor = first
+        requests.nativeEditorKey = key
+        requests.register(second, for: key)
+        XCTAssertTrue(requests.editor(for: key) === first)
+    }
+
     func testWhisperTypingIgnoresSmallPointerMovement() {
         let model = SpatialWorkspaceController()
         model.noteTyping(at: CGPoint(x: 100, y: 100))

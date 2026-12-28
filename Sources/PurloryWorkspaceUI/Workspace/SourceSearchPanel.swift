@@ -88,7 +88,7 @@ final class SourceSearchPanel: NSWindowController, NSWindowDelegate, NSSearchFie
         searchField.setAccessibilityLabel("원고 검색")
         searchField.setAccessibilityIdentifier("purlory.source-search.query")
         scopePicker.addItems(withTitles: ["여기", "챕터", "프로젝트"])
-        scopePicker.selectItem(at: 2)
+        scopePicker.selectItem(at: 0)
         scopePicker.target = self
         scopePicker.action = #selector(scopeChanged)
         scopePicker.setAccessibilityLabel("검색 범위")

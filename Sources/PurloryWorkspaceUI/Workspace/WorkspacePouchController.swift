@@ -710,7 +710,7 @@ struct WorkspacePouchAction {
 
     func dismissObject(_ tile: WorkspaceTileID) {
         returnToolFocus()
-        if tile.documentID != nil, model.layout.openDocuments.count <= 1 {
+        if tile.documentID != nil, model.layout.allTiles.filter(\.manuscriptView).count <= 1 {
             window?.performClose(nil)
         } else if model.close(tile) { requests?.focusEditor() }
     }

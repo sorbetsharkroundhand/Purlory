@@ -1408,7 +1408,7 @@ final class SpatialWorkspaceCanvasView: NSView {
               model.pouchController?.isDragging != true,
               (window.firstResponder as? BlockTextView)?.ownsEscapeKey != true else { return false }
         switch tile {
-        case .document, .scrivenings, .navigator, .insertionPreview:
+        case .document, .mirror, .scrivenings, .navigator, .insertionPreview:
             return false
         case .search, .characters, .narrative, .margin, .context, .outline, .map, .review, .inspector:
             if !event.isARepeat { dismiss(tile) }
@@ -1609,6 +1609,11 @@ struct SpatialDocumentTile: View {
     @Bindable var model: SpatialWorkspaceController
     let documentID: WritingDocumentID
     let theme: PurloryTheme
+    var occurrence: WorkspaceTileID?
+    private var viewID: WorkspaceTileID {
+        occurrence ?? .document(documentID)
+    }
+
     var editorBridge: ProjectEditorBridge?
     let positionStore: WritingPositionStore
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
@@ -1622,12 +1627,12 @@ struct SpatialDocumentTile: View {
 
     private var isActiveTile: Bool {
         model.selectedTile == nil ? session.selectedDocumentID == documentID : model
-            .selectedTile == .document(documentID)
+            .selectedTile == viewID
     }
 
     private var documentColumnIndex: Int? {
         let docColumns = model.layout.columns.filter { $0.slots.contains { $0.tile.documentID != nil } }
-        return docColumns.firstIndex { $0.slots.contains { $0.contains(.document(documentID)) } }
+        return docColumns.firstIndex { $0.slots.contains { $0.contains(viewID) } }
     }
 
     private var isSecondarySplitColumn: Bool {
@@ -1650,8 +1655,9 @@ struct SpatialDocumentTile: View {
             documentHeader.opacity(chromeHidden ? 0 : 1).allowsHitTesting(!chromeHidden)
             EditorPane(projectSession: session, editorRequests: requests, completion: completion,
                        settings: completion.settings, theme: theme, editorBridge: editorBridge,
-                       positionStore: positionStore, documentID: documentID, showsChrome: false,
+                       positionStore: positionStore, documentID: documentID, occurrence: viewID, showsChrome: false,
                        canvasSurface: canvasSurface)
+                .id(session.projectPresentation?.id)
             SpatialDocumentFooterBar(
                 session: session,
                 requests: requests,
@@ -1704,16 +1710,17 @@ struct SpatialDocumentTile: View {
             model: model,
             documentID: documentID,
             theme: theme,
+            occurrence: viewID,
             leadingInset: 0,
             showsCreateTab: !isSplitSecondary,
             showsSplitActions: isSplitSecondary,
             showNavigator: nil,
             onToggleSplit: isSplitSecondary ? {
-                _ = model.close(.document(documentID))
+                _ = model.close(viewID)
                 requests.focusEditor()
             } : nil,
             onCloseSheet: isSplitSecondary ? {
-                _ = model.close(.document(documentID))
+                _ = model.close(viewID)
                 requests.focusEditor()
             } : nil
         )

@@ -37,6 +37,18 @@ struct SpatialWorkspaceGeometry {
         let requiredWidth = minimumWidths.reduce(0, +) + gapWidth + 2 * Self.inset
         let flexible = layout.columns.filter { $0.width == nil }.count
         let excess = max(0, availableWidth - requiredWidth)
+        let fallbackExcessIndices: Set<Int> = {
+            guard flexible == 0, excess > 0 else { return [] }
+            let editorial = layout.columns.indices.filter { index in
+                layout.columns[index].slots.contains { $0.tile.documentID != nil || $0.tile == .scrivenings }
+            }
+            if !editorial.isEmpty { return Set(editorial) }
+            let nonNavigator = layout.columns.indices.filter { index in
+                !layout.columns[index].slots.contains { $0.tile == .navigator }
+            }
+            if !nonNavigator.isEmpty { return Set(nonNavigator) }
+            return layout.columns.indices.isEmpty ? [] : [0]
+        }()
         let requiredHeight = layout.columns.map { column -> CGFloat in
             guard let minimumWeight = column.slots.map(\.weight).min(), minimumWeight > 0 else { return 0 }
             return 95 / CGFloat(minimumWeight) + CGFloat(max(0, column.slots.count - 1)) * Self.rowGap
@@ -49,8 +61,11 @@ struct SpatialWorkspaceGeometry {
         var x = reserve + Self.inset
         for (index, column) in layout.columns.enumerated() {
             var width = minimumWidths[index]
-            if column.width == nil, flexible > 0 { width += excess / CGFloat(flexible) }
-            if flexible == 0, index == 0 { width += excess }
+            if column.width == nil, flexible > 0 {
+                width += excess / CGFloat(flexible)
+            } else if fallbackExcessIndices.contains(index) {
+                width += excess / CGFloat(fallbackExcessIndices.count)
+            }
             columns.append(CGRect(x: x, y: Self.topInset, width: width, height: height))
             let rowSpace = max(0, height - CGFloat(max(0, column.slots.count - 1)) * Self.rowGap)
             var y = Self.topInset

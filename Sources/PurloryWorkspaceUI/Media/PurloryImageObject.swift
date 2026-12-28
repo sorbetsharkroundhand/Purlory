@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import PurloryDocumentEngine
 import UniformTypeIdentifiers
 
 /// Purlory 이미지 객체 페이스트보드 타입 (이슈 #17) — 비트맵만 담던 클립보드에
@@ -27,6 +28,7 @@ public struct PurloryImageObject: Codable, Equatable {
     public var src: String
     public var alt: String
     public var title: String?
+    public var caption: String?
     public var width: Int
     public var align: String
 
@@ -56,6 +58,7 @@ public struct PurloryImageObject: Codable, Equatable {
             src: attrs.src, alt: attrs.alt, title: attrs.title,
             width: attrs.width, align: attrs.align
         )
+        caption = attrs.caption?.text
     }
 
     public func encoded() -> Data? {
@@ -67,6 +70,7 @@ public struct PurloryImageObject: Codable, Equatable {
         var attrs = ImageAttrs(src: src)
         attrs.alt = alt
         attrs.title = title
+        if let caption { attrs.caption = ImageCaption(text: caption) }
         attrs.width = width
         attrs.align = align
         return attrs.markdown

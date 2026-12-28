@@ -5,6 +5,176 @@ import AppKit
 import XCTest
 
 @MainActor final class SpatialManilaTests: XCTestCase {
+    func testAnnotationDisplaysPaperAndScrollMarkersWithoutChangingSource() async throws {
+        let h = try await FramedWorkspaceHarness(width: 1280, reduceMotion: true)
+        defer { h.close() }
+        let session = h.fixture.session
+        let identity = try XCTUnwrap(session.runtimeIdentity)
+        let editor = try XCTUnwrap(h.requests.editor(for: identity.key))
+        let source = try XCTUnwrap(session.selectedDocument?.body)
+        let range = (source as NSString).range(of: "original")
+        let note = WriterAnnotation(id: UUID(), quote: "original", body: "메모", location: range.location,
+                                    length: range.length, line: 1, detached: false)
+        try session.saveAnnotation(note, replacing: nil, identity: identity)
+        await h.layout()
+        XCTAssertEqual(session.selectedDocument?.body, source)
+        XCTAssertNotNil(find("purlory.annotation.dot", in: editor))
+        let scroll = try XCTUnwrap(editor.enclosingScrollView)
+        XCTAssertNotNil(find("purlory.annotation.pip", in: scroll))
+        XCTAssertThrowsError(try session.saveAnnotation(note, replacing: nil, identity: identity))
+    }
+
+    func testFontChangesWaitUntilHangulIsCommitted() async throws {
+        let h = try await FramedWorkspaceHarness(reduceMotion: true)
+        defer { h.close() }
+        let editor = try await h.editor()
+        let initial = editor.baseFontSize
+        editor.setMarkedText("ㅎ", selectedRange: NSRange(location: 1, length: 0),
+                             replacementRange: NSRange(location: NSNotFound, length: 0))
+        for size in [18.0, 19.0, 20.0] {
+            h.completion.settings.editorFontSize = size
+            await h.layout()
+            XCTAssertTrue(editor.hasMarkedText())
+            XCTAssertEqual(editor.baseFontSize, initial)
+        }
+        editor.unmarkText()
+        await h.layout()
+        XCTAssertEqual(editor.baseFontSize, 20)
+    }
+
+    func testViewPositionsPersistSeparatelyInSameDocument() async throws {
+        let h = try await FramedWorkspaceHarness(width: 1280, reduceMotion: true)
+        defer { h.close() }
+        let key = try XCTUnwrap(h.fixture.session.runtimeIdentity?.key)
+        let model = try XCTUnwrap(h.requests.spatialWorkspace)
+        model.openBeside(key.documentID)
+        await h.layout()
+        let views = h.requests.peers(for: key).compactMap { $0.delegate as? PurloryBlockEditor.Coordinator }
+        XCTAssertEqual(views.count, 2)
+        let store = WritingPositionStore(defaults: h.fixture.defaults)
+        for (index, view) in views.enumerated() {
+            view.recordPosition((index + 1, 0, "", "", false), for: .project(key), in: store)
+        }
+        store.persistNow()
+        let reopened = WritingPositionStore(defaults: h.fixture.defaults)
+        for (index, view) in views.enumerated() {
+            XCTAssertEqual(view.restorePosition(for: .project(key), body: "original project",
+                                                in: reopened)?.location, index + 1)
+        }
+    }
+
+    func testMarkedPeerBlocksEditsAndStaleBindingCannotOverwrite() async throws {
+        let h = try await FramedWorkspaceHarness(width: 1280, reduceMotion: true)
+        defer { h.close() }
+        let session = h.fixture.session
+        let key = try XCTUnwrap(session.runtimeIdentity?.key)
+        let model = try XCTUnwrap(h.requests.spatialWorkspace)
+        model.openBeside(key.documentID)
+        await h.layout()
+        let peers = h.requests.peers(for: key)
+        guard peers.count == 2 else { return XCTFail("Expected two editors") }
+        let first = peers[0], second = peers[1]
+        h.window.makeFirstResponder(first)
+        first.setMarkedText("ㅎ", selectedRange: NSRange(location: 1, length: 0),
+                            replacementRange: NSRange(location: 0, length: 0))
+        XCTAssertTrue(first.hasMarkedText())
+        XCTAssertFalse(second.shouldChangeText(in: NSRange(location: 0, length: 0), replacementString: "X"))
+        first.unmarkText()
+        first.didChangeText()
+        session.updateDocumentBody("다른 창에서 확정", for: key)
+        second.didChangeText()
+        XCTAssertEqual(session.document(key.documentID)?.body, "다른 창에서 확정")
+    }
+
+    func testUndoSurvivesClosingOriginView() async throws {
+        let h = try await FramedWorkspaceHarness(width: 1280, reduceMotion: true)
+        defer { h.close() }
+        let session = h.fixture.session
+        let key = try XCTUnwrap(session.runtimeIdentity?.key)
+        let model = try XCTUnwrap(h.requests.spatialWorkspace)
+        model.openBeside(key.documentID)
+        await h.layout()
+        let origin = try await h.editor()
+        h.window.makeFirstResponder(origin)
+        let tile = try XCTUnwrap(model.activeView)
+        let initial = origin.string
+        origin.insertText("두 창", replacementRange: NSRange(location: 0, length: 0))
+        await h.layout()
+        XCTAssertTrue(model.close(tile))
+        await h.layout()
+        let remaining = try await h.editor()
+        XCTAssertFalse(remaining === origin)
+        XCTAssertEqual(remaining.string, "두 창" + initial)
+        remaining.undoManager?.undo()
+        await h.layout()
+        XCTAssertEqual(remaining.string, initial)
+        XCTAssertEqual(session.document(key.documentID)?.body, initial)
+    }
+
+    func testDeletedSelectionLeavesAccessibleWriterNoteInMargin() async throws {
+        let h = try await FramedWorkspaceHarness(width: 1280, reduceMotion: true)
+        defer { h.close() }
+        let session = h.fixture.session
+        let identity = try XCTUnwrap(session.runtimeIdentity)
+        let note = WriterAnnotation(id: UUID(), quote: "original", body: "메모", location: 0,
+                                    length: 8, line: 1, detached: false)
+        try session.saveAnnotation(note, replacing: nil, identity: identity)
+        session.updateSelectedDocumentBody("New")
+        let model = try XCTUnwrap(h.requests.spatialWorkspace)
+        model.toggle(.margin)
+        await h.layout()
+        let name = AnnotationStore.key(identity.key.documentID)
+        XCTAssertTrue(try XCTUnwrap(AnnotationStore.read(session.activeProject?.userData[name],
+                                                         for: identity.key.documentID).notes.first).detached)
+        XCTAssertNotNil(h.element("purlory.living-margin"))
+        let toggle = try XCTUnwrap(h.element("purlory.annotation.detached") as? NSButton)
+        XCTAssertTrue(toggle.refusesFirstResponder)
+        toggle.performClick(nil)
+        await h.layout()
+        XCTAssertTrue(toggle.accessibilityLabel()?.contains("접기") == true)
+    }
+
+    func testWorkspaceResyncRetainsMarkdownMode() async throws {
+        let h = try await FramedWorkspaceHarness(width: 1280, reduceMotion: true)
+        defer { h.close() }
+        let editor = try await h.editor()
+        let coordinator = try XCTUnwrap(editor.delegate as? PurloryBlockEditor.Coordinator)
+        editor.load(markdown: "**one**", sourceMode: true)
+        coordinator.resync(DocumentSource("**two**"), editor: editor)
+        XCTAssertTrue(editor.isSourceMode)
+        XCTAssertEqual(editor.string, "**two**")
+    }
+
+    func testTwoEditorsShareCommittedTextAndUndo() async throws {
+        let h = try await FramedWorkspaceHarness(width: 1280, reduceMotion: true)
+        defer { h.close() }
+        let key = try XCTUnwrap(h.fixture.session.runtimeIdentity?.key)
+        let model = try XCTUnwrap(h.requests.spatialWorkspace)
+        model.openBeside(key.documentID)
+        await h.layout()
+        let peers = h.requests.peers(for: key)
+        XCTAssertEqual(peers.count, 2)
+        guard peers.count == 2 else { return }
+        let first = peers[0], second = peers[1]
+        let original = first.string
+        XCTAssertTrue(first.undoManager === second.undoManager)
+        h.window.makeFirstResponder(first)
+        XCTAssertFalse(first.allowsUndo)
+        first.insertText("한글", replacementRange: NSRange(location: 0, length: 0))
+        XCTAssertEqual(second.string, "한글" + original)
+        await h.layout()
+        h.window.makeFirstResponder(second)
+        XCTAssertFalse(second.allowsUndo)
+        second.undoManager?.undo()
+        await h.layout()
+        XCTAssertEqual(second.string, original)
+        XCTAssertEqual(first.string, original)
+        first.undoManager?.redo()
+        await h.layout()
+        XCTAssertEqual(second.string, "한글" + original)
+        XCTAssertEqual(first.string, second.string)
+    }
+
     func testTabPressThroughWindowSplitsDocumentWithoutMovingWindow() async throws {
         let h = try await FramedWorkspaceHarness(width: 1200, reduceMotion: true)
         defer { h.close() }
@@ -86,7 +256,12 @@ import XCTest
         XCTAssertEqual(session.selectedDocument?.body, "Body text")
         model.openBeside(second)
         await h.layout()
-        XCTAssertEqual(model.layout.tiles.compactMap(\.documentID), [first, second])
+        XCTAssertEqual(model.layout.tiles.compactMap(\.documentID), [second, second])
+        let mirror = try XCTUnwrap(model.activeView)
+        XCTAssertTrue(model.close(mirror))
+        model.open(first)
+        model.openBeside(second)
+        await h.layout()
         let rightHost = try XCTUnwrap(model.canvas?.hosts[.document(second)])
         let splitToggle = try XCTUnwrap(find("purlory.sheet.split-toggle", in: rightHost))
         let closeSheet = try XCTUnwrap(find("purlory.sheet.close", in: rightHost))
@@ -97,7 +272,7 @@ import XCTest
         XCTAssertTrue(find("purlory.sheet.close", in: leftHost)?.isHidden ?? true)
     }
 
-    func testOpenBesideNeedsADistinctTargetAndRestoresWindowPolicyOnDetach() async throws {
+    func testOpenBesideProvidesIndependentOccurrenceAndRestoresWindowPolicyOnDetach() async throws {
         let h = try await FramedWorkspaceHarness(reduceMotion: true)
         defer { h.close() }
         let first = try XCTUnwrap(h.fixture.session.selectedDocumentID)
@@ -108,6 +283,8 @@ import XCTest
         await h.layout()
         model.openBeside(second)
         XCTAssertEqual(model.layout.openDocuments, [second], "Do not silently choose another document")
+        XCTAssertEqual(model.layout.tiles.compactMap(\.documentID), [second, second])
+        XCTAssertTrue(model.close(try XCTUnwrap(model.activeView)))
         model.openBeside(first)
         XCTAssertEqual(model.layout.tiles.compactMap(\.documentID), [second, first])
         XCTAssertFalse(h.window.isMovable)

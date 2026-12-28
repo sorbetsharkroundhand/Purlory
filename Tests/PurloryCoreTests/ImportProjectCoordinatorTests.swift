@@ -41,6 +41,142 @@ final class ImportProjectCoordinatorTests: XCTestCase {
         return (root.appendingPathComponent(project.id.rawValue.uuidString), project)
     }
 
+    func testMarkdownImportCopiesOriginalTextAndRejectsBinaryInput() async throws {
+        let url = root()
+        defer { try? FileManager.default.removeItem(at: url) }
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        let source = url.appendingPathComponent("한글.md")
+        let original = "# 원고\n\n**첫 장** 😊\n"
+        try Data(original.utf8).write(to: source)
+        let (defaults, suite) = defaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = ProjectStore(root: url.appendingPathComponent("store"))
+        let session = ProjectSession(store: store, defaults: defaults)
+        let coordinator = ImportProjectCoordinator(store: store, session: session)
+        let id = try await coordinator.importFolder(from: source, legacyMode: .general)
+        XCTAssertEqual(session.selectedDocument?.body, original)
+        XCTAssertEqual(try Data(contentsOf: source), Data(original.utf8))
+        let loaded = try await store.load(id: id)
+        XCTAssertEqual(loaded.documents.first?.body, original)
+        try Data([0, 255, 32]).write(to: source)
+        do {
+            _ = try await coordinator.importFolder(from: source, legacyMode: .general)
+            XCTFail("Binary bytes with a Markdown extension must not activate")
+        } catch {}
+        XCTAssertEqual(session.activeProject?.id, id)
+    }
+
+    func testPreviewRejectsChangedSourceLostAccessAndDirectLegacyConnection() async throws {
+        let url = root()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let source = try writeLegacyFixture(at: url.appendingPathComponent("development"))
+        let (defaults, suite) = defaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = ProjectStore(root: url.appendingPathComponent("store"))
+        let session = ProjectSession(store: store, defaults: defaults)
+        let previous = projectFixture()
+        try await session.saveAndActivate(previous)
+        let coordinator = ImportProjectCoordinator(store: store, session: session)
+        let ticket = try await ImportPreview.inspect(source.deletingLastPathComponent())
+        let original = try Data(contentsOf: source)
+        do {
+            try await coordinator.commit(ticket, mode: .fiction, direct: VaultWorkspaceRuntime())
+            XCTFail("Only verified Vault v2 sources may link directly")
+        } catch ImportPreview.Failure.unsupported {}
+        XCTAssertEqual(try Data(contentsOf: source), original)
+        try (original + Data(" ".utf8)).write(to: source)
+        do {
+            try await coordinator.commit(ticket, mode: .fiction)
+            XCTFail("Changing source after preview must invalidate approval")
+        } catch ImportPreview.Failure.changed {}
+        try FileManager.default.removeItem(at: source)
+        do {
+            try await coordinator.commit(ticket, mode: .fiction)
+            XCTFail("Losing access must not activate a copy")
+        } catch {}
+        XCTAssertEqual(session.activeProject, previous)
+    }
+
+    func testDirectOpenRejectsVaultReplacedWhileFinishingComposition() async throws {
+        let url = root()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let (defaults, suite) = defaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = ProjectStore(root: url.appendingPathComponent("store"))
+        let session = ProjectSession(store: store, defaults: defaults)
+        let original = projectFixture()
+        try await session.saveAndActivate(original)
+        let directory = url.appendingPathComponent("reviewed")
+        let other = url.appendingPathComponent("other")
+        _ = try await VaultV2Store(vaultRoot: directory).save(projectFixture())
+        var replacement = projectFixture()
+        replacement.id = WritingProjectID()
+        _ = try await VaultV2Store(vaultRoot: other).save(replacement)
+        let ticket = try await ImportPreview.inspect(directory)
+        session.willTransition = {
+            do {
+                try FileManager.default.moveItem(at: directory, to: url.appendingPathComponent("saved"))
+                try FileManager.default.moveItem(at: other, to: directory)
+            } catch { XCTFail(error.localizedDescription) }
+        }
+        let owner = ImportProjectCoordinator(store: store, session: session)
+        do {
+            try await owner.commit(ticket, mode: .fiction, direct: VaultWorkspaceRuntime())
+            XCTFail("Unreviewed replacement activated")
+        } catch {}
+        XCTAssertFalse(FileManager.default.fileExists(atPath: other.path))
+        XCTAssertEqual(session.activeProject?.id, original.id)
+    }
+
+    func testFolderImportCannotFollowARegisteredVaultWithTheSameID() async throws {
+        let url = root()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let (defaults, suite) = defaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let (source, candidate) = try await writeModernFixture(at: url.appendingPathComponent("input"))
+        let store = ProjectStore(root: url.appendingPathComponent("store"))
+        let session = ProjectSession(store: store, defaults: defaults)
+        let vault = url.appendingPathComponent("external")
+        _ = try await VaultV2Store(vaultRoot: vault).save(candidate)
+        try session.vaultRegistry.recordActiveVault(
+            projectID: candidate.id,
+            vaultURL: vault,
+            ownership: .externalFolder
+        )
+        try session.vaultRegistry.markLegacyProjectActive()
+        do {
+            try await ImportProjectCoordinator(store: store, session: session).importProject(from: source)
+            XCTFail("Ambiguous project identity accepted")
+        } catch {}
+        XCTAssertNil(session.activeProject)
+        XCTAssertFalse(FileManager.default
+            .fileExists(atPath: store.root.appendingPathComponent(candidate.id.rawValue.uuidString).path))
+    }
+
+    func testVaultCopyUsesNewProjectIDAndPreservesAssetsAndMetadata() async throws {
+        let url = root()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let directory = url.appendingPathComponent("external")
+        let vault = VaultV2Store(vaultRoot: directory)
+        var original = projectFixture()
+        original.userData["memo.json"] = Data("메모".utf8)
+        let asset = Data([1, 2, 3])
+        let manifest = try await vault.save(original, importedAssets: ["images/a.png": asset])
+        let (defaults, suite) = defaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = ProjectStore(root: url.appendingPathComponent("store"))
+        let session = ProjectSession(store: store, defaults: defaults)
+        let coordinator = ImportProjectCoordinator(store: store, session: session)
+        let id = try await coordinator.importFolder(from: directory, legacyMode: .general)
+        XCTAssertNotEqual(id, original.id)
+        let loaded = try await store.load(id: id)
+        XCTAssertEqual(loaded.userData, original.userData)
+        XCTAssertEqual(loaded.documents, original.documents)
+        XCTAssertEqual(session.assetCatalog?.data(for: "images/a.png"), asset)
+        let current = try await vault.manifest()
+        XCTAssertEqual(current, manifest)
+    }
+
     func testModernFolderActivatesManifestModeAndVerifiedAssets() async throws {
         let url = root()
         defer { try? FileManager.default.removeItem(at: url) }

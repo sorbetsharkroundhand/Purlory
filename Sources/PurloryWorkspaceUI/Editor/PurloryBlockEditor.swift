@@ -68,6 +68,7 @@ public struct PurloryBlockEditor: NSViewRepresentable {
     private let proseLayout: EditorProseLayout
     /// 현재 편집 중인 안정적인 문서 identity — runtime generation은 포함하지 않는다.
     private let documentIdentity: EditorDocumentIdentity
+    private let viewID: UUID?
     private let positionStore: WritingPositionStore
     /// 에디터 포커스 요청 카운터(EntryStore.editorFocusRequests) — 값이 바뀌면
     /// 텍스트 뷰를 first responder로 만든다 (새 저널 → 바로 타이핑).
@@ -96,6 +97,7 @@ public struct PurloryBlockEditor: NSViewRepresentable {
         onRename: ((String) -> Void)? = nil,
         documentIdentity: EditorDocumentIdentity,
         positionStore: WritingPositionStore = .shared,
+        viewID: UUID? = nil,
         isEditable: Bool = true,
         focusRequest: Int = 0,
         searchJump: EditorSearchJump? = nil,
@@ -118,6 +120,7 @@ public struct PurloryBlockEditor: NSViewRepresentable {
         self.proseLayout = proseLayout
         self.documentIdentity = documentIdentity
         self.positionStore = positionStore
+        self.viewID = viewID
         self.focusRequest = focusRequest
         self.searchJump = searchJump
         self.assetCatalog = assetCatalog
@@ -177,7 +180,7 @@ public struct PurloryBlockEditor: NSViewRepresentable {
         textView.drawsBackground = false
         // The metadata heading scrolls with the manuscript but never enters its text storage.
         textView.textContainerInset = textView.editorialWorkspaceStyle
-            ? NSSize(width: 48, height: documentTitle == nil ? 60 : 124) : NSSize(width: 56, height: 60)
+            ? NSSize(width: 48, height: documentTitle == nil ? 60 : 95) : NSSize(width: 56, height: 60)
         // Caret color follows the active theme (ink on default themes, accent on Claude).
         textView.insertionPointColor = theme.caret
         // 시스템 사각 선택 하이라이트는 끈다 — 선택 영역은 우리가 draw()에서
@@ -263,6 +266,40 @@ public struct PurloryBlockEditor: NSViewRepresentable {
         coordinator.detachObservers()
     }
 
+    private func applyPresentation(to textView: BlockTextView, documentChanged: Bool) {
+        let wasRestyling = textView.isRestylingPresentation
+        textView.isRestylingPresentation = true
+        var needsRestyle = false
+        if textView.proseLayout != proseLayout {
+            textView.proseLayout = proseLayout
+            needsRestyle = true
+        }
+        if textView.palette != theme {
+            textView.palette = theme
+            textView.insertionPointColor = theme.caret
+            needsRestyle = true
+        }
+        if textView.lineSpacing != lineSpacing {
+            textView.lineSpacing = lineSpacing
+            needsRestyle = true
+        }
+        if textView.baseFontSize != baseFontSize {
+            textView.baseFontSize = baseFontSize
+            needsRestyle = true
+        }
+        let envIncreaseContrast = colorSchemeContrast == .increased
+        if textView.increaseContrast != envIncreaseContrast {
+            textView.increaseContrast = envIncreaseContrast
+        }
+        if textView.resolvedIncreaseContrast != textView.lastAppliedIncreaseContrast {
+            needsRestyle = true
+        }
+        textView.isRestylingPresentation = wasRestyling
+        if needsRestyle, !documentChanged {
+            textView.restyleAll()
+        }
+    }
+
     public func updateNSView(_ scrollView: NSScrollView, context: Context) {
         guard let textView = scrollView.documentView as? BlockTextView else { return }
         let activationChanged = context.coordinator.parent.isActiveEditor != isActiveEditor
@@ -315,36 +352,16 @@ public struct PurloryBlockEditor: NSViewRepresentable {
 
         // Coalesce presentation changes into a single restyle pass, skipped when a document
         // transition is about to reload the whole text storage below.
-        let wasRestyling = textView.isRestylingPresentation
-        textView.isRestylingPresentation = true
-        var needsRestyle = false
-        if textView.proseLayout != proseLayout {
-            textView.proseLayout = proseLayout
-            needsRestyle = true
-        }
-        if textView.palette != theme {
-            textView.palette = theme
-            textView.insertionPointColor = theme.caret
-            needsRestyle = true
-        }
-        if textView.lineSpacing != lineSpacing {
-            textView.lineSpacing = lineSpacing
-            needsRestyle = true
-        }
-        if textView.baseFontSize != baseFontSize {
-            textView.baseFontSize = baseFontSize
-            needsRestyle = true
-        }
-        let envIncreaseContrast = colorSchemeContrast == .increased
-        if textView.increaseContrast != envIncreaseContrast {
-            textView.increaseContrast = envIncreaseContrast
-        }
-        if textView.resolvedIncreaseContrast != textView.lastAppliedIncreaseContrast {
-            needsRestyle = true
-        }
-        textView.isRestylingPresentation = wasRestyling
-        if needsRestyle && !documentChanged {
-            textView.restyleAll()
+        if !documentChanged, textView.hasMarkedText() {
+            let coordinator = context.coordinator
+            textView.deferredPresentation = { [weak textView, weak coordinator] in
+                guard let textView, let coordinator,
+                      coordinator.loadedDocumentIdentity == coordinator.parent.documentIdentity else { return }
+                coordinator.parent.applyPresentation(to: textView, documentChanged: false)
+            }
+        } else {
+            textView.deferredPresentation = nil
+            applyPresentation(to: textView, documentChanged: documentChanged)
         }
         // 저널이 바뀌면(전환) 직전 저널의 커서 위치를 저장해 둔다 — 아직 옛 내용을
         // 보여주는 지금 selectedRange가 옛 커서다 (M6).
@@ -395,7 +412,7 @@ public struct PurloryBlockEditor: NSViewRepresentable {
             ) {
                 textView.restoreWritingPosition(persisted)
             }
-        } else if sourceChanged {
+        } else if sourceChanged, !textView.hasMarkedText() {
             let incomingText = incomingSource?.string ?? text
             // Same stable identity: synchronize external body state without severing native undo.
             context.coordinator.isDocumentTransitioning = true
@@ -515,10 +532,70 @@ public struct PurloryBlockEditor: NSViewRepresentable {
         func applyWorkspaceSource(_ body: String, to editor: BlockTextView) {
             isDocumentTransitioning = true
             lastRecordedPositionState = nil
-            editor.load(markdown: body)
+            editor.load(markdown: body, sourceMode: editor.isSourceMode)
             lastSyncedText = body
             lastSyncedSource = parent.readCurrentSource()
             isDocumentTransitioning = false
+        }
+
+        func resync(_ source: DocumentSource, editor: BlockTextView) {
+            let selection = editor.selectedRange()
+            let scroll = editor.enclosingScrollView?.contentView
+            let point = scroll?.bounds.origin
+            applyWorkspaceSource(source.string, to: editor)
+            editor.pendingPeerEdit = nil
+            editor.needsPeerSnapshot = false
+            restore(selection, in: editor)
+            if let point { scroll?.scroll(to: point) }
+        }
+
+        private func restore(_ range: NSRange, in editor: BlockTextView) {
+            let count = editor.string.utf16.count
+            let start = min(range.location, count)
+            editor.setSelectedRange(NSRange(location: start, length: min(range.length, count - start)))
+        }
+
+        private func receivePeerEdit(
+            from origin: BlockTextView, to editor: BlockTextView, base: DocumentSource?, source: DocumentSource
+        ) {
+            guard !isDocumentTransitioning, editor.writingDocumentIdentity == origin.writingDocumentIdentity,
+                  let storage = editor.textStorage, let updated = origin.textStorage else { return }
+            isDocumentTransitioning = true
+            let manager = editor.undoManager
+            let enabled = manager?.isUndoRegistrationEnabled == true
+            if enabled { manager?.disableUndoRegistration() }
+            defer {
+                if enabled { manager?.enableUndoRegistration() }
+                editor.pendingPeerEdit = nil
+                editor.needsPeerSnapshot = false
+                isDocumentTransitioning = false
+            }
+            let previous = editor.selectedRange()
+            let scroll = editor.enclosingScrollView?.contentView
+            let point = scroll?.bounds.origin
+            var selection = previous
+            if let base, lastSyncedSource?.isSameVersion(as: base) == true,
+               let edit = origin.pendingPeerEdit, !origin.needsPeerSnapshot,
+               edit.range.upperBound <= updated.length, edit.range.length >= edit.delta,
+               storage.length + edit.delta == updated.length,
+               origin.isSourceMode == editor.isSourceMode {
+                let old = NSRange(location: edit.range.location, length: edit.range.length - edit.delta)
+                func rebase(_ offset: Int) -> Int {
+                    if offset <= old.location { return offset }
+                    return offset < old.upperBound ? edit.range.upperBound : offset + edit.delta
+                }
+                selection = NSRange(location: rebase(previous.location),
+                                    length: rebase(previous.upperBound) - rebase(previous.location))
+                editor.writingProjectionCapture.willBind()
+                storage.replaceCharacters(in: old, with: updated.attributedSubstring(from: edit.range))
+                editor.writingProjectionCapture.didBind(source: source, storage: storage)
+            } else {
+                editor.load(markdown: source.string, sourceMode: editor.isSourceMode)
+            }
+            editor.ghostText = nil
+            lastSyncedSource = source
+            restore(selection, in: editor)
+            if let point { scroll?.scroll(to: point) }
         }
 
         func markSearchJumpConsumed(
@@ -600,6 +677,13 @@ public struct PurloryBlockEditor: NSViewRepresentable {
                 }
                 return
             }
+            if parent.sourceBinding != nil, let base = lastSyncedSource, parent.currentSource != nil {
+                guard let current = parent.readCurrentSource() else { return }
+                guard current.isSameVersion(as: base), !textView.peerIsComposing else {
+                    resync(current, editor: textView)
+                    return
+                }
+            }
             // Monotonic handler time and main-queue callback delay. The latter is not
             // display completion, presentation latency, or an operating-system event wait.
             let start = ProcessInfo.processInfo.systemUptime
@@ -612,8 +696,23 @@ public struct PurloryBlockEditor: NSViewRepresentable {
             if let serializationToken { recorder?.endPhase(serializationToken) }
             let bindingToken = recorder?.beginPhase(.binding)
             if let binding = parent.sourceBinding {
+                let base = lastSyncedSource
                 lastSyncedSource = source
                 binding.wrappedValue = source
+                if case .project(let key) = parent.documentIdentity,
+                   let peers = textView.peerRegistry?.peers(for: key), peers.count > 1,
+                   parent.readCurrentSource()?.isSameVersion(as: source) == true {
+                    if let base, let manager = textView.documentUndoManager, !manager.isUndoing, !manager.isRedoing {
+                        textView.peerRegistry?.recordSharedEdit(key, before: base, after: source, manager: manager)
+                    }
+                    for peer in peers where peer !== textView && !peer.hasMarkedText() {
+                        (peer.delegate as? Coordinator)?.receivePeerEdit(
+                            from: textView, to: peer, base: base, source: source
+                        )
+                    }
+                }
+                textView.pendingPeerEdit = nil
+                textView.needsPeerSnapshot = false
             } else {
                 let serialized = source.string
                 lastSyncedText = serialized
@@ -667,7 +766,7 @@ public struct PurloryBlockEditor: NSViewRepresentable {
                     before: snapshot.before,
                     after: snapshot.after,
                     for: key,
-                    marked: snapshot.marked
+                    marked: snapshot.marked, viewID: parent.viewID
                 )
             case .legacy(let id):
                 store.record(
@@ -687,7 +786,7 @@ public struct PurloryBlockEditor: NSViewRepresentable {
         ) -> WritingPositionStore.Position? {
             switch identity {
             case .project(let key):
-                return store.restore(in: body, for: key)
+                return store.restore(in: body, for: key, viewID: parent.viewID)
             case .legacy(let id):
                 guard let position = store.position(for: id),
                       let location = store.resolve(for: id, in: body)

@@ -14,7 +14,7 @@ final class ManuscriptTitleField: NSTextField, NSTextFieldDelegate {
         // Single-line cell mode draws the Korean serif above the editable field.
         maximumNumberOfLines = 1
         lineBreakMode = .byTruncatingTail
-        font = PurloryFonts.serif(32, weight: .bold)
+        font = PurloryFonts.serif(29, weight: .bold)
         placeholderString = "제목 없음"
         delegate = self
         setAccessibilityIdentifier("purlory.document.title")

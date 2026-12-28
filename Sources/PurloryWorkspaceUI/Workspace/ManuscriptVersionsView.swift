@@ -20,6 +20,7 @@ struct ManuscriptVersionsView: View {
 
     @State private var versions: [ManuscriptVersion] = []
     @State private var branchState = ManuscriptBranchState(documentID: WritingDocumentID())
+    @State private var historyPair: ManuscriptHistoryPair?
     @State private var comparison: ManuscriptComparison?
     @State private var mergePreview: (
         branch: String,
@@ -101,6 +102,7 @@ struct ManuscriptVersionsView: View {
         .accessibilityElement(children: .contain)
         .onAppear { refresh() }
         .onChange(of: session.runtimeIdentity?.key) { _, _ in comparison = nil
+            historyPair = nil
             mergePreview = nil
             refresh()
         }
@@ -317,6 +319,15 @@ struct ManuscriptVersionsView: View {
                         )
                     }
                     .buttonStyle(.plain)
+                    .contextMenu {
+                        if let base = comparison?.version, base.id != version.id {
+                            Button("선택한 기록과 비교") {
+                                do { historyPair = try ManuscriptHistoryPair(base, version)
+                                    message = nil
+                                } catch { message = error.localizedDescription }
+                            }
+                        }
+                    }
                     .accessibilityLabel("\(version.label) 비교")
                     .accessibilityIdentifier("purlory.versions.compare.\(version.id.uuidString)")
                 }
@@ -331,6 +342,32 @@ struct ManuscriptVersionsView: View {
         if let mergePreview {
             mergeWorkbench(mergePreview.branch, merge: mergePreview.merge)
                 .padding(18)
+        } else if let pair = historyPair {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Text("비교 중  \(pair.first.label) ↔ \(pair.second.label)").lineLimit(1)
+                    Spacer()
+                    Button("현재 원고와 다시 비교") {
+                        guard let source = session.selectedDocumentSnapshot else { return }
+                        do {
+                            comparison = try pair.compareWithLive(source)
+                            historyPair = nil
+                        } catch { message = error.localizedDescription }
+                    }
+                }
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 12) {
+                        if pair.changes.isEmpty { Text("두 기록의 원문이 같습니다.") }
+                        ForEach(pair.changes) { change in
+                            HStack(alignment: .top, spacing: 14) {
+                                originalColumn(pair.first.label, change.saved)
+                                Rectangle().fill(theme.sepC).frame(width: 1)
+                                originalColumn(pair.second.label, change.current)
+                            }
+                        }
+                    }
+                }
+            }.padding(18)
         } else if let comparison {
             comparisonWorkbench(comparison)
                 .padding(18)
@@ -510,6 +547,7 @@ struct ManuscriptVersionsView: View {
     }
 
     private func refresh() {
+        historyPair = nil
         guard let source = session.selectedDocumentSnapshot else { versions = []
             return
         }
@@ -618,6 +656,7 @@ struct ManuscriptVersionsView: View {
     }
 
     private func compare(_ version: ManuscriptVersion) {
+        historyPair = nil
         guard let source = session.selectedDocumentSnapshot else { return }
         do { mergePreview = nil
             comparison = try version.comparison(with: source)

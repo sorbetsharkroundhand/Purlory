@@ -25,13 +25,24 @@ public final class ProjectEditorRequests: ObservableObject {
         }
     }
 
-    private var editors: [ProjectDocumentKey: EditorReference] = [:]
+    private var editors: [ProjectDocumentKey: [EditorReference]] = [:]
     var workspaceHover: ((BlockTextView, ProjectDocumentKey, Int) -> Void)?
     var workspaceHoverEnd: (() -> Void)?
     var workspacePolish: ((BlockTextView) -> Void)?
     func register(_ editor: BlockTextView, for key: ProjectDocumentKey, session: ProjectSession? = nil) {
-        editors = editors.filter { $0.value.editor != nil }
-        editors[key] = EditorReference(editor)
+        if !peers(for: key).contains(where: { $0 === editor }) {
+            unregister(editor)
+            if let manager = peers(for: key).first?.documentUndoManager {
+                editor.documentUndoManager = manager
+                for sibling in peers(for: key) {
+                    sibling.breakUndoCoalescing()
+                    sibling.allowsUndo = false
+                }
+                editor.allowsUndo = false
+            }
+            editors[key, default: []].append(EditorReference(editor))
+        }
+        editor.peerRegistry = self
         if let session {
             registeredSession = session
             installSpatialInteraction(editor, key: key, session: session)
@@ -39,12 +50,59 @@ public final class ProjectEditorRequests: ObservableObject {
         }
     }
 
+    func unregister(_ editor: BlockTextView) {
+        editor.peerRegistry = nil
+        editors = editors.compactMapValues { entries in
+            let live = entries.filter { $0.editor != nil && $0.editor !== editor }
+            if live.count == 1, live.count != entries.count { live.first?.editor?.allowsUndo = true }
+            return live.isEmpty ? nil : live
+        }
+    }
+
+    /// Native text undo targets one NSTextView. While views share a manuscript, target the
+    /// registry so an edit stays reversible after its originating view has disappeared.
+    func recordSharedEdit(_ key: ProjectDocumentKey, before: DocumentSource, after: DocumentSource,
+                          manager: UndoManager) {
+        guard let session = registeredSession, !before.isSameVersion(as: after) else { return }
+        let epoch = session.activationEpoch
+        let group = manager.groupingLevel == 0
+        if group { manager.beginUndoGrouping() }
+        manager.registerUndo(withTarget: self) { [weak session, weak manager] owner in
+            guard let session, let manager, session.activationEpoch == epoch,
+                  session.activeProject?.id == key.projectID, session.isEditorEditable,
+                  let live = session.document(key.documentID), live.source == after else { return }
+            let peers = owner.peers(for: key)
+            guard !peers.contains(where: { $0.hasMarkedText() }) else { return }
+            session.updateDocumentSource(before, for: key, activationEpoch: epoch)
+            guard session.document(key.documentID)?.source.isSameVersion(as: before) == true else { return }
+            manager.disableUndoRegistration()
+            for peer in peers {
+                (peer.delegate as? PurloryBlockEditor.Coordinator)?.resync(before, editor: peer)
+            }
+            manager.enableUndoRegistration()
+            owner.recordSharedEdit(key, before: after, after: before, manager: manager)
+        }
+        if group { manager.endUndoGrouping() }
+    }
+
+    func peers(for key: ProjectDocumentKey) -> [BlockTextView] {
+        editors[key]?.compactMap(\.editor) ?? []
+    }
+
     func editor(for key: ProjectDocumentKey) -> BlockTextView? {
-        editors[key]?.editor
+        let candidates = peers(for: key)
+        if nativeEditorKey == key, let nativeEditor, candidates.contains(where: { $0 === nativeEditor }) {
+            return nativeEditor
+        }
+        return candidates.last
     }
 
     var registeredEditors: [ProjectDocumentKey: BlockTextView] {
-        editors.compactMapValues(\.editor)
+        var result: [ProjectDocumentKey: BlockTextView] = [:]
+        for key in editors.keys {
+            result[key] = editor(for: key)
+        }
+        return result
     }
 
     func installSpatialInteraction(_ editor: BlockTextView, key: ProjectDocumentKey, session: ProjectSession) {
@@ -227,25 +285,8 @@ final class ProjectNavigatorRowDragView: NSView {
 @MainActor
 enum ProjectNavigatorActions {
     static func openBeside(_ id: WritingDocumentID, in session: ProjectSession, model: SpatialWorkspaceController) {
-        guard let project = session.projectPresentation, session.isEditorEditable else { return }
-        let tabs = model.layout.slot(containing: .document(id))?.tabs ?? []
-        guard model.activeDocumentID == id, tabs.count == 1 else {
-            model.openBeside(id)
-            return
-        }
-        let epoch = session.activationEpoch
-        let menu = NSMenu(title: "함께 볼 문서")
-        for document in project.documents where document.id != id && !project.trashedDocumentIDs.contains(document.id) {
-            menu.addItem(NavigatorMenuAction.item(document.title, symbol: document.kind.navigatorSymbol) {
-                guard session.activationEpoch == epoch, model.activeDocumentID == id else { return }
-                model.openBeside(document.id)
-            })
-        }
-        guard !menu.items.isEmpty else {
-            model.showToast("함께 볼 다른 문서가 없습니다")
-            return
-        }
-        menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+        guard session.isEditorEditable, session.projectPresentation?.id == model.projectID else { return }
+        model.openBeside(id)
     }
 
     static func changeDate(_ documentID: WritingDocumentID, navigator: ProjectNavigatorController) {
@@ -265,35 +306,7 @@ enum ProjectNavigatorActions {
     }
 
     static func export(_ document: WritingDocument, session: ProjectSession, epub: Bool) {
-        guard let assets = session.assetCatalog,
-              assets.projectID == session.activeProject?.id else { return }
-        let panel = NSSavePanel()
-        let ext = epub ? "epub" : "md"
-        panel.allowedContentTypes = [UTType(filenameExtension: ext) ?? .plainText]
-        let title = document.title.replacingOccurrences(of: "/", with: "-")
-        panel.nameFieldStringValue = (title.isEmpty ? "Untitled" : title) + "." + ext
-        panel.canCreateDirectories = true
-        guard panel.runModal() == .OK, let destination = panel.url else { return }
-        let author = CompletionSettings.shared.authorName
-        Task {
-            do {
-                if epub {
-                    try await EpubExporter.exportAsync(document, assets: assets, to: destination, author: author)
-                } else {
-                    let report = try await Task.detached(priority: .userInitiated) {
-                        try MarkdownExporter.export(document, assets: assets, to: destination)
-                    }.value
-                    if !report.missingSources.isEmpty {
-                        let alert = NSAlert()
-                        alert.messageText = "일부 이미지 없이 내보냈습니다"
-                        alert.informativeText = report.missingSources.joined(separator: "\n")
-                        alert.runModal()
-                    }
-                }
-            } catch is CancellationError {} catch {
-                session.reportError(error)
-            }
-        }
+        ExportPreview.present(session: session, documentID: document.id, format: epub ? .epub : .markdown)
     }
 }
 
