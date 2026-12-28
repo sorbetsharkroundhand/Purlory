@@ -2127,6 +2127,7 @@ extension BlockTextView {
 
     /// ⌘F 검색 · ⌘G 다음/이전 매치 · ⌘B/⌘I 서식 토글(선택 있을 때만).
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard window?.firstResponder === self, !hasMarkedText() else { return false }
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         let key = event.charactersIgnoringModifiers?.lowercased()
         // 한글 입력기에선 charactersIgnoringModifiers가 자모("ㄹ")를 돌려줘 문자
@@ -2573,6 +2574,7 @@ extension BlockTextView {
     }
 
     func performFind(_ action: NSTextFinder.Action) {
+        guard window?.firstResponder === self, !hasMarkedText() else { return }
         if workspaceFind?(action) == true { return }
         let item = NSMenuItem()
         item.tag = action.rawValue

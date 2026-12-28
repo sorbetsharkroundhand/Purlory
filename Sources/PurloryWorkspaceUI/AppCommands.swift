@@ -110,16 +110,16 @@ public struct PurloryCommands: Commands {
                 ProjectCommandActions(session: session).newDocument(.manuscript)
                 editorRequests.focusEditor()
             }
-            .keyboardShortcut("n", modifiers: .command)
+            .keyboardShortcut(CommandCatalog.Shortcut.newDocument.binding)
             .disabled(!hasWorkspace || session.isTransitioning)
 
             Divider()
 
             Button("새 Fiction 프로젝트…") { presentNewProject(mode: .fiction) }
-                .keyboardShortcut("n", modifiers: [.command, .shift])
+                .keyboardShortcut(CommandCatalog.Shortcut.fiction.binding)
                 .disabled(session.isTransitioning || session.phase == .loading)
             Button("새 General 프로젝트…") { presentNewProject(mode: .general) }
-                .keyboardShortcut("n", modifiers: [.command, .option])
+                .keyboardShortcut(CommandCatalog.Shortcut.general.binding)
                 .disabled(session.isTransitioning || session.phase == .loading)
             Button("현재 프로젝트 글쓰기 모드 변경…") { presentModeChange() }
                 .disabled(!hasWorkspace || session.isTransitioning || session.phase != .ready)
@@ -153,7 +153,7 @@ public struct PurloryCommands: Commands {
             Button("저장") {
                 Task { try? await ProjectCommandActions(session: session).save() }
             }
-            .keyboardShortcut("s", modifiers: .command)
+            .keyboardShortcut(CommandCatalog.Shortcut.save.binding)
             .disabled(!hasWorkspace || session.isTransitioning)
         }
 
@@ -164,7 +164,7 @@ public struct PurloryCommands: Commands {
                     ProjectNavigatorActions.openBeside(id, in: session, model: spatial)
                 }
             }
-            .keyboardShortcut("o", modifiers: [.option, .command])
+            .keyboardShortcut(CommandCatalog.Shortcut.openBeside.binding)
             .disabled(!session.isEditorEditable || editorRequests.spatialWorkspace == nil)
 
             Button("문서 이름 바꾸기") {
@@ -182,12 +182,12 @@ public struct PurloryCommands: Commands {
             Divider()
 
             Button("Markdown으로 내보내기…") { presentProjectExport(epub: false) }
-                .keyboardShortcut("e", modifiers: [.command, .shift])
+                .keyboardShortcut(CommandCatalog.Shortcut.export.binding)
                 .disabled(!canExport || session.isTransitioning)
             Button("EPUB으로 내보내기…") { presentProjectExport(epub: true) }
                 .disabled(!canExport || session.isTransitioning)
             Button("인쇄…") { printActiveManuscript() }
-                .keyboardShortcut("p", modifiers: .command)
+                .keyboardShortcut(CommandCatalog.Shortcut.printDocument.binding)
                 .disabled(!hasWorkspace)
         }
 
@@ -196,57 +196,57 @@ public struct PurloryCommands: Commands {
         CommandMenu("서식") {
             Group {
                 Button("굵게") { send(#selector(BlockTextView.purloryFormatBold(_:))) }
-                    .keyboardShortcut("b", modifiers: .command)
+                    .keyboardShortcut(CommandCatalog.Shortcut.bold.binding)
                 Button("기울임") { send(#selector(BlockTextView.purloryFormatItalic(_:))) }
-                    .keyboardShortcut("i", modifiers: .command)
+                    .keyboardShortcut(CommandCatalog.Shortcut.italic.binding)
                 Button("취소선") { send(#selector(BlockTextView.purloryFormatStrikethrough(_:))) }
-                    .keyboardShortcut("x", modifiers: [.command, .shift])
+                    .keyboardShortcut(CommandCatalog.Shortcut.strike.binding)
                 Button("형광펜 하이라이트") { send(#selector(BlockTextView.purloryFormatHighlight(_:))) }
-                    .keyboardShortcut("h", modifiers: [.command, .shift])
+                    .keyboardShortcut(CommandCatalog.Shortcut.highlight.binding)
                 Button("인라인 코드") { send(#selector(BlockTextView.purloryFormatCode(_:))) }
-                    .keyboardShortcut("c", modifiers: [.command, .shift])
+                    .keyboardShortcut(CommandCatalog.Shortcut.inlineCode.binding)
                 Button("링크 삽입") { send(#selector(BlockTextView.purloryFormatLink(_:))) }
-                    .keyboardShortcut("l", modifiers: .command)
+                    .keyboardShortcut(CommandCatalog.Shortcut.link.binding)
 
                 Divider()
 
                 Button("본문") { send(#selector(BlockTextView.purloryBodyText(_:))) }
-                    .keyboardShortcut("0", modifiers: [.command, .option])
+                    .keyboardShortcut(CommandCatalog.Shortcut.body.binding)
                 Button("제목 1") { send(#selector(BlockTextView.purloryHeading1(_:))) }
-                    .keyboardShortcut("1", modifiers: [.command, .option])
+                    .keyboardShortcut(CommandCatalog.Shortcut.heading1.binding)
                 Button("제목 2") { send(#selector(BlockTextView.purloryHeading2(_:))) }
-                    .keyboardShortcut("2", modifiers: [.command, .option])
+                    .keyboardShortcut(CommandCatalog.Shortcut.heading2.binding)
                 Button("제목 3") { send(#selector(BlockTextView.purloryHeading3(_:))) }
-                    .keyboardShortcut("3", modifiers: [.command, .option])
+                    .keyboardShortcut(CommandCatalog.Shortcut.heading3.binding)
                 Button("제목 4") { send(#selector(BlockTextView.purloryHeading4(_:))) }
-                    .keyboardShortcut("4", modifiers: [.command, .option])
+                    .keyboardShortcut(CommandCatalog.Shortcut.heading4.binding)
                 Button("제목 5") { send(#selector(BlockTextView.purloryHeading5(_:))) }
-                    .keyboardShortcut("5", modifiers: [.command, .option])
+                    .keyboardShortcut(CommandCatalog.Shortcut.heading5.binding)
                 Button("제목 6") { send(#selector(BlockTextView.purloryHeading6(_:))) }
-                    .keyboardShortcut("6", modifiers: [.command, .option])
+                    .keyboardShortcut(CommandCatalog.Shortcut.heading6.binding)
 
                 Divider()
 
                 Button("글머리 목록") { send(#selector(BlockTextView.purloryBulletList(_:))) }
-                    .keyboardShortcut("8", modifiers: [.command, .shift])
+                    .keyboardShortcut(CommandCatalog.Shortcut.bullets.binding)
                 Button("번호 목록") { send(#selector(BlockTextView.purloryNumberedList(_:))) }
-                    .keyboardShortcut("7", modifiers: [.command, .shift])
+                    .keyboardShortcut(CommandCatalog.Shortcut.numbered.binding)
                 Button("인용") { send(#selector(BlockTextView.purloryQuoteBlock(_:))) }
                 Button("코드 블록") { send(#selector(BlockTextView.purloryCodeBlock(_:))) }
 
                 Divider()
 
                 Button("문단 위로 이동") { send(#selector(BlockTextView.purloryMoveParagraphUp(_:))) }
-                    .keyboardShortcut(.upArrow, modifiers: [.option, .command])
+                    .keyboardShortcut(CommandCatalog.Shortcut.paragraphUp.binding)
                 Button("문단 아래로 이동") { send(#selector(BlockTextView.purloryMoveParagraphDown(_:))) }
-                    .keyboardShortcut(.downArrow, modifiers: [.option, .command])
+                    .keyboardShortcut(CommandCatalog.Shortcut.paragraphDown.binding)
 
                 Divider()
 
                 Button("이미지 삽입…") { send(#selector(BlockTextView.insertImageFromMenu(_:))) }
-                    .keyboardShortcut("i", modifiers: [.command, .shift])
+                    .keyboardShortcut(CommandCatalog.Shortcut.image.binding)
                 Button("원본 마크다운 소스 보기 전환") { send(#selector(BlockTextView.purloryToggleSourceMode(_:))) }
-                    .keyboardShortcut("/", modifiers: .command)
+                    .keyboardShortcut(CommandCatalog.Shortcut.sourceMode.binding)
             }
             .disabled(hasPurloryEditor != true)
         }
@@ -264,13 +264,13 @@ public struct PurloryCommands: Commands {
                     toggleTheme: { appearance = effectiveDark ? "light" : "dark" }
                 )
             }
-            .keyboardShortcut("p", modifiers: [.command, .shift])
+            .keyboardShortcut(CommandCatalog.Shortcut.palette.binding)
             .disabled(!session.isEditorEditable || session.isTransitioning || session.phase == .loading)
             Button("원문 확인·질문…") { SourceSearchPanel.present(session: session, requests: editorRequests) }
-                .keyboardShortcut("k", modifiers: [.command, .option])
+                .keyboardShortcut(CommandCatalog.Shortcut.ask.binding)
                 .disabled(!session.isEditorEditable || session.isTransitioning || session.phase == .loading)
             Button("이전 집필 위치로 돌아가기") { editorRequests.returnToWriting(in: session) }
-                .keyboardShortcut("k", modifiers: [.command, .shift])
+                .keyboardShortcut(CommandCatalog.Shortcut.returnToWriting.binding)
                 .disabled(!session.isEditorEditable
                     || editorRequests.sourceReturnPoint?.key.projectID != session.projectPresentation?.id)
             Divider()
@@ -278,51 +278,49 @@ public struct PurloryCommands: Commands {
             // 한글 IME 등으로 뷰에 닿지 못한 경우 이 메뉴가 안전망이 된다.
             Group {
                 Button("문서에서 찾기") {
-                    if let spatial = editorRequests.spatialWorkspace { spatial.openSearch(scope: .document) }
-                    else { send(#selector(BlockTextView.purloryFindInDocument(_:))) }
+                    send(#selector(BlockTextView.purloryFindInDocument(_:)))
                 }
-                .keyboardShortcut("f", modifiers: .command)
+                .keyboardShortcut(CommandCatalog.Shortcut.find.binding)
                 Button("다음 찾기") {
-                    if let advance = editorRequests.spatialWorkspace?.advanceSearch { advance(1) }
-                    else { send(#selector(BlockTextView.purloryFindNext(_:))) }
+                    send(#selector(BlockTextView.purloryFindNext(_:)))
                 }
-                .keyboardShortcut("g", modifiers: .command)
+                .keyboardShortcut(CommandCatalog.Shortcut.next.binding)
                 Button("이전 찾기") {
-                    if let advance = editorRequests.spatialWorkspace?.advanceSearch { advance(-1) }
-                    else { send(#selector(BlockTextView.purloryFindPrevious(_:))) }
+                    send(#selector(BlockTextView.purloryFindPrevious(_:)))
                 }
-                .keyboardShortcut("g", modifiers: [.command, .shift])
+                .keyboardShortcut(CommandCatalog.Shortcut.previous.binding)
             }
             .disabled(hasPurloryEditor != true)
 
             Button("프로젝트 검색") {
+                guard (NSApp.keyWindow?.firstResponder as? NSTextView)?.hasMarkedText() != true else { return }
                 sidebarVisible = true
                 editorRequests.spatialWorkspace?.openSearch()
             }
-            .keyboardShortcut("f", modifiers: [.command, .shift])
+            .keyboardShortcut(CommandCatalog.Shortcut.projectSearch.binding)
 
             Divider()
 
             Button(sidebarVisible ? "파일 목록 숨기기" : "파일 목록 보이기") {
                 sidebarVisible.toggle()
             }
-            .keyboardShortcut("s", modifiers: [.command, .control])
+            .keyboardShortcut(CommandCatalog.Shortcut.sidebar.binding)
 
             Button(chromeHidden ? "집중 모드 끄기" : "집중 모드") {
                 chromeHidden.toggle()
             }
-            .keyboardShortcut("d", modifiers: [.command, .shift])
+            .keyboardShortcut(CommandCatalog.Shortcut.focus.binding)
 
             Divider()
 
             Button("글자 크게") { CompletionSettings.shared.editorFontSize += 1 }
-                .keyboardShortcut("+", modifiers: .command)
+                .keyboardShortcut(CommandCatalog.Shortcut.larger.binding)
             Button("글자 작게") { CompletionSettings.shared.editorFontSize -= 1 }
-                .keyboardShortcut("-", modifiers: .command)
+                .keyboardShortcut(CommandCatalog.Shortcut.smaller.binding)
             Button("기본 글자 크기") {
                 CompletionSettings.shared.editorFontSize = CompletionSettings.defaultFontSize
             }
-            .keyboardShortcut("0", modifiers: .command)
+            .keyboardShortcut(CommandCatalog.Shortcut.reset.binding)
 
             Divider()
 

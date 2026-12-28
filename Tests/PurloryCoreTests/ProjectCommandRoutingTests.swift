@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 @testable import PurloryCore
 @testable import PurloryIntelligence
 @testable import PurloryStorage
@@ -7,6 +7,50 @@ import XCTest
 
 @MainActor
 final class ProjectCommandRoutingTests: XCTestCase {
+    func testFindKeepsMarkedInputAndOnlyTheFocusedRendererCanOpenSearch() async throws {
+        let h = try await FramedWorkspaceHarness(width: 1280, reduceMotion: true)
+        defer { h.close() }
+        let editor = try await h.editor()
+        let spatial = try XCTUnwrap(h.requests.spatialWorkspace)
+        let initial = spatial.searchRequest.sequence
+        let find = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+                                                  timestamp: 0, windowNumber: h.window.windowNumber, context: nil,
+                                                  characters: "ㄹ", charactersIgnoringModifiers: "ㄹ", isARepeat: false,
+                                                  keyCode: 3))
+        editor.setMarkedText("ㅎ", selectedRange: NSRange(location: 1, length: 0),
+                             replacementRange: NSRange(location: NSNotFound, length: 0))
+        XCTAssertFalse(editor.performKeyEquivalent(with: find))
+        editor.purloryFindInDocument(nil)
+        XCTAssertEqual(spatial.searchRequest.sequence, initial)
+        XCTAssertTrue(editor.hasMarkedText())
+        editor.unmarkText()
+        let title = NSTextField()
+        h.window.contentView?.addSubview(title)
+        defer { title.removeFromSuperview() }
+        h.window.makeFirstResponder(title)
+        XCTAssertFalse(editor.performKeyEquivalent(with: find))
+        editor.purloryFindInDocument(nil)
+        XCTAssertEqual(spatial.searchRequest.sequence, initial)
+        h.window.makeFirstResponder(editor)
+        XCTAssertTrue(editor.performKeyEquivalent(with: find))
+        XCTAssertEqual(spatial.searchRequest.sequence, initial + 1)
+    }
+
+    func testMenuKeysAreUniqueAndHelpTracksTheirBindings() {
+        let shortcuts = CommandCatalog.Shortcut.allCases.map(\.label)
+        XCTAssertEqual(Set(shortcuts).count, shortcuts.count)
+        XCTAssertEqual(CommandCatalog.Shortcut.find.label, "⌘F")
+        XCTAssertEqual(CommandCatalog.Shortcut.paragraphUp.label, "⌥⌘↑")
+        XCTAssertEqual(CommandCatalog.Shortcut.paragraphDown.label, "⌥⌘↓")
+        for (category, _, rows) in CommandCatalog.groups where category != .ghost {
+            for (keys, _) in rows {
+                for key in keys.components(separatedBy: " / ") {
+                    XCTAssertTrue(shortcuts.contains(key.replacingOccurrences(of: "~6", with: "")), key)
+                }
+            }
+        }
+    }
+
     func testPaletteAlsoFindsTheCanonicalDocumentSearchShortcut() async throws {
         let h = try await FramedWorkspaceHarness(width: 1280, reduceMotion: true)
         defer { h.close() }

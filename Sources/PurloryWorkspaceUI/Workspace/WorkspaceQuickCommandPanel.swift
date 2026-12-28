@@ -26,9 +26,9 @@ import PurloryIntelligence
 
         var label: String {
             switch self {
-            case .currentDocument: "현재 문서 ⌘F"
-            case .project: "프로젝트 ⇧⌘F"
-            case .commands: "명령 ⇧⌘P"
+            case .currentDocument: "현재 문서 \(CommandCatalog.Shortcut.find.label)"
+            case .project: "프로젝트 \(CommandCatalog.Shortcut.projectSearch.label)"
+            case .commands: "명령 \(CommandCatalog.Shortcut.palette.label)"
             }
         }
     }
