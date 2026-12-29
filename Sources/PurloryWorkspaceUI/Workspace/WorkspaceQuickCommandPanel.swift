@@ -45,7 +45,6 @@ import PurloryIntelligence
     private let openButton = NSButton(title: "원문으로 이동 ↵", target: nil, action: nil)
     private let sideButton = NSButton(title: "옆에서 열기", target: nil, action: nil)
     private let returnButton = NSButton(title: "이전 위치로 복귀", target: nil, action: nil)
-    private let dividerLine = NSView()
     private var scope: Scope = .project
     private let session: ProjectSession
     private let requests: ProjectEditorRequests
@@ -161,7 +160,6 @@ import PurloryIntelligence
             guard let self else { return }
             if table.selectedRow != row {
                 table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
-                updatePreview()
             }
         }
         let scroll = NSScrollView()
@@ -171,8 +169,6 @@ import PurloryIntelligence
         scroll.autohidesScrollers = true
         emptyLabel.font = PurloryFonts.ui(12)
         emptyLabel.alignment = .center
-
-        dividerLine.wantsLayer = true
 
         previewContainer.wantsLayer = true
         previewContainer.layer?.cornerCurve = .continuous
@@ -240,7 +236,6 @@ import PurloryIntelligence
             prevButton,
             nextButton,
             emptyLabel,
-            dividerLine,
             previewContainer,
             previewEyebrow,
             previewTitle,
@@ -265,7 +260,6 @@ import PurloryIntelligence
         surface.addSubview(prevButton)
         surface.addSubview(nextButton)
         surface.addSubview(emptyLabel)
-        surface.addSubview(dividerLine)
         surface.addSubview(previewContainer)
         previewContainer.addSubview(previewEyebrow)
         previewContainer.addSubview(previewTitle)
@@ -275,12 +269,12 @@ import PurloryIntelligence
         previewContainer.addSubview(openButton)
 
         NSLayoutConstraint.activate([
-            searchContainer.leadingAnchor.constraint(equalTo: surface.leadingAnchor, constant: 14),
+            searchContainer.leadingAnchor.constraint(equalTo: surface.leadingAnchor, constant: 15),
             searchContainer.trailingAnchor.constraint(equalTo: scopeWell.leadingAnchor, constant: -10),
-            searchContainer.topAnchor.constraint(equalTo: surface.topAnchor, constant: 14),
+            searchContainer.topAnchor.constraint(equalTo: surface.topAnchor, constant: 15),
             searchContainer.heightAnchor.constraint(equalToConstant: 42),
 
-            scopeWell.trailingAnchor.constraint(equalTo: surface.trailingAnchor, constant: -14),
+            scopeWell.trailingAnchor.constraint(equalTo: surface.trailingAnchor, constant: -15),
             scopeWell.centerYAnchor.constraint(equalTo: searchContainer.centerYAnchor),
             scopeWell.heightAnchor.constraint(equalToConstant: 32),
 
@@ -304,16 +298,16 @@ import PurloryIntelligence
             escapeLabel.trailingAnchor.constraint(equalTo: searchContainer.trailingAnchor, constant: -14),
             escapeLabel.centerYAnchor.constraint(equalTo: searchContainer.centerYAnchor),
 
-            scroll.leadingAnchor.constraint(equalTo: surface.leadingAnchor, constant: 14),
+            scroll.leadingAnchor.constraint(equalTo: surface.leadingAnchor, constant: 15),
             scroll.topAnchor.constraint(equalTo: searchContainer.bottomAnchor, constant: 12),
             scroll.bottomAnchor.constraint(equalTo: prevButton.topAnchor, constant: -10),
-            scroll.widthAnchor.constraint(equalTo: surface.widthAnchor, multiplier: 366 / 880),
+            scroll.widthAnchor.constraint(equalTo: surface.widthAnchor, multiplier: 0.41, constant: -12.3),
 
             orderLabel.trailingAnchor.constraint(equalTo: scroll.trailingAnchor),
             orderLabel.centerYAnchor.constraint(equalTo: prevButton.centerYAnchor),
             orderLabel.leadingAnchor.constraint(greaterThanOrEqualTo: nextButton.trailingAnchor, constant: 4),
             prevButton.leadingAnchor.constraint(equalTo: scroll.leadingAnchor),
-            prevButton.bottomAnchor.constraint(equalTo: surface.bottomAnchor, constant: -14),
+            prevButton.bottomAnchor.constraint(equalTo: surface.bottomAnchor, constant: -15),
             prevButton.widthAnchor.constraint(equalToConstant: 48),
             prevButton.heightAnchor.constraint(equalToConstant: 26),
 
@@ -325,19 +319,14 @@ import PurloryIntelligence
             emptyLabel.centerXAnchor.constraint(equalTo: scroll.centerXAnchor),
             emptyLabel.topAnchor.constraint(equalTo: scroll.topAnchor, constant: 32),
 
-            dividerLine.leadingAnchor.constraint(equalTo: scroll.trailingAnchor, constant: 12),
-            dividerLine.topAnchor.constraint(equalTo: scroll.topAnchor),
-            dividerLine.bottomAnchor.constraint(equalTo: surface.bottomAnchor, constant: -14),
-            dividerLine.widthAnchor.constraint(equalToConstant: 1),
-
-            previewContainer.leadingAnchor.constraint(equalTo: dividerLine.trailingAnchor, constant: 12),
-            previewContainer.trailingAnchor.constraint(equalTo: surface.trailingAnchor, constant: -14),
+            previewContainer.leadingAnchor.constraint(equalTo: scroll.trailingAnchor, constant: 12),
+            previewContainer.trailingAnchor.constraint(equalTo: surface.trailingAnchor, constant: -15),
             previewContainer.topAnchor.constraint(equalTo: scroll.topAnchor),
-            previewContainer.bottomAnchor.constraint(equalTo: surface.bottomAnchor, constant: -14),
+            previewContainer.bottomAnchor.constraint(equalTo: surface.bottomAnchor, constant: -15),
 
-            previewEyebrow.leadingAnchor.constraint(equalTo: previewContainer.leadingAnchor, constant: 18),
-            previewEyebrow.trailingAnchor.constraint(equalTo: previewContainer.trailingAnchor, constant: -18),
-            previewEyebrow.topAnchor.constraint(equalTo: previewContainer.topAnchor, constant: 18),
+            previewEyebrow.leadingAnchor.constraint(equalTo: previewContainer.leadingAnchor, constant: 21),
+            previewEyebrow.trailingAnchor.constraint(equalTo: previewContainer.trailingAnchor, constant: -21),
+            previewEyebrow.topAnchor.constraint(equalTo: previewContainer.topAnchor, constant: 19),
 
             previewTitle.leadingAnchor.constraint(equalTo: previewEyebrow.leadingAnchor),
             previewTitle.trailingAnchor.constraint(equalTo: previewEyebrow.trailingAnchor),
@@ -349,17 +338,17 @@ import PurloryIntelligence
             previewScroll.bottomAnchor.constraint(equalTo: openButton.topAnchor, constant: -14),
 
             returnButton.leadingAnchor.constraint(equalTo: previewEyebrow.leadingAnchor),
-            returnButton.bottomAnchor.constraint(equalTo: previewContainer.bottomAnchor, constant: -14),
+            returnButton.bottomAnchor.constraint(equalTo: previewContainer.bottomAnchor, constant: -19),
             returnButton.heightAnchor.constraint(equalToConstant: 32),
             returnButton.widthAnchor.constraint(equalToConstant: 112),
 
             openButton.trailingAnchor.constraint(equalTo: previewEyebrow.trailingAnchor),
-            openButton.bottomAnchor.constraint(equalTo: previewContainer.bottomAnchor, constant: -14),
+            openButton.bottomAnchor.constraint(equalTo: previewContainer.bottomAnchor, constant: -19),
             openButton.heightAnchor.constraint(equalToConstant: 32),
             openButton.widthAnchor.constraint(equalToConstant: 118),
 
             sideButton.trailingAnchor.constraint(equalTo: openButton.leadingAnchor, constant: -8),
-            sideButton.bottomAnchor.constraint(equalTo: previewContainer.bottomAnchor, constant: -14),
+            sideButton.bottomAnchor.constraint(equalTo: previewContainer.bottomAnchor, constant: -19),
             sideButton.heightAnchor.constraint(equalToConstant: 32),
             sideButton.widthAnchor.constraint(equalToConstant: 86)
         ])
@@ -423,7 +412,6 @@ import PurloryIntelligence
         searchContainer.layer?.backgroundColor = next.chip.cgColor
         scopeWell.layer?.backgroundColor = next.chip.cgColor
         refreshScopeButtons()
-        dividerLine.layer?.backgroundColor = next.sep.cgColor
         previewContainer.layer?.backgroundColor = next.editorSurface.withAlphaComponent(1).cgColor
         searchField.textColor = next.ink
         searchIcon.contentTintColor = secondaryInk
@@ -648,6 +636,11 @@ import PurloryIntelligence
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
+        table.enumerateAvailableRowViews { [self] row, index in
+            let cell = row.view(atColumn: 0) as? NSView
+            let icon = cell?.subviews.first { $0 is NSImageView } as? NSImageView
+            icon?.contentTintColor = index == table.selectedRow ? theme.selectedRowInk : theme.panelSecondaryInk()
+        }
         updatePreview()
     }
 
@@ -758,18 +751,25 @@ import PurloryIntelligence
         guard items.indices.contains(row) else { return nil }
         let item = items[row]
         let title = NSTextField(labelWithString: item.title), detail = NSTextField(labelWithString: item.detail)
-        let kind = NSTextField(labelWithString: item.kind.rawValue)
+        let symbol = switch item.action {
+        case .document, .source: "doc.text"
+        case .character: "person.2"
+        case .typewriter: "typewriter"
+        case .focus: "viewfinder"
+        case .openAll: "rectangle.split.2x1"
+        case .theme: "circle.lefthalf.filled"
+        case .tool: "sidebar.right"
+        }
+        let kind = NSImageView()
+        kind.image = NSImage(systemSymbolName: symbol, accessibilityDescription: item.kind.rawValue)
+        kind.setAccessibilityLabel(item.kind.rawValue)
+        kind.contentTintColor = row == tableView.selectedRow ? theme.selectedRowInk : theme.panelSecondaryInk()
+        kind.imageScaling = .scaleProportionallyUpOrDown
         let secondaryInk = theme.panelSecondaryInk()
         title.font = PurloryFonts.ui(12.5, weight: .semibold)
         title.textColor = theme.ink
-        detail.font = PurloryFonts.ui(10.5)
+        detail.font = PurloryFonts.ui(11)
         detail.textColor = secondaryInk
-        kind.font = PurloryFonts.ui(9.5, weight: .semibold)
-        kind.textColor = theme.selectedRowInk
-        kind.alignment = .center
-        kind.wantsLayer = true
-        kind.layer?.backgroundColor = theme.activeBg.cgColor
-        kind.layer?.cornerRadius = 8
         for field in [title, detail] {
             field.lineBreakMode = .byTruncatingTail
             field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -784,10 +784,10 @@ import PurloryIntelligence
             rowView.addSubview(view)
         }
         NSLayoutConstraint.activate([
-            kind.leadingAnchor.constraint(equalTo: rowView.leadingAnchor, constant: 10),
+            kind.leadingAnchor.constraint(equalTo: rowView.leadingAnchor, constant: 12),
             kind.centerYAnchor.constraint(equalTo: rowView.centerYAnchor),
-            kind.widthAnchor.constraint(equalToConstant: 36),
-            kind.heightAnchor.constraint(equalToConstant: 20),
+            kind.widthAnchor.constraint(equalToConstant: 16),
+            kind.heightAnchor.constraint(equalToConstant: 16),
             labels.leadingAnchor.constraint(equalTo: kind.trailingAnchor, constant: 10),
             labels.centerYAnchor.constraint(equalTo: rowView.centerYAnchor),
             labels.trailingAnchor.constraint(equalTo: rowView.trailingAnchor, constant: -10)
@@ -840,7 +840,7 @@ import PurloryIntelligence
     override func drawSelection(in dirtyRect: NSRect) {
         guard isSelected else { return }
         tint.setFill()
-        NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 1), xRadius: PurloryRadius.md, yRadius: PurloryRadius.md)
+        NSBezierPath(roundedRect: bounds, xRadius: 14, yRadius: 14)
             .fill()
     }
 }

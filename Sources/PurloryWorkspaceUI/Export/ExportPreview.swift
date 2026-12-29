@@ -75,11 +75,11 @@ struct ExportPreview: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("원고 내보내기와 인쇄").font(.system(size: 14, weight: .semibold))
+                Text("원고 내보내기와 인쇄").font(.system(size: 15.5, weight: .semibold))
                 Spacer()
                 Button("닫기", action: close).keyboardShortcut(.cancelAction)
                     .buttonStyle(ExportPill(theme: theme))
-            }.padding(.horizontal, 22).frame(height: 64)
+            }.padding(.horizontal, 22).frame(height: 65)
             Divider()
             HStack(spacing: 0) {
                 VStack(spacing: 12) {
@@ -95,15 +95,16 @@ struct ExportPreview: View {
                                 .frame(maxWidth: .infinity)
                         }.keyboardShortcut(.defaultAction).buttonStyle(ExportPill(theme: theme, primary: true))
                     }.disabled(output == nil)
-                }.padding(22).frame(maxWidth: 420)
+                }.padding(.vertical, 20).padding(.horizontal, 22).frame(maxWidth: 419)
                 Divider()
-                preview.padding(22)
+                preview.padding(22).background(theme.activeToolSurfaceC)
             }
         }
         .font(.system(size: 12))
         .foregroundStyle(theme.inkC)
         .background(theme.editorSurfaceC)
         .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).strokeBorder(theme.paperRimC))
         .onChange(of: format) { _, _ in destination = nil
             approval = nil
         }
@@ -168,7 +169,7 @@ struct ExportPreview: View {
                 .font(.system(size: 10, design: .monospaced)).lineLimit(1).foregroundStyle(theme.ink2C)
             ScrollView {
                 if let output {
-                    Text(output.document.title).font(PurloryFonts.serifUI(21, .semibold)).padding(.bottom)
+                    Text(output.document.title).font(PurloryFonts.serifUI(20, .semibold)).padding(.bottom)
                     Text(String(output.document.body.prefix(4000))).font(PurloryFonts.serifUI(14, .regular))
                         .lineSpacing(8).frame(maxWidth: .infinity, alignment: .leading)
                 } else if error == nil { ProgressView() }
@@ -179,9 +180,9 @@ struct ExportPreview: View {
                 )
                 .font(.system(size: 10, design: .monospaced)).foregroundStyle(theme.ink2C)
             }
-        }.padding(.vertical, 30).padding(.horizontal, 28)
+        }.padding(.vertical, 26).padding(.horizontal, 28)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(theme.cardSurfaceC, in: RoundedRectangle(cornerRadius: 18))
+            .background(theme.editorSurfaceC, in: RoundedRectangle(cornerRadius: 18))
             .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(theme.sepC))
     }
 

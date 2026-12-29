@@ -17,7 +17,15 @@ import XCTest
             onAnnotate: {}
         ))
         host.frame.size = host.fittingSize
-        XCTAssertEqual(host.fittingSize.height, 38, accuracy: 0.1)
+        XCTAssertEqual(host.fittingSize.height, 36, accuracy: 0.1)
+        let full = NSHostingView(rootView: SelectionToolbarView(
+            theme: .light,
+            state: .init(),
+            onAction: { _ in },
+            onAnnotate: {},
+            onPolish: {}
+        ))
+        XCTAssertEqual(full.fittingSize.width, 388, accuracy: 1)
         h.host.addSubview(host)
         await h.layout()
         for id in ["h2", "quote", "annotation"] {
@@ -34,6 +42,11 @@ import XCTest
         ))
         defer { panel.close() }
         XCTAssertEqual(panel.window?.frame.height, 580)
+        let content = try XCTUnwrap(panel.window?.contentView)
+        content.layoutSubtreeIfNeeded()
+        let table = try XCTUnwrap(h.elements(in: content).compactMap { $0 as? NSTableView }.first)
+        XCTAssertEqual(try XCTUnwrap(table.enclosingScrollView).frame.width, 348.5, accuracy: 1)
+        XCTAssertEqual(try XCTUnwrap(table.enclosingScrollView).frame.minX, 15, accuracy: 0.5)
     }
 
     func testWrappedGhostReservesRoomAndRestoresOriginalGeometryWithoutEditing() async throws {

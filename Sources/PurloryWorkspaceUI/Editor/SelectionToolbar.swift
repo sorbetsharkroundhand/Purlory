@@ -41,15 +41,17 @@ struct SelectionToolbarView: View {
             textButton("I", italic: true, active: state.italic, help: "기울임 (⌘I / *텍스트*)") {
                 onAction(.toggleItalic)
             }
-            iconButton(
-                "strikethrough",
-                active: state.strikethrough, help: "취소선 (⇧⌘X / ~~텍스트~~)",
+            textButton(
+                "S",
+                active: state.strikethrough,
+                help: "취소선 (⇧⌘X / ~~텍스트~~)",
                 id: "purlory.selection.strikethrough"
-            ) { onAction(.toggleStrikethrough) }
-            iconButton(
-                "chevron.left.forwardslash.chevron.right",
-                active: state.code, help: "인라인 코드 (⌘⇧C / `텍스트`)"
-            ) { onAction(.toggleCode) }
+            ) {
+                onAction(.toggleStrikethrough)
+            }
+            ToolbarButton(theme: theme, active: state.code, help: "인라인 코드 (⌘⇧C / `텍스트`)", action: {
+                onAction(.toggleCode)
+            }) { Text("</>").font(.system(size: 11, design: .monospaced)) }
             divider
             ToolbarButton(
                 theme: theme,
@@ -76,10 +78,12 @@ struct SelectionToolbarView: View {
                     active: true,
                     help: "선택 구절 메모",
                     id: "purlory.selection.annotation",
-                    width: 60,
+                    width: 60.25,
                     action: onAnnotate
                 ) {
-                    Label("메모", systemImage: "note.text.badge.plus").font(.system(size: 11, weight: .semibold))
+                    HStack(spacing: 4) { Image(systemName: "square.and.pencil").font(.system(size: 13))
+                        Text("메모").font(.system(size: 11.5, weight: .semibold))
+                    }
                 }
             }
             if let onPolish {
@@ -88,15 +92,17 @@ struct SelectionToolbarView: View {
                     active: false,
                     help: "선택한 문장 다듬기",
                     id: "purlory.selection.polish",
-                    width: 71,
+                    width: 71.25,
                     action: onPolish
                 ) {
-                    Label("다듬기", systemImage: "sparkles").font(.system(size: 11, weight: .medium))
+                    HStack(spacing: 4) { Image(systemName: "sparkles").font(.system(size: 13))
+                        Text("다듬기").font(.system(size: 11.5, weight: .medium))
+                    }
                 }
             }
         }
-        .padding(.horizontal, 6)
-        .frame(height: 38)
+        .padding(.horizontal, 9)
+        .frame(height: 36)
         .background(theme.pillC, in: Capsule())
         .overlay(Capsule().strokeBorder(theme.sepStrongC, lineWidth: 0.5))
         .fixedSize()
@@ -105,17 +111,18 @@ struct SelectionToolbarView: View {
     // MARK: 구성 요소
 
     private var divider: some View {
-        theme.sepStrongC.frame(width: 1, height: 14).padding(.horizontal, 4)
+        theme.sepStrongC.frame(width: 1, height: 16).padding(.horizontal, 4)
     }
 
     private func textButton(
-        _ label: String, weight: Font.Weight = .semibold, italic: Bool = false,
+        _ label: String, weight: Font.Weight = .regular, italic: Bool = false,
         active: Bool, help: String, id: String = "", action: @escaping () -> Void
     ) -> some View {
         ToolbarButton(theme: theme, active: active, help: help, id: id, action: action) {
             Text(label)
-                .font(PurloryFonts.serifUI(11, weight))
+                .font(PurloryFonts.serifUI(17, weight))
                 .italic(italic)
+                .strikethrough(label == "S")
         }
     }
 
@@ -125,7 +132,7 @@ struct SelectionToolbarView: View {
     ) -> some View {
         ToolbarButton(theme: theme, active: active, help: help, id: id, tint: tint, action: action) {
             Image(systemName: systemName)
-                .font(.system(size: 11, weight: .semibold))
+                .font(.system(size: 13, weight: .medium))
         }
     }
 }
