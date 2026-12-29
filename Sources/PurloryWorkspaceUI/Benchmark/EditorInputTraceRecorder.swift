@@ -34,7 +34,11 @@ final class EditorInputTraceRecorder {
                                       selectionReplacement, paste
     }
 
-    enum Phase: String { case coordinator, serialization, binding, projection, forwarding, renderRefresh }
+    enum Phase: String {
+        case coordinator, serialization, binding, projection, forwarding, renderRefresh
+        case mathGroupLookup, graphCompile, graphSample, graphSnapshot, footerWrite, forcedTextLayout
+    }
+
     struct OperationToken { let id: Int
         fileprivate let owner: UUID
     }

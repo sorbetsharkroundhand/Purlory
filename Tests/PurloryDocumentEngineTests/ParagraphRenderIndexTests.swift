@@ -84,4 +84,105 @@ final class ParagraphRenderIndexTests: XCTestCase {
         XCTAssertLessThan(index.lastLookupVisits, 150, "Viewport query must not walk all paragraphs")
         XCTAssertEqual(index.utf16Length, 320_002)
     }
+
+    func testOwningMathGroupBoundsVisitsAcrossThousandAdjacentGroups() {
+        for groupCount in [1, 10, 1000] {
+            var records: [Record] = []
+            records.reserveCapacity(groupCount * 3)
+            for _ in 0 ..< groupCount {
+                records.append(Record(length: 3, block: .math, open: true))
+                records.append(Record(length: 4, block: .math))
+                records.append(Record(length: 3, block: .math, close: true))
+            }
+            let index = ParagraphRenderIndex(records: records)
+            let targetGroup = groupCount / 2
+            let interiorOffset = targetGroup * 10 + 4
+            let owner = index.owningMathGroup(containing: interiorOffset)
+            XCTAssertEqual(owner, NSRange(location: targetGroup * 10, length: 10), "groupCount=\(groupCount)")
+            XCTAssertLessThan(
+                index.lastLookupVisits,
+                160,
+                "Delimiter-aware lookup must scale with tree depth plus owning group size, not \(groupCount * 3) paragraphs"
+            )
+        }
+    }
+
+    func testOwningMathGroupDistinguishesStandaloneNeighborsAndUnclosedTail() {
+        let koreanPrefix = "서문🙂\n".utf16.count
+        let records: [Record] = [
+            Record(length: koreanPrefix, block: .p),
+            Record(length: 8, block: .math), // standalone single-line display math
+            Record(length: 3, block: .math, open: true),
+            Record(length: 5, block: .math),
+            Record(length: 3, block: .math, close: true),
+            Record(length: 3, block: .math, open: true), // unclosed tail at EOF
+            Record(length: 4, block: .math)
+        ]
+        let index = ParagraphRenderIndex(records: records)
+        XCTAssertNil(index.owningMathGroup(containing: 0))
+        XCTAssertEqual(index.owningMathGroup(containing: koreanPrefix + 2), NSRange(location: koreanPrefix, length: 8))
+        let groupStart = koreanPrefix + 8
+        XCTAssertEqual(index.owningMathGroup(containing: groupStart + 4), NSRange(location: groupStart, length: 11))
+        let unclosedStart = groupStart + 11
+        XCTAssertEqual(
+            index.owningMathGroup(containing: unclosedStart + 4),
+            NSRange(location: unclosedStart, length: 7)
+        )
+    }
+
+    func testOwningMathGroupHandlesClippedEdgesAndKoreanEmojiReplacements() {
+        let initialProse = "첫 문단🙂🚀\n".utf16.count
+        let records: [Record] = [
+            Record(length: initialProse, block: .p),
+            Record(length: 3, block: .math, open: true),
+            Record(length: 4, block: .math),
+            Record(length: 3, block: .math, close: true),
+            Record(length: 3, block: .math, open: true),
+            Record(length: 6, block: .math),
+            Record(length: 3, block: .math, close: true),
+            Record(length: 7, block: .math),
+            Record(length: 3, block: .math, open: true),
+            Record(length: 5, block: .math)
+        ]
+        let index = ParagraphRenderIndex(records: records)
+
+        XCTAssertNil(index.owningMathGroup(containing: -1))
+        XCTAssertNil(index.owningMathGroup(containing: index.utf16Length))
+
+        let firstGroup = NSRange(location: initialProse, length: 10)
+        let secondGroup = NSRange(location: initialProse + 10, length: 12)
+        let standalone = NSRange(location: initialProse + 22, length: 7)
+        let unclosedTail = NSRange(location: initialProse + 29, length: 8)
+
+        // Exact clipped opener/closer boundaries must resolve to their own group, never a neighbor.
+        XCTAssertEqual(index.owningMathGroup(containing: firstGroup.location), firstGroup)
+        XCTAssertEqual(index.owningMathGroup(containing: firstGroup.upperBound - 1), firstGroup)
+        XCTAssertEqual(index.owningMathGroup(containing: secondGroup.location), secondGroup)
+        XCTAssertEqual(index.owningMathGroup(containing: secondGroup.upperBound - 1), secondGroup)
+        XCTAssertEqual(index.owningMathGroup(containing: standalone.location), standalone)
+        XCTAssertEqual(index.owningMathGroup(containing: unclosedTail.upperBound - 1), unclosedTail)
+
+        // Broader contiguous `mathRun` semantics remain intact for delimiter repair callers.
+        XCTAssertEqual(index.mathRun(containing: secondGroup.location + 4), NSRange(location: initialProse, length: 37))
+
+        // Splice Korean + multi-scalar emoji prose and verify rebased UTF-16 group offsets.
+        let updatedProse = "수정된 한글 문단🇰🇷✨🧪\n".utf16.count
+        let delta = updatedProse - initialProse
+        XCTAssertTrue(index.replace(
+            NSRange(location: 0, length: initialProse),
+            with: [Record(length: updatedProse, block: .p)]
+        ))
+        XCTAssertEqual(
+            index.owningMathGroup(containing: secondGroup.location + delta + 5),
+            NSRange(location: secondGroup.location + delta, length: secondGroup.length)
+        )
+        XCTAssertEqual(
+            index.owningMathGroup(containing: standalone.location + delta + 2),
+            NSRange(location: standalone.location + delta, length: standalone.length)
+        )
+        XCTAssertEqual(
+            index.owningMathGroup(containing: unclosedTail.location + delta),
+            NSRange(location: unclosedTail.location + delta, length: unclosedTail.length)
+        )
+    }
 }

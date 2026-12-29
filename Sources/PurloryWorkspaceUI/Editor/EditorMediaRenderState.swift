@@ -25,6 +25,7 @@ struct EditorMediaRenderState {
     var indexBuildCount = 0
     var lastIndexUpdateParagraphs = 0
     var lastRenderParagraphCount = 0
+    var lastExaminedMathRecords = 0
     var lastSelectionRange: NSRange?
     var lastEditedCharacterRange: NSRange?
     var lastRefreshKey: LastRefreshKey?
