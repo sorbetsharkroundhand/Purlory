@@ -284,9 +284,25 @@ on run argv
         -- System Writing Tools can put a floating window ahead of the editor.
         set rootElement to my findElement(targetProcess, "AXIdentifier", "main", 1)
         if rootElement is missing value then error "메인 창 없음"
-        if operation is "close-main" then
+        if operation is "home" then
+            if my findElement(rootElement, "AXIdentifier", "purlory.first-run.fiction", 30) is missing value then error "Start screen missing"
+            if my findElement(rootElement, "AXIdentifier", "purlory.editor", 30) is not missing value then error "Editor opened automatically"
+        else if operation is "close-main" then
+            -- The mini rail hides the native traffic lights until the binder expands.
             set closeButton to value of attribute "AXCloseButton" of rootElement
+            if closeButton is missing value then
+                set expandButton to my findElement(rootElement, "AXIdentifier", "purlory.workspace.navigator-toggle", 30)
+                if expandButton is not missing value then perform action "AXPress" of expandButton
+                delay 0.6
+                set closeButton to value of attribute "AXCloseButton" of rootElement
+            end if
             perform action "AXPress" of closeButton
+            return true
+        else if operation is "answer-quit" then
+            set alertSheet to sheet 1 of rootElement
+            if "Purlory를 종료하시겠습니까?" is not in (value of static texts of alertSheet) then error "Quit confirmation missing"
+            perform action "AXPress" of button expectedValue of alertSheet
+            return true
         else if operation is "recovery-preview" then
             -- NSAlert is a separate modal window, outside the main editor tree.
             set previewText to my findElement(targetProcess, "AXIdentifier", "purlory.recovery.preview-text", 30)
@@ -442,7 +458,7 @@ launch() {
     sleep 8
     check_original
     if [ "${1:-}" != recovery ]; then
-        wait_ui present "purlory.first-run.fiction"
+        wait_ui home ""
         if [ "${1:-}" != home ]; then
             ui press "purlory.first-run.fiction"
             wait_ui present "purlory.editor"
@@ -559,19 +575,15 @@ assert_isolated_project_mode() {
 
 if [ "${1:-}" = "--lifecycle" ]; then
     launch home
-    ui absent "purlory.editor"
     ui press "purlory.first-run.fiction"
     wait_ui equals "$PROJECT_BODY"
     ui close-main
-    wait_ui present "취소"
-    ui press "취소"
+    wait_ui answer-quit "취소"
     wait_ui equals "$PROJECT_BODY"
     ui close-main
-    wait_ui present "종료"
-    ui press "종료"
+    wait_ui answer-quit "종료"
     wait_for_exit
     launch home
-    ui absent "purlory.editor"
     ui press "purlory.first-run.fiction"
     wait_ui equals "$PROJECT_BODY"
     terminate
