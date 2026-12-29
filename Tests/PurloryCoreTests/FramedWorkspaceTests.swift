@@ -77,17 +77,22 @@ final class FramedWorkspaceTests: XCTestCase {
         let nextParagraph = manager.lineFragmentRect(forGlyphAt: nextGlyph, effectiveRange: nil)
         XCTAssertEqual(nextParagraph.minY - firstLine.minY, 84, accuracy: 1)
         let view = h.host
-        // Check the rendered glyphs as AppKit can draw text above a correctly placed field.
+        // Check the rendered glyphs inside the editor subtree (converted from host space)
+        // so non-ink background pixels stay transparent without triggering NSHostingView cacheDisplay cycles.
         let area = NSRect(x: 410, y: 75, width: 300, height: 110)
-        let sample = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: area))
-        view.cacheDisplay(in: area, to: sample)
-        let scale = CGFloat(sample.pixelsHigh) / area.height
+        editor.layoutSubtreeIfNeeded()
+        let editorArea = view.convert(area, to: editor)
+        let sample = try XCTUnwrap(editor.bitmapImageRepForCachingDisplay(in: editorArea))
+        editor.cacheDisplay(in: editorArea, to: sample)
+        let scale = CGFloat(sample.pixelsHigh) / editorArea.height
         let inkRows = (0 ..< sample.pixelsHigh).filter { row in
             stride(from: 0, to: sample.pixelsWide, by: 4).contains {
-                (sample.colorAt(x: $0, y: row)?.usingColorSpace(.sRGB)?.redComponent ?? 1) < 0.45
+                guard let srgb = sample.colorAt(x: $0, y: row)?.usingColorSpace(.sRGB) else { return false }
+                return srgb.alphaComponent > 0.25 && srgb.redComponent < 0.45
             }
         }
-        let top = CGFloat(try XCTUnwrap(inkRows.first)) / scale + area.minY
+        let editorTop = CGFloat(try XCTUnwrap(inkRows.first)) / scale + editorArea.minY
+        let top = editor.convert(NSPoint(x: editorArea.minX, y: editorTop), to: view).y
         XCTAssertEqual(top, 93, accuracy: 3)
         if let directory = ProcessInfo.processInfo.environment["PURLORY_WRITING_CAPTURE_DIR"] {
             try await Task.sleep(for: .milliseconds(500))

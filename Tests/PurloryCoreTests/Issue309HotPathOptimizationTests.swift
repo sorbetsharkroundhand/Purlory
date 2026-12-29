@@ -692,6 +692,153 @@ final class Issue309HotPathOptimizationTests: XCTestCase {
         controller.whisperTyping = false
         XCTAssertEqual(willChangeCount, 2)
     }
+
+    // MARK: - 7. [Stitch ad527001] Dual-Split Peer Propagation (D12), Margin Notes (D16/D28) & Mini-Rail Auto-Hide
+
+    func testDualSplitAnnotationsAndMiniRailAutoHideKeepLongNovelTypingIncremental() async throws {
+        let h = try await FramedWorkspaceHarness(width: 1280, reduceMotion: true, mode: .fiction)
+        defer { h.close() }
+        let session = h.fixture.session
+        let model = try XCTUnwrap(h.requests.spatialWorkspace)
+
+        let sentence = "그들에게서 들으면 이러하였다. 마을 앞 넓은 들판에는 차가운 가을 바람이 불고 사람들은 긴 황톳길을 걸어갔다."
+        var lines: [String] = ["# 합성 장편 소설", ""]
+        lines.reserveCapacity(6604)
+        for index in 0 ..< 3300 {
+            lines.append("제\(index + 1)문단 \(sentence)")
+            lines.append("")
+        }
+        let novel = lines.joined(separator: "\n")
+        XCTAssertGreaterThan(novel.utf16.count, 230_544)
+        session.updateSelectedDocumentBody(novel)
+        await h.layout()
+
+        // Attach anchored writer margin notes in middle and tail paragraphs before splitting.
+        let identity = try XCTUnwrap(session.runtimeIdentity)
+        let key = identity.key
+        let nsNovel = novel as NSString
+        let midRange = nsNovel.range(of: "제1500문단")
+        let tailRange = nsNovel.range(of: "제3200문단")
+        XCTAssertNotEqual(midRange.location, NSNotFound)
+        XCTAssertNotEqual(tailRange.location, NSNotFound)
+        try session.saveAnnotation(
+            WriterAnnotation(
+                id: UUID(),
+                quote: "제1500문단",
+                body: "중반 사건 전환 메모",
+                location: midRange.location,
+                length: midRange.length,
+                line: 1,
+                detached: false,
+                createdAt: Date()
+            ),
+            replacing: nil,
+            identity: identity
+        )
+        let refreshedIdentity = try XCTUnwrap(session.runtimeIdentity)
+        try session.saveAnnotation(
+            WriterAnnotation(
+                id: UUID(),
+                quote: "제3200문단",
+                body: "후반 결말 복선 메모",
+                location: tailRange.location,
+                length: tailRange.length,
+                line: 1,
+                detached: false,
+                createdAt: Date()
+            ),
+            replacing: nil,
+            identity: refreshedIdentity
+        )
+
+        // Mount dual-split same-document peers (D12) and collapse binder sidebar to Stage 2 mini-rail.
+        model.openBeside(key.documentID)
+        model.toggle(.navigator)
+        await h.layout()
+        XCTAssertFalse(model.layout.contains(.navigator))
+        XCTAssertTrue(model.showsMiniRail)
+
+        let peers = h.requests.peers(for: key)
+        XCTAssertEqual(peers.count, 2)
+        guard peers.count == 2 else { return }
+        let activeEditor = peers[0]
+        let passiveEditor = peers[1]
+        h.window.makeFirstResponder(activeEditor)
+        await h.layout()
+
+        let topTarget = (activeEditor.string as NSString).range(of: "제5문단")
+        XCTAssertNotEqual(topTarget.location, NSNotFound)
+        activeEditor.setSelectedRange(NSRange(location: topTarget.upperBound, length: 0))
+        await h.layout()
+
+        let activeRebuildsBefore = activeEditor.serialCacheRebuildCount
+        let passiveRebuildsBefore = passiveEditor.serialCacheRebuildCount
+        let statsScansBefore = WorkspaceWritingStatistics.scanCount
+
+        // Type Hangul IME jamos + commits near the top of the 230k+ novel.
+        let insertedPrefix = " 동해물과 백두산이"
+        let syllables: [(jamos: [String], committed: String)] = [
+            (["ㄷ", "도", "동"], " 동"),
+            (["ㅎ", "해"], "해"),
+            (["ㅁ", "무", "물"], "물"),
+            (["ㄱ", "과"], "과"),
+            (["ㅂ", "배", "백"], " 백"),
+            (["ㄷ", "두"], "두"),
+            (["ㅅ", "사", "산"], "산"),
+            (["ㅇ", "이"], "이")
+        ]
+
+        let passiveLengthDuringExpectedIME = passiveEditor.string.utf16.count
+        for (idx, syllable) in syllables.enumerated() {
+            for jamo in syllable.jamos {
+                let replacement = activeEditor.hasMarkedText() ? activeEditor.markedRange() : activeEditor
+                    .selectedRange()
+                activeEditor.setMarkedText(
+                    jamo,
+                    selectedRange: NSRange(location: (jamo as NSString).length, length: 0),
+                    replacementRange: replacement
+                )
+                if idx == 0 {
+                    XCTAssertEqual(
+                        passiveEditor.string.utf16.count,
+                        passiveLengthDuringExpectedIME,
+                        "Intermediate Hangul IME jamo composition must not mutate or resync passive peer occurrences"
+                    )
+                }
+            }
+            activeEditor.insertText(syllable.committed, replacementRange: activeEditor.markedRange())
+            model.noteTyping(at: .zero)
+        }
+        await h.layout()
+
+        // Stage 2 -> Stage 3 mini-rail auto-hide activated cleanly.
+        XCTAssertTrue(model.miniRailHiddenByWriting)
+        XCTAssertFalse(model.showsMiniRail)
+
+        // Zero full serial-cache rebuilds, zero stats UTF-16 scans, zero DocumentSource materializations!
+        XCTAssertEqual(activeEditor.serialCacheRebuildCount, activeRebuildsBefore)
+        XCTAssertEqual(passiveEditor.serialCacheRebuildCount, passiveRebuildsBefore)
+        XCTAssertEqual(WorkspaceWritingStatistics.scanCount, statsScansBefore)
+        let latestSource = try XCTUnwrap(session.selectedDocument?.source)
+        XCTAssertEqual(
+            latestSource.materializationCount,
+            0,
+            "Dual-split peer sync and AnnotationStore.rebase must stay incremental without materializing 230k+ DocumentSource"
+        )
+
+        // Passive peer received committed syllables incrementally, and downstream margin notes rebased by exact UTF-16
+        // delta.
+        XCTAssertEqual(passiveEditor.string.utf16.count, activeEditor.string.utf16.count)
+        let delta = (insertedPrefix as NSString).length
+        let annotationData = session.activeProject?.userData[AnnotationStore.key(key.documentID)]
+        let rebasedNotes = try AnnotationStore.read(annotationData, for: key.documentID).notes
+        XCTAssertEqual(rebasedNotes.count, 2)
+        XCTAssertTrue(rebasedNotes.allSatisfy { !$0.detached })
+        XCTAssertEqual(
+            Set(rebasedNotes.map(\.location)),
+            Set([midRange.location + delta, tailRange.location + delta])
+        )
+    }
 }
 
 private final class CountingProjectFileSystem: ProjectFileSystem, @unchecked Sendable {

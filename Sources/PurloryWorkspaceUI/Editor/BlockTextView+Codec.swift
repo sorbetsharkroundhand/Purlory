@@ -285,6 +285,8 @@ extension BlockTextView {
         // 커서가 어느 문단에 있든(수식·이미지 포함) 로드 직후엔 전부 렌더로 강제한다 —
         // 소스가 잠깐 보였다 사라지지 않게. 사용자가 커서를 움직이면 평소 규칙으로 복귀.
         if !sourceMode { refreshRenderedBlocks(forceRender: true) }
+        pendingPeerEdit = nil
+        needsPeerSnapshot = false
         writingDidLoad(markdown)
         needsDisplay = true
     }
