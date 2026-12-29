@@ -273,7 +273,10 @@ public final class ProjectSession {
     }
 
     /// Resolve the durable active marker into the sole mutable in-memory project value.
-    public func bootstrap(initialProject: (() async throws -> WritingProjectID?)? = nil) async throws {
+    public func bootstrap(
+        showStartScreen: Bool = false,
+        initialProject: (() async throws -> WritingProjectID?)? = nil
+    ) async throws {
         guard phase != .suspended, !isTransitioning else {
             throw ProjectSessionError.transitionInProgress
         }
@@ -283,13 +286,23 @@ public final class ProjectSession {
         lastErrorMessage = nil
         do {
             let registry = try vaultRegistry.load()
-            if case .vaultV2(let activeVaultProjectID, let activeVaultPath) = registry.activeTarget {
-                let entry = registry.registeredVault(for: activeVaultProjectID)
-                    ?? VaultV2RegisteredVault(
-                        projectID: activeVaultProjectID,
-                        vaultPath: activeVaultPath,
-                        ownership: .purloryManaged
-                    )
+            // A launch advertises the last project but never opens a mutable owner
+            // until the writer chooses Resume. Explicit bootstrap and recovery still open it.
+            if showStartScreen, activeProject == nil {
+                let preferredID: WritingProjectID? = switch registry.activeTarget {
+                case .legacyProjectStore: try await store.activeProjectID()
+                case .vaultV2(let id, _): id
+                }
+                if let preferredID {
+                    await resolveRecentProjects(activeProject: nil, preferredID: preferredID, registry: registry)
+                    guard recentProjects.first?.id == preferredID else { throw ProjectStoreError.invalidManifest }
+                    hasLoadedActiveProject = true
+                    phase = .needsProject
+                    return
+                }
+            }
+            if case .vaultV2(let activeVaultProjectID, _) = registry.activeTarget,
+               let entry = registry.entryForOpening(activeVaultProjectID) {
                 let loaded = try await loadRegisteredVault(entry)
                 replaceSecurityScopedURL(loaded.securityScopedURL)
                 activePersistence = loaded.persistence
@@ -348,7 +361,7 @@ public final class ProjectSession {
             try await flush()
             phase = .loading
             let id = try await prepare()
-            if let entry = try vaultRegistry.registeredVault(for: id) {
+            if let entry = try vaultRegistry.load().entryForOpening(id) {
                 let loaded = try await loadRegisteredVault(entry)
                 do {
                     try vaultRegistry.recordActiveVault(
@@ -438,13 +451,8 @@ public final class ProjectSession {
         defer { finishTransition() }
         do {
             let registry = try vaultRegistry.load()
-            if case .vaultV2(let activeVaultProjectID, let activeVaultPath) = registry.activeTarget {
-                let entry = registry.registeredVault(for: activeVaultProjectID)
-                    ?? VaultV2RegisteredVault(
-                        projectID: activeVaultProjectID,
-                        vaultPath: activeVaultPath,
-                        ownership: .purloryManaged
-                    )
+            if case .vaultV2(let activeVaultProjectID, _) = registry.activeTarget,
+               let entry = registry.entryForOpening(activeVaultProjectID) {
                 let loaded = try await loadRegisteredVault(entry)
                 releaseOwner()
                 replaceSecurityScopedURL(loaded.securityScopedURL)
@@ -1581,7 +1589,7 @@ public final class ProjectSession {
         do {
             let registry = try vaultRegistry.load()
             let project: WritingProject
-            if let entry = registry.registeredVault(for: id) {
+            if let entry = registry.entryForOpening(id) {
                 let location = try vaultRegistry.resolveVaultLocation(for: entry)
                 defer { location.securityScopedURL?.stopAccessingSecurityScopedResource() }
                 project = try await VaultV2Store(vaultRoot: location.url).loadStrict()
@@ -1597,9 +1605,14 @@ public final class ProjectSession {
         } catch { return nil }
     }
 
-    private func resolveRecentProjects(activeProject: WritingProject?) async {
-        let stored = defaults.stringArray(forKey: Self.recentProjectsPreferenceKey) ?? []
-        let registry = (try? vaultRegistry.load()) ?? VaultV2ActiveRegistry()
+    private func resolveRecentProjects(activeProject: WritingProject?, preferredID: WritingProjectID? = nil,
+                                       registry snapshot: VaultV2ActiveRegistry? = nil) async {
+        var stored = defaults.stringArray(forKey: Self.recentProjectsPreferenceKey) ?? []
+        if let preferredID {
+            stored.removeAll { UUID(uuidString: $0) == preferredID.rawValue }
+            stored.insert(preferredID.rawValue.uuidString, at: 0)
+        }
+        let registry = snapshot ?? (try? vaultRegistry.load()) ?? VaultV2ActiveRegistry()
         var resolved: [RecentProjectSummary] = []
         var firstFailure: String?
 
@@ -1617,7 +1630,7 @@ public final class ProjectSession {
                         title: activeProject.title,
                         mode: activeProject.mode
                     )
-                } else if let vaultEntry = registry.registeredVault(for: id) {
+                } else if let vaultEntry = registry.entryForOpening(id) {
                     let location = try vaultRegistry.resolveVaultLocation(for: vaultEntry)
                     defer { location.securityScopedURL?.stopAccessingSecurityScopedResource() }
                     let manifest = try await VaultV2Store(vaultRoot: location.url).manifest()
@@ -1647,4 +1660,13 @@ public final class ProjectSession {
     }
 
     private static let recentProjectsPreferenceKey = "purlory.recentProjects"
+}
+
+private extension VaultV2ActiveRegistry {
+    /// Older registries can carry the active path without a separate vault entry.
+    func entryForOpening(_ id: WritingProjectID) -> VaultV2RegisteredVault? {
+        if let entry = registeredVault(for: id) { return entry }
+        guard case .vaultV2(let activeID, let path) = activeTarget, id == activeID else { return nil }
+        return VaultV2RegisteredVault(projectID: id, vaultPath: path, ownership: .purloryManaged)
+    }
 }

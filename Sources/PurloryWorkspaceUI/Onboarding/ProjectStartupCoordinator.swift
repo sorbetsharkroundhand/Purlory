@@ -15,9 +15,9 @@ public final class ProjectStartupCoordinator {
         self.storageLocation = storageLocation
     }
 
-    public func bootstrap() async throws {
+    public func bootstrap(showStartScreen: Bool = false) async throws {
         var migration: LegacyMigrationResult?
-        try await session.bootstrap(initialProject: {
+        try await session.bootstrap(showStartScreen: showStartScreen, initialProject: {
             migration = try await self.store.prepareLocalLegacyProject(in: self.storageLocation.rootDirectory)
             return migration?.projectID
         })

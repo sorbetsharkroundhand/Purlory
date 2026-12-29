@@ -284,7 +284,10 @@ on run argv
         -- System Writing Tools can put a floating window ahead of the editor.
         set rootElement to my findElement(targetProcess, "AXIdentifier", "main", 1)
         if rootElement is missing value then error "메인 창 없음"
-        if operation is "recovery-preview" then
+        if operation is "close-main" then
+            set closeButton to value of attribute "AXCloseButton" of rootElement
+            perform action "AXPress" of closeButton
+        else if operation is "recovery-preview" then
             -- NSAlert is a separate modal window, outside the main editor tree.
             set previewText to my findElement(targetProcess, "AXIdentifier", "purlory.recovery.preview-text", 30)
             if previewText is missing value then error "Recovery preview missing"
@@ -438,6 +441,13 @@ launch() {
     owned_pid || fail "격리 앱 실행 실패"
     sleep 8
     check_original
+    if [ "${1:-}" != recovery ]; then
+        wait_ui present "purlory.first-run.fiction"
+        if [ "${1:-}" != home ]; then
+            ui press "purlory.first-run.fiction"
+            wait_ui present "purlory.editor"
+        fi
+    fi
 }
 
 terminate() {
@@ -449,6 +459,10 @@ function run(argv) {
     if (!app.terminate) throw new Error('정상 종료 요청 거절');
 }
 JXA
+    wait_for_exit
+}
+
+wait_for_exit() {
     for _ in $(seq 1 40); do
         kill -0 "$PID" 2>/dev/null || { PID=""; return; }
         sleep 0.5
@@ -542,6 +556,30 @@ assert_isolated_project_mode() {
     [ ! -e "$SMOKE_HOME/ModelDownloads" ] \
         || fail "명시적 허가 없이 모델 다운로드 디렉터리가 생겼습니다"
 }
+
+if [ "${1:-}" = "--lifecycle" ]; then
+    launch home
+    ui absent "purlory.editor"
+    ui press "purlory.first-run.fiction"
+    wait_ui equals "$PROJECT_BODY"
+    ui close-main
+    wait_ui present "취소"
+    ui press "취소"
+    wait_ui equals "$PROJECT_BODY"
+    ui close-main
+    wait_ui present "종료"
+    ui press "종료"
+    wait_for_exit
+    launch home
+    ui absent "purlory.editor"
+    ui press "purlory.first-run.fiction"
+    wait_ui equals "$PROJECT_BODY"
+    terminate
+    check_original
+    PASSED=1
+    echo "Verified home, resume, close cancellation, confirmed quit and relaunch"
+    exit 0
+fi
 
 launch
 wait_ui equals "$PROJECT_BODY"
@@ -821,7 +859,7 @@ assert_recovery_source() {
         || fail "Recovery changed the damaged source"
 }
 snapshot_recovery_source > "$SMOKE_ROOT/recovery-source.json"
-launch
+launch recovery
 wait_ui present "purlory.recovery.preview"
 ui press "purlory.recovery.preview"
 wait_ui recovery-present "이전 저장본을 복구하지 못했습니다"
@@ -835,7 +873,7 @@ terminate
 # Make the previous revision valid while retaining the damaged current manifest.
 cp "$SMOKE_ROOT/recovery-backup.json" "$PROJECT_DIRECTORY/previous-project.json"
 snapshot_recovery_source > "$SMOKE_ROOT/recovery-source.json"
-launch
+launch recovery
 wait_ui present "purlory.recovery.preview"
 ui press "purlory.recovery.preview"
 wait_ui recovery-preview "$PERSISTED_BODY"

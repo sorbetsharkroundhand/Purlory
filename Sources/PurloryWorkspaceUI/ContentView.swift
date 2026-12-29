@@ -132,6 +132,7 @@ public struct ContentView: View {
             }
         }
         .frame(minWidth: 860, minHeight: 540)
+        .background(MainWindowCloseConfirmation().frame(width: 0, height: 0))
         .preferredColorScheme(preferredScheme)
         .onAppear {
             // Bootstrap may select a fresh project. Admit model work only after its snapshot arrives.
@@ -171,7 +172,7 @@ public struct ContentView: View {
         }
         .task {
             guard !projectSession.hasLoadedActiveProject else { return }
-            try? await startup.bootstrap()
+            try? await startup.bootstrap(showStartScreen: true)
             await vaultRuntime?.attachIfAdopted(session: projectSession)
         }
     }

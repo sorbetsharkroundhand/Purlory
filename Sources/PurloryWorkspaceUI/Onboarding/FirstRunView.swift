@@ -43,6 +43,7 @@ public struct FirstRunFlow {
     public func openProject(id: WritingProjectID) async throws {
         guard recentProjects.contains(where: { $0.id == id }) else { throw ProjectSessionError.staleRuntime }
         try await session.activateProject(id: id)
+        await vaultRuntime?.attachIfAdopted(session: session)
         editorRequests.focusEditor()
     }
 
