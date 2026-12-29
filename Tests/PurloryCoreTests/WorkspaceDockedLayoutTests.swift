@@ -355,7 +355,7 @@ final class WorkspaceDockedLayoutTests: XCTestCase {
         XCTAssertEqual(scroll.contentInsets.bottom, scroll.bounds.height * 0.38, accuracy: 1)
         let secondOffset = (editor.string as NSString).range(of: "Middle").location
         XCTAssertEqual(interaction.paragraphOpacity(at: 0), 1.0, accuracy: 0.001)
-        XCTAssertEqual(interaction.paragraphOpacity(at: secondOffset), 0.24, accuracy: 0.001)
+        XCTAssertEqual(interaction.paragraphOpacity(at: secondOffset), 0.28, accuracy: 0.001)
 
         // Open navigator and characters panel: zero vertical jump, zero corner-radius shock, adjacent edges flush.
         model.toggle(.navigator)
@@ -382,7 +382,7 @@ final class WorkspaceDockedLayoutTests: XCTestCase {
         XCTAssertTrue(model.typewriter)
         XCTAssertTrue(model.focusDimming)
         XCTAssertEqual(interaction.paragraphOpacity(at: 0), 1.0, accuracy: 0.001)
-        XCTAssertEqual(interaction.paragraphOpacity(at: secondOffset), 0.24, accuracy: 0.001)
+        XCTAssertEqual(interaction.paragraphOpacity(at: secondOffset), 0.28, accuracy: 0.001)
         XCTAssertTrue(h.window.firstResponder === editor)
         XCTAssertEqual(editor.selectedRange(), NSRange(location: 0, length: 0))
     }

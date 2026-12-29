@@ -4,9 +4,15 @@ import PurloryFoundation
 import SwiftUI
 import UniformTypeIdentifiers
 
+private final class ExportSheetWindow: NSWindow {
+    override var canBecomeKey: Bool {
+        true
+    }
+}
+
 struct ExportPreview: View {
     enum Format: String, CaseIterable {
-        case markdown = "Markdown (.md)", epub = "EPUB 전자책", print = "인쇄"
+        case epub = "EPUB 3 전자책", markdown = "통합 Markdown (.md)", print = "PDF · 인쇄"
         var ext: String {
             self == .epub ? "epub" : "md"
         }
@@ -39,37 +45,65 @@ struct ExportPreview: View {
                                                        whole: false, author: author)
             let all = try? ManuscriptExportSnapshot(session: session, documentID: documentID,
                                                     whole: true, author: author)
-            let sheet = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
-            sheet.title = "PURLORY · EXPORT & SYSTEM PRINT"
+            let sheet = ExportSheetWindow(
+                contentRect: .zero,
+                styleMask: [.borderless],
+                backing: .buffered,
+                defer: false
+            )
+            sheet.isOpaque = false
+            sheet.backgroundColor = .clear
+            sheet.title = "원고 내보내기와 인쇄"
             sheet.isReleasedWhenClosed = false
             let view = Self(session: session, selected: current, manuscript: all, close: { [weak parent, weak sheet] in
                 if let sheet { parent?.endSheet(sheet) }
             }, format: format)
-            sheet.contentViewController = NSHostingController(rootView: view.frame(width: min(920, parent.frame.width),
+            sheet.contentViewController = NSHostingController(rootView: view.frame(width: min(800, parent.frame.width),
                                                                                    height: min(
-                                                                                       576,
+                                                                                       520,
                                                                                        parent.frame.height
                                                                                    )))
             parent.beginSheet(sheet)
         } catch { session.reportError(error) }
     }
 
+    @Environment(\.colorScheme) private var colorScheme
+    private var theme: PurloryTheme {
+        colorScheme == .dark ? .dark : .light
+    }
+
     var body: some View {
-        VStack(spacing: 16) {
+        VStack(spacing: 0) {
             HStack {
-                Picker("형식", selection: $format) {
-                    ForEach(Format.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                }.pickerStyle(.segmented).labelsHidden().fixedSize()
+                Text("원고 내보내기와 인쇄").font(.system(size: 14, weight: .semibold))
                 Spacer()
-                Button("시스템 인쇄 대화상자 열기 (⌘P)", systemImage: "printer") { publish(as: .print) }
-                    .keyboardShortcut("p").disabled(output == nil)
-            }
-            HStack(spacing: 18) {
-                settings
-                preview
+                Button("닫기", action: close).keyboardShortcut(.cancelAction)
+                    .buttonStyle(ExportPill(theme: theme))
+            }.padding(.horizontal, 22).frame(height: 64)
+            Divider()
+            HStack(spacing: 0) {
+                VStack(spacing: 12) {
+                    ScrollView { settings }
+                    HStack {
+                        Button("시스템 인쇄 (⌘P)…") { publish(as: .print) }
+                            .keyboardShortcut("p").buttonStyle(ExportPill(theme: theme))
+                        Button {
+                            publish(as: format)
+                        } label: {
+                            Text(format == .print ? "PDF 저장 및 인쇄…" :
+                                "\(format == .epub ? "EPUB" : "Markdown") 파일로 내보내기…")
+                                .frame(maxWidth: .infinity)
+                        }.keyboardShortcut(.defaultAction).buttonStyle(ExportPill(theme: theme, primary: true))
+                    }.disabled(output == nil)
+                }.padding(22).frame(maxWidth: 420)
+                Divider()
+                preview.padding(22)
             }
         }
-        .padding(20)
+        .font(.system(size: 12))
+        .foregroundStyle(theme.inkC)
+        .background(theme.editorSurfaceC)
+        .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
         .onChange(of: format) { _, _ in destination = nil
             approval = nil
         }
@@ -92,67 +126,87 @@ struct ExportPreview: View {
     }
 
     private var settings: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("EXPORT CONFIGURATION").font(.caption).foregroundStyle(.secondary)
-            Text(format == .print ? "인쇄 설정" : "\(format == .epub ? "EPUB" : "Markdown") 내보내기 설정").font(.title2.bold())
-            Text("내보낼 범위").font(.caption)
-            Picker("내보낼 범위", selection: $whole) {
-                Text("현재 문서 (\(selected.title))").tag(false)
-                if let manuscript { Text("원고 전체 · \(manuscript.title)").tag(true) }
-            }.pickerStyle(.segmented).labelsHidden()
-            HStack {
-                VStack(alignment: .leading) { Text("도서 제목").font(.caption)
-                    Text(snapshot.title).lineLimit(1)
-                }
-                Spacer()
-                VStack(alignment: .leading) { Text("작가 필명 (설정 연동)").font(.caption)
-                    Text(snapshot.author)
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 6) {
+                ForEach(Format.allCases, id: \.self) { option in
+                    Button(option.rawValue) { format = option }
+                        .buttonStyle(ExportPill(theme: theme, selected: format == option))
+                        .accessibilityAddTraits(format == option ? .isSelected : [])
                 }
             }
+            VStack(alignment: .leading, spacing: 10) {
+                Text("출간 범위 · 활성 흐름 기준").fontWeight(.semibold)
+                Picker("내보낼 범위", selection: $whole) {
+                    Text("현재 문서").tag(false)
+                    if let manuscript { Text("원고 전체 · \(manuscript.documents.count)개 장면").tag(true) }
+                }.pickerStyle(.segmented).labelsHidden()
+                Text(whole ? "내비게이터 순서대로 원고를 묶습니다. 휴지통, 설정·자료 노트, 마진 메모와 다른 갈림길 초고는 제외됩니다." :
+                    "현재 문서의 본문만 내보냅니다. 마진 메모는 제외됩니다.")
+                    .font(.system(size: 11.5)).foregroundStyle(theme.ink2C).lineSpacing(4)
+                    .fixedSize(horizontal: false, vertical: true)
+            }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
+                .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(theme.sepC))
+            LabeledContent("작품 제목", value: snapshot.title).lineLimit(1)
+            LabeledContent("저자 필명", value: snapshot.author.isEmpty ? "미지정" : snapshot.author).lineLimit(1)
+            if let output {
+                LabeledContent("이미지·수식 포함", value: "이미지 \(output.mediaCount) · 수식 \(output.mathCount)")
+            }
             if format != .print {
-                Text("저장 위치").font(.caption)
                 HStack {
                     Text(destination?.path ?? suggestedName).lineLimit(1).truncationMode(.middle)
                     Spacer()
-                    Button("변경") { chooseDestination() }
+                    Button("저장 위치 변경") { chooseDestination() }
                 }
             }
             if let error { Text(error).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
-            Spacer()
-            Divider()
-            HStack {
-                Button("취소", action: close).keyboardShortcut(.cancelAction)
-                Spacer()
-                Button(format == .print ? "인쇄" : "\(format == .epub ? "EPUB" : "Markdown") 내보내기") {
-                    publish(as: format)
-                }.keyboardShortcut(.defaultAction).disabled(output == nil)
-            }
-        }.padding(20).frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 14))
+        }
     }
 
     private var preview: some View {
         VStack(spacing: 16) {
-            HStack {
-                Text("OUTPUT PREVIEW · \(format == .epub ? "EPUB 3" : format.rawValue)")
-                Spacer()
-                if let output {
-                    Text("\(snapshot.documents.count) CHAPTERS · \(output.mediaCount) MEDIA · \(output.mathCount) MATH")
-                }
-            }.font(.caption2)
+            Text("\(snapshot.title)  ·  \(format == .epub ? "EPUB 3" : format.rawValue)")
+                .font(.system(size: 10, design: .monospaced)).lineLimit(1).foregroundStyle(theme.ink2C)
             ScrollView {
                 if let output {
-                    Text(output.document.title).font(.title2.bold()).padding(.bottom)
-                    Text(String(output.document.body.prefix(4000))).font(.system(size: 15, design: .serif))
+                    Text(output.document.title).font(PurloryFonts.serifUI(21, .semibold)).padding(.bottom)
+                    Text(String(output.document.body.prefix(4000))).font(PurloryFonts.serifUI(14, .regular))
                         .lineSpacing(8).frame(maxWidth: .infinity, alignment: .leading)
                 } else if error == nil { ProgressView() }
-            }.padding(24).background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
-            if let output {
-                Text("예상 용량 \(ByteCountFormatter.string(fromByteCount: Int64(output.byteCount), countStyle: .file))")
-                    .font(.caption).foregroundStyle(.secondary)
             }
-        }.padding(20).frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color(nsColor: .underPageBackgroundColor), in: RoundedRectangle(cornerRadius: 14))
+            if let output {
+                Text(
+                    "—  \(snapshot.documents.count)개 문서  /  \(ByteCountFormatter.string(fromByteCount: Int64(output.byteCount), countStyle: .file))  —"
+                )
+                .font(.system(size: 10, design: .monospaced)).foregroundStyle(theme.ink2C)
+            }
+        }.padding(.vertical, 30).padding(.horizontal, 28)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(theme.cardSurfaceC, in: RoundedRectangle(cornerRadius: 18))
+            .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(theme.sepC))
+    }
+
+    private struct ExportPill: ButtonStyle {
+        let theme: PurloryTheme
+        var selected = false
+        var primary = false
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        @Environment(\.isEnabled) private var enabled
+        @State private var hover = false
+
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label.font(.system(size: 11.5, weight: .medium)).lineLimit(1)
+                .padding(.horizontal, 12).frame(height: 32)
+                .foregroundStyle(primary ? theme.editorSurfaceC : selected ? theme.selectedRowInkC : theme.inkC)
+                .background(
+                    primary ? theme.blueC : selected ? theme.activeBgC : hover ? theme.hoverC : theme.chipC,
+                    in: Capsule()
+                )
+                .opacity(enabled ? 1 : 0.5)
+                .scaleEffect(configuration.isPressed && !reduceMotion ? WorkspaceHTMLStyle.pressScale : 1)
+                .onHover { hover = $0 }
+                .animation(reduceMotion ? nil : WorkspaceHTMLStyle.animation(0.12), value: hover)
+                .animation(reduceMotion ? nil : WorkspaceHTMLStyle.animation(0.12), value: configuration.isPressed)
+        }
     }
 
     private var suggestedName: String {

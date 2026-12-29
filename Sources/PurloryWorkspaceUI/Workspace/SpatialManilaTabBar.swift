@@ -52,7 +52,7 @@ struct SpatialManilaTabBar: NSViewRepresentable {
                 _ = session.createDocument()
             },
             toggleTypewriter: { model.typewriter.toggle() },
-            toggleFocus: { model.focusDimming.toggle() },
+            toggleFocus: { model.toggleWritingFocus() },
             toggleSplit: onToggleSplit,
             closeSheet: onCloseSheet
         )

@@ -1618,6 +1618,8 @@ struct SpatialDocumentTile: View {
     let positionStore: WritingPositionStore
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @AppStorage(PurloryUserDefaultsKeys.chromeHidden) private var chromeHidden = false
+    @AppStorage(PurloryUserDefaultsKeys.appearance) private var appearance = ""
+    @Environment(\.purloryWorkspaceAccessibilityOptions) private var accessibilityOptions
     @State private var longParagraphOpen = false
     @State private var hoveringSheet = false
 
@@ -1652,7 +1654,34 @@ struct SpatialDocumentTile: View {
         let paperSurface = active ? theme.editorSurface : theme.inactiveEditorSurface
         let canvasSurface = active ? theme.editorSurfaceC : theme.inactiveEditorSurfaceC
         VStack(spacing: 0) {
-            documentHeader.opacity(chromeHidden ? 0 : 1).allowsHitTesting(!chromeHidden)
+            HStack(spacing: 0) {
+                documentHeader
+                if model.focusDimming, active {
+                    HStack(spacing: 4) {
+                        Text(model.typewriter ? "집중 집필 ⇧⌘D · 타자기 정렬" : "집중 집필 ⇧⌘D")
+                            .font(.system(size: 11, weight: .medium)).lineLimit(1)
+                            .padding(.horizontal, 10).frame(height: 22)
+                            .foregroundStyle(theme.selectedRowInkC).background(theme.activeBgC, in: Capsule())
+                        WorkspaceSidebarUtilityButton(identifier: "purlory.focus.theme", label: "테마 전환",
+                                                      symbol: "circle.lefthalf.filled", theme: theme, symbolSize: 15,
+                                                      actionWithOrigin: { window, origin in
+                                                          let dark = !theme.isDark
+                                                          let reduced = accessibilityOptions
+                                                              .resolvedReduceMotion(system: NSWorkspace.shared
+                                                                  .accessibilityDisplayShouldReduceMotion)
+                                                          WorkspaceThemeTransition.perform(
+                                                              in: window,
+                                                              fromScreenPoint: origin,
+                                                              targetDark: dark,
+                                                              reduceMotion: reduced,
+                                                              radial: true
+                                                          ) {
+                                                              appearance = dark ? "dark" : "light"
+                                                          }
+                                                      }).frame(width: 28, height: 28)
+                    }.padding(.trailing, 16).padding(.top, 6)
+                }
+            }.opacity(chromeHidden ? 0 : 1).allowsHitTesting(!chromeHidden)
             EditorPane(projectSession: session, editorRequests: requests, completion: completion,
                        settings: completion.settings, theme: theme, editorBridge: editorBridge,
                        positionStore: positionStore, documentID: documentID, occurrence: viewID, showsChrome: false,

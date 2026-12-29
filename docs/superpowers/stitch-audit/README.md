@@ -1,12 +1,26 @@
 # Stitch source audit
 
-The live source for this pass is project `16881355090223901048` at `2026-12-28T19:47:19.759324Z`. The MCP inventory now has 29 screens. Eleven screens changed since 14:51 UTC (01-4, 02, 06, 10, 12, 13, 14, 17, 21, 22, 24). Three additional onboarding motion alternatives (01-A, 01-B, 01-C) have no corresponding decision in the original 40. They are recorded separately from the approved 01 route. The global Pearl & Obsidian DESIGN.md is unchanged. No project-scoped design system was returned.
+The source for this pass is Stitch project `16881355090223901048`, refreshed through `2026-12-29T03:20:50.986615Z`. MCP returned 28 screens. The second refresh superseded 05, 08, 09 and 18. The three 01-A/B/C motion studies are alternatives. The live set no longer includes 01-4, although navigation references remain. The direct General route remains available. The global Pearl & Obsidian DESIGN.md was unchanged.
 
-The refresh used list_projects, get_project, list_screens, get_screen and download_file, and unfiltered list_design_systems for the global design. Each screen screenshot property was empty. The single downloaded project thumbnail depicts screen 24. Browser-rendered reference images are marked by the screen number and mode. Files named *-native.png in the source archive are Chromium at source dimensions. Actual AppKit captures are kept separately.
+Both refreshes used list_projects, get_project, list_screens, get_screen and download_file. The global design was checked using list_design_systems. Individual screenshot fields were empty. The archive contains the downloaded project thumbnail and rendered Chromium reference frames. The *-native.png files in that archive denote browser renders at source dimensions. AppKit captures are separate.
 
-- [Inventory](inventory.md) identifies the HTML by digest and records the DOM, scripts, ordered CSS rules and browser errors. The 08 script still reports an unexpected closing parenthesis. The 11 script now loads.
-- [Local comparison](local-comparison.md) compares each source against the working checkout. Twenty-one files matched, five differed, and three had no local counterpart.
-- The local evidence archive Purlory-stitch-reference-20261229-v2.zip contains each HTML, the global design, downloaded thumbnail, stylesheet and script lists, computed DOM and screenshots at source and narrow widths in both themes. Each *-checklist.json maps motion and handlers to native owners and effects with the original indexes. The mappings are audit leads. The per-rule verification flags remain open until native parity is confirmed.
+- [Inventory](inventory.md) records raw HTML digests, ordered stylesheet and script counts, DOM size, motion rules, state handlers and browser errors. The refreshed 08 script parses successfully.
+- [Local comparison](local-comparison.md) compares raw bytes against the parent checkout's design cache. Live resources take precedence.
+- Purlory-stitch-reference-20261229-v3.zip includes raw HTML, computed DOM, ordered rules, scripts, state captures, motion samples, and *-checklist.json files. Checklist entries point to the source sheet or script index, exact rule, intended native owner and effects. Their verification flags remain open pending an equivalent native visual and motion comparison.
+
+## Native mapping for this revision
+
+| Source | Native implementation and checks |
+|---|---|
+| 21 organic sweep scripts | WorkspaceThemeTransition retains one input-transparent snapshot. The inverse 720 × 256 Bayer mask moves from 0 to −2.6 viewport widths over 1500 ms with control points (.36,.66,.38,1). Check cell counts, replacement, hit testing, and reduced motion in StitchOrganicMotionTests. |
+| 01, 01-2, 01-3, 02 | InkRibbon samples the shader at 4.5 pt with two five-color ramps. Reduced motion freezes time at 3.4 seconds. InkMotion handles entry staggering, hover arrows, theme and action controls. FirstRunView handles choice accents, manuscript marks, waveform and graph strokes, Vault filtering and keyboard navigation. |
+| 02 | ImportPreviewSheet keeps verification, destination checks and cancellation in ImportProjectCoordinator. EPUB input remains unavailable. |
+| 05 | SelectionToolbar presents B, I, strike, code, H2, quote, link, annotation and polish in one 38 pt row. The menu retains highlight. Quote and H2 work without the polish callback. |
+| 08 | SpatialDocumentTile owns the focus badge and a 680 ms circular reveal centered on the local button. WorkspaceEditorInteraction uses .34 before and .28 after the active paragraph. BlockTextView delegates the leading Ghost chip to the same command as Tab. |
+| 09 | WorkspaceQuickCommandPanel uses a centered 880 × 580 frame when space permits. The current document sorts first during search. Each passage preview uses its own evidence quote. |
+| 18 | ExportPreview presents a two-column 800 × 520 sheet. It keeps explicit range selection, validation and destination approval. Counts come from the rendered snapshot. System printing supplies PDF output. |
+
+The shared desktop follows 03 per the common-shell decision. The compact sidebar scripts embedded in 05, 08, 09 and 18 describe a different transition for the same shell. Only the dedicated focus control uses their circular animation. Native font metrics, card materials, system window controls and fixture text need separate comparison. No pixel-perfect equivalence is asserted.
 
 ## Native comparison
 

@@ -63,6 +63,32 @@ struct WorkspaceEntityEvent: Equatable {
         }
     }
 
+    private struct FocusReturn: Codable {
+        let navigator: Bool
+        let typewriter: Bool
+    }
+
+    private var focusReturn: FocusReturn?
+
+    func toggleWritingFocus() {
+        let document = activeView
+        if focusDimming {
+            let previous = focusReturn
+            focusReturn = nil
+            focusDimming = false
+            if let previous {
+                typewriter = previous.typewriter
+                if previous.navigator, !layout.contains(.navigator) { toggle(.navigator) }
+            }
+        } else {
+            focusReturn = FocusReturn(navigator: layout.contains(.navigator), typewriter: typewriter)
+            typewriter = true
+            focusDimming = true
+            if layout.contains(.navigator) { toggle(.navigator) }
+        }
+        if let document { selectTile(document) }
+    }
+
     var whisperTyping = false {
         willSet {
             guard whisperTyping != newValue else { return }
@@ -269,6 +295,7 @@ struct WorkspaceEntityEvent: Equatable {
         var layout: SpatialWorkspaceLayout
         var typewriter: Bool
         var focusDimming: Bool
+        var focusReturn: FocusReturn?
     }
 
     private(set) var undoStack: [SpatialWorkspaceLayout] = []
@@ -350,6 +377,7 @@ struct WorkspaceEntityEvent: Equatable {
                 if let view = saved.lastManuscript, layout.tiles.contains(view) { lastManuscript = view }
                 typewriter = saved.typewriter
                 focusDimming = saved.focusDimming
+                focusReturn = saved.focusReturn
                 restoredPreference = true
             } else {
                 restoredPreference = false
@@ -358,6 +386,7 @@ struct WorkspaceEntityEvent: Equatable {
                                                     .object(forKey: "purlory.sidebarVisible") as? Bool ?? true)
                 typewriter = false
                 focusDimming = false
+                focusReturn = nil
             }
             whisperTyping = false
             expandedItem = nil
@@ -681,7 +710,8 @@ struct WorkspaceEntityEvent: Equatable {
             lastManuscript: activeView,
             layout: layout,
             typewriter: typewriter,
-            focusDimming: focusDimming
+            focusDimming: focusDimming,
+            focusReturn: focusReturn
         )) {
             defaults.set(data, forKey: preferenceKey)
         }

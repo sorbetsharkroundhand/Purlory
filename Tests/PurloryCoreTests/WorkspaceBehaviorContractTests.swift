@@ -26,10 +26,17 @@ import XCTest
         )
         let toolbar = try XCTUnwrap(editor.workspaceSelectionPanel?.contentView)
         let controls = h.elements(in: toolbar)
-        for identifier in ["strikethrough", "highlight", "link", "quote", "polish"] {
+        for identifier in ["strikethrough", "h2", "link", "quote", "polish"] {
             XCTAssertTrue(controls.contains { $0.accessibilityIdentifier() == "purlory.selection.\(identifier)" })
         }
-        for retired in ["font-size.smaller", "font-size.value", "font-size.larger", "color.default", "color.FF453A"] {
+        for retired in [
+            "highlight",
+            "font-size.smaller",
+            "font-size.value",
+            "font-size.larger",
+            "color.default",
+            "color.FF453A"
+        ] {
             XCTAssertFalse(controls.contains { $0.accessibilityIdentifier() == "purlory.selection.\(retired)" })
         }
         XCTAssertFalse(controls.contains { $0.accessibilityLabel() == "메모 발췌" })
@@ -37,7 +44,7 @@ import XCTest
         XCTAssertTrue(editor.currentSelectionState().bold)
         XCTAssertTrue(h.window.firstResponder === editor)
         XCTAssertEqual(editor.selectedRange(), NSRange(location: 0, length: 3))
-        editor.perform(.toggleHighlight)
+        editor.purloryFormatHighlight(nil)
         await h.layout()
         XCTAssertTrue(editor.currentSelectionState().highlight)
         XCTAssertTrue(h.window.firstResponder === editor)

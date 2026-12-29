@@ -176,7 +176,6 @@ enum WorkspaceHTMLStyle {
 /// Tactile Stitch pill button style: 999px capsule feel with exact 80ms down / 160ms return `scale(0.97)`.
 struct WorkspacePillButtonStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    var prominent = false
     var theme: PurloryTheme = .light
 
     func makeBody(configuration: Configuration) -> some View {
@@ -222,16 +221,21 @@ struct StitchCaretBlink: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .opacity(reduceMotion ? 1 : (visible ? 1 : 0))
+            .opacity(reduceMotion ? 1 : (visible ? 1 : 0.18))
             .task(id: reduceMotion) {
                 guard !reduceMotion else { visible = true
                     return
                 }
-                while !Task.isCancelled {
-                    try? await Task.sleep(for: .milliseconds(525))
-                    guard !Task.isCancelled else { return }
-                    visible.toggle()
-                }
+                visible = true
+                do {
+                    try await Task.sleep(for: .milliseconds(1800))
+                    while !Task.isCancelled {
+                        try await Task.sleep(for: .milliseconds(896))
+                        visible = false
+                        try await Task.sleep(for: .milliseconds(504))
+                        visible = true
+                    }
+                } catch { return }
             }
     }
 }

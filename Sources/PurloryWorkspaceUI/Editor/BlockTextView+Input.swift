@@ -1541,6 +1541,13 @@ extension BlockTextView {
 
     override func mouseDown(with event: NSEvent) {
         if workspaceInteraction?.mouseDown(event) == true { return }
+        if let hint = ghostAcceptHint, window?.firstResponder === self, isEditable,
+           !hasMarkedText(), !(ghostText ?? "").isEmpty, selectedRange() == hint.caret,
+           hint.frame.contains(convert(event.locationInWindow, from: nil)),
+           delegate?.textView?(self, doCommandBy: #selector(insertTab(_:))) == true {
+            ghostAcceptHint = nil
+            return
+        }
         let point = convert(event.locationInWindow, from: nil)
         // 인라인 수식 원자 더블클릭 — 소스(`$latex$`)로 펼쳐 편집한다 (이슈 #20).
         if event.clickCount == 2, revealInlineMathSource(at: point) { return }
@@ -1754,7 +1761,6 @@ extension BlockTextView {
         case .toggleBold: toggleInlineStyle(.purloryBold)
         case .toggleItalic: toggleInlineStyle(.purloryItalic)
         case .toggleStrikethrough: toggleInlineStyle(.purloryStrikethrough)
-        case .toggleHighlight: toggleInlineStyle(.purloryHighlight)
         case .toggleCode: toggleInlineStyle(.purloryCode)
         case .insertLink: insertMarkdownLinkAtSelection()
         case .block(let block): convertSelectionBlock(to: block)

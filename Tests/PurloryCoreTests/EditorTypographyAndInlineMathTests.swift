@@ -84,13 +84,20 @@ final class EditorTypographyAndInlineMathTests: XCTestCase {
 
         let toolbar = try XCTUnwrap(editor.workspaceSelectionPanel?.contentView)
         let controls = h.elements(in: toolbar)
-        for identifier in ["strikethrough", "highlight", "link", "quote", "polish"] {
+        for identifier in ["strikethrough", "h2", "link", "quote", "annotation", "polish"] {
             XCTAssertTrue(
                 controls.contains { $0.accessibilityIdentifier() == "purlory.selection.\(identifier)" },
                 "Missing pure Markdown control \(identifier)"
             )
         }
-        for retired in ["font-size.smaller", "font-size.value", "font-size.larger", "color.default", "color.FF453A"] {
+        for retired in [
+            "highlight",
+            "font-size.smaller",
+            "font-size.value",
+            "font-size.larger",
+            "color.default",
+            "color.FF453A"
+        ] {
             XCTAssertFalse(
                 controls.contains { $0.accessibilityIdentifier() == "purlory.selection.\(retired)" },
                 "Retired HTML control \(retired) must not be present"

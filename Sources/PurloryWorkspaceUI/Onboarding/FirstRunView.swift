@@ -65,7 +65,7 @@ public struct FirstRunFlow {
 /// - `01-2`: Fiction / General preview card selection with equation typing + 1100ms wave draw
 /// - `01-3`: searchable, filterable vault picker with persisted favorites + folder import
 public struct FirstRunView: View {
-    private enum Step: Equatable {
+    enum Step: Equatable {
         case home
         case newManuscript
         case openVault
@@ -95,17 +95,46 @@ public struct FirstRunView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var palette: PaletteSettings
     @AppStorage(PurloryUserDefaultsKeys.appearance) private var appearance = ""
-    @State private var step: Step = .home
+    @Observable final class Navigation {
+        private(set) var step: Step = .home
+        private(set) var selectedMode: WritingMode = .fiction
+        var hoverMode: WritingMode?
+
+        func show(_ next: Step) {
+            hoverMode = nil
+            if next == .newManuscript { selectedMode = .fiction }
+            step = next
+        }
+
+        func select(_ mode: WritingMode) {
+            selectedMode = mode
+        }
+    }
+
+    @State private var navigation = Navigation()
+    private var step: Step {
+        navigation.step
+    }
+
+    private var selectedMode: WritingMode {
+        navigation.selectedMode
+    }
+
+    private var hoverMode: WritingMode? {
+        navigation.hoverMode
+    }
+
+    init(flow: FirstRunFlow, favoritesDefaults: UserDefaults, navigation: Navigation) {
+        self.init(flow: flow, favoritesDefaults: favoritesDefaults)
+        _navigation = State(initialValue: navigation)
+    }
+
     @State private var operation: Operation?
     @State private var errorMessage: String?
 
-    // 01-2 state
-    @State private var selectedMode: WritingMode?
-    @State private var typedEquation = "진자의 고유 진동수 ω² = ω₀² − γ²"
-    @State private var waveProgress: CGFloat = 1
-    @State private var generalAnimationTask: Task<Void, Never>?
+    /// Vault list state
+    @State private var hoveredVault: WritingProjectID?
 
-    // 01-3 state
     @State private var vaultQuery = ""
     @State private var vaultFilter: VaultFilter = .all
     @State private var selectedVaultID: WritingProjectID?
@@ -138,6 +167,7 @@ public struct FirstRunView: View {
                 trafficLightLeadingInset: 20
             )
             .ignoresSafeArea()
+            InkRibbon(dark: theme.isDark).ignoresSafeArea()
 
             VStack(spacing: 0) {
                 topBar(theme: theme)
@@ -146,21 +176,16 @@ public struct FirstRunView: View {
                     switch step {
                     case .home:
                         homeStep(theme: theme)
-                            .transition(stepTransition)
+                            .transition(.identity)
                     case .newManuscript:
                         newManuscriptStep(theme: theme)
-                            .transition(stepTransition)
+                            .transition(.identity)
                     case .openVault:
                         openVaultStep(theme: theme)
-                            .transition(stepTransition)
+                            .transition(.identity)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .animation(
-                    reduceMotion ? nil : WorkspaceHTMLStyle.animation(WorkspaceHTMLStyle.surfaceInDuration),
-                    value: step
-                )
-
                 if let errorMessage {
                     Text(errorMessage)
                         .purloryUIFont(12)
@@ -173,14 +198,15 @@ public struct FirstRunView: View {
             .overlay(alignment: .leading) {
                 if step != .home {
                     edgeCircleButton(symbol: "chevron.left", label: "이전 화면", theme: theme) {
-                        navigate(to: .home)
+                        navigate(to: step == .openVault ? .newManuscript : .home)
                     }
                     .padding(.leading, 20)
                     .accessibilityIdentifier("purlory.first-run.back")
                 }
             }
             .overlay(alignment: .trailing) {
-                if step == .newManuscript, let mode = selectedMode {
+                if step == .newManuscript {
+                    let mode = selectedMode
                     edgeCircleButton(symbol: "chevron.right", label: "선택한 원고 시작", prominent: true, theme: theme) {
                         perform(mode == .fiction ? .fiction : .general) {
                             try await flow.createProject(mode: mode)
@@ -204,55 +230,40 @@ public struct FirstRunView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(theme.editorSurfaceC)
+        .ignoresSafeArea(.container, edges: .top)
         .tint(theme.blueC)
         .onChange(of: filteredVaultProjects.map(\.id)) { _, ids in
-            if let selectedVaultID, !ids.contains(selectedVaultID) { self.selectedVaultID = nil }
+            if selectedVaultID.map({ ids.contains($0) }) != true { selectedVaultID = ids.first }
         }
-        .onDisappear { generalAnimationTask?.cancel() }
-    }
-
-    private var stepTransition: AnyTransition {
-        reduceMotion ? .identity : .opacity.combined(with: .offset(y: 4))
     }
 
     private func navigate(to next: Step) {
         errorMessage = nil
-        if reduceMotion {
-            step = next
-        } else {
-            withAnimation(WorkspaceHTMLStyle.animation(WorkspaceHTMLStyle.surfaceInDuration)) {
-                step = next
-            }
+        hoveredVault = nil
+        if next == .openVault {
+            vaultQuery = ""
+            vaultFilter = .all
+            selectedVaultID = flow.recentProjects.first?.id
         }
+        navigation.show(next)
     }
 
     private func topBar(theme: PurloryTheme) -> some View {
         HStack {
             if step != .home {
                 Text(step == .newManuscript ? "새 원고 시작" : "보관함 열기")
+                    .padding(.leading, 54)
                     .font(PurloryFonts.monoUI(10.5, .medium))
                     .foregroundStyle(theme.mutedInkC)
             }
             Spacer()
-            Button {
-                appearance = colorScheme == .dark ? "light" : "dark"
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "circle.lefthalf.filled")
-                        .font(.system(size: 12))
-                    Text(colorScheme == .dark ? "밝게" : "어둡게")
-                        .purloryUIFont(12.5, .medium)
-                }
-                .foregroundStyle(theme.ink2C)
-                .padding(.horizontal, 14)
-                .frame(height: 34)
-                .background(theme.hoverC, in: Capsule())
+            InkThemeButton(theme: theme) {
+                appearance = theme.isDark ? "light" : "dark"
             }
-            .buttonStyle(WorkspacePillButtonStyle(theme: theme))
             .accessibilityIdentifier("purlory.first-run.theme-toggle")
         }
         .padding(.horizontal, 28)
-        .padding(.top, 22)
+        .padding(.top, 20)
     }
 
     // MARK: - 01 · 처음 열기와 이어쓰기
@@ -277,7 +288,8 @@ public struct FirstRunView: View {
                         .accessibilityHidden(true)
                 }
 
-                VStack(alignment: .leading, spacing: 8) {
+                .inkSettle(1)
+                VStack(alignment: .leading, spacing: 10) {
                     if let recent = flow.recentProjects.first {
                         Text("\(recent.title)  ·  \(recent.mode == .fiction ? "소설" : "일반 글쓰기")")
                             .purloryUIFont(12.5, .medium)
@@ -305,7 +317,8 @@ public struct FirstRunView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
-                Button {
+                .inkSettle(2)
+                InkAction(theme: theme) {
                     if let recent = flow.recentProjects.first {
                         perform(.openVaultProject(recent.id)) {
                             try await flow.openProject(id: recent.id)
@@ -316,22 +329,14 @@ public struct FirstRunView: View {
                         }
                     }
                 } label: {
-                    HStack(spacing: 16) {
-                        if operation == .fiction {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Text(flow.recentProjects.isEmpty ? "Fiction 시작" : "이어서 쓰기")
-                                .purloryUIFont(14, .semibold)
-                            Image(systemName: "arrow.right")
-                                .font(.system(size: 13, weight: .semibold))
-                        }
+                    if operation == .fiction {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Text(flow.recentProjects.isEmpty ? "Fiction 시작" : "이어서 쓰기")
+                            .purloryUIFont(14, .semibold)
                     }
-                    .foregroundStyle(theme.blueC.accessibleForegroundC)
-                    .padding(.horizontal, 24)
-                    .frame(height: 44)
-                    .background(theme.blueC, in: Capsule())
                 }
-                .buttonStyle(WorkspacePillButtonStyle(prominent: true, theme: theme))
+                .inkSettle(3)
                 .disabled(operation != nil)
                 .accessibilityIdentifier("purlory.first-run.fiction")
             }
@@ -394,15 +399,18 @@ public struct FirstRunView: View {
                 .accessibilityIdentifier("purlory.first-run.legacy-recovery")
             }
             .frame(width: 248, alignment: .leading)
+            .inkSettle(4)
         }
         .padding(.horizontal, 64)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    // MARK: - 01-2 · 새 원고 시작 (카드 선택 + 수식 타이핑 & 1100ms 감쇠 파형 애니메이션)
+    // MARK: - 01-2 · Writing mode and hover previews
 
     private func newManuscriptStep(theme: PurloryTheme) -> some View {
-        VStack(alignment: .leading, spacing: 30) {
+        let novel = hoverMode == .fiction
+        let general = hoverMode == .general
+        return VStack(alignment: .leading, spacing: 30) {
             HStack(alignment: .center, spacing: 8) {
                 Text("어떤 글로 시작할까요?")
                     .purlorySerifFont(34, .semibold)
@@ -415,6 +423,7 @@ public struct FirstRunView: View {
                     .accessibilityHidden(true)
             }
 
+            .inkSettle(1)
             HStack(alignment: .top, spacing: 24) {
                 modeCard(
                     mode: .fiction,
@@ -430,30 +439,46 @@ public struct FirstRunView: View {
                             Spacer()
                             Text("인물 노트 연동")
                                 .font(PurloryFonts.monoUI(9.5, .medium))
-                                .foregroundStyle(theme.ink2C)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(theme.editorSurfaceC, in: Capsule())
+                                .foregroundStyle(novel ? theme.selectedRowInkC : theme.ink2C)
+                                .padding(.horizontal, 9).padding(.vertical, 3)
+                                .background(novel ? theme.activeBgC : theme.editorSurfaceC, in: Capsule())
+                                .offset(y: novel && !reduceMotion ? -1 : 0)
+                                .shadow(color: theme.blueC.opacity(novel ? 0.18 : 0), radius: 4, y: 2)
+                                .inkHover(novel, duration: 0.22, reduced: reduceMotion)
                         }
                         Text("새벽 다섯 시의 승강장은 아직 어둠을 덜어내지 못한 채였다. 젖은 철길 위로 첫차의 전조등이 길게 번졌다.")
                             .purlorySerifFont(13.5)
                             .lineSpacing(7)
                             .foregroundStyle(theme.ink2C)
                         HStack {
-                            Rectangle().fill(theme.sepStrongC).frame(height: 1)
+                            Rectangle().fill(novel ? theme.blueC.opacity(0.48) : theme.sepStrongC).frame(height: 1)
                             Text("장면 구분 · 05. 돌아오지 않는 편지.md")
                                 .font(PurloryFonts.monoUI(9.5))
-                                .foregroundStyle(theme.mutedInkC)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
+                                .foregroundStyle(novel ? theme.selectedRowInkC : theme.mutedInkC)
+                                .padding(.horizontal, 9).padding(.vertical, 3)
                                 .background(theme.editorSurfaceC, in: Capsule())
+                                .overlay(Capsule().strokeBorder(theme.blueC.opacity(novel ? 0.34 : 0), lineWidth: 1))
+                                .scaleEffect(novel && !reduceMotion ? 1.02 : 1).fixedSize()
+                            Rectangle().fill(novel ? theme.blueC.opacity(0.48) : theme.sepStrongC).frame(height: 1)
+                        }.inkHover(novel, duration: 0.24, reduced: reduceMotion)
+                        HStack(alignment: .top, spacing: 0) {
+                            Text("서윤").purlorySerifFont(13.5)
+                                .foregroundStyle(novel ? theme.selectedRowInkC : theme.inkC)
+                                .padding(.horizontal, 2)
+                                .background(
+                                    theme.blueC.opacity(novel ? 0.14 : 0),
+                                    in: RoundedRectangle(cornerRadius: 4)
+                                )
+                                .overlay(alignment: .bottom) {
+                                    Rectangle().fill(theme.blueC).frame(height: 1.5).opacity(novel ? 1 : 0)
+                                }
                                 .fixedSize()
-                            Rectangle().fill(theme.sepStrongC).frame(height: 1)
-                        }
-                        Text("서윤은 코트 안주머니에 봉투를 넣은 채 역 앞 헌책방 쪽으로 발걸음을 옮겼다.")
-                            .purlorySerifFont(13.5)
-                            .lineSpacing(7)
-                            .foregroundStyle(theme.inkC)
+                            Text("은 코트 안주머니에 봉투를 넣은 채 역 앞 헌책방 쪽으로 발걸음을 옮겼다.")
+                                .purlorySerifFont(13.5).lineSpacing(7).foregroundStyle(theme.inkC)
+                            RoundedRectangle(cornerRadius: 1).fill(theme.blueC).frame(width: 2, height: 14)
+                                .stitchCaretBlink().opacity(novel ? 1 : 0)
+                                .inkHover(novel, duration: 0.18, reduced: reduceMotion)
+                        }.inkHover(novel, duration: 0.22, reduced: reduceMotion)
                     }
                 }
 
@@ -469,45 +494,39 @@ public struct FirstRunView: View {
                                 .font(PurloryFonts.monoUI(10))
                                 .foregroundStyle(theme.mutedInkC)
                             Spacer()
-                            Text("$$ LaTeX $$")
-                                .font(PurloryFonts.monoUI(9.5, .medium))
-                                .foregroundStyle(theme.mutedInkC)
+                            Text("$$ LaTeX $$").font(PurloryFonts.monoUI(9.5, .medium))
+                                .foregroundStyle(general ? theme.selectedRowInkC : theme.mutedInkC)
+                                .padding(.horizontal, 7).padding(.vertical, 2)
+                                .background(general ? theme.activeBgC : .clear, in: Capsule())
                         }
                         Text("공기 저항이 작은 진자의 움직임은 시간에 따라 진폭이 서서히 줄어드는 감쇠 곡선을 그린다.")
-                            .purlorySerifFont(13.5)
-                            .lineSpacing(7)
-                            .foregroundStyle(theme.ink2C)
-                        Text(typedEquation)
-                            .purlorySerifFont(13, .medium)
-                            .foregroundStyle(theme.inkC)
-                            .frame(height: 22, alignment: .leading)
+                            .purlorySerifFont(13.5).lineSpacing(7).foregroundStyle(theme.ink2C)
+                        Text("진자의 고유 진동수 ω² = ω₀² − γ²")
+                            .purlorySerifFont(13.5, .semibold)
+                            .foregroundStyle(general ? theme.selectedRowInkC : theme.inkC)
+                            .offset(x: general && !reduceMotion ? 2 : 0)
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(theme.editorSurfaceC)
-                            .frame(height: 76)
-                            .overlay(
-                                DampedWaveShape()
-                                    .trim(from: 0, to: waveProgress)
-                                    .stroke(
-                                        theme.inkC,
-                                        style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round)
-                                    )
-                                    .padding(.horizontal, 18)
-                                    .padding(.vertical, 12)
-                            )
+                            .fill(theme.editorSurfaceC).frame(height: 76)
+                            .overlay {
+                                DampedGraph(hover: general, theme: theme)
+                                RoundedRectangle(cornerRadius: 10).strokeBorder(
+                                    theme.blueC.opacity(general ? 0.28 : 0),
+                                    lineWidth: 1
+                                )
+                            }
+                            .shadow(color: theme.blueC.opacity(general ? 0.10 : 0), radius: 7, y: 4)
                         Text("그림 1. 감쇠 조화 진동자의 시간에 따른 변위")
                             .font(PurloryFonts.monoUI(9.5))
                             .foregroundStyle(theme.mutedInkC)
                             .frame(maxWidth: .infinity, alignment: .center)
                     }
                 }
-                .onHover { hovering in
-                    if hovering { playGeneralWritingAnimation() }
-                }
-            }
+                .inkHover(general, duration: 0.22, reduced: reduceMotion)
+            }.inkSettle(2)
         }
-        .padding(.horizontal, 88)
-        .padding(.bottom, 20)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.horizontal, 96)
+        .padding(.bottom, 28)
+        .frame(maxWidth: 1120, maxHeight: .infinity)
     }
 
     private func modeCard<Preview: View>(
@@ -518,6 +537,7 @@ public struct FirstRunView: View {
         @ViewBuilder preview: () -> Preview
     ) -> some View {
         let selected = selectedMode == mode
+        let hovered = hoverMode == mode
         return VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 8) {
                 Image(systemName: symbol)
@@ -533,58 +553,40 @@ public struct FirstRunView: View {
                         .foregroundStyle(theme.blueC)
                 }
             }
-            preview()
-                .padding(18)
-                .frame(maxWidth: .infinity, minHeight: 244, alignment: .topLeading)
-                .background(
-                    RoundedRectangle(cornerRadius: PurloryRadius.paper, style: .continuous)
-                        .fill(selected ? theme.activeBgC.opacity(theme.isDark ? 0.45 : 0.65) : theme.activeToolSurfaceC)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: PurloryRadius.paper, style: .continuous)
-                                .strokeBorder(selected ? theme.blueC : theme.paperRimC, lineWidth: selected ? 1.5 : 1)
+            preview().padding(20)
+                .frame(maxWidth: .infinity, minHeight: 262, alignment: .topLeading)
+                .background {
+                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .fill(theme.editorSurfaceC.opacity(selected ? 1 : 0.78))
+                        .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous)
+                            .fill(theme.activeBgC.opacity(selected ? 0.68 : 0)))
+                        .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous)
+                            .strokeBorder(
+                                selected ? theme.blueC : (hovered ? theme.blueC.opacity(0.42) : theme.paperRimC),
+                                lineWidth: selected ? 1.5 : 1
+                            ))
+                        .shadow(
+                            color: .black.opacity(hovered || selected ? (theme.isDark ? 0.18 : 0.06) : 0),
+                            radius: 12,
+                            y: 6
                         )
-                )
+                }
+                .overlay(alignment: .topTrailing) {
+                    InkDots(color: theme.blueC).frame(width: 9, height: 9).padding(16)
+                        .opacity(hovered || selected ? 0.55 : 0)
+                }
         }
+        .offset(y: hovered && !reduceMotion ? -3 : 0)
+        .inkHover(hovered, duration: 0.18, reduced: reduceMotion)
+        .inkHover(selected, duration: 0.18, reduced: reduceMotion)
         .contentShape(Rectangle())
-        .onTapGesture(count: 2) {
-            selectedMode = mode
-            perform(mode == .fiction ? .fiction : .general) {
-                try await flow.createProject(mode: mode)
-            }
-        }
-        .onTapGesture {
-            withAnimation(reduceMotion ? nil : WorkspaceHTMLStyle.animation(0.22)) {
-                selectedMode = selected ? nil : mode
-            }
-            if mode == .general { playGeneralWritingAnimation() }
-        }
+        .onHover { if $0 { navigation.hoverMode = mode } else if hovered { navigation.hoverMode = nil } }
+        .onTapGesture { navigation.select(mode) }
+        .accessibilityAction { navigation.select(mode) }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
         .accessibilityIdentifier("purlory.first-run.mode.\(mode == .fiction ? "fiction" : "general")")
         .accessibilityValue(selected ? "선택됨" : "")
-    }
-
-    private func playGeneralWritingAnimation() {
-        generalAnimationTask?.cancel()
-        let fullLine = "진자의 고유 진동수 ω² = ω₀² − γ²"
-        guard !reduceMotion else {
-            typedEquation = fullLine
-            waveProgress = 1
-            return
-        }
-        typedEquation = ""
-        waveProgress = 0
-        generalAnimationTask = Task { @MainActor in
-            for idx in 1 ... fullLine.count {
-                guard !Task.isCancelled else { return }
-                typedEquation = String(fullLine.prefix(idx))
-                try? await Task.sleep(for: .milliseconds(36))
-            }
-            guard !Task.isCancelled else { return }
-            withAnimation(.timingCurve(0.22, 1, 0.36, 1, duration: 1.1)) {
-                waveProgress = 1
-            }
-        }
     }
 
     // MARK: - 01-3 · 보관함 열기 (검색 · 필터 · 즐겨찾기)
@@ -599,7 +601,8 @@ public struct FirstRunView: View {
             case .fiction: item.mode == .fiction
             case .general: item.mode == .general
             }
-            let matchesQuery = query.isEmpty || item.title.lowercased().contains(query)
+            let row = item.title + (item.mode == .fiction ? " 소설 프로젝트" : " 일반 글쓰기")
+            let matchesQuery = query.isEmpty || row.lowercased().contains(query)
             return matchesFilter && matchesQuery
         }
     }
@@ -652,30 +655,33 @@ public struct FirstRunView: View {
                 .background(theme.activeToolSurfaceC, in: Capsule())
             }
 
-            if filteredVaultProjects.isEmpty {
-                VStack(spacing: 12) {
-                    Image(systemName: "folder")
-                        .font(.system(size: 26, weight: .light))
-                        .foregroundStyle(theme.mutedInkC)
-                    Text(flow.recentProjects.isEmpty ? "최근 연 보관함이 아직 없습니다." : "조건에 맞는 보관함이 없습니다.")
-                        .purloryUIFont(13.5, .medium)
-                        .foregroundStyle(theme.ink2C)
-                    Text("다른 폴더에서 기존 원고를 선택하거나 새 원고를 시작할 수 있습니다.")
-                        .purloryUIFont(12)
-                        .foregroundStyle(theme.mutedInkC)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                ScrollView {
-                    LazyVStack(spacing: 8) {
-                        ForEach(filteredVaultProjects) { project in
-                            vaultRow(project, theme: theme)
-                        }
+            .inkSettle(1)
+            Group {
+                if filteredVaultProjects.isEmpty {
+                    VStack(spacing: 12) {
+                        Image(systemName: "folder")
+                            .font(.system(size: 26, weight: .light))
+                            .foregroundStyle(theme.mutedInkC)
+                        Text(flow.recentProjects.isEmpty ? "최근 연 보관함이 아직 없습니다." : "조건에 맞는 보관함이 없습니다.")
+                            .purloryUIFont(13.5, .medium)
+                            .foregroundStyle(theme.ink2C)
+                        Text("다른 폴더에서 기존 원고를 선택하거나 새 원고를 시작할 수 있습니다.")
+                            .purloryUIFont(12)
+                            .foregroundStyle(theme.mutedInkC)
                     }
-                    .padding(.vertical, 4)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ScrollView {
+                        LazyVStack(spacing: 8) {
+                            ForEach(filteredVaultProjects) { project in
+                                vaultRow(project, theme: theme)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
                 }
-            }
 
+            }.inkSettle(2)
             HStack {
                 Button {
                     flow.presentImport()
@@ -700,15 +706,19 @@ public struct FirstRunView: View {
                     .font(PurloryFonts.monoUI(10.5))
                     .foregroundStyle(theme.mutedInkC)
             }
+            .inkSettle(3)
         }
-        .padding(.horizontal, 88)
-        .padding(.vertical, 24)
+        .padding(.horizontal, 96)
+        .padding(.vertical, 28)
+        .frame(maxWidth: 1040)
+        .onAppear { if selectedVaultID == nil { selectedVaultID = filteredVaultProjects.first?.id } }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func vaultRow(_ project: RecentProjectSummary, theme: PurloryTheme) -> some View {
         let key = project.id.rawValue.uuidString
         let isFav = favoriteVaultIDs.contains(key)
+        let hovered = hoveredVault == project.id
         let isSelected = selectedVaultID == project.id
         return HStack(spacing: 14) {
             Image(systemName: project.mode == .fiction ? "book" : "doc.text")
@@ -747,12 +757,25 @@ public struct FirstRunView: View {
         .frame(height: 58)
         .background(
             RoundedRectangle(cornerRadius: PurloryRadius.paper, style: .continuous)
-                .fill(isSelected ? theme.activeBgC : theme.activeToolSurfaceC)
+                .fill(theme.editorSurfaceC.opacity(hovered || isSelected ? 1 : 0.78))
+                .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .fill(theme.activeBgC.opacity(isSelected ? 0.82 : (hovered ? 0.36 : 0))))
                 .overlay(
                     RoundedRectangle(cornerRadius: PurloryRadius.paper, style: .continuous)
-                        .strokeBorder(isSelected ? theme.blueC : theme.paperRimC, lineWidth: 1)
+                        .strokeBorder(
+                            isSelected ? theme.blueC : (hovered ? theme.blueC.opacity(0.32) : theme.paperRimC),
+                            lineWidth: 1
+                        )
                 )
         )
+        .inkHover(hovered, duration: 0.14, reduced: reduceMotion)
+        .overlay(alignment: .trailing) {
+            InkDots(color: theme.blueC).frame(width: 6, height: 6).padding(.trailing, 52)
+                .opacity(hovered ? 0.7 : 0).inkHover(hovered, duration: 0.16, reduced: reduceMotion)
+                .offset(x: hovered || reduceMotion ? 0 : -4).inkHover(hovered, duration: 0.18, reduced: reduceMotion)
+        }
+        .offset(x: hovered && !reduceMotion ? 2 : 0).inkHover(hovered, duration: 0.16, reduced: reduceMotion)
+        .onHover { if $0 { hoveredVault = project.id } else if hovered { hoveredVault = nil } }
         .contentShape(Rectangle())
         .onTapGesture(count: 2) {
             selectedVaultID = project.id
@@ -762,7 +785,7 @@ public struct FirstRunView: View {
         }
         .onTapGesture {
             withAnimation(reduceMotion ? nil : WorkspaceHTMLStyle.animation(WorkspaceHTMLStyle.quickDuration)) {
-                selectedVaultID = isSelected ? nil : project.id
+                selectedVaultID = project.id
             }
         }
         .accessibilityElement(children: .contain)
@@ -776,16 +799,9 @@ public struct FirstRunView: View {
         theme: PurloryTheme,
         action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(prominent ? theme.blueC.accessibleForegroundC : theme.inkC)
-                .frame(width: 44, height: 44)
-                .background(prominent ? theme.blueC : theme.activeToolSurfaceC, in: Circle())
-                .overlay(Circle().strokeBorder(prominent ? .clear : theme.paperRimC, lineWidth: 1))
-                .shadow(color: .black.opacity(theme.isDark ? 0.25 : 0.08), radius: 8, y: 2)
+        InkAction(theme: theme, prominent: prominent, arrow: false, action: action) {
+            Image(systemName: symbol).font(.system(size: 15, weight: .semibold))
         }
-        .buttonStyle(WorkspacePillButtonStyle(prominent: prominent, theme: theme))
         .accessibilityLabel(label)
     }
 
@@ -807,21 +823,141 @@ public struct FirstRunView: View {
     }
 }
 
-/// Damped harmonic wave curve drawn smoothly over 1100ms in Stitch `01-2`.
+/// The SVG uses a 420 x 76 viewBox and 90 equal horizontal steps.
 private struct DampedWaveShape: Shape {
+    static let heights: [CGFloat] = [
+        38.0,
+        29.5,
+        22.3,
+        16.9,
+        13.7,
+        13.1,
+        14.8,
+        18.8,
+        24.3,
+        31.0,
+        38.0,
+        44.7,
+        50.4,
+        54.7,
+        57.2,
+        57.7,
+        56.3,
+        53.2,
+        48.8,
+        43.6,
+        38.0,
+        32.7,
+        28.1,
+        24.8,
+        22.8,
+        22.4,
+        23.5,
+        25.9,
+        29.4,
+        33.6,
+        38.0,
+        42.2,
+        45.8,
+        48.5,
+        50.0,
+        50.4,
+        49.5,
+        47.6,
+        44.8,
+        41.5,
+        38.0,
+        34.7,
+        31.8,
+        29.7,
+        28.5,
+        28.2,
+        28.9,
+        30.4,
+        32.6,
+        35.2,
+        38.0,
+        40.6,
+        42.9,
+        44.6,
+        45.6,
+        45.8,
+        45.2,
+        44.0,
+        42.3,
+        40.2,
+        38.0,
+        35.9,
+        34.1,
+        32.8,
+        32.0,
+        31.9,
+        32.3,
+        33.3,
+        34.6,
+        36.3,
+        38.0,
+        39.7,
+        41.1,
+        42.1,
+        42.7,
+        42.9,
+        42.5,
+        41.8,
+        40.7,
+        39.4,
+        38.0,
+        36.7,
+        35.6,
+        34.7,
+        34.2,
+        34.1,
+        34.4,
+        35.0,
+        35.9,
+        36.9,
+        38.0
+    ]
     func path(in rect: CGRect) -> Path {
         var path = Path()
-        let steps = 140
-        let midY = rect.midY
-        let maxAmp = rect.height * 0.44
-        for i in 0 ... steps {
-            let t = Double(i) / Double(steps)
-            let x = rect.minX + rect.width * CGFloat(t)
-            let y = midY - maxAmp * CGFloat(exp(-2.1 * t) * sin(2 * Double.pi * 4.5 * t))
-            if i == 0 { path.move(to: CGPoint(x: x, y: y)) }
-            else { path.addLine(to: CGPoint(x: x, y: y)) }
+        for (i, h) in Self.heights.enumerated() {
+            let point = CGPoint(
+                x: rect.minX + rect.width * (12 + 4.4 * CGFloat(i)) / 420,
+                y: rect.minY + rect.height * h / 76
+            )
+            if i == 0 { path.move(to: point) } else { path.addLine(to: point) }
         }
         return path
+    }
+}
+
+private struct DampedGraph: View {
+    let hover: Bool
+    let theme: PurloryTheme
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var dash: CGFloat = 0
+    var body: some View {
+        GeometryReader { geo in
+            let scale = min(geo.size.width / 420, geo.size.height / 76)
+            DampedWaveShape().stroke(hover ? theme.blueC : theme.inkC,
+                                     style: StrokeStyle(
+                                         lineWidth: 1.65 * scale,
+                                         lineCap: .round,
+                                         dash: [520 * scale],
+                                         dashPhase: dash * scale
+                                     ))
+                                     .aspectRatio(420.0 / 76, contentMode: .fit)
+                                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }.padding(.horizontal, 12).padding(.vertical, 6)
+            .task(id: hover && !reduced) {
+                var reset = Transaction()
+                reset.disablesAnimations = true
+                withTransaction(reset) { dash = hover && !reduced ? 520 : 0 }
+                guard hover, !reduced else { return }
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+                withAnimation(WorkspaceHTMLStyle.animation(1.1)) { dash = 0 }
+            }
     }
 }
 
@@ -833,6 +969,7 @@ private struct FirstRunQuietRowButton: View {
     let theme: PurloryTheme
     let action: () -> Void
     @State private var hovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduced
 
     var body: some View {
         Button(action: action) {
@@ -852,11 +989,18 @@ private struct FirstRunQuietRowButton: View {
             }
             .padding(.horizontal, 16)
             .frame(height: 42)
-            .background(hovered ? theme.hoverC.opacity(0.85) : .clear, in: Capsule())
+            .background(hovered ? theme.editorSurfaceC.opacity(0.74) : .clear, in: Capsule())
+            .overlay(Capsule().strokeBorder(theme.blueC.opacity(hovered ? 0.20 : 0), lineWidth: 1))
+            .inkHover(hovered, duration: 0.14, reduced: reduced)
+            .overlay(alignment: .trailing) {
+                InkDots(color: theme.blueC).frame(width: 6, height: 6).padding(.trailing, 14)
+                    .opacity(hovered ? 0.85 : 0).inkHover(hovered, duration: 0.16, reduced: reduced)
+                    .offset(x: hovered || reduced ? 0 : -4).inkHover(hovered, duration: 0.18, reduced: reduced)
+            }
+            .offset(x: hovered && !reduced ? 2 : 0).inkHover(hovered, duration: 0.16, reduced: reduced)
             .contentShape(Capsule())
         }
         .buttonStyle(WorkspacePillButtonStyle(theme: theme))
         .onHover { hovered = $0 }
-        .animation(WorkspaceHTMLStyle.animation(WorkspaceHTMLStyle.quickDuration), value: hovered)
     }
 }

@@ -111,7 +111,7 @@ enum CommandCatalog {
     }
 
     static let find = (Shortcut.find.label, "현재 문서부터 프로젝트까지 검색")
-    static let ghost = [("Tab", "전체 수락"), ("→", "한 단어"), ("Esc", "닫기")]
+    static let ghost = [("Tab", "전체 수락"), ("→", "한 어절 수락"), ("Esc", "제안 닫기")]
     static let groups: [(Category, String, [(String, String)])] = [
         (.document, "문서 명령", [
             (Shortcut.newDocument.label, "새 문서 만들기"), (Shortcut.openBeside.label, "나란히 열기"), (

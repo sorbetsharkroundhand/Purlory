@@ -445,6 +445,19 @@ extension BlockTextView {
         needsDisplay = true
     }
 
+    func refreshGhostSpacing() {
+        guard let manager = layoutManager, manager.delegate === self, let storage = textStorage else { return }
+        let old = overlayState.ghostAnchor
+        let caret = selectedRange()
+        overlayState.ghostAnchor = ghostText?.isEmpty == false && !hasMarkedText() && caret.length == 0 && caret
+            .location < storage.length ? caret.location : nil
+        overlayState.ghostReserve = 0
+        overlayState.lastDrawnOverlaySyncKey = nil
+        for anchor in Set([old, overlayState.ghostAnchor].compactMap { $0 }) where anchor < storage.length {
+            manager.invalidateLayout(forCharacterRange: .init(location: anchor, length: 1), actualCharacterRange: nil)
+        }
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         let recorder = inputTraceRecorder
         let traceToken = recorder?.drawBegan(dirtyRect)
@@ -477,6 +490,7 @@ extension BlockTextView {
             NSRect(x: inset, y: y - 1, width: bounds.width - inset * 2, height: 2).fill()
         }
 
+        ghostAcceptHint = nil
         guard let ghost = ghostText, !ghost.isEmpty,
               !hasMarkedText(),
               selectedRange().length == 0
@@ -505,11 +519,13 @@ extension BlockTextView {
         let containerWidth = textContainer?.size.width ?? bounds.width
         // 커서 오른쪽 남은 폭 — 줄 끝·좁은 창에서 클리핑되지 않게 (#24).
         let inlineAvailable = containerWidth - caretRect.maxX + textContainerOrigin.x
-        if Self.ghostFitsInline(
-            textWidth: attributed.size().width, availableWidth: inlineAvailable
-        ) {
+        if (overlayState.ghostAnchor == nil || overlayState.ghostReserve == 48),
+           !ghost.contains(where: \.isNewline), Self.ghostFitsInline(
+               textWidth: attributed.size().width,
+               availableWidth: inlineAvailable
+           ) {
             attributed.draw(at: NSPoint(x: caretRect.maxX, y: y))
-            drawGhostHints(below: max(caretRect.maxY, y + attributed.size().height))
+            drawGhostHints(below: max(lineGeometry?.fragment.maxY ?? caretRect.maxY, y + attributed.size().height))
             return
         }
         // 줄바꿈 — 다음 줄 시작(컨테이너 좌측)에서 최대 3줄로 감싸 그린다.
@@ -541,34 +557,39 @@ extension BlockTextView {
     }
 
     private func drawGhostHints(below bottom: CGFloat) {
-        let attributes: [NSAttributedString.Key: Any] = [.font: PurloryFonts.ui(11), .foregroundColor: palette.ink2]
-        let labels = CommandCatalog.ghost.flatMap { [$0.0, $0.1, "·"] }.dropLast()
-        let spans = labels.enumerated().map { index, label in
-            let text = NSAttributedString(string: label, attributes: attributes)
-            let isKey = index.isMultiple(of: 3)
-            return (text, isKey, ceil(text.size().width) + (isKey ? 12 : 0))
-        }
-        let width = spans.reduce(14) { $0 + $1.2 + 10 }
         let area = visibleRect.insetBy(dx: 4, dy: 4)
-        guard width <= area.width else { return }
-        let frame = NSRect(x: max(area.minX, min(textContainerOrigin.x, area.maxX - width)),
-                           y: bottom + 12, width: width, height: 30)
-        guard area.contains(frame) else { return }
-        func box(_ rect: NSRect, radius: CGFloat, fill: NSColor) {
-            let path = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
-            fill.setFill()
+        var x = max(area.minX, textContainerOrigin.x)
+        for (index, hint) in CommandCatalog.ghost.enumerated() {
+            let color = index == 0 ? palette.selectedRowInk : palette.ink2
+            let key = NSAttributedString(
+                string: hint.0,
+                attributes: [.font: PurloryFonts.mono(10.5, weight: .medium), .foregroundColor: color]
+            )
+            let title = NSAttributedString(
+                string: hint.1,
+                attributes: [.font: PurloryFonts.ui(10.5), .foregroundColor: color]
+            )
+            let frame = NSRect(
+                x: x,
+                y: bottom + 12,
+                width: ceil(key.size().width + title.size().width) + 24,
+                height: 24
+            )
+            guard area.contains(frame) else { return }
+            let path = NSBezierPath(roundedRect: frame, xRadius: 12, yRadius: 12)
+            (index == 0 ? palette.activeBg : palette.hover).setFill()
             path.fill()
-            NSColor.separatorColor.setStroke()
-            path.stroke()
+            key.draw(at: NSPoint(x: x + 9, y: frame.midY - key.size().height / 2))
+            title.draw(at: NSPoint(x: frame.maxX - title.size().width - 9, y: frame.midY - title.size().height / 2))
+            if index == 0 { ghostAcceptHint = (frame, selectedRange()) }
+            x = frame.maxX + 8
         }
-        box(frame, radius: 8, fill: palette.hover)
-        var x = frame.minX + 12
-        for (text, key, size) in spans {
-            if key {
-                box(NSRect(x: x, y: frame.minY + 6, width: size, height: 18), radius: 4, fill: palette.editorSurface)
-            }
-            text.draw(at: NSPoint(x: x + (key ? 6 : 0), y: frame.midY - text.size().height / 2))
-            x += size + 10
+        let note = NSAttributedString(string: "로컬 MLX · 커서 이전 문맥만 사용", attributes: [
+            .font: PurloryFonts.mono(10, weight: .regular), .foregroundColor: palette.ink2.withAlphaComponent(0.8)
+        ])
+        let end = min(area.maxX, textContainerOrigin.x + (textContainer?.size.width ?? 0))
+        if end - note.size().width >= x {
+            note.draw(at: NSPoint(x: end - note.size().width, y: bottom + 24 - note.size().height / 2))
         }
     }
 
@@ -881,6 +902,9 @@ extension BlockTextView {
            ns.lineRange(for: NSRange(location: caret, length: 0)).location < caret {
             glyphIndex = layoutManager.glyphIndexForCharacter(at: caret - 1)
             fragment = layoutManager.lineFragmentRect(forGlyphAt: glyphIndex, effectiveRange: &glyphRange)
+        }
+        if overlayState.ghostAnchor == caret, fragment.height > overlayState.ghostReserve {
+            fragment.size.height -= overlayState.ghostReserve
         }
         guard fragment.height > 0 else { return nil }
         let lineChars = layoutManager.characterRange(forGlyphRange: glyphRange, actualGlyphRange: nil)

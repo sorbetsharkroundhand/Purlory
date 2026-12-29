@@ -3,6 +3,25 @@ import PurloryDocumentEngine
 import PurloryFoundation
 import SwiftUI
 
+enum ImportFormat: String, CaseIterable {
+    case vault = "Vault v2 평문 폴더"
+    case text = "Markdown (.md) / TXT"
+    case epub = "EPUB 전자책"
+    case legacy = "이전 Purlory 보관함 (사본 이관)"
+    case library = "Purlory 프로젝트"
+
+    var available: Bool {
+        self != .epub
+    }
+
+    func accepts(_ kind: ImportPreview.Kind) -> Bool {
+        switch (self, kind) {
+        case (.vault, .vault), (.text, .manuscript), (.legacy, .legacy), (.library, .project): true
+        default: false
+        }
+    }
+}
+
 /// The file picker and drop target enter the same inspection path. Nothing is published
 /// while previewing, changing the selection or dismissing this sheet.
 struct ImportPreviewSheet: View {
@@ -22,7 +41,8 @@ struct ImportPreviewSheet: View {
     @State private var committing = false
     @State private var errorMessage: String?
     @State private var targeted = false
-    @State private var typed = ""
+    @State private var hovered = false
+    @State private var format: ImportFormat = .vault
 
     private var isDark: Bool {
         dark ?? (scheme == .dark)
@@ -47,159 +67,180 @@ struct ImportPreviewSheet: View {
 
     var body: some View {
         ZStack {
-            theme.workspaceSurfaceC.onTapGesture { if !committing { select(nil) } }
+            InkRibbon(dark: isDark).ignoresSafeArea()
+            Color.black.opacity(0.08).ignoresSafeArea()
             ScrollView {
-                VStack(alignment: .leading, spacing: 36) {
-                    Text("가져올 원고를 선택하세요").font(.custom("AppleMyungjo", size: 32))
-                    GeometryReader { frame in
-                        HStack(spacing: 32) {
-                            sources.frame(width: (frame.size.width - 32) * 5 / 12)
-                            preview
+                VStack(spacing: 0) {
+                    header
+                    Divider()
+                    VStack(alignment: .leading, spacing: 16) {
+                        dropZone
+                        formats
+                        report
+                        if let errorMessage {
+                            Text(errorMessage).foregroundStyle(theme.dangerC).textSelection(.enabled)
                         }
-                    }
-                    .frame(height: 400)
-                    .disabled(operation != nil)
-                    if let errorMessage {
-                        Text(errorMessage).foregroundStyle(theme.dangerC).textSelection(.enabled)
-                    }
+                    }.padding(.horizontal, 24).padding(.vertical, 20)
+                    Divider()
+                    footer
                 }
-                .padding(.vertical, 64).padding(.horizontal, 92)
-            }
-            .overlay(alignment: .topTrailing) {
-                Button(isDark ? "Pearl" : "Obsidian", systemImage: isDark ? "sun.max" : "moon") { dark = !isDark }
-                    .font(.system(size: 11)).padding(.horizontal, 12).padding(.vertical, 6)
-                    .background(theme.cardSurfaceC, in: Capsule())
-                    .padding(.top, 16).padding(.trailing, 24)
-            }
-            HStack {
-                if selected == nil {
-                    edge(next: false) { cancel() }
-                }
+                .frame(maxWidth: 740)
+                .background(
+                    theme.editorSurfaceC.opacity(0.84),
+                    in: RoundedRectangle(cornerRadius: 26, style: .continuous)
+                )
+                .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).strokeBorder(
+                    theme.paperRimC,
+                    lineWidth: 1
+                ))
+                .shadow(color: .black.opacity(isDark ? 0.30 : 0.09), radius: 24, y: 10)
+                .inkSettle(1)
+                .frame(maxWidth: .infinity).padding(.horizontal, 24).padding(.vertical, 64)
+            }.defaultScrollAnchor(.center)
+            VStack {
+                HStack {
+                    Text("원고 가져오기").font(PurloryFonts.monoUI(10.5)).foregroundStyle(theme.mutedInkC)
+                    Spacer()
+                    InkThemeButton(theme: theme) { dark = !isDark }
+                }.padding(.horizontal, 28).padding(.top, 20)
                 Spacer()
-                if let selected {
-                    edge(next: true) { confirm(selected) }.disabled(operation != nil)
-                }
             }
-            .padding(.horizontal, 24)
-            if operation != nil { ProgressView().controlSize(.small) }
         }
-        .buttonStyle(.plain)
-        .foregroundStyle(theme.inkC)
+        .buttonStyle(.plain).purloryUIFont(12).foregroundStyle(theme.inkC)
         .environment(\.colorScheme, isDark ? .dark : .light)
         .onExitCommand { cancel() }
         .onDisappear { operation?.cancel() }
-        .task(id: selected?.url) {
-            typed = ""
-            guard let selected else { return }
-            if reduceMotion { typed = selected.excerpt
-                return
-            }
-            var rest = selected.excerpt[...]
-            while !rest.isEmpty {
-                do { try await Task.sleep(for: .milliseconds(24)) } catch { return }
-                typed.append(contentsOf: rest.prefix(2))
-                rest = rest.dropFirst(2)
-            }
-        }
     }
 
-    private func edge(next: Bool, action: @escaping () -> Void) -> some View {
+    private var header: some View {
+        HStack(alignment: .top) {
+            VStack(alignment: .leading, spacing: 5) {
+                Text("SAFE IMPORT & COPY MIGRATION").font(PurloryFonts.monoUI(10.5)).foregroundStyle(theme.mutedInkC)
+                Text("기존 원고 가져오기 · 무손실 검증").purloryUIFont(17, .semibold)
+                Text(direct ? "직접 연결하면 이후 편집 내용은 원본 보관함에 저장됩니다." :
+                    "원본 폴더나 이전 entries.json을 덮어쓰지 않고 검증된 새 프로젝트 사본으로 활성화합니다.")
+                    .foregroundStyle(theme.ink2C).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer()
+            pill("닫기", action: cancel).disabled(committing)
+        }.padding(.horizontal, 24).padding(.top, 20).padding(.bottom, 16)
+    }
+
+    private func pill(_ title: String, active: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: next ? "chevron.right" : "chevron.left")
-                .font(.system(size: 22, weight: .light))
-                .frame(width: 56, height: 96)
-                .foregroundStyle(next ? theme.editorSurfaceC : theme.inkC)
-                .background(next ? theme.inkC : theme.cardSurfaceC, in: RoundedRectangle(cornerRadius: 16))
-        }
-        .accessibilityLabel(next ? "원고 불러오기" : "처음으로")
+            Text(title).purloryUIFont(12, active ? .semibold : .medium).padding(.horizontal, 13).frame(height: 34)
+                .foregroundStyle(active ? theme.selectedRowInkC : theme.ink2C)
+                .background(active ? theme.activeBgC : theme.hoverC, in: Capsule())
+        }.inkHover(active, duration: 0.14, reduced: reduceMotion)
     }
 
-    private var sources: some View {
-        VStack(spacing: 12) {
-            if !previews.isEmpty {
-                ScrollView {
-                    VStack(spacing: 10) {
+    private var dropZone: some View {
+        HStack(spacing: 14) {
+            Image(systemName: "folder.badge.gearshape").font(.system(size: 18))
+                .frame(width: 40, height: 40).foregroundStyle(theme.selectedRowInkC)
+                .background(theme.activeBgC, in: RoundedRectangle(cornerRadius: 12))
+            VStack(alignment: .leading, spacing: 5) {
+                if previews.count > 1 {
+                    Menu(selected?.url.lastPathComponent ?? "가져올 원고 선택") {
                         ForEach(previews, id: \.url) { item in
-                            Button { select(selected == item ? nil : item) } label: {
-                                HStack(spacing: 14) {
-                                    Text(item.kind == .manuscript ? item.url.pathExtension.uppercased() : "폴더")
-                                        .font(.caption).frame(width: 40, height: 40)
-                                        .background(theme.workspaceSurfaceC, in: RoundedRectangle(cornerRadius: 8))
-                                    Text(item.url.lastPathComponent).lineLimit(1).truncationMode(.middle)
-                                    Spacer()
-                                    if selected == item { Text("선택됨").font(.caption) }
-                                }
-                                .padding(16)
-                                .background(selected == item ? theme.selectedRowBgC : theme.cardSurfaceC,
-                                            in: RoundedRectangle(cornerRadius: 12))
-                            }
-                            .help(item.url.path)
+                            Button(item.url.lastPathComponent) { select(item) }
                         }
                     }
+                } else {
+                    Text(selected?.url.path ?? "여기에 원고 파일이나 보관함을 끌어다 놓으세요")
+                        .purloryUIFont(13, .semibold).lineLimit(1).truncationMode(.middle)
                 }
-                .frame(maxHeight: 164)
+                Text(selected?.excerpt ?? "Purlory · Vault v2 · Markdown · TXT")
+                    .foregroundStyle(theme.mutedInkC).lineLimit(2)
             }
-            VStack(spacing: 16) {
-                Image(systemName: "folder.badge.arrow.up").font(.system(size: 28))
-                Text(previews.isEmpty ? "여기에 원고 파일을 끌어다 놓으세요" : "다른 원고 파일을 더 끌어다 놓으세요")
-                    .font(.system(size: 14, weight: .medium))
-                Button(previews.isEmpty ? "내 컴퓨터에서 파일 고르기" : "파일 추가하기", systemImage: "doc.badge.plus") {
-                    inspect(ProjectImportPanel.chooseSources())
-                }
-                .font(.system(size: 12, weight: .medium))
-                .padding(.horizontal, 16).padding(.vertical, 8)
-                .background(theme.editorSurfaceC, in: RoundedRectangle(cornerRadius: 12))
-                Text("Purlory　·　Vault v2　·　.md　·　.txt").font(.system(size: 11))
-            }
-            .multilineTextAlignment(.center).padding(24)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(theme.cardSurfaceC, in: RoundedRectangle(cornerRadius: 16))
-            .overlay {
-                RoundedRectangle(cornerRadius: 16).stroke(targeted ? theme.blueC : theme.sepStrongC,
-                                                          style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
-            }
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: targeted)
+            Spacer()
+            pill(selected == nil ? "파일·폴더 선택…" : "다시 선택…") { inspect(ProjectImportPanel.chooseSources()) }
+        }.padding(.horizontal, 20).padding(.vertical, 18)
+            .background(targeted || hovered ? theme.activeBgC : theme.hoverC, in: RoundedRectangle(cornerRadius: 20))
+            .overlay(RoundedRectangle(cornerRadius: 20).stroke(theme.blueC.opacity(targeted || hovered ? 1 : 0.48),
+                                                               style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])))
+            .inkHover(targeted || hovered, duration: 0.16, reduced: reduceMotion)
+            .onHover { hovered = $0 }
             .dropDestination(for: URL.self) { urls, _ in
                 guard !urls.isEmpty, operation == nil else { return false }
                 inspect(urls)
                 return true
             } isTargeted: { targeted = $0 }
+            .disabled(operation != nil)
+    }
+
+    private var formats: some View {
+        HStack(spacing: 6) {
+            ForEach(
+                ImportFormat.allCases.filter { $0 != .library || previews.contains(where: { $0.kind == .project }) },
+                id: \.self
+            ) { item in
+                let active = format == item
+                Button {
+                    select(previews.last { item.accepts($0.kind) })
+                    format = item
+                } label: {
+                    Text((active ? "✓ " : "") + item.rawValue).purloryUIFont(10.5, .medium)
+                        .padding(.horizontal, 8).padding(.vertical, 2)
+                        .foregroundStyle(active ? theme.selectedRowInkC : theme.ink2C)
+                        .background(active ? theme.activeBgC : theme.chipC, in: Capsule())
+                }.disabled(!item.available || operation != nil)
+                    .help(item.available ? item.rawValue : "현재 EPUB은 내보내기만 지원합니다.")
+                    .inkHover(active, duration: 0.14, reduced: reduceMotion)
+            }
         }
     }
 
-    private var preview: some View {
-        VStack(alignment: .leading, spacing: selected == nil ? 24 : 14) {
-            if selected == nil { Text("가져오기 예시　 /　 Markdown").font(.caption) }
-            Text(selected?.title ?? "05. 돌아오지 않는 편지")
-                .font(.custom("AppleMyungjo", size: 26)).lineLimit(2)
-            Text(selected == nil ? "우체통 안쪽에는 붉은 소인이 찍힌 봉투 하나가 비스듬히 기대어 있었다." : typed)
-                .font(.custom("AppleMyungjo", size: 16)).lineSpacing(7)
-                .frame(minHeight: 72, alignment: .topLeading)
-            Divider()
-            if selected?.kind == .vault, runtime != nil {
-                Picker("보관함", selection: $direct) {
-                    Text("사본 가져오기").tag(false)
-                    Text("원본에 직접 연결").tag(true)
-                }.pickerStyle(.segmented)
-            } else if selected?.kind == .manuscript || selected?.kind == .legacy {
-                Picker("원고 종류", selection: $mode) {
-                    Text("소설").tag(WritingMode.fiction)
-                    Text("일반").tag(WritingMode.general)
-                }.pickerStyle(.segmented)
+    private var report: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                if operation != nil { ProgressView().controlSize(.small) }
+                else { Image(systemName: "checkmark.shield").foregroundStyle(theme.blueC) }
+                Text(committing ? "원본 재확인 및 프로젝트 검증 중" : "사전 무결성 및 보안 검사").fontWeight(.semibold)
             }
-            Text(direct ? "수정 내용이 원본 보관함에 저장됩니다." : "원본은 그대로 두고 사본을 확인합니다.")
-                .font(.caption)
+            status("원고 위치 및 심볼릭 링크 검사", selected == nil ? "선택 대기" : "미리보기 확인")
+            status("본문 형식 및 원본 변경 확인", selected == nil ? "선택 대기" : "가져올 때 재확인")
+            status("활성화 실패 시 이전 프로젝트 상태 보존", direct ? "직접 연결" : "사본으로 이관")
+        }.padding(.vertical, 14).padding(.horizontal, 16)
+            .background(theme.hoverC, in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private func status(_ label: String, _ value: String) -> some View {
+        HStack { Text("· " + label)
+            Spacer()
+            Text(value).font(PurloryFonts.monoUI(11)).foregroundStyle(theme.selectedRowInkC)
         }
-        .padding(28)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(theme.workspaceSurfaceC, in: RoundedRectangle(cornerRadius: 12))
-        .padding(28)
-        .background(theme.cardSurfaceC, in: RoundedRectangle(cornerRadius: 16))
+        .foregroundStyle(theme.ink2C)
+    }
+
+    private var footer: some View {
+        HStack(spacing: 8) {
+            Group {
+                if selected?.kind == .vault, runtime != nil {
+                    pill("사본 가져오기", active:!direct) { direct = false }
+                    pill("원본에 직접 연결", active: direct) { direct = true }
+                } else if selected?.kind == .vault || selected?.kind == .project {
+                    Text("기존 프로젝트의 글쓰기 모드 유지")
+                } else {
+                    pill("소설 프로젝트로 열기", active: mode == .fiction) { mode = .fiction }
+                    pill("일반 글쓰기로 열기", active: mode == .general) { mode = .general }
+                }
+            }.disabled(operation != nil)
+            Spacer()
+            pill("취소", action: cancel).disabled(committing)
+            InkAction(theme: theme, height: 36) {
+                if let selected { confirm(selected) }
+            } label: { Text(direct ? "원본에 직접 연결" : "검증된 사본으로 가져오기").purloryUIFont(12, .semibold) }
+                .accessibilityIdentifier("purlory.import.confirm")
+                .disabled(selected == nil || operation != nil)
+                .opacity(selected == nil ? 0.55 : 1)
+        }.padding(.horizontal, 24).padding(.top, 14).padding(.bottom, 18)
     }
 
     private func select(_ item: ImportPreview?) {
         direct = false
         selected = item
+        if let item, let match = ImportFormat.allCases.first(where: { $0.accepts(item.kind) }) { format = match }
     }
 
     private func inspect(_ urls: [URL]) {
@@ -222,7 +263,7 @@ struct ImportPreviewSheet: View {
     }
 
     private func confirm(_ item: ImportPreview) {
-        guard operation == nil, selected == item else { return }
+        guard operation == nil, selected == item, format.accepts(item.kind) else { return }
         committing = true
         operation = Task {
             defer { operation = nil

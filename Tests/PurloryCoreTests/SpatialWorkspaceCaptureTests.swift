@@ -121,6 +121,10 @@ import XCTest
             activeEditor.setSelectedRange((activeEditor.string as NSString).range(of: "한도경은"))
             activeEditor.updateSelectionToolbar()
             try await Task.sleep(for: .milliseconds(350))
+            try capture(
+                try XCTUnwrap(activeEditor.workspaceSelectionPanel?.contentView),
+                path: directory + "/toolbar-\(suffix).png"
+            )
             h.requests.spatialWorkspace?.openPouchTools()
             await h.layout()
             try capture(

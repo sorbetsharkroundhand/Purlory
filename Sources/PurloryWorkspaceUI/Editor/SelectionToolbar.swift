@@ -10,7 +10,6 @@ enum SelectionToolbarAction {
     case toggleBold
     case toggleItalic
     case toggleStrikethrough
-    case toggleHighlight
     case toggleCode
     case insertLink
 }
@@ -48,55 +47,65 @@ struct SelectionToolbarView: View {
                 id: "purlory.selection.strikethrough"
             ) { onAction(.toggleStrikethrough) }
             iconButton(
-                "highlighter",
-                active: state.highlight, help: "형광펜 (⇧⌘H / ==텍스트==)",
-                id: "purlory.selection.highlight"
-            ) { onAction(.toggleHighlight) }
-            iconButton(
                 "chevron.left.forwardslash.chevron.right",
                 active: state.code, help: "인라인 코드 (⌘⇧C / `텍스트`)"
             ) { onAction(.toggleCode) }
+            divider
+            ToolbarButton(
+                theme: theme,
+                active: state.block == .h2,
+                help: "제목 2",
+                id: "purlory.selection.h2",
+                width: 32,
+                action: {
+                    onAction(.block(state.block == .h2 ? .p : .h2))
+                }
+            ) { Text("H2").font(.system(size: 11, weight: .medium, design: .monospaced)) }
+            iconButton("text.quote", active: state.block == .quote, help: "인용", id: "purlory.selection.quote") {
+                onAction(.block(state.block == .quote ? .p : .quote))
+            }
             iconButton(
                 "link",
                 active: false, help: "링크 삽입 (⌘L / [텍스트](주소))",
                 id: "purlory.selection.link"
             ) { onAction(.insertLink) }
+            if onAnnotate != nil || onPolish != nil { divider }
             if let onAnnotate {
-                iconButton("note.text.badge.plus", active: false, help: "선택 구절 메모",
-                           id: "purlory.selection.annotation", action: onAnnotate)
+                ToolbarButton(
+                    theme: theme,
+                    active: true,
+                    help: "선택 구절 메모",
+                    id: "purlory.selection.annotation",
+                    width: 60,
+                    action: onAnnotate
+                ) {
+                    Label("메모", systemImage: "note.text.badge.plus").font(.system(size: 11, weight: .semibold))
+                }
             }
             if let onPolish {
-                divider
-                iconButton("text.quote", active: state.block == .quote, help: "인용", id: "purlory.selection.quote") {
-                    onAction(.block(state.block == .quote ? .p : .quote))
-                }
-                iconButton(
-                    "wand.and.stars",
+                ToolbarButton(
+                    theme: theme,
                     active: false,
                     help: "선택한 문장 다듬기",
-                    tint: theme.novelC,
                     id: "purlory.selection.polish",
+                    width: 71,
                     action: onPolish
-                )
+                ) {
+                    Label("다듬기", systemImage: "sparkles").font(.system(size: 11, weight: .medium))
+                }
             }
         }
         .padding(.horizontal, 6)
-        .padding(.vertical, 4)
-        .background(
-            RoundedRectangle(cornerRadius: 13, style: .continuous)
-                .fill(theme.pillC)
-                .background(
-                    .ultraThinMaterial,
-                    in: RoundedRectangle(cornerRadius: 13, style: .continuous)
-                )
-        )
+        .frame(height: 38)
+        .background(theme.pillC, in: Capsule())
+        .overlay(Capsule().strokeBorder(theme.sepStrongC, lineWidth: 0.5))
         .fixedSize()
     }
 
     // MARK: 구성 요소
 
     private var divider: some View {
-        theme.sepStrongC.frame(width: 1, height: 14).padding(.horizontal, 2)
+        theme.sepStrongC.frame(width: 1, height: 14).padding(.horizontal, 4)
     }
 
     private func textButton(
@@ -128,24 +137,26 @@ private struct ToolbarButton<Label: View>: View {
     let help: String
     var id: String = ""
     var value: String = ""
-    var width: CGFloat = 24
+    var width: CGFloat = 28
     var tint: Color?
     let action: () -> Void
     @ViewBuilder let label: () -> Label
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovered = false
 
     var body: some View {
         Button(action: action) {
             label()
                 .foregroundStyle(active ? theme.blueC : (tint ?? theme.inkC))
-                .frame(width: width, height: 26)
+                .frame(width: width, height: width >= 60 ? 26 : 28)
                 .background(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    Capsule()
                         .fill(active ? theme.activeBgC : (hovered ? theme.hoverC : .clear))
                 )
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(WorkspacePillButtonStyle())
+        .animation(reduceMotion ? nil : WorkspaceHTMLStyle.animation(0.12), value: hovered)
         .onHover { hovered = $0 }
         .help(help)
         .accessibilityLabel(help)

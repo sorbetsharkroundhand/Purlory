@@ -99,10 +99,14 @@ final class BlockTextView: NSTextView {
         restyleAll()
     }
 
+    var ghostAcceptHint: (frame: NSRect, caret: NSRange)?
+
     /// Current Ghost completion suggestion; nil/empty hides the overlay.
     var ghostText: String? {
         didSet {
             guard ghostText != oldValue else { return }
+            ghostAcceptHint = nil
+            refreshGhostSpacing()
             if let ghost = ghostText, !ghost.isEmpty, (oldValue == nil || oldValue?.isEmpty == true) {
                 overlayState.ghostGeneration += 1
                 announceGhostAppearance(ghost)

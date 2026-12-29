@@ -393,7 +393,7 @@ struct WorkspaceSearchResult: Identifiable {
         case .command(let action):
             switch action {
             case .typewriter: spatial.typewriter.toggle()
-            case .focus: spatial.focusDimming.toggle()
+            case .focus: spatial.toggleWritingFocus()
             case .openAll: spatial.openAll()
             case .theme: toggleTheme()
             case .tool(let tile):

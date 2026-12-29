@@ -144,7 +144,7 @@ import PurloryFoundation
         let range = nativeParagraph(at: offset)
         if session?.selectedDocumentID == key.documentID,
            nativeParagraph(at: editor.selectedRange().location).location == range.location { return 1 }
-        return 0.24
+        return range.location < editor.selectedRange().location ? 0.34 : 0.28
     }
 
     func setOptionHeld(_ held: Bool) {

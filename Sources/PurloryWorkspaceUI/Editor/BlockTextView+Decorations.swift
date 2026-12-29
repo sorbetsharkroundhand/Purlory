@@ -17,6 +17,26 @@ extension BlockTextView: @MainActor NSLayoutManagerDelegate {
         in container: NSTextContainer,
         forGlyphRange glyphs: NSRange
     ) -> Bool {
+        // Reserve transient space only on the line containing the insertion point.
+        // Changing the line fragment keeps the manuscript and its undo history intact.
+        if let anchor = overlayState.ghostAnchor, let ghostText, glyphs.length > 0,
+           NSLocationInRange(anchor, manager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)),
+           let storage = manager.textStorage, anchor < storage.length {
+            let font = storage.attribute(.font, at: anchor, effectiveRange: nil) as? NSFont ?? bodyFont
+            let suggestion = NSAttributedString(string: ghostText, attributes: [.font: font])
+            let width = max(120, container.size.width)
+            let atBreak = [10, 13, 0x2028, 0x2029].contains(Int((storage.string as NSString).character(at: anchor)))
+            let inline = atBreak && !ghostText.contains(where: \.isNewline) &&
+                Self.ghostFitsInline(textWidth: suggestion.size().width, availableWidth: width - used.pointee.maxX)
+            let height = suggestion.boundingRect(with: NSSize(width: width, height: .greatestFiniteMagnitude),
+                                                 options: [.usesLineFragmentOrigin]).height
+            let limit = CGFloat(Self.ghostMaxLines) * ceil(font.ascender - font.descender + font.leading)
+            let reserve = 48 + (inline ? 0 : ceil(min(height, limit)))
+            overlayState.ghostReserve = reserve
+            line.pointee.size.height += reserve
+            used.pointee.size.height += reserve
+            return true
+        }
         guard glyphs.length == 1, proseLayout == .manuscript, !isSourceMode,
               let storage = manager.textStorage else { return false }
         let index = manager.characterIndexForGlyph(at: glyphs.location)

@@ -5,6 +5,8 @@ import SwiftUI
 /// `BlockTextView`.
 @MainActor
 struct EditorOverlayState {
+    var ghostAnchor: Int?
+    var ghostReserve: CGFloat = 0
     var ghostOpacity: CGFloat = 1
     var ghostFadeTask: Task<Void, Never>?
     var ghostGeneration = 0

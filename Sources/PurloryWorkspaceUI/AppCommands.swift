@@ -261,7 +261,7 @@ public struct PurloryCommands: Commands {
                     requests: editorRequests,
                     theme: Self.resolvedTheme(palette: palette, effectiveDark: effectiveDark),
                     palette: palette,
-                    toggleTheme: { appearance = effectiveDark ? "light" : "dark" }
+                    toggleTheme: { toggleAppearance() }
                 )
             }
             .keyboardShortcut(CommandCatalog.Shortcut.palette.binding)
@@ -306,8 +306,11 @@ public struct PurloryCommands: Commands {
             }
             .keyboardShortcut(CommandCatalog.Shortcut.sidebar.binding)
 
-            Button(chromeHidden ? "집중 모드 끄기" : "집중 모드") {
-                chromeHidden.toggle()
+            Button((editorRequests.spatialWorkspace?.focusDimming ?? chromeHidden) ? "집중 모드 끄기" : "집중 모드") {
+                if let spatial = editorRequests.spatialWorkspace {
+                    chromeHidden = false
+                    spatial.toggleWritingFocus()
+                } else { chromeHidden.toggle() }
             }
             .keyboardShortcut(CommandCatalog.Shortcut.focus.binding)
 
@@ -325,7 +328,7 @@ public struct PurloryCommands: Commands {
             Divider()
 
             Button(effectiveDark ? "라이트 모드" : "다크 모드") {
-                appearance = effectiveDark ? "light" : "dark"
+                toggleAppearance()
             }
             Button("시스템 외형 따르기") { appearance = "" }
         }
@@ -475,6 +478,13 @@ public struct PurloryCommands: Commands {
 
     private var canExport: Bool {
         session.selectedDocumentPresentation != nil && session.assetCatalog != nil
+    }
+
+    private func toggleAppearance() {
+        let dark = !effectiveDark
+        WorkspaceThemeTransition.perform(in: editorRequests.nativeEditor?.window, targetDark: dark) {
+            appearance = dark ? "dark" : "light"
+        }
     }
 
     /// 현재 유효 외형이 다크인가 — 명시값이 있으면 그대로, "시스템 따름"이면 실제

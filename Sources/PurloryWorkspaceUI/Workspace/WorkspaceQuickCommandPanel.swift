@@ -36,6 +36,7 @@ import PurloryIntelligence
     private let previewContainer = NSView()
     private let scopeWell = NSView()
     private var scopeButtons: [NSButton] = []
+    private let orderLabel = NSTextField(labelWithString: "현재 문서 우선 정렬")
     private let prevButton = NSButton(title: "이전", target: nil, action: nil)
     private let nextButton = NSButton(title: "다음", target: nil, action: nil)
     private let previewEyebrow = NSTextField(labelWithString: "MATCH PREVIEW")
@@ -84,9 +85,9 @@ import PurloryIntelligence
         )
         active = panel
         let width = min(880, max(540, parent.frame.width - 48))
-        let height = min(640, max(380, parent.frame.height - 48))
+        let height = min(580, max(380, parent.frame.height - 48))
         panel.window?.setContentSize(NSSize(width: width, height: height))
-        panel.window?.setFrameOrigin(.init(x: parent.frame.midX - width / 2, y: parent.frame.midY - height / 2 + 12))
+        panel.window?.setFrameOrigin(.init(x: parent.frame.midX - width / 2, y: parent.frame.midY - height / 2))
         panel.window?.appearance = NSAppearance(named: theme.isDark ? .darkAqua : .aqua)
         panel.backdrop.show(over: parent, opacity: 0.12)
         if let window = panel.window { parent.addChildWindow(window, ordered: .above) }
@@ -258,6 +259,9 @@ import PurloryIntelligence
         searchContainer.addSubview(escapeLabel)
         surface.addSubview(scopeWell)
         surface.addSubview(scroll)
+        orderLabel.translatesAutoresizingMaskIntoConstraints = false
+        orderLabel.font = PurloryFonts.ui(10.5)
+        surface.addSubview(orderLabel)
         surface.addSubview(prevButton)
         surface.addSubview(nextButton)
         surface.addSubview(emptyLabel)
@@ -303,8 +307,11 @@ import PurloryIntelligence
             scroll.leadingAnchor.constraint(equalTo: surface.leadingAnchor, constant: 14),
             scroll.topAnchor.constraint(equalTo: searchContainer.bottomAnchor, constant: 12),
             scroll.bottomAnchor.constraint(equalTo: prevButton.topAnchor, constant: -10),
-            scroll.widthAnchor.constraint(equalTo: surface.widthAnchor, multiplier: 0.41),
+            scroll.widthAnchor.constraint(equalTo: surface.widthAnchor, multiplier: 366 / 880),
 
+            orderLabel.trailingAnchor.constraint(equalTo: scroll.trailingAnchor),
+            orderLabel.centerYAnchor.constraint(equalTo: prevButton.centerYAnchor),
+            orderLabel.leadingAnchor.constraint(greaterThanOrEqualTo: nextButton.trailingAnchor, constant: 4),
             prevButton.leadingAnchor.constraint(equalTo: scroll.leadingAnchor),
             prevButton.bottomAnchor.constraint(equalTo: surface.bottomAnchor, constant: -14),
             prevButton.widthAnchor.constraint(equalToConstant: 48),
@@ -423,6 +430,7 @@ import PurloryIntelligence
         countLabel.textColor = secondaryInk
         escapeLabel.textColor = secondaryInk
         emptyLabel.textColor = secondaryInk
+        orderLabel.textColor = secondaryInk
         previewEyebrow.textColor = secondaryInk
         previewTitle.textColor = next.ink
         prevButton.layer?.backgroundColor = next.hover.cgColor
@@ -478,7 +486,7 @@ import PurloryIntelligence
             text = session.document(id)?.body ?? item.detail
             canOpenSide = true
         case .source(let ref):
-            text = session.document(ref.key.documentID)?.body ?? item.detail
+            text = ref.evidence.quote
             canOpenSide = true
         default:
             text = item.detail
@@ -507,6 +515,7 @@ import PurloryIntelligence
             }
         }
         previewBody.textStorage?.setAttributedString(attr)
+        previewBody.scrollToBeginningOfDocument(nil)
         WorkspaceHTMLStyle.animateInkIn(previewBody.layer)
     }
 
@@ -598,7 +607,15 @@ import PurloryIntelligence
     private func filterByScope(_ newItems: [WorkspaceCommandItem]) -> [WorkspaceCommandItem] {
         switch scope {
         case .project:
-            return newItems
+            guard let id = session.selectedDocumentID, !searchField.stringValue.isEmpty else { return newItems }
+            func current(_ item: WorkspaceCommandItem) -> Bool {
+                switch item.action {
+                case .document(let key), .character(let key, _): key == id
+                case .source(let reference): reference.key.documentID == id
+                default: false
+                }
+            }
+            return newItems.filter(current) + newItems.filter { !current($0) }
         case .currentDocument:
             guard let selectedID = session.selectedDocumentID else { return newItems }
             return newItems.filter { item in
@@ -621,6 +638,7 @@ import PurloryIntelligence
 
     private func applyItems(_ newItems: [WorkspaceCommandItem]) {
         let filtered = filterByScope(newItems)
+        orderLabel.isHidden = scope != .project || searchField.stringValue.isEmpty
         items = filtered
         countLabel.stringValue = "\(filtered.count)건"
         table.reloadData()
@@ -696,7 +714,7 @@ import PurloryIntelligence
         let action = items[table.selectedRow].action
         switch action {
         case .typewriter: requests.spatialWorkspace?.typewriter.toggle()
-        case .focus: requests.spatialWorkspace?.focusDimming.toggle()
+        case .focus: requests.spatialWorkspace?.toggleWritingFocus()
         case .openAll: requests.spatialWorkspace?.openAll()
         case .theme: toggleTheme()
         case .tool(let tile):

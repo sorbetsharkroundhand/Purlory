@@ -177,7 +177,7 @@ import XCTest
         XCTAssertEqual(scroll.contentInsets.top, scroll.bounds.height * 0.26, accuracy: 1)
         XCTAssertEqual(scroll.contentInsets.bottom, scroll.bounds.height * 0.38, accuracy: 1)
         XCTAssertEqual(interaction.paragraphOpacity(at: 0), 1)
-        XCTAssertEqual(interaction.paragraphOpacity(at: 17), 0.24, accuracy: 0.001)
+        XCTAssertEqual(interaction.paragraphOpacity(at: 17), 0.28, accuracy: 0.001)
         XCTAssertEqual(editor.serialize(), before)
         XCTAssertEqual(h.fixture.session.selectedDocument?.body, before)
     }

@@ -580,7 +580,7 @@ struct WorkspaceSurface: View {
                                      label: "테마 전환",
                                      symbol: "circle.lefthalf.filled"
                                  ) {
-                                     appearance = colorScheme == .dark ? "light" : "dark"
+                                     toggleTheme(in: nil, from: nil)
                                  },
                                  WorkspacePouchAction(
                                      id: "purlory.workspace.more.characters",
@@ -617,7 +617,7 @@ struct WorkspaceSurface: View {
                                          theme: theme,
                                          palette: palette,
                                          toggleTheme: {
-                                             appearance = colorScheme == .dark ? "light" : "dark"
+                                             toggleTheme(in: nil, from: nil)
                                          }
                                      )
                                  },
@@ -720,7 +720,7 @@ struct WorkspaceSurface: View {
             switch tile {
             case .search:
                 WorkspaceSearchPane(session: projectSession, requests: editorRequests, spatial: spatial, theme: theme) {
-                    appearance = colorScheme == .dark ? "light" : "dark"
+                    toggleTheme(in: nil, from: nil)
                 }
             case .margin:
                 livingMarginPanel(theme: theme, active: isActiveTool)
