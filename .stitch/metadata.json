@@ -1,0 +1,304 @@
+{
+  "projectId": "16881355090223901048",
+  "projectName": "projects/16881355090223901048",
+  "projectUrl": "https://stitch.withgoogle.com/projects/16881355090223901048",
+  "title": "purlory 디자인 시안",
+  "projectType": "DESIGN_V2",
+  "designSystem": {
+    "localPath": ".stitch/DESIGN.md",
+    "canvasNodeId": "node_9680088600939708939",
+    "sourceAsset": "assets/canvas_node_node_9680088600939708939",
+    "theme": "Slate & Steel (Light #FAFBFC/#E9EBEE/#305C84, Dark #1E2023/#151719/#A6CFFF) + Claude/Sepia/Sage Literary Presets",
+    "fonts": {
+      "manuscript": "Noto Serif KR",
+      "ui": "Pretendard Variable",
+      "mono": "JetBrains Mono"
+    },
+    "radii": {
+      "paperSheet": 24,
+      "modalSheet": 26,
+      "miniRail": 18,
+      "pill": 999
+    }
+  },
+  "screens": [
+    {
+      "id": "node_95980a4f1f2e4710be4c14a1119ce4ed",
+      "title": "01 · 처음 열기와 이어쓰기",
+      "localHtml": ".stitch/designs/01-home-resume.html",
+      "width": 1280,
+      "height": 1024,
+      "resourceName": "projects/16881355090223901048/screens/node_95980a4f1f2e4710be4c14a1119ce4ed",
+      "bytes": 25453,
+      "sha256": "171700f69cd3fb615b341b028dd81d4d2edafa7e0f93dfb629a5346487d7ceed"
+    },
+    {
+      "id": "node_2626803551397354873",
+      "title": "01-2 · 새 원고 시작",
+      "localHtml": ".stitch/designs/01-2-new-manuscript.html",
+      "width": 1280,
+      "height": 1062,
+      "resourceName": "projects/16881355090223901048/screens/node_2626803551397354873",
+      "bytes": 15186,
+      "sha256": "4023fae97fb66608f9050d9c7bb249e998f335fe3d14dd8cbd928384609845d7"
+    },
+    {
+      "id": "node_8343000944412550022",
+      "title": "01-3 · 보관함 열기",
+      "localHtml": ".stitch/designs/01-3-open-vault.html",
+      "width": 1280,
+      "height": 1062,
+      "resourceName": "projects/16881355090223901048/screens/node_8343000944412550022",
+      "bytes": 14567,
+      "sha256": "3c58cb0baee09bccba4747d61ac744c61a73baf72cfc5032c883f94ab6a71a70"
+    },
+    {
+      "id": "node_8dc1ac112847439f93e9d1dcf52fc8d8",
+      "title": "01-4 · 빈 원고와 AI 없는 집필",
+      "localHtml": ".stitch/designs/01-4-empty-ai-off.html",
+      "width": 1280,
+      "height": 1024,
+      "resourceName": "projects/16881355090223901048/screens/node_8dc1ac112847439f93e9d1dcf52fc8d8",
+      "bytes": 19280,
+      "sha256": "555f1aa0d1a3b76f342f3c779156bc0d9436b6d358c40607e0dd1fb90af6fb86"
+    },
+    {
+      "id": "node_dc054ac897054d17a2b7e5304a4c3f4b",
+      "title": "02 · 원고 가져오기와 이관",
+      "localHtml": ".stitch/designs/02-import-migration.html",
+      "width": 1280,
+      "height": 1062,
+      "resourceName": "projects/16881355090223901048/screens/node_dc054ac897054d17a2b7e5304a4c3f4b",
+      "bytes": 11467,
+      "sha256": "45e5e5f44500bc491e9335e1354f488572957ef4438be58241120373b5be87fe"
+    },
+    {
+      "id": "node_11148267992844267516",
+      "title": "03 · 기본 집필과 문서 메뉴",
+      "localHtml": ".stitch/designs/03-writing-workspace.html",
+      "width": 1280,
+      "height": 1024,
+      "resourceName": "projects/16881355090223901048/screens/node_11148267992844267516",
+      "bytes": 28968,
+      "sha256": "3ce69bcfcbed0e4e7954fb0bc3e2d7c85dfaeb91f6b3a225ac714c06d61fde1b"
+    },
+    {
+      "id": "node_6c9ea24b7bf64492b6079e04bce1d57e",
+      "title": "04 · 집필과 자료 대조",
+      "localHtml": ".stitch/designs/04-split-comparison.html",
+      "width": 1280,
+      "height": 1024,
+      "resourceName": "projects/16881355090223901048/screens/node_6c9ea24b7bf64492b6079e04bce1d57e",
+      "bytes": 27310,
+      "sha256": "e23accf3e41453cb15ee397d89bc9b8b5ff72932574d8c1288b663a41f315731"
+    },
+    {
+      "id": "node_f79abf12f675414b8da85adf9562e657",
+      "title": "05 · 선택 서식과 문단 편집",
+      "localHtml": ".stitch/designs/05-selection-paragraph.html",
+      "width": 1280,
+      "height": 1024,
+      "resourceName": "projects/16881355090223901048/screens/node_f79abf12f675414b8da85adf9562e657",
+      "bytes": 21588,
+      "sha256": "6f23f5747994372d32568a2f5038b49cbdb46bdde031ada44941eb30a3f5d85a"
+    },
+    {
+      "id": "node_f4961bdef31c45efa722fbc7e4642535",
+      "title": "06 · 이미지와 수식",
+      "localHtml": ".stitch/designs/06-images-and-math.html",
+      "width": 1280,
+      "height": 1024,
+      "resourceName": "projects/16881355090223901048/screens/node_f4961bdef31c45efa722fbc7e4642535",
+      "bytes": 23837,
+      "sha256": "08d59ccfd7850422e65ceee90ff2033308421ea06589544e0c50341e55d7b658"
+    },
+    {
+      "id": "node_03a3dd7c7fba4353b463fb2a360d826d",
+      "title": "07 · 장면 연속 편집",
+      "localHtml": ".stitch/designs/07-continuous-scenes.html",
+      "width": 1280,
+      "height": 1024,
+      "resourceName": "projects/16881355090223901048/screens/node_03a3dd7c7fba4353b463fb2a360d826d",
+      "bytes": 25896,
+      "sha256": "4091412486244a4f5e455bb17d071c47b1e5c48c8f289622e243018db70f2b92"
+    },
+    {
+      "id": "node_c6b12b7c96f24ab1be7e75fff67530ff",
+      "title": "08 · 집중 집필과 Ghost",
+      "localHtml": ".stitch/designs/08-focus-and-ghost.html",
+      "width": 1280,
+      "height": 1024,
+      "resourceName": "projects/16881355090223901048/screens/node_c6b12b7c96f24ab1be7e75fff67530ff",
+      "bytes": 22083,
+      "sha256": "b068722b35351f15fe12b8790f3a18ed1b1fee20944d0ab4af40e51dad7a2159"
+    },
+    {
+      "id": "node_0cc7858e8d4b40ac956e74241257ed5c",
+      "title": "09 · 검색과 명령 팔레트",
+      "localHtml": ".stitch/designs/09-search-command-palette.html",
+      "width": 1280,
+      "height": 1024,
+      "resourceName": "projects/16881355090223901048/screens/node_0cc7858e8d4b40ac956e74241257ed5c",
+      "bytes": 23296,
+      "sha256": "de31d0ac74eefc105b2526335c13a37ff17f5bbbc387590326aa3721a32522a3"
+    },
+    {
+      "id": "node_436219cf6f66447bba75d252d230f889",
+      "title": "10 · 인물·작품과 원문 근거",
+      "localHtml": ".stitch/designs/10-characters-and-evidence.html",
+      "width": 1280,
+      "height": 1024,
+      "resourceName": "projects/16881355090223901048/screens/node_436219cf6f66447bba75d252d230f889",
+      "bytes": 23525,
+      "sha256": "85e2077d3d1e16eafcd4315d1f14c545f2a4d9405ddd07a1a9011eff1e35b563"
+    },
+    {
+      "id": "node_67ad053805d14cc399109ac89f6b5a71",
+      "title": "11 · 문서 개요와 이야기 지도",
+      "localHtml": ".stitch/designs/11-outline-and-story-map.html",
+      "width": 1280,
+      "height": 1024,
+      "resourceName": "projects/16881355090223901048/screens/node_67ad053805d14cc399109ac89f6b5a71",
+      "bytes": 27457,
+      "sha256": "fd7c5c53d587e38e79fa212df098f3236d4f146b575dadf476ced9dc7476e25e"
+    },
+    {
+      "id": "node_2c8137929c574893a9fc09a8cd2cfaeb",
+      "title": "12 · 서사 검토와 마진 노트",
+      "localHtml": ".stitch/designs/12-review-and-margin-notes.html",
+      "width": 1280,
+      "height": 1024,
+      "resourceName": "projects/16881355090223901048/screens/node_2c8137929c574893a9fc09a8cd2cfaeb",
+      "bytes": 23294,
+      "sha256": "4a9d86b8a0393c38bde89f3267b597eddaba406631734ea9a4862367857bffea"
+    },
+    {
+      "id": "node_6426dae3e82c4d9bbe21e30a3a424068",
+      "title": "13 · 원문 질문과 공동 집필",
+      "localHtml": ".stitch/designs/13-ask-and-coauthor.html",
+      "width": 1280,
+      "height": 1024,
+      "resourceName": "projects/16881355090223901048/screens/node_6426dae3e82c4d9bbe21e30a3a424068",
+      "bytes": 22691,
+      "sha256": "6d609aa6a586c2e5f16589195a07c952d3731a7fcaba03866c2135b86f85256f"
+    },
+    {
+      "id": "node_7b787dbccdbc41cd99155a0866b31464",
+      "title": "14 · 한국어 교정과 작가 사전",
+      "localHtml": ".stitch/designs/14-korean-proofreading-lexicon.html",
+      "width": 1280,
+      "height": 1024,
+      "resourceName": "projects/16881355090223901048/screens/node_7b787dbccdbc41cd99155a0866b31464",
+      "bytes": 22605,
+      "sha256": "805c20fa3a029e690c5cd5d11c53a46fd8d324c82878ef50154c4979bcccf015"
+    },
+    {
+      "id": "node_3c5f0e32be7d44b3b7a4ad4936043b55",
+      "title": "15 · 버전 비교와 대안 초고",
+      "localHtml": ".stitch/designs/15-versions-and-branches.html",
+      "width": 1280,
+      "height": 1024,
+      "resourceName": "projects/16881355090223901048/screens/node_3c5f0e32be7d44b3b7a4ad4936043b55",
+      "bytes": 28932,
+      "sha256": "7f40f993381f75ee5414405247a2a9a8f64c5e0b3172b83f1f4b49c838ddfc26"
+    },
+    {
+      "id": "node_3a8e6e32d3ea48109a45d31f86fb6d11",
+      "title": "16 · 보관함과 백업 상세",
+      "localHtml": ".stitch/designs/16-vault-and-remote-backup.html",
+      "width": 1280,
+      "height": 1024,
+      "resourceName": "projects/16881355090223901048/screens/node_3a8e6e32d3ea48109a45d31f86fb6d11",
+      "bytes": 28071,
+      "sha256": "8472359da9bed6b74f4a5b9ae9f290a424abeeb3c7e34709acd2a021f54da2ca"
+    },
+    {
+      "id": "node_10d80fe0c71942aa88026f305bf2e2d1",
+      "title": "17 · 외부·원격 변경 비교와 복구",
+      "localHtml": ".stitch/designs/17-conflict-and-recovery.html",
+      "width": 1280,
+      "height": 1024,
+      "resourceName": "projects/16881355090223901048/screens/node_10d80fe0c71942aa88026f305bf2e2d1",
+      "bytes": 20358,
+      "sha256": "5777934dafbcd4dbef084fddc200e09589f8a99e6a0da7ab4da604331cce83bf"
+    },
+    {
+      "id": "node_b06883f29e224304800f5d78582ffb6b",
+      "title": "18 · 내보내기와 인쇄",
+      "localHtml": ".stitch/designs/18-export-and-print.html",
+      "width": 1280,
+      "height": 1024,
+      "resourceName": "projects/16881355090223901048/screens/node_b06883f29e224304800f5d78582ffb6b",
+      "bytes": 20917,
+      "sha256": "b37e3929d966cd58b81f34c8db680bc07a85273bcf72a26131d8fdd65dbf4df7"
+    },
+    {
+      "id": "node_cbc70cdcbfd44bbe9c6891eaccec8b73",
+      "title": "19 · 글쓰기와 모양",
+      "localHtml": ".stitch/designs/19-preferences-writing-appearance.html",
+      "width": 1280,
+      "height": 1024,
+      "resourceName": "projects/16881355090223901048/screens/node_cbc70cdcbfd44bbe9c6891eaccec8b73",
+      "bytes": 33992,
+      "sha256": "f620a4044fb4e9096e9ca12cddca2ec107b5ba49291c134939749affb7c56665"
+    },
+    {
+      "id": "node_31cbcf87698b4b45b8e2a4f8e3c93166",
+      "title": "20 · 자동완성과 고급 설정",
+      "localHtml": ".stitch/designs/20-preferences-completion-advanced.html",
+      "width": 1280,
+      "height": 1024,
+      "resourceName": "projects/16881355090223901048/screens/node_31cbcf87698b4b45b8e2a4f8e3c93166",
+      "bytes": 31257,
+      "sha256": "dc4499fd219df5f18727e8b4b6063dced802f289df1a6190da9654a67f43c2e5"
+    },
+    {
+      "id": "node_528d68accd814707a3a78fb49efd4b3d",
+      "title": "21 · 작가 기록과 제안 문맥",
+      "localHtml": ".stitch/designs/21-writer-canon-and-style.html",
+      "width": 1280,
+      "height": 1024,
+      "resourceName": "projects/16881355090223901048/screens/node_528d68accd814707a3a78fb49efd4b3d",
+      "bytes": 21980,
+      "sha256": "23ecc241c629edf6a22836217bd0bc6422656a93b37209a6dcff80b676db92df"
+    },
+    {
+      "id": "node_46167d4bf4dd45da90bbc9677e1b940d",
+      "title": "22 · 빠른 메모와 집필 재개",
+      "localHtml": ".stitch/designs/22-quick-memo-and-resume.html",
+      "width": 1280,
+      "height": 1024,
+      "resourceName": "projects/16881355090223901048/screens/node_46167d4bf4dd45da90bbc9677e1b940d",
+      "bytes": 22001,
+      "sha256": "6d1797d68d9ba28027bf92070533720a41fa2cc5b42db21dfc0d706d65d000fb"
+    },
+    {
+      "id": "node_92fddf351b8042f28625f9708cbd9943",
+      "title": "24 · 단축키와 Markdown",
+      "localHtml": ".stitch/designs/24-shortcuts-and-markdown.html",
+      "width": 1280,
+      "height": 1024,
+      "resourceName": "projects/16881355090223901048/screens/node_92fddf351b8042f28625f9708cbd9943",
+      "bytes": 22632,
+      "sha256": "1938ea110df164300ecf013064e5ee1aaa7ab9f2b5c27bfc4b727e563b1e755f"
+    }
+  ],
+  "lastSyncedAt": "2026-12-29T08:16:13.913676Z",
+  "variantScreens": [
+    {
+      "id": "node_192532926225787054",
+      "title": "01-A · 잉크 리본 일렁임 전환",
+      "resourceName": "projects/16881355090223901048/screens/node_192532926225787054"
+    },
+    {
+      "id": "node_948381734547850573",
+      "title": "01-B · 도트 경계선 스윕",
+      "resourceName": "projects/16881355090223901048/screens/node_948381734547850573"
+    },
+    {
+      "id": "node_11120636870512450383",
+      "title": "01-C · 조용한 리본 가속과 빛 쓸림",
+      "resourceName": "projects/16881355090223901048/screens/node_11120636870512450383"
+    }
+  ]
+}
