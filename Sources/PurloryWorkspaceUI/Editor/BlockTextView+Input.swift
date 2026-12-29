@@ -2622,9 +2622,25 @@ extension BlockTextView: @preconcurrency NSTextStorageDelegate {
             storage: textStorage
         )
         if editedMask.contains(.editedCharacters) {
-            if peerRegistry != nil {
-                if pendingPeerEdit != nil { needsPeerSnapshot = true }
-                pendingPeerEdit = (editedRange, delta)
+            if peerRegistry != nil, !needsPeerSnapshot {
+                let oldLength = editedRange.length - delta
+                if oldLength >= 0 {
+                    if let prev = pendingPeerEdit {
+                        let unionStart = min(prev.range.location, editedRange.location)
+                        let unionEndInPrev = max(prev.range.upperBound, editedRange.location + oldLength)
+                        let newLength = unionEndInPrev - unionStart + delta
+                        let newDelta = prev.delta + delta
+                        if newLength >= 0, newLength >= newDelta {
+                            pendingPeerEdit = (NSRange(location: unionStart, length: newLength), newDelta)
+                        } else {
+                            needsPeerSnapshot = true
+                        }
+                    } else {
+                        pendingPeerEdit = (editedRange, delta)
+                    }
+                } else {
+                    needsPeerSnapshot = true
+                }
             }
             storageEditGeneration &+= 1
             mediaState.lastEditedCharacterRange = editedRange

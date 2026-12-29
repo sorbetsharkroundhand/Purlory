@@ -165,7 +165,7 @@ import XCTest
             navigation: nav
         )
         .defaultAppStorage(h.fixture.defaults))
-        let window = NSWindow(
+        let window = FramedWorkspaceWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1280, height: 1024),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,

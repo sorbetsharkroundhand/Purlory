@@ -592,6 +592,12 @@ public struct PurloryBlockEditor: NSViewRepresentable {
                                     length: rebase(previous.upperBound) - rebase(previous.location))
                 editor.writingProjectionCapture.willBind()
                 storage.replaceCharacters(in: old, with: updated.attributedSubstring(from: edit.range))
+                if !editor.isSourceMode,
+                   editor.mediaState.mayHaveInlineMath || origin.mediaState.mayHaveInlineMath
+                   || !origin.mediaState.mathRenders.isEmpty || !editor.mediaState.mathRenders.isEmpty
+                   || !origin.mediaState.imageRenders.isEmpty || !editor.mediaState.imageRenders.isEmpty {
+                    editor.refreshRenderedBlocks(collapseInlineMath: false)
+                }
                 editor.writingProjectionCapture.didBind(source: source, storage: storage)
             } else {
                 editor.load(markdown: source.string, sourceMode: editor.isSourceMode)
