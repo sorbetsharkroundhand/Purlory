@@ -109,8 +109,8 @@
       "width": 1280,
       "height": 1024,
       "resourceName": "projects/16881355090223901048/screens/node_f4961bdef31c45efa722fbc7e4642535",
-      "bytes": 23837,
-      "sha256": "08d59ccfd7850422e65ceee90ff2033308421ea06589544e0c50341e55d7b658"
+      "bytes": 41168,
+      "sha256": "e89a3ec0e5e09f7ba477228592fa8da78c59d7bc4bfa2112fb3b248c0e7d1709"
     },
     {
       "id": "node_03a3dd7c7fba4353b463fb2a360d826d",
@@ -283,7 +283,7 @@
       "sha256": "1938ea110df164300ecf013064e5ee1aaa7ab9f2b5c27bfc4b727e563b1e755f"
     }
   ],
-  "lastSyncedAt": "2026-12-29T08:16:13.913676Z",
+  "lastSyncedAt": "2026-12-29T18:51:55.439151Z",
   "variantScreens": [
     {
       "id": "node_192532926225787054",
