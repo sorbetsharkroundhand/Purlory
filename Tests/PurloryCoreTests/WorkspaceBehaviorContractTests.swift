@@ -142,13 +142,17 @@ import XCTest
         await h.layout()
         let window = try XCTUnwrap(panel.window)
         XCTAssertFalse(window.styleMask.contains(.titled))
-        let labels = descendants(try XCTUnwrap(window.contentView)).compactMap { ($0 as? NSTextField)?.stringValue }
-        XCTAssertTrue(
-            labels.contains("현재 문단을 화면 눈높이 중앙에 유지"),
-            "Result descriptions must be visible, not only searchable"
-        )
-        XCTAssertTrue(labels.contains("명령"))
-        XCTAssertTrue(labels.contains("ESC"))
+        let views = descendants(try XCTUnwrap(window.contentView))
+        let labels = views.compactMap { $0 as? NSTextField }
+        let description = try XCTUnwrap(labels.first { $0.stringValue == "현재 문단을 화면 눈높이 중앙에 유지" })
+        XCTAssertFalse(description.isHiddenOrHasHiddenAncestor)
+        let row = try XCTUnwrap(description.superview?.superview)
+        let icon = try XCTUnwrap(row.subviews.compactMap { $0 as? NSImageView }.first)
+        XCTAssertEqual(icon.accessibilityLabel(), "명령")
+        XCTAssertNotNil(icon.image)
+        XCTAssertFalse(icon.isHiddenOrHasHiddenAncestor)
+        XCTAssertEqual(icon.frame.size, NSSize(width: 16, height: 16))
+        XCTAssertTrue(labels.contains { $0.stringValue == "ESC" })
     }
 
     func testWorkspaceSubtitleUsesSourceScaleAndMutedInk() async throws {

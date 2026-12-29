@@ -754,13 +754,13 @@ import PurloryIntelligence
         let symbol = switch item.action {
         case .document, .source: "doc.text"
         case .character: "person.2"
-        case .typewriter: "typewriter"
+        case .typewriter: "text.line.first.and.arrowtriangle.forward"
         case .focus: "viewfinder"
         case .openAll: "rectangle.split.2x1"
         case .theme: "circle.lefthalf.filled"
         case .tool: "sidebar.right"
         }
-        let kind = NSImageView()
+        let kind = WorkspaceCommandIcon()
         kind.image = NSImage(systemSymbolName: symbol, accessibilityDescription: item.kind.rawValue)
         kind.setAccessibilityLabel(item.kind.rawValue)
         kind.contentTintColor = row == tableView.selectedRow ? theme.selectedRowInk : theme.panelSecondaryInk()
@@ -832,6 +832,13 @@ import PurloryIntelligence
     override func mouseMoved(with event: NSEvent) {
         let row = row(at: convert(event.locationInWindow, from: nil))
         if row >= 0 { hover?(row) }
+    }
+}
+
+/// Keep every result icon in the same 16 pt box regardless of SF Symbol alignment margins.
+@MainActor private final class WorkspaceCommandIcon: NSImageView {
+    override var alignmentRectInsets: NSEdgeInsets {
+        NSEdgeInsetsZero
     }
 }
 
