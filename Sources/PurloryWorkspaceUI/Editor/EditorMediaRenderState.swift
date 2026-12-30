@@ -55,7 +55,7 @@ struct EditorMediaRenderState {
 
     var mathPreviewHost: NSHostingView<MathPreviewView>?
     var mathPreviewTask: Task<Void, Never>?
-    var mathPreviewPending: (source: String, para: NSRange)?
+    var mathPreviewPending: (source: MathGraphSource, para: NSRange)?
     var mathActionLocation: Int?
 
     mutating func cancelAsyncWork() {

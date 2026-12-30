@@ -2242,7 +2242,7 @@ extension BlockTextView {
         var images: [ImageRender] = fullRefresh || limitToVisible ? [] : mediaState.imageRenders
             .filter { !affected($0.range) }
         // 편집 모드인 수식 그룹 — 루프 뒤 라이브 미리보기 패널을 붙인다.
-        var editingMath: (para: NSRange, source: String)?
+        var editingMath: (para: NSRange, source: MathGraphSource)?
         let sel = selectedRange()
 
         // Merged scan ranges are sorted and disjoint. A rebased prior span may
@@ -2296,19 +2296,9 @@ extension BlockTextView {
             guard let lastMember = members.last else {
                 continue
             }
-            // 그룹 문단은 원문($$ 포함)이 저장돼 있다 — 렌더할 LaTeX만 추출한다.
-            let latex = members.map { member -> String in
-                var source =
-                    paragraphContent(member.range).trimmingCharacters(in: .whitespaces)
-                if member.open, source.hasPrefix("$$") {
-                    source = String(source.dropFirst(2)).trimmingCharacters(in: .whitespaces)
-                }
-                if member.close, source.hasSuffix("$$"), source.count >= 2 {
-                    source = String(source.dropLast(2)).trimmingCharacters(in: .whitespaces)
-                }
-                return source
-            }
-            .joined(separator: "\n")
+            let projection = MathGraphSource.extract(
+                rawSource: paragraphContent(group), isCompleteDisplay: lastMember.close, delimiterForm: .multiline
+            )
             let contentEnd = lastMember.range.location
                 + (paragraphContent(lastMember.range) as NSString).length
             let editing =
@@ -2328,18 +2318,16 @@ extension BlockTextView {
                         in: member.range
                     )
                 }
-                editingMath = (group, latex)
+                editingMath = (group, projection)
                 continue
             }
             if overlayState.mathPreviewReservedRange == group {
                 overlayState.mathPreviewReservedRange = nil
                 overlayState.mathPreviewSlotHeight = 0
             }
-            let trimmedLatex = latex.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmedLatex.isEmpty,
-                  let image = MathRenderer.image(
-                      latex: latex, color: palette.ink, fontSize: mathFontSize
-                  )
+            guard let image = MathRenderer.render(
+                equation: projection.equationSource, color: palette.ink, fontSize: mathFontSize
+            ).image
             else {
                 // Empty or invalid LaTeX: restore natural edit-mode heights so visible source is never clipped.
                 for (idx, member) in members.enumerated() {
@@ -2404,15 +2392,13 @@ extension BlockTextView {
             var mathError: String?
             switch block {
             case .math:
-                if source.isEmpty {
-                    rendered = nil
-                } else {
-                    let status = MathRenderer.render(
-                        latex: source, color: palette.ink, fontSize: mathFontSize
-                    )
-                    rendered = status.image
-                    mathError = status.error
-                }
+                let projection = MathGraphSource.extract(rawSource: content, isCompleteDisplay: true)
+                if editing { editingMath = (para, projection) }
+                let status = MathRenderer.render(
+                    equation: projection.equationSource, color: palette.ink, fontSize: mathFontSize
+                )
+                rendered = status.image
+                mathError = status.error
             case .image:
                 attrs = Self.imageAttrs(from: source, definitions: currentImageDefinitions())
                 // 표시용 다운샘플 (#53) — 그리기엔 컬럼 폭×배율이면 충분하다.
@@ -2438,7 +2424,6 @@ extension BlockTextView {
                     overlayState.mathPreviewReservedRange = nil
                     overlayState.mathPreviewSlotHeight = 0
                 }
-                if editing { editingMath = (para, source) }
                 if let image = rendered {
                     // 렌더되는 한 줄 높이(마진)를 **항상** 유지한다 — 커서가 들어와도,
                     // 다른 곳 갔다 와도 풀리지 않게 (요구 2). 편집 모드면 소스만 보인다.
@@ -2476,7 +2461,7 @@ extension BlockTextView {
                             .foregroundColor, value: NSColor.clear, forCharacterRange: para
                         )
                     }
-                } else if source.isEmpty {
+                } else {
                     updateRenderedLineHeight(
                         nil,
                         block: .math,
@@ -2610,7 +2595,7 @@ extension BlockTextView {
 
     /// 미리보기 렌더 예약 — 이미 예약이 있으면 소스만 교체한다 (타이머 리셋 없음,
     /// 연속 타이핑에서 최대 한 번의 조판).
-    func scheduleMathPreview(source: String, in para: NSRange) {
+    func scheduleMathPreview(source: MathGraphSource, in para: NSRange) {
         mediaState.mathPreviewPending = (source, para)
         guard mediaState.mathPreviewTask == nil else { return }
         mediaState.mathPreviewTask = Task { [weak self] in
@@ -2638,10 +2623,14 @@ extension BlockTextView {
         return paragraphRectInView(para)
     }
 
+    func presentMathPreview(source: String, in para: NSRange) {
+        presentMathPreview(source: MathGraphSource.extract(rawSource: source, isCompleteDisplay: true), in: para)
+    }
+
     /// Presents the live math preview in a dedicated, non-overlapping footer slot directly below
     /// the edited math block. Reserves matching bottom spacing on the last paragraph of `para`
     /// so the preview never covers source lines or overlaps adjacent prose.
-    func presentMathPreview(source: String, in para: NSRange) {
+    func presentMathPreview(source: MathGraphSource, in para: NSRange) {
         guard isEditingMath, let storage = textStorage, storage.length > 0,
               let layoutManager, textContainer != nil else {
             hideMathPreview()
@@ -2660,13 +2649,16 @@ extension BlockTextView {
             return
         }
         let availableWidth = max(120, initialSourceRect.width - 24)
-        let trimmedSource = source.trimmingCharacters(in: .whitespacesAndNewlines)
-        let image = trimmedSource.isEmpty
-            ? nil
-            : MathRenderer.image(latex: source, color: palette.ink, fontSize: mathFontSize)
+        let trimmedSource = source.equationSource.trimmingCharacters(in: .whitespacesAndNewlines)
+        let image = MathRenderer.render(
+            equation: source.equationSource, color: palette.ink, fontSize: mathFontSize
+        ).image
         let message: String?
         let isError: Bool
-        if image != nil {
+        if let diagnostic = source.status.diagnostic {
+            message = diagnostic
+            isError = true
+        } else if image != nil {
             message = nil
             isError = false
         } else if trimmedSource.isEmpty {
@@ -3033,50 +3025,44 @@ extension BlockTextView {
         return Self.mathGroupRanges(paragraphs, requireContiguousRanges: true).first { NSLocationInRange(loc, $0) }
     }
 
-    /// loc의 수식 LaTeX 원문 — 단독 완결은 문단 내용이고, 그룹이면 구분자 줄을
-    /// 걷어내고 내용 줄만 개행으로 합친다 (#22).
+    /// Copy LaTeX retains the original directive and all interior whitespace.
     func mathSource(at loc: Int) -> String? {
-        let ns = string as NSString
-        guard ns.length > 0 else { return nil }
-        let para = ns.paragraphRange(
-            for: NSRange(location: min(loc, ns.length), length: 0)
-        )
-        guard blockInfo(in: para).block == .math else { return nil }
-        if let group = mathGroup(containing: para.location) {
-            var lines: [String] = []
-            var scanLoc = group.location
-            while scanLoc < min(group.upperBound, ns.length) {
-                let p = ns.paragraphRange(for: NSRange(location: scanLoc, length: 0))
-                scanLoc = p.upperBound
-                guard blockInfo(in: p).block == .math else { continue }
-                let delim = storageMathDelim(in: p)
-                var line = paragraphContent(p)
-                if line.trimmingCharacters(in: .whitespaces) == "$$" { continue } // 열기/닫기 구분자 줄
-                if delim == "open", line.hasPrefix("$$") { line.removeFirst(2) }
-                if delim == "close", line.hasSuffix("$$") { line.removeLast(2) } // 닫기가 붙어 있는 줄
-                lines.append(line)
-            }
-            return lines.joined(separator: "\n")
-        }
-        // 단독 완결 수식 — 저장 내용이 곧 LaTeX (직렬화 때 $$를 덧입힌다).
-        return paragraphContent(para)
+        mathProjection(at: loc)?.interiorSource
     }
 
-    func renderedMathImage(at loc: Int, latex: String) -> NSImage? {
-        mediaState.mathRenders.first { $0.range.location <= loc && $0.range.upperBound > loc }?.image
-            ?? MathRenderer.image(latex: latex, color: palette.ink, fontSize: mathFontSize)
+    private func mathProjection(at loc: Int) -> MathGraphSource? {
+        let ns = string as NSString
+        guard loc >= 0, loc < ns.length else { return nil }
+        let para = ns.paragraphRange(for: NSRange(location: loc, length: 0))
+        guard blockInfo(in: para).block == .math else { return nil }
+        guard let group = mathGroup(containing: para.location) else {
+            return MathGraphSource.extract(rawSource: paragraphContent(para), isCompleteDisplay: true)
+        }
+        let last = ns.paragraphRange(for: NSRange(location: group.upperBound - 1, length: 0))
+        return MathGraphSource.extract(rawSource: paragraphContent(group),
+                                       isCompleteDisplay: storageMathDelim(in: last) == "close",
+                                       delimiterForm: .multiline)
+    }
+
+    private func renderedMathImage(at loc: Int) -> NSImage? {
+        guard let source = mathProjection(at: loc) else { return nil }
+        return mediaState.mathRenders.first { NSLocationInRange(loc, $0.range) }?.image
+            ?? MathRenderer.render(equation: source.equationSource, color: palette.ink, fontSize: mathFontSize).image
     }
 
     @objc func copyMathLatex(_ sender: AnyObject?) {
+        copyMathLatex(to: .general)
+    }
+
+    func copyMathLatex(to pasteboard: NSPasteboard) {
         guard let loc = mediaState.mathActionLocation, let latex = mathSource(at: loc) else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(latex, forType: .string)
+        pasteboard.clearContents()
+        pasteboard.setString(latex, forType: .string)
     }
 
     @objc func copyMathImage(_ sender: AnyObject?) {
         guard let loc = mediaState.mathActionLocation,
-              let latex = mathSource(at: loc),
-              let image = renderedMathImage(at: loc, latex: latex)
+              let image = renderedMathImage(at: loc)
         else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.writeObjects([image])
@@ -3084,8 +3070,7 @@ extension BlockTextView {
 
     @objc func copyMathPDF(_ sender: AnyObject?) {
         guard let loc = mediaState.mathActionLocation,
-              let latex = mathSource(at: loc),
-              let image = renderedMathImage(at: loc, latex: latex),
+              let image = renderedMathImage(at: loc),
               let pdf = MathRenderer.pdfData(from: image)
         else { return }
         NSPasteboard.general.clearContents()

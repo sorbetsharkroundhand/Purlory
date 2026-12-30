@@ -286,10 +286,12 @@ public enum EpubExporter {
         var inMathGroup = false
         var mathLines: [String] = []
 
-        func flushMath() {
+        func flushMath(isComplete: Bool = true) {
             closeList()
             let source = mathLines.joined(separator: "\n")
-            let result = Self.mathHTML(source, into: oebps)
+            let result = Self.mathHTML(
+                source, into: oebps, isCompleteDisplay: isComplete, delimiterForm: .multiline
+            )
             html += result.html
             if let asset = result.asset, !images.contains(asset) {
                 images.append(asset) // OPF manifest 등록 (#22)
@@ -343,20 +345,13 @@ public enum EpubExporter {
             return "<li>"
         }
 
-        for rawLine in entry.body.components(separatedBy: "\n") {
+        for rawLine in entry.body.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n") {
             var line = rawLine
             if inMathGroup {
-                let trimmed = line.trimmingCharacters(in: .whitespaces)
-                if trimmed == "$$" {
+                mathLines.append(line)
+                if BlockTextView.isMultilineMathCloserLine(line) {
                     inMathGroup = false
                     flushMath()
-                } else if trimmed.hasSuffix("$$"), trimmed.count >= 3 {
-                    let rtrimmed = line.replacingOccurrences(of: #"[ \t]+$"#, with: "", options: .regularExpression)
-                    mathLines.append(String(rtrimmed.dropLast(2)))
-                    inMathGroup = false
-                    flushMath()
-                } else {
-                    mathLines.append(line)
                 }
                 continue
             }
@@ -438,7 +433,7 @@ public enum EpubExporter {
             } else if line.range(of: #"^---+\s*$"#, options: .regularExpression) != nil {
                 closeList()
                 html += "<hr/>\n"
-            } else if line.hasPrefix("$$"), line.hasSuffix("$$"), line.count >= 4 {
+            } else if BlockTextView.isSingleLineDisplayMathLine(line) {
                 closeList()
                 let source = String(line.dropFirst(2).dropLast(2))
                 let result = Self.mathHTML(source, into: oebps)
@@ -446,15 +441,10 @@ public enum EpubExporter {
                 if let asset = result.asset, !images.contains(asset) {
                     images.append(asset)
                 }
-            } else if line.trimmingCharacters(in: .whitespaces) == "$$"
-                || (line.hasPrefix("$$") && !line.dropFirst(2).hasPrefix("$")) {
-                // 다중 행 display의 열기 — 이후 줄들이 닫는 $$를 만날 때까지 수식.
+            } else if BlockTextView.isMultilineMathOpenerLine(line) {
                 closeList()
                 inMathGroup = true
-                let rest = String(line.dropFirst(2))
-                if !rest.trimmingCharacters(in: .whitespaces).isEmpty {
-                    mathLines.append(rest)
-                }
+                mathLines.append(line)
             } else if let attrs = BlockTextView.imageAttrs(
                 from: line.trimmingCharacters(in: .whitespaces),
                 definitions: definitions
@@ -495,7 +485,7 @@ public enum EpubExporter {
         // An unfinished Markdown fence extends to EOF, but XHTML elements must close.
         if inCode { html += "</code></pre>\n" }
         // 파일 끝에서 닫히지 않은 그룹 — 열려 있는 만큼은 수식으로 남긴다.
-        if inMathGroup || !mathLines.isEmpty { flushMath() }
+        if inMathGroup || !mathLines.isEmpty { flushMath(isComplete: false) }
         closeList()
         chapters.append(Chapter(title: title, html: html))
         return chapters
@@ -508,30 +498,39 @@ public enum EpubExporter {
     /// 메인 격리가 없다 — 내보내기 경로는 공유 캐시를 거치지 않는 순수 AST 변환으로
     /// 백그라운드에서 돈다 (#33).
     static func mathHTML(
-        _ source: String, into oebps: URL
+        _ source: String, into oebps: URL, isCompleteDisplay: Bool = true,
+        delimiterForm: MathGraphSource.DelimiterForm = .consumed
     ) -> (html: String, asset: String?) {
         _ = oebps
-        guard !source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              let math = mathML(source, display: true)
-        else {
+        let projection = MathGraphSource.extract(
+            rawSource: source, isCompleteDisplay: isCompleteDisplay, delimiterForm: delimiterForm
+        )
+        guard let math = mathML(equation: projection.equationSource, display: true) else {
             // 렌더 실패 — 소스를 남겨 의미가 완전히 사라지지 않게 한다 (#15 승계).
-            return ("<p class=\"math\"><code>\(escape(source))</code></p>\n", nil)
+            return ("<p class=\"math\"><code>\(escape(projection.interiorSource))</code></p>\n", nil)
         }
         return ("<p class=\"math\">\(math)</p>\n", nil)
     }
 
     /// LaTeX → EPUB 3 MathML 문자열 (`<math xmlns="http://www.w3.org/1998/Math/MathML">`).
-    static func mathML(_ source: String, display: Bool = true) -> String? {
-        guard !source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+    static func mathML(_ source: String, display: Bool = true, isCompleteDisplay: Bool = true) -> String? {
+        let equation = MathGraphSource.extract(
+            rawSource: source, isCompleteDisplay: display && isCompleteDisplay
+        ).equationSource
+        return mathML(equation: equation, display: display)
+    }
+
+    private static func mathML(equation: String, display: Bool) -> String? {
+        guard !equation.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               let list = MathRenderer.parsedMathList(
-                  latex: source, labelMode: display ? .display : .text
+                  equation: equation, labelMode: display ? .display : .text
               )
         else { return nil }
         let body = renderMathList(list)
         guard !body.isEmpty else { return nil }
         let mode = display ? "block" : "inline"
         return "<math xmlns=\"http://www.w3.org/1998/Math/MathML\" display=\"\(mode)\""
-            + " alttext=\"LaTeX: \(attrEscape(source))\">\(body)</math>"
+            + " alttext=\"LaTeX: \(attrEscape(equation))\">\(body)</math>"
     }
 
     private static func renderMathList(_ list: MTMathList?) -> String {

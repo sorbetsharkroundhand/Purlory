@@ -19,19 +19,35 @@ package enum MathRenderer {
     /// Display blocks use `.display`; inline atoms use `.text` (#20).
     package static func image(
         latex: String, color: NSColor, fontSize: CGFloat,
-        labelMode: MTMathUILabelMode = .display
+        labelMode: MTMathUILabelMode = .display, isCompleteDisplay: Bool = true
     ) -> NSImage? {
-        render(latex: latex, color: color, fontSize: fontSize, labelMode: labelMode).image
+        render(
+            latex: latex,
+            color: color,
+            fontSize: fontSize,
+            labelMode: labelMode,
+            isCompleteDisplay: isCompleteDisplay
+        ).image
     }
 
     /// Returns an image or a parsing error for the editor to display (#22).
     package static func render(
         latex: String, color: NSColor, fontSize: CGFloat,
-        labelMode: MTMathUILabelMode = .display
+        labelMode: MTMathUILabelMode = .display, isCompleteDisplay: Bool = true
     ) -> (image: NSImage?, error: String?) {
-        let key = "\(labelMode == .display ? "D" : "T")|\(fontSize)|\(color.description)|\(latex)"
+        let equation = project(latex, labelMode: labelMode, isCompleteDisplay: isCompleteDisplay)
+        return render(equation: equation, color: color, fontSize: fontSize, labelMode: labelMode)
+    }
+
+    /// Already projected by the editor. A header without a formula must leave raw source visible.
+    package static func render(
+        equation: String, color: NSColor, fontSize: CGFloat, labelMode: MTMathUILabelMode = .display
+    ) -> (image: NSImage?, error: String?) {
+        guard !equation.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return (nil, nil) }
+        let key = "\(labelMode == .display ? "D" : "T")|\(fontSize)|\(color.description)|\(equation)"
         if let hit = cache.find(key) { return (hit, nil) }
-        let (error, image) = uncachedImage(latex: latex, color: color, fontSize: fontSize, labelMode: labelMode)
+        let adapted = adapt(equation, labelMode: labelMode)
+        let (error, image) = typeset(adapted, color: color, fontSize: fontSize, labelMode: labelMode)
         guard error == nil, let image, image.size.width > 0 else {
             return (nil, error?.localizedDescription ?? "수식을 해석하지 못했어요")
         }
@@ -43,10 +59,22 @@ package enum MathRenderer {
 
     /// Shared by editor display and background EPUB export without touching the main-actor cache.
     package nonisolated static func uncachedImage(
-        latex: String, color: NSColor, fontSize: CGFloat, labelMode: MTMathUILabelMode = .display
+        latex: String, color: NSColor, fontSize: CGFloat, labelMode: MTMathUILabelMode = .display,
+        isCompleteDisplay: Bool = true
+    ) -> (NSError?, NSImage?) {
+        typeset(
+            renderingSource(latex, labelMode: labelMode, isCompleteDisplay: isCompleteDisplay),
+            color: color,
+            fontSize: fontSize,
+            labelMode: labelMode
+        )
+    }
+
+    private nonisolated static func typeset(
+        _ adapted: String, color: NSColor, fontSize: CGFloat, labelMode: MTMathUILabelMode
     ) -> (NSError?, NSImage?) {
         let renderer = MTMathImage(
-            latex: renderingSource(latex, labelMode: labelMode),
+            latex: adapted,
             fontSize: fontSize,
             textColor: color,
             labelMode: labelMode
@@ -66,14 +94,14 @@ package enum MathRenderer {
     /// Parses and validates LaTeX into a SwiftMath AST for native EPUB MathML export,
     /// requiring the same non-empty typeset bounds as visual rendering.
     package nonisolated static func parsedMathList(
-        latex: String, labelMode: MTMathUILabelMode = .display
+        equation: String, labelMode: MTMathUILabelMode = .display
     ) -> MTMathList? {
-        let adapted = renderingSource(latex, labelMode: labelMode)
+        let adapted = adapt(equation, labelMode: labelMode)
         guard !adapted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         var error: NSError?
         guard let list = MTMathListBuilder.build(fromString: adapted, error: &error),
               error == nil,
-              uncachedImage(latex: latex, color: .black, fontSize: 16, labelMode: labelMode).1 != nil
+              typeset(adapted, color: .black, fontSize: 16, labelMode: labelMode).1 != nil
         else {
             return nil
         }
@@ -92,9 +120,21 @@ package enum MathRenderer {
     ///    spanning lines (such as `\frac{\n...\n}{\n...\n}`) are preserved verbatim.
     package nonisolated static func renderingSource(
         _ latex: String,
-        labelMode: MTMathUILabelMode = .display
+        labelMode: MTMathUILabelMode = .display, isCompleteDisplay: Bool = true
     ) -> String {
-        let escapedNewlinesAdapted = adaptEscapedPhysicalNewlines(latex)
+        let equation = project(latex, labelMode: labelMode, isCompleteDisplay: isCompleteDisplay)
+        return adapt(equation, labelMode: labelMode)
+    }
+
+    private nonisolated static func project(
+        _ latex: String, labelMode: MTMathUILabelMode, isCompleteDisplay: Bool
+    ) -> String {
+        guard labelMode == .display, isCompleteDisplay else { return latex }
+        return MathGraphSource.extract(rawSource: latex, isCompleteDisplay: true).equationSource
+    }
+
+    private nonisolated static func adapt(_ equation: String, labelMode: MTMathUILabelMode) -> String {
+        let escapedNewlinesAdapted = adaptEscapedPhysicalNewlines(equation)
         guard labelMode == .display else { return escapedNewlinesAdapted }
         return normalizePlainMultilineDisplaySource(escapedNewlinesAdapted)
     }
