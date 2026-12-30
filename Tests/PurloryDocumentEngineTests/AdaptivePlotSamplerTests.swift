@@ -100,8 +100,12 @@ final class AdaptivePlotSamplerTests: XCTestCase {
             "y=1000x", x: .init(lower: -250_000, upper: 750_000),
             y: .init(lower: -1e-9, upper: 1e-9), width: 17
         )
+        let asymmetric = try sample(
+            "y=1000x", x: .init(lower: -10000, upper: 110_000),
+            y: .init(lower: -1e-9, upper: 1e-9), width: 4
+        )
         let steep = try sample("y=10^{20}x", x: .init(lower: -1, upper: 3), width: 4)
-        for (scene, slope) in [(tiny, 1000.0), (steep, 1e20)] {
+        for (scene, slope) in [(tiny, 1000.0), (asymmetric, 1000.0), (steep, 1e20)] {
             let segments = try XCTUnwrap(scene.curves.first).segments
             XCTAssertEqual(segments.count, 1)
             XCTAssertFalse(scene.isTruncated)

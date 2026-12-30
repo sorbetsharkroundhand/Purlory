@@ -244,13 +244,17 @@ private struct CurveSampler {
             guard point.y != y else { return point }
             // A tiny y range can round both intersection fractions to the same
             // value. Interpolate around the zero crossing when the chord spans it.
-            let scale = max(abs(a.y), abs(b.y))
-            let delta = b.y / scale - a.y / scale
             let dx = b.x - a.x
             let x: Double
             if a.y.sign != b.y.sign {
-                let zero = a.x - (a.y / scale / delta) * dx
-                x = zero + (y / scale / delta) * dx
+                // Power-of-two scaling keeps the determinant finite without
+                // rounding the ratio before subtracting nearly equal products.
+                let scale = max(abs(a.y), abs(b.y)).binade
+                let ay = a.y / scale
+                let by = b.y / scale
+                let product = b.x * ay
+                let determinant = (-product).addingProduct(a.x, by) + product.addingProduct(-b.x, ay)
+                x = determinant.addingProduct(y / scale, dx) / (by - ay)
             } else if abs(y - a.y) < abs(y - b.y) {
                 x = a.x + ((y - a.y) / (b.y - a.y)) * dx
             } else {
