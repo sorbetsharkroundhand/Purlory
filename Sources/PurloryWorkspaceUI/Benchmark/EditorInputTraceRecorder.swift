@@ -22,9 +22,19 @@ struct EditorInputTrace: Codable {
         var composing: Bool
     }
 
+    /// Cumulative over one opt-in burst, including refreshes followed by no-ops.
+    struct MathWork: Equatable, Codable {
+        var ownerVisits = 0
+        var rangeVisits = 0
+        var examinedRecords = 0
+        var cleanupChecks = 0
+        var repairRecords = 0
+    }
+
     let samples: [Sample]
     let droppedSamples: Int
     let finalRevision: Int
+    var mathWork: MathWork?
 }
 
 /// One recorder belongs to one view and one burst. A nil attachment performs no recording work.
@@ -38,6 +48,8 @@ final class EditorInputTraceRecorder {
         case coordinator, serialization, binding, projection, forwarding, renderRefresh
         case mathGroupLookup, graphCompile, graphSample, graphSnapshot, footerWrite, forcedTextLayout
     }
+
+    var mathWork = EditorInputTrace.MathWork()
 
     struct OperationToken { let id: Int
         fileprivate let owner: UUID
@@ -179,7 +191,8 @@ final class EditorInputTraceRecorder {
 
     func finish() -> EditorInputTrace {
         if let finished { return finished }
-        let snapshot = EditorInputTrace(samples: samples, droppedSamples: dropped, finalRevision: revision)
+        let snapshot = EditorInputTrace(samples: samples, droppedSamples: dropped, finalRevision: revision,
+                                        mathWork: mathWork == .init() ? nil : mathWork)
         finished = snapshot
         for id in Array(intervals.keys) {
             endInterval(id)

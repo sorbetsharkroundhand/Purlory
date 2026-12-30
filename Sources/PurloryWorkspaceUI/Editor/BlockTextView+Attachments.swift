@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 /// Image/math editing, assets and visible media rendering.
 extension BlockTextView {
     var lastExaminedMathRecordsForTesting: Int {
-        mediaState.lastExaminedMathRecords
+        inputTraceRecorder?.mathWork.examinedRecords ?? 0
     }
 
     func resolvedImage(for reference: String, maxPixelWidth: CGFloat? = nil) -> NSImage? {
@@ -1916,7 +1916,7 @@ extension BlockTextView {
     /// 수식이 끊기는 곳(문서 끝·다른 블록)까지가 그룹이다. 단독 완결 수식은
     /// 그룹이 아니라 결과에 없다 — 기존 단일 렌더 경로가 맡는다.
     static func mathGroupRanges(
-        _ paragraphs: [(range: NSRange, block: PurloryBlock, open: Bool, close: Bool)],
+        _ paragraphs: [(range: NSRange, block: PurloryBlock, open: Bool, mid: Bool, close: Bool)],
         requireContiguousRanges: Bool = false
     ) -> [NSRange] {
         var groups: [NSRange] = []
@@ -1930,7 +1930,7 @@ extension BlockTextView {
                       (!requireContiguousRanges || paragraphs[last].range.upperBound == paragraphs[last + 1].range
                           .location),
                       !paragraphs[last].close,
-                      !paragraphs[last + 1].open {
+                      paragraphs[last + 1].mid || paragraphs[last + 1].close {
                     last += 1
                 }
                 groups.append(NSRange(
@@ -1943,6 +1943,22 @@ extension BlockTextView {
             }
         }
         return groups
+    }
+
+    /// Preserve order across sparse refreshes so old members can be checked in one pass.
+    private static func replacingMathGroups(_ old: [NSRange], affected: (NSRange) -> Bool,
+                                            with groups: [NSRange]) -> [NSRange] {
+        var result: [NSRange] = []
+        var next = 0
+        for prior in old where !affected(prior) {
+            while next < groups.count, groups[next].location < prior.location {
+                result.append(groups[next])
+                next += 1
+            }
+            result.append(prior)
+        }
+        result.append(contentsOf: groups[next...])
+        return result
     }
 
     /// Scroll refresh retains persistent line heights and collects only indexed
@@ -1980,58 +1996,26 @@ extension BlockTextView {
     /// inside a multi-line math group, expand only through that contiguous math group so
     /// grouping stays correct without walking unrelated paragraphs in the document.
     func mediaRenderScanRange(for visibleRange: NSRange) -> NSRange {
-        let ns = string as NSString
-        guard ns.length > 0 else { return NSRange(location: 0, length: 0) }
-
-        let startAnchor = min(max(0, visibleRange.location), ns.length - 1)
-        let endAnchor = min(
-            max(startAnchor, max(0, visibleRange.upperBound - 1)),
-            ns.length - 1
-        )
-
-        var first = ns.paragraphRange(
-            for: NSRange(location: startAnchor, length: 0)
-        )
-        var last = ns.paragraphRange(
-            for: NSRange(location: endAnchor, length: 0)
-        )
-        _ = indexedMediaParagraphs(in: NSRange(location: 0, length: 0))
-        if let firstOwner = boundedOwningMathRange(at: first.location, recordFallbackVisits: false) {
-            first = NSUnionRange(first, firstOwner)
+        let total = textStorage?.length ?? 0
+        guard total > 0 else { return NSRange(location: 0, length: 0) }
+        let start = min(max(0, visibleRange.location), total - 1)
+        let end = min(max(start, visibleRange.upperBound - 1), total - 1)
+        func edge(_ offset: Int) -> NSRange {
+            let caret = NSRange(location: offset, length: 0)
+            guard let paragraph = indexedMediaParagraphs(in: caret).first else { return caret }
+            if paragraph.record.block == .math, let owner = boundedOwningMathRange(at: offset) {
+                return owner
+            }
+            return paragraph.range
         }
-        if last.location != first.location,
-           let lastOwner = boundedOwningMathRange(at: last.location, recordFallbackVisits: false) {
-            last = NSUnionRange(last, lastOwner)
-        }
-
-        return NSRange(
-            location: first.location,
-            length: max(0, last.upperBound - first.location)
-        )
+        let first = edge(start)
+        return end < first.upperBound ? first : NSUnionRange(first, edge(end))
     }
 
-    private func boundedOwningMathRange(at offset: Int, recordFallbackVisits: Bool = true) -> NSRange? {
-        guard let owner = mediaState.paragraphIndex?.owningMathGroup(containing: offset) else {
-            return nil
-        }
-        let ns = string as NSString
-        guard offset >= 0, offset < ns.length else { return owner }
-        let para = ns.paragraphRange(for: NSRange(location: offset, length: 0))
-        if owner == para,
-           (mediaState.paragraphIndex?.lastLookupVisits ?? 0) >= 512,
-           let delim = storageMathDelim(in: para),
-           delim != "open",
-           let run = mediaState.paragraphIndex?.mathRun(containing: offset) {
-            let fallbackParas = indexedMediaParagraphs(in: run)
-            if recordFallbackVisits {
-                mediaState.lastExaminedMathRecords += fallbackParas.count
-            }
-            let tuples = fallbackParas.map {
-                (range: $0.range, block: $0.record.block, open: $0.record.open, close: $0.record.close)
-            }
-            return Self.mathGroupRanges(tuples, requireContiguousRanges: true)
-                .first { NSLocationInRange(offset, $0) } ?? owner
-        }
+    private func boundedOwningMathRange(at offset: Int) -> NSRange? {
+        guard let index = mediaState.paragraphIndex else { return nil }
+        let owner = index.owningMathGroup(containing: offset)
+        inputTraceRecorder?.mathWork.ownerVisits += index.lastLookupVisits
         return owner
     }
 
@@ -2105,27 +2089,19 @@ extension BlockTextView {
         if let visible = visibleTextRange() { requests.append(visible) }
         if let prior = mediaState.lastSelectionRange { requests.append(prior) }
         if let image = mediaState.selectedImageLocation { requests.append(NSRange(location: image, length: 0)) }
-        var ranges: [NSRange] = []
-        for request in requests {
-            let location = min(max(0, request.location), total)
-            let length = min(max(0, request.length), total - location)
-            let paragraphs = indexedMediaParagraphs(in: NSRange(location: location, length: length))
-            guard let first = paragraphs.first, let last = paragraphs.last else { continue }
-            var range = NSRange(location: first.range.location, length: last.range.upperBound - first.range.location)
-            if let firstOwner = boundedOwningMathRange(at: first.range.location) {
-                range = NSUnionRange(range, firstOwner)
-            }
-            if last.range.location != first.range.location,
-               let lastOwner = boundedOwningMathRange(at: last.range.location) {
-                range = NSUnionRange(range, lastOwner)
-            }
-            ranges.append(range)
-        }
+        var ranges = requests.map { mediaRenderScanRange(for: $0) }.filter { $0.length > 0 }
         // A removed opening/closing delimiter may leave former members outside the
         // current run; include the prior group to restore every persistent line height.
-        for old in mediaState.previousMathGroups
-            where ranges.contains(where: { NSIntersectionRange($0, old).length > 0 }) {
-            ranges.append(old)
+        let requestsToExpand = mergedMediaRanges(ranges)
+        var requestIndex = 0
+        for old in mediaState.previousMathGroups {
+            while requestIndex < requestsToExpand.count, requestsToExpand[requestIndex].upperBound <= old.location {
+                requestIndex += 1
+            }
+            guard requestIndex < requestsToExpand.count else { break }
+            if requestsToExpand[requestIndex].location < old.upperBound {
+                ranges.append(old)
+            }
         }
         return mergedMediaRanges(ranges)
     }
@@ -2140,7 +2116,6 @@ extension BlockTextView {
         defer { if let traceToken { recorder?.endPhase(traceToken) } }
         guard let layoutManager, let storage = textStorage else { return }
         mediaState.lastRenderParagraphCount = 0
-        mediaState.lastExaminedMathRecords = 0
         // Never perform heavy media scans or inline-math mutations during active Hangul IME composition.
         if hasMarkedText(), !forceRender, !limitToVisible {
             return
@@ -2166,7 +2141,7 @@ extension BlockTextView {
            (!collapseInlineMath || lastKey.collapsedInlineMath) {
             return
         }
-        _ = indexedMediaParagraphs(in: NSRange(location: 0, length: 0))
+        ensureMediaIndex()
 
         // 빠른 경로: 렌더 중인 블록도, 이미 렌더된 것도, 이미지 선택도 없고 소스에
         // 수식/이미지 마커("$$"·"![")와 raw 인라인 수식("$")조차 없으면 — 즉 대다수의
@@ -2270,27 +2245,40 @@ extension BlockTextView {
         var editingMath: (para: NSRange, source: String)?
         let sel = selectedRange()
 
-        var indexed: [Int: ParagraphRenderIndex.Paragraph] = [:]
+        // Merged scan ranges are sorted and disjoint. A rebased prior span may
+        // end in the same paragraph where the next range begins.
+        var paras: [(range: NSRange, block: PurloryBlock, open: Bool, mid: Bool, close: Bool)] = []
         for range in scanRanges {
-            for paragraph in indexedMediaParagraphs(in: range) {
-                indexed[paragraph.range.location] = paragraph
+            for paragraph in indexedMediaParagraphs(in: range) where paras.last?.range != paragraph.range {
+                let record = paragraph.record
+                paras.append((paragraph.range, record.block, record.open, record.mid, record.close))
             }
-        }
-        let paras = indexed.values.sorted { $0.range.location < $1.range.location }.map {
-            (range: $0.range, block: $0.record.block, open: $0.record.open, close: $0.record.close)
         }
         mediaState.lastRenderParagraphCount = paras.count
-        mediaState.lastExaminedMathRecords += paras.reduce(0) { $0 + ($1.block == .math ? 1 : 0) }
         let groups = Self.mathGroupRanges(paras, requireContiguousRanges: true)
-        // Restore old group layout before rendering replacement singles/images.
-        // Every scoped group is complete, including on a scroll-driven dirty pass.
-        for old in mediaState.previousMathGroups where affected(old) {
-            for member in indexedMediaParagraphs(in: old)
-                where !groups.contains(where: { NSIntersectionRange($0, member.range).length > 0 }) {
-                updateGroupLineHeight(nil, in: member.range)
+        // Restore former members once, before rendering replacement singles/images.
+        // Both lists are ordered. No additional paragraph lookups are necessary.
+        var oldIndex = 0, newIndex = 0
+        for para in paras {
+            while oldIndex < previousMathGroupsSnapshot.count,
+                  previousMathGroupsSnapshot[oldIndex].upperBound <= para.range.location {
+                recorder?.mathWork.cleanupChecks += 1
+                oldIndex += 1
+            }
+            guard oldIndex < previousMathGroupsSnapshot.count else { break }
+            guard previousMathGroupsSnapshot[oldIndex].location < para.range.upperBound else { continue }
+            while newIndex < groups.count, groups[newIndex].upperBound <= para.range.location {
+                recorder?.mathWork.cleanupChecks += 1
+                newIndex += 1
+            }
+            recorder?.mathWork.cleanupChecks += 1
+            if newIndex == groups.count || groups[newIndex].location >= para.range.upperBound {
+                updateGroupLineHeight(nil, in: para.range)
             }
         }
-        mediaState.previousMathGroups = mediaState.previousMathGroups.filter { !affected($0) } + groups
+        mediaState.previousMathGroups = Self.replacingMathGroups(
+            previousMathGroupsSnapshot, affected: affected, with: groups
+        )
 
         // 2단계 — 다중 행 display 그룹 렌더. 커서가 그룹 어느 줄에든 들어오면
         // 그룹 전체가 소스 편집 모드가 되고, 나가면 하나의 이미지로 합쳐 그린다.
@@ -2303,7 +2291,7 @@ extension BlockTextView {
             while memberEnd < paras.count, paras[memberEnd].range.location < group.upperBound {
                 memberEnd += 1
             }
-            let members = paras[paraCursor ..< memberEnd].filter { $0.block == .math }
+            let members = paras[paraCursor ..< memberEnd]
             paraCursor = memberEnd
             guard let lastMember = members.last else {
                 continue
@@ -3037,13 +3025,11 @@ extension BlockTextView {
         let recorder = inputTraceRecorder
         let traceToken = recorder?.beginPhase(.mathGroupLookup)
         defer { if let traceToken { recorder?.endPhase(traceToken) } }
-        mediaState.lastExaminedMathRecords = 0
-        _ = indexedMediaParagraphs(in: NSRange(location: 0, length: 0))
+        ensureMediaIndex()
         guard let owner = boundedOwningMathRange(at: loc) else { return nil }
         let paragraphs = indexedMediaParagraphs(in: owner).map {
-            (range: $0.range, block: $0.record.block, open: $0.record.open, close: $0.record.close)
+            (range: $0.range, block: $0.record.block, open: $0.record.open, mid: $0.record.mid, close: $0.record.close)
         }
-        mediaState.lastExaminedMathRecords += paragraphs.count
         return Self.mathGroupRanges(paragraphs, requireContiguousRanges: true).first { NSLocationInRange(loc, $0) }
     }
 

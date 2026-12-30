@@ -65,10 +65,10 @@ final class DirtyMediaRenderTests: XCTestCase {
 
     func testSparseMathQueriesCannotJoinGroupsAcrossUnrelatedParagraphs() {
         let groups = BlockTextView.mathGroupRanges([
-            (range: NSRange(location: 0, length: 3), block: .math, open: true, close: false),
-            (range: NSRange(location: 3, length: 3), block: .math, open: false, close: false),
-            (range: NSRange(location: 100, length: 3), block: .math, open: true, close: false),
-            (range: NSRange(location: 103, length: 3), block: .math, open: false, close: true)
+            (range: NSRange(location: 0, length: 3), block: .math, open: true, mid: false, close: false),
+            (range: NSRange(location: 3, length: 3), block: .math, open: false, mid: true, close: false),
+            (range: NSRange(location: 100, length: 3), block: .math, open: true, mid: false, close: false),
+            (range: NSRange(location: 103, length: 3), block: .math, open: false, mid: false, close: true)
         ],
         requireContiguousRanges: true)
         XCTAssertEqual(groups, [NSRange(location: 0, length: 6), NSRange(location: 100, length: 6)])
@@ -106,6 +106,80 @@ final class DirtyMediaRenderTests: XCTestCase {
         XCTAssertTrue(window.firstResponder === view)
     }
 
+    func testPlanningLargeSelectionLooksUpOnlyTheEdges() {
+        let view = makeEditor()
+        view.load(markdown: Array(repeating: "$$\nx\n$$", count: 100).joined(separator: "\n"))
+        let entireDocument = NSRange(location: 0, length: view.string.utf16.count)
+        view.setSelectedRange(NSRange(location: 1, length: entireDocument.length - 2))
+        let recorder = EditorInputTraceRecorder()
+        view.inputTraceRecorder = recorder
+        XCTAssertEqual(view.mediaRenderWorkRanges(full: false), [entireDocument])
+        XCTAssertLessThanOrEqual(recorder.mathWork.examinedRecords, 6)
+        XCTAssertGreaterThan(recorder.mathWork.ownerVisits, 0)
+    }
+
+    func testOpenerOnlyViewportIncludesEntireGroup() {
+        let view = makeEditor()
+        view.load(markdown: "$$\na + b\n$$\n$$\nc + d\n$$")
+        let scan = view.mediaRenderScanRange(for: NSRange(location: 1, length: 1))
+        XCTAssertEqual(scan, NSRange(location: 0, length: "$$\na + b\n$$\n".utf16.count))
+    }
+
+    func testUnclosedGroupNeverAbsorbsUnmarkedStandaloneAfterClosingLineRemoval() throws {
+        let view = makeEditor()
+        view.load(markdown: "$$\na\n$$\n$$b$$")
+        let storage = try XCTUnwrap(view.textStorage)
+        let unclosed = NSRange(location: 0, length: "$$\na\n".utf16.count)
+        storage.replaceCharacters(in: NSRange(location: unclosed.upperBound, length: 3), with: "")
+        view.reconcileMultilineMath(around: unclosed)
+        view.refreshRenderedBlocks()
+        XCTAssertNil(storage.attribute(.purloryMathDelim, at: unclosed.upperBound, effectiveRange: nil))
+        XCTAssertEqual(view.mathGroup(containing: 0), unclosed)
+        XCTAssertNil(view.mathGroup(containing: unclosed.upperBound))
+        XCTAssertEqual(view.mathRenders.map(\.range), [unclosed, NSRange(location: unclosed.upperBound, length: 1)])
+    }
+
+    func testMathWorkRoundTripsAndEmptyTracesRemainCompatible() throws {
+        let empty = try JSONEncoder().encode(EditorInputTraceRecorder().finish())
+        XCTAssertFalse(try XCTUnwrap(String(data: empty, encoding: .utf8)).contains("mathWork"))
+        XCTAssertNil(try JSONDecoder().decode(EditorInputTrace.self, from: empty).mathWork)
+
+        let view = makeEditor()
+        view.load(markdown: "$$\nx\n$$")
+        let recorder = EditorInputTraceRecorder()
+        view.inputTraceRecorder = recorder
+        view.reconcileMultilineMath(around: NSRange(location: 3, length: 1))
+        XCTAssertNotNil(view.mathGroup(containing: 3))
+        let encoded = try JSONEncoder().encode(recorder.finish())
+        let work = try XCTUnwrap(JSONDecoder().decode(EditorInputTrace.self, from: encoded).mathWork)
+        XCTAssertEqual(work, recorder.mathWork)
+        XCTAssertGreaterThan(work.ownerVisits, 0)
+        XCTAssertGreaterThan(work.rangeVisits, 0)
+        XCTAssertEqual(work.examinedRecords, 3)
+        XCTAssertGreaterThanOrEqual(work.repairRecords, 3)
+    }
+
+    func testRepeatedRefreshUsesLinearCleanupAndAccumulatesUntilRecorderDetaches() {
+        let view = makeEditor()
+        let groups = 100
+        view.load(markdown: Array(repeating: "$$\na + b\n$$", count: groups).joined(separator: "\n"))
+        XCTAssertEqual(view.lastExaminedMathRecordsForTesting, 0)
+        let recorder = EditorInputTraceRecorder()
+        view.inputTraceRecorder = recorder
+        for pass in 1 ... 2 {
+            view.refreshRenderedBlocks(forceRender: true)
+            XCTAssertEqual(view.mathRenders.count, groups)
+            XCTAssertEqual(view.lastExaminedMathRecordsForTesting, pass * groups * 3)
+            XCTAssertGreaterThanOrEqual(recorder.mathWork.cleanupChecks, pass * groups * 3)
+            XCTAssertLessThanOrEqual(recorder.mathWork.cleanupChecks, pass * groups * 6)
+        }
+        let work = recorder.mathWork
+        view.inputTraceRecorder = nil
+        view.refreshRenderedBlocks(forceRender: true)
+        XCTAssertEqual(recorder.mathWork, work)
+        XCTAssertEqual(view.lastExaminedMathRecordsForTesting, 0)
+    }
+
     func testFixedViewportAndSingleEditExamineOnlyIntersectingAdjacentMathGroups() throws {
         let setup = makeScrolledEditor()
         defer { setup.window.close() }
@@ -117,7 +191,7 @@ final class DirtyMediaRenderTests: XCTestCase {
         view.load(markdown: markdown)
         let totalParagraphs = groupCount * 4
         XCTAssertEqual(view.lastMediaRenderParagraphCount, totalParagraphs)
-        XCTAssertEqual(view.lastExaminedMathRecordsForTesting, totalParagraphs)
+        XCTAssertEqual(view.lastExaminedMathRecordsForTesting, 0)
         XCTAssertEqual(view.mathRenders.count, groupCount)
 
         setup.scrollView.contentView.scroll(to: NSPoint(x: 0, y: 0))
@@ -126,7 +200,11 @@ final class DirtyMediaRenderTests: XCTestCase {
 
         let ns = view.string as NSString
         let targetOffset = ns.range(of: "x_2 + 1").location
+        let recorder = EditorInputTraceRecorder()
+        view.inputTraceRecorder = recorder
         let owner = try XCTUnwrap(view.mathGroup(containing: targetOffset))
+        XCTAssertGreaterThan(recorder.mathWork.ownerVisits, 0)
+        XCTAssertLessThan(recorder.mathWork.ownerVisits, 160)
         XCTAssertEqual(view.lastExaminedMathRecordsForTesting, 4)
         XCTAssertTrue((view.string as NSString).substring(with: owner).contains("x_2 + 1"))
         XCTAssertFalse((view.string as NSString).substring(with: owner).contains("x_1 + 1"))
@@ -134,7 +212,17 @@ final class DirtyMediaRenderTests: XCTestCase {
 
         let editAt = targetOffset + "x_2 + 1".utf16.count
         view.setSelectedRange(NSRange(location: editAt, length: 0))
+        let beforeEdit = recorder.mathWork
         view.insertText("0", replacementRange: view.selectedRange())
+        let afterEdit = recorder.mathWork
+        XCTAssertGreaterThan(afterEdit.ownerVisits, beforeEdit.ownerVisits)
+        XCTAssertGreaterThan(afterEdit.examinedRecords, beforeEdit.examinedRecords)
+        XCTAssertGreaterThan(afterEdit.cleanupChecks, beforeEdit.cleanupChecks)
+        XCTAssertGreaterThan(afterEdit.repairRecords, beforeEdit.repairRecords)
+        XCTAssertLessThan(afterEdit.repairRecords - beforeEdit.repairRecords, 10)
+        XCTAssertTrue(view.serialize().contains("x_2 + 10"))
+        view.refreshRenderedBlocks()
+        XCTAssertGreaterThanOrEqual(view.lastExaminedMathRecordsForTesting, afterEdit.examinedRecords)
         XCTAssertLessThan(
             view.lastExaminedMathRecordsForTesting,
             80,
@@ -179,7 +267,10 @@ final class DirtyMediaRenderTests: XCTestCase {
 
         // Delete one `$` from Group 1's opening `$$`.
         view.setSelectedRange(NSRange(location: firstGroupLoc + 2, length: 0))
+        let recorder = EditorInputTraceRecorder()
+        view.inputTraceRecorder = recorder
         view.deleteBackward(nil)
+        XCTAssertGreaterThan(recorder.mathWork.repairRecords, 3)
         drainUndoEvent(manager)
 
         XCTAssertEqual(view.serialize(), "Prose\n$\na + b\n$$\n$$\nc + d\n$$\n$$\ne + f")
@@ -309,13 +400,15 @@ final class DirtyMediaRenderTests: XCTestCase {
         primary.load(markdown: markdown)
         peer.load(markdown: markdown)
 
+        primary.inputTraceRecorder = EditorInputTraceRecorder()
+        peer.inputTraceRecorder = EditorInputTraceRecorder()
         let ns = primary.string as NSString
         let target = ns.range(of: "a_15").location
         XCTAssertNotNil(primary.mathGroup(containing: target))
         XCTAssertEqual(primary.lastExaminedMathRecordsForTesting, 3)
         XCTAssertEqual(
             peer.lastExaminedMathRecordsForTesting,
-            90,
+            0,
             "Lookup on primary editor occurrence must not overwrite passive peer counter"
         )
     }

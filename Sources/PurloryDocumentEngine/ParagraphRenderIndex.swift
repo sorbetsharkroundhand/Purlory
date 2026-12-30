@@ -6,10 +6,18 @@ import PurloryFoundation
 /// Text storage remains authoritative; callers rebuild only for load/recovery.
 package final class ParagraphRenderIndex {
     package struct Record: Equatable {
-        package init(length: Int, block: PurloryBlock, open: Bool = false, close: Bool = false, newlines: Int = 0) {
+        package init(
+            length: Int,
+            block: PurloryBlock,
+            open: Bool = false,
+            mid: Bool = false,
+            close: Bool = false,
+            newlines: Int = 0
+        ) {
             self.length = length
             self.block = block
             self.open = open
+            self.mid = mid
             self.close = close
             self.newlines = newlines
         }
@@ -17,6 +25,7 @@ package final class ParagraphRenderIndex {
         package var length: Int
         package var block: PurloryBlock
         package var open = false
+        package var mid = false
         package var close = false
         package var newlines = 0
     }
@@ -103,120 +112,69 @@ package final class ParagraphRenderIndex {
         return true
     }
 
-    /// A viewport/dirty edge inside math expands through that contiguous run. The
-    /// existing delimiter grouping then preserves complete multiline math boundaries.
+    /// The broader contiguous region remains available for delimiter repair.
     package func mathRun(containing offset: Int) -> NSRange? {
+        mathRange(containing: offset, wholeRun: true)
+    }
+
+    /// Unmarked math is standalone, even after an unfinished multiline block.
+    /// Each directional walk follows one search path, then visits neighbors in order.
+    package func owningMathGroup(containing offset: Int) -> NSRange? {
+        mathRange(containing: offset, wholeRun: false)
+    }
+
+    private func mathRange(containing offset: Int, wholeRun: Bool) -> NSRange? {
+        lastLookupVisits = 0
         guard offset >= 0, offset < utf16Length,
-              let paragraph = paragraphs(in: NSRange(location: offset, length: 0)).first,
-              paragraph.record.block == .math else { return nil }
-        var start = paragraph.range.location, end = paragraph.range.upperBound
-        while start > 0,
-              let previous = paragraphs(in: NSRange(location: start - 1, length: 0)).first,
-              previous.record.block == .math {
-            start = previous.range.location
+              let current = paragraphs(in: NSRange(location: offset, length: 0)).first,
+              current.record.block == .math else { return nil }
+        var start = current.range.location, end = current.range.upperBound
+        if !wholeRun, !current.record.open, !current.record.mid, !current.record.close {
+            return current.range
         }
-        while end < utf16Length,
-              let next = paragraphs(in: NSRange(location: end, length: 0)).first,
-              next.record.block == .math {
-            end = next.range.upperBound
+        if wholeRun || !current.record.open {
+            var foundOpen = false
+            walk(root, base: 0, boundary: start, backwards: true) { record in
+                guard record.block == .math, wholeRun || record.mid || record.open else { return false }
+                start -= record.length
+                foundOpen = record.open
+                return wholeRun || !foundOpen
+            }
+            if !wholeRun, !foundOpen { return current.range }
+        }
+        if wholeRun || !current.record.close {
+            walk(root, base: 0, boundary: end, backwards: false) { record in
+                guard record.block == .math, wholeRun || record.mid || record.close else { return false }
+                end += record.length
+                return wholeRun || !record.close
+            }
         }
         return NSRange(location: start, length: end - start)
     }
 
-    /// Returns the delimiter-bounded display-math span owning `offset` in O(tree depth + group size).
-    /// Standalone single-line math paragraphs (`!open && !close` without an enclosing open delimiter)
-    /// return their own paragraph range; multiline `open ... close` groups return only that group.
-    package func owningMathGroup(containing offset: Int) -> NSRange? {
-        lastLookupVisits = 0
-        guard offset >= 0, offset < utf16Length else { return nil }
-        var totalVisits = 0
-        guard let current = paragraph(containing: offset, visits: &totalVisits),
-              current.record.block == .math else {
-            lastLookupVisits = totalVisits
-            return nil
+    /// Visit predecessors or successors from a paragraph boundary. Returning false
+    /// stops the entire traversal, including all pending ancestors.
+    @discardableResult
+    private func walk(_ node: Node?, base: Int, boundary: Int, backwards: Bool,
+                      visit: (Record) -> Bool) -> Bool {
+        guard let node else { return true }
+        lastLookupVisits += 1
+        let start = base + (node.left?.length ?? 0)
+        let end = start + node.record.length
+        if backwards {
+            if end > boundary {
+                return walk(node.left, base: base, boundary: boundary, backwards: true, visit: visit)
+            }
+            return walk(node.right, base: end, boundary: boundary, backwards: true, visit: visit)
+                && visit(node.record)
+                && walk(node.left, base: base, boundary: boundary, backwards: true, visit: visit)
         }
-
-        // Walk backward at most to the nearest opener or non-member boundary.
-        var groupStart = current.range.location
-        var foundOpen = current.record.open
-        if !foundOpen, !current.record.close {
-            var probe = current.range.location
-            var steps = 0
-            while probe > 0, steps < 512,
-                  let prev = paragraph(containing: probe - 1, visits: &totalVisits),
-                  prev.record.block == .math, !prev.record.close {
-                steps += 1
-                if prev.record.open {
-                    groupStart = prev.range.location
-                    foundOpen = true
-                    break
-                }
-                // Stop if prev is a standalone single-line math block unless an opener precedes it.
-                groupStart = prev.range.location
-                probe = prev.range.location
-            }
-            if !foundOpen {
-                lastLookupVisits = totalVisits
-                return current.range
-            }
-        } else if !foundOpen, current.record.close {
-            var probe = current.range.location
-            var steps = 0
-            while probe > 0, steps < 512,
-                  let prev = paragraph(containing: probe - 1, visits: &totalVisits),
-                  prev.record.block == .math, !prev.record.close {
-                steps += 1
-                groupStart = prev.range.location
-                if prev.record.open {
-                    foundOpen = true
-                    break
-                }
-                probe = prev.range.location
-            }
-            if !foundOpen {
-                lastLookupVisits = totalVisits
-                return current.range
-            }
+        if start < boundary {
+            return walk(node.right, base: end, boundary: boundary, backwards: false, visit: visit)
         }
-
-        // From confirmed `foundOpen` at `groupStart`, walk forward to matching `close` (or run end if unclosed).
-        var groupEnd = current.range.upperBound
-        if foundOpen, !current.record.close {
-            var probe = current.range.upperBound
-            var steps = 0
-            while probe < utf16Length, steps < 512,
-                  let next = paragraph(containing: probe, visits: &totalVisits),
-                  next.record.block == .math {
-                if next.record.open { break }
-                steps += 1
-                groupEnd = next.range.upperBound
-                if next.record.close { break }
-                probe = next.range.upperBound
-            }
-        }
-        lastLookupVisits = totalVisits
-        return NSRange(location: groupStart, length: groupEnd - groupStart)
-    }
-
-    private func paragraph(containing offset: Int, visits: inout Int) -> Paragraph? {
-        var node = root
-        var base = 0
-        while let current = node {
-            visits += 1
-            let leftLen = current.left?.length ?? 0
-            if offset < base + leftLen {
-                node = current.left
-            } else if offset < base + leftLen + current.record.length {
-                return Paragraph(
-                    range: NSRange(location: base + leftLen, length: current.record.length),
-                    record: current.record
-                )
-            } else {
-                base += leftLen + current.record.length
-                node = current.right
-            }
-        }
-        return nil
+        return walk(node.left, base: base, boundary: boundary, backwards: false, visit: visit)
+            && visit(node.record)
+            && walk(node.right, base: end, boundary: boundary, backwards: false, visit: visit)
     }
 
     private func valid(_ range: NSRange) -> Bool {

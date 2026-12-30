@@ -196,13 +196,15 @@ extension BlockTextView {
     }
 
     override func didChangeText() {
+        let bodyInsertion = mediaState.pendingMathBodyInsertion
+        mediaState.pendingMathBodyInsertion = nil
         super.didChangeText()
         activeTextChangeDepth = max(0, activeTextChangeDepth - 1)
         guard !isTransforming else { return }
         let isUndoingOrRedoing = undoManager?.isUndoing == true || undoManager?.isRedoing == true
         if activePasteDepth == 0, !isSourceMode, !hasMarkedText(), !isUndoingOrRedoing {
             transformMarkerIfNeeded()
-            reconcileMultilineMathAfterTyping()
+            reconcileMultilineMathAfterTyping(bodyInsertion: bodyInsertion)
             transformInlineMarkerIfNeeded()
             refreshRenderedBlocks()
         } else if hasMarkedText() {
@@ -1125,7 +1127,7 @@ extension BlockTextView {
 
     /// Incremental O(local) multiline `.math` delimiter reconciliation after live typing/deletion.
     /// Returns in O(1) for ordinary prose keystrokes untouched by math blocks or `$$` delimiters.
-    func reconcileMultilineMathAfterTyping() {
+    func reconcileMultilineMathAfterTyping(bodyInsertion: NSRange?) {
         guard !isSourceMode, !hasMarkedText(), let storage = textStorage, storage.length > 0 else {
             return
         }
@@ -1145,6 +1147,16 @@ extension BlockTextView {
         }
 
         let delim = storageMathDelim(in: para)
+
+        // A pure insertion into a known body cannot change a neighbor's role if
+        // the paragraph stayed intact and no closing delimiter was introduced.
+        // Splits, merges, replacements and mixed attributes still need full repair.
+        if bodyInsertion == para, info.block == .math, delim == "mid", !typedDollar,
+           !Self.isMultilineMathCloserLine(paragraphContent(para)),
+           paragraphHasUniformMathMetadata(in: para, block: .math, delim: "mid") {
+            inputTraceRecorder?.mathWork.repairRecords += 1
+            return
+        }
 
         // Muscle-memory closing: typing `$$` on a `mid` line immediately before an auto-closed
         // standalone `$$` closing line absorbs the duplicate closing line cleanly.
@@ -1265,8 +1277,10 @@ extension BlockTextView {
         var firstPara = ns.paragraphRange(for: NSRange(location: startAnchor, length: 0))
         var lastPara = ns.paragraphRange(for: NSRange(location: endAnchor, length: 0))
 
+        let recorder = inputTraceRecorder
         func belongsToMathRegion(_ para: NSRange) -> Bool {
-            storageBlockInfo(in: para).block == .math || paragraphHasAnyMathDelim(in: para)
+            recorder?.mathWork.repairRecords += 1
+            return storageBlockInfo(in: para).block == .math || paragraphHasAnyMathDelim(in: para)
         }
 
         // Expand upward across contiguous `.math` / math-delim paragraphs (including one adjacent
@@ -1295,6 +1309,7 @@ extension BlockTextView {
             loc = p.upperBound
         }
         guard !paras.isEmpty else { return }
+        recorder?.mathWork.repairRecords += paras.count
 
         struct Target {
             let para: NSRange
@@ -1336,6 +1351,7 @@ extension BlockTextView {
                         var hasCloserAhead = false
                         var j = idx + 1
                         while j < paras.count {
+                            recorder?.mathWork.repairRecords += 1
                             let cand = paras[j]
                             let candBlock = storageBlockInfo(in: cand).block
                             let candDelim = storageMathDelim(in: cand)

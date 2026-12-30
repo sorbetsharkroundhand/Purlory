@@ -207,7 +207,7 @@ final class MathRoundTripTests: XCTestCase {
         // 인접한 단독 수식은 하나의 그룹으로 묶이면 안 된다 — 시각적으로도
         // 두 박스가 유지되고 serialize도 두 줄을 유지한다.
         let ns = view.string as NSString
-        var paras: [(range: NSRange, block: PurloryBlock, open: Bool, close: Bool)] = []
+        var paras: [(range: NSRange, block: PurloryBlock, open: Bool, mid: Bool, close: Bool)] = []
         var loc = 0
         while loc < ns.length {
             let para = ns.paragraphRange(for: NSRange(location: loc, length: 0))
@@ -215,7 +215,7 @@ final class MathRoundTripTests: XCTestCase {
             let attrs = view.textStorage?.attributes(at: para.location, effectiveRange: nil)
             let block = (attrs?[.purloryBlock] as? String).flatMap(PurloryBlock.init(rawValue:)) ?? .p
             let delim = attrs?[.purloryMathDelim] as? String ?? ""
-            paras.append((para, block, delim == "open", delim == "close"))
+            paras.append((para, block, delim == "open", delim == "mid", delim == "close"))
         }
         XCTAssertEqual(BlockTextView.mathGroupRanges(paras), [])
     }
@@ -297,8 +297,8 @@ final class MathRoundTripTests: XCTestCase {
         let p = NSRange(location: 0, length: 3)
         let q = NSRange(location: 4, length: 3)
         let groups = BlockTextView.mathGroupRanges([
-            (p, .math, false, false),
-            (q, .math, false, false)
+            (p, .math, false, false, false),
+            (q, .math, false, false, false)
         ])
         XCTAssertEqual(groups, [])
     }
@@ -308,9 +308,9 @@ final class MathRoundTripTests: XCTestCase {
         let b = NSRange(location: 4, length: 3)
         let c = NSRange(location: 8, length: 5)
         let groups = BlockTextView.mathGroupRanges([
-            (a, .math, true, false),
-            (b, .math, false, false),
-            (c, .p, false, false)
+            (a, .math, true, false, false),
+            (b, .math, false, true, false),
+            (c, .p, false, false, false)
         ])
         XCTAssertEqual(groups, [NSRange(location: 0, length: 7)])
     }

@@ -4,13 +4,14 @@ import PurloryDocumentEngine
 extension BlockTextView {
     func invalidateMediaIndex() {
         mediaState.paragraphIndex = nil
+        mediaState.pendingMathBodyInsertion = nil
         mediaState.lastSelectionRange = nil
         mediaState.lastRefreshKey = nil
         mediaState.dirtyRanges = [NSRange(location: 0, length: textStorage?.length ?? 0)]
     }
 
-    func indexedMediaParagraphs(in range: NSRange) -> [ParagraphRenderIndex.Paragraph] {
-        guard let storage = textStorage else { return [] }
+    func ensureMediaIndex() {
+        guard let storage = textStorage else { return }
         if storage.delegate == nil { storage.delegate = self }
         if mediaState.paragraphIndex?.utf16Length != storage.length {
             mediaState.paragraphIndex = ParagraphRenderIndex(records: mediaRecords(in: NSRange(
@@ -20,7 +21,19 @@ extension BlockTextView {
             mediaState.indexBuildCount += 1
             mediaState.dirtyRanges = [NSRange(location: 0, length: storage.length)]
         }
-        return mediaState.paragraphIndex?.paragraphs(in: range) ?? []
+    }
+
+    func indexedMediaParagraphs(in range: NSRange) -> [ParagraphRenderIndex.Paragraph] {
+        ensureMediaIndex()
+        guard let index = mediaState.paragraphIndex else { return [] }
+        let paragraphs = index.paragraphs(in: range)
+        if let recorder = inputTraceRecorder {
+            recorder.mathWork.rangeVisits += index.lastLookupVisits
+            for paragraph in paragraphs where paragraph.record.block == .math {
+                recorder.mathWork.examinedRecords += 1
+            }
+        }
+        return paragraphs
     }
 
     func takeMediaDirtyRanges() -> [NSRange] {
@@ -65,6 +78,13 @@ extension BlockTextView {
             return
         }
         if charactersChanged {
+            mediaState.pendingMathBodyInsertion = nil
+            if oldEdit.length == 0, delta > 0, let prior = touched.first,
+               prior.record.block == .math, prior.record.mid {
+                mediaState.pendingMathBodyInsertion = NSRange(
+                    location: prior.range.location, length: prior.range.length + delta
+                )
+            }
             rebaseRenderedMedia(replacing: oldEdit, withLength: edited.length)
             mediaState.dirtyRanges = mediaState.dirtyRanges.map { rebaseMediaRange(
                 $0,
@@ -81,7 +101,7 @@ extension BlockTextView {
             return WorkspaceWritingStatistics(characters: 0, paragraphs: 1, goal: goal)
         }
         if mediaState.paragraphIndex?.utf16Length != storage.length {
-            _ = indexedMediaParagraphs(in: NSRange(location: 0, length: 0))
+            ensureMediaIndex()
         }
         if let index = mediaState.paragraphIndex, index.utf16Length == storage.length {
             let newlines = index.newlineCount
@@ -104,7 +124,7 @@ extension BlockTextView {
             let delimiter = storage.attribute(.purloryMathDelim, at: paragraph.location, effectiveRange: nil) as? String
             let hasNewline = paragraph.length > 0 && ns.character(at: paragraph.upperBound - 1) == 0x0A
             records.append(.init(length: paragraph.length, block: blockInfo(in: paragraph).block,
-                                 open: delimiter == "open", close: delimiter == "close",
+                                 open: delimiter == "open", mid: delimiter == "mid", close: delimiter == "close",
                                  newlines: hasNewline ? 1 : 0))
             location = paragraph.upperBound
         }

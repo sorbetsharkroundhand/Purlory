@@ -91,7 +91,7 @@ final class ParagraphRenderIndexTests: XCTestCase {
             records.reserveCapacity(groupCount * 3)
             for _ in 0 ..< groupCount {
                 records.append(Record(length: 3, block: .math, open: true))
-                records.append(Record(length: 4, block: .math))
+                records.append(Record(length: 4, block: .math, mid: true))
                 records.append(Record(length: 3, block: .math, close: true))
             }
             let index = ParagraphRenderIndex(records: records)
@@ -107,16 +107,38 @@ final class ParagraphRenderIndexTests: XCTestCase {
         }
     }
 
+    func testOwningMathGroupVisitsLongGroupOnceFromOpenerBodyAndCloser() {
+        let records = [Record(length: 3, block: .math, open: true)]
+            + Array(repeating: Record(length: 4, block: .math, mid: true), count: 1200)
+            + [Record(length: 3, block: .math, close: true)]
+        let index = ParagraphRenderIndex(records: records)
+        let entireGroup = NSRange(location: 0, length: index.utf16Length)
+        for offset in [0, 2404, entireGroup.upperBound - 1] {
+            XCTAssertEqual(index.owningMathGroup(containing: offset), entireGroup, "offset=\(offset)")
+            XCTAssertLessThan(index.lastLookupVisits, records.count + 160)
+        }
+    }
+
+    func testOwningMathGroupStopsBeforeStandaloneEvenAfterUnclosedGroup() {
+        let records = [Record(length: 3, block: .math, open: true), Record(length: 4, block: .math, mid: true)]
+            + Array(repeating: Record(length: 5, block: .math), count: 1000)
+        let index = ParagraphRenderIndex(records: records)
+        XCTAssertEqual(index.owningMathGroup(containing: 0), NSRange(location: 0, length: 7))
+        XCTAssertEqual(index.owningMathGroup(containing: 7), NSRange(location: 7, length: 5))
+        XCTAssertEqual(index.owningMathGroup(containing: 4507), NSRange(location: 4507, length: 5))
+        XCTAssertLessThan(index.lastLookupVisits, 160)
+    }
+
     func testOwningMathGroupDistinguishesStandaloneNeighborsAndUnclosedTail() {
         let koreanPrefix = "서문🙂\n".utf16.count
         let records: [Record] = [
             Record(length: koreanPrefix, block: .p),
             Record(length: 8, block: .math), // standalone single-line display math
             Record(length: 3, block: .math, open: true),
-            Record(length: 5, block: .math),
+            Record(length: 5, block: .math, mid: true),
             Record(length: 3, block: .math, close: true),
             Record(length: 3, block: .math, open: true), // unclosed tail at EOF
-            Record(length: 4, block: .math)
+            Record(length: 4, block: .math, mid: true)
         ]
         let index = ParagraphRenderIndex(records: records)
         XCTAssertNil(index.owningMathGroup(containing: 0))
@@ -135,14 +157,14 @@ final class ParagraphRenderIndexTests: XCTestCase {
         let records: [Record] = [
             Record(length: initialProse, block: .p),
             Record(length: 3, block: .math, open: true),
-            Record(length: 4, block: .math),
+            Record(length: 4, block: .math, mid: true),
             Record(length: 3, block: .math, close: true),
             Record(length: 3, block: .math, open: true),
-            Record(length: 6, block: .math),
+            Record(length: 6, block: .math, mid: true),
             Record(length: 3, block: .math, close: true),
             Record(length: 7, block: .math),
             Record(length: 3, block: .math, open: true),
-            Record(length: 5, block: .math)
+            Record(length: 5, block: .math, mid: true)
         ]
         let index = ParagraphRenderIndex(records: records)
 

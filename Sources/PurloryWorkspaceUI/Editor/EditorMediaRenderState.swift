@@ -25,9 +25,10 @@ struct EditorMediaRenderState {
     var indexBuildCount = 0
     var lastIndexUpdateParagraphs = 0
     var lastRenderParagraphCount = 0
-    var lastExaminedMathRecords = 0
     var lastSelectionRange: NSRange?
     var lastEditedCharacterRange: NSRange?
+    /// Expected post-edit span for a pure insertion into an indexed multiline body.
+    var pendingMathBodyInsertion: NSRange?
     var lastRefreshKey: LastRefreshKey?
 
     /// Rendered display-math paragraphs (single or multi-line groups) drawn by `PurloryLayoutManager`.

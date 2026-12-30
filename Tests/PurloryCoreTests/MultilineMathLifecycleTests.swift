@@ -79,13 +79,13 @@ final class MultilineMathLifecycleTests: XCTestCase {
         guard let storage = view.textStorage else { return [] }
         let ns = storage.string as NSString
         guard ns.length > 0 else { return [] }
-        var paras: [(range: NSRange, block: PurloryBlock, open: Bool, close: Bool)] = []
+        var paras: [(range: NSRange, block: PurloryBlock, open: Bool, mid: Bool, close: Bool)] = []
         var loc = 0
         while loc < ns.length {
             let para = ns.paragraphRange(for: NSRange(location: loc, length: 0))
             let info = view.storageBlockInfo(in: para)
             let delim = storage.attribute(.purloryMathDelim, at: para.location, effectiveRange: nil) as? String ?? ""
-            paras.append((para, info.block, delim == "open", delim == "close"))
+            paras.append((para, info.block, delim == "open", delim == "mid", delim == "close"))
             loc = para.upperBound
         }
         return BlockTextView.mathGroupRanges(paras, requireContiguousRanges: true)
