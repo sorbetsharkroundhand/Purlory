@@ -91,7 +91,8 @@ package enum AdaptivePlotSampler {
                 let cost = row.instructions.count
                 let limit = min(evaluationLimit, evaluationLimit * 32 / cost)
                 var sampler = CurveSampler(
-                    row: row, parameters: parameters, transform: transform, quality: quality, limit: limit
+                    row: row, parameters: parameters, transform: transform, quality: quality, limit: limit,
+                    repeatedInput: row.instructions.filter { $0 == .x }.count > 1
                 )
                 let segments = try sampler.sample()
                 curves.append(.init(id: id, label: row.label, segments: segments))
@@ -117,6 +118,7 @@ private struct CurveSampler {
     let transform: MathPlotTransform
     let quality: SamplingQuality
     let limit: Int
+    let repeatedInput: Bool
 
     var used = 0
     var invalid = 0
@@ -142,7 +144,7 @@ private struct CurveSampler {
 
     mutating func sample() throws -> [[MathPlotPoint]] {
         // One cell per four pixels, leaving room for adaptive probes on long programs.
-        let cells = max(1, min(limit / 8, (transform.pixelWidth - 1) / 4 + 1))
+        let cells = max(1, min(limit / (repeatedInput ? 16 : 8), (transform.pixelWidth - 1) / 4 + 1))
         let width = Double(transform.pixelWidth)
         do {
             var left = try point(transform.xSpan.lower)
@@ -171,14 +173,14 @@ private struct CurveSampler {
             return
         }
         try charge()
-        var safe = false
+        var enclosure: Bounds?
         do {
             let bounds = try row.bounds(from: left.x, through: right.x, parameters: parameters)
             if bounds.hi < transform.ySpan.lower || bounds.lo > transform.ySpan.upper {
                 finishLine()
                 return
             }
-            safe = left.y.isFinite && right.y.isFinite
+            if left.y.isFinite, right.y.isFinite { enclosure = bounds }
         } catch DomainIssue.invalid {
             finishLine()
             return
@@ -186,7 +188,8 @@ private struct CurveSampler {
             // A possible domain boundary or aliased period requires subdivision.
         }
         let middle = try point(midX)
-        if safe, middle.y.isFinite, try agreesWithChord(left, middle, right) {
+        if let enclosure, middle.y.isFinite,
+           try agreesWithChord(left, middle, right, enclosure: enclosure, depth: depth) {
             appendClipped(left, middle)
             appendClipped(middle, right)
         } else if depth < 12 {
@@ -199,19 +202,29 @@ private struct CurveSampler {
     }
 
     private mutating func agreesWithChord(_ a: MathPlotPoint, _ mid: MathPlotPoint,
-                                          _ b: MathPlotPoint) throws -> Bool {
+                                          _ b: MathPlotPoint, enclosure: Bounds, depth: Int) throws -> Bool {
         // The operator bounds still intersect the viewport. If both proposed
         // chords miss it, subdivide to look for a narrow visible peak.
         guard max(a.y, mid.y, b.y) >= transform.ySpan.lower,
               min(a.y, mid.y, b.y) <= transform.ySpan.upper else { return false }
         // Quarter probes catch inflections that happen to coincide with the midpoint.
         let tolerance = 0.8 * quality.errorInPixels / transform.yScale
+        var lo = min(a.y, b.y)
+        var hi = max(a.y, b.y)
         for t in [0.5, 0.25, 0.75] {
             let probe = t == 0.5 ? mid : try point(a.x + t * (b.x - a.x))
             let expected = (1 - t) * a.y + t * b.y
             guard abs(probe.y - expected) <= tolerance else { return false }
+            lo = min(lo, probe.y)
+            hi = max(hi, probe.y)
         }
-        return true
+        // Look beyond apparently flat probes for a missed peak or trough.
+        // Repeated x operands (e.g. x - x) can exaggerate both extremes.
+        // Give that ambiguous signal one extra split, then rely on the probes.
+        let below = enclosure.lo < lo - tolerance
+        let above = enclosure.hi > hi + tolerance
+        if repeatedInput, below, above, depth > 0 { return true }
+        return !below && !above
     }
 
     private mutating func finishLine() {
@@ -229,12 +242,31 @@ private struct CurveSampler {
         func clip(_ point: MathPlotPoint) -> MathPlotPoint {
             let y = min(span.upper, max(span.lower, point.y))
             guard point.y != y else { return point }
-            let t = (y - a.y) / (b.y - a.y)
-            return MathPlotPoint(x: a.x + t * (b.x - a.x), y: y)
+            // A tiny y range can round both intersection fractions to the same
+            // value. Interpolate around the zero crossing when the chord spans it.
+            let scale = max(abs(a.y), abs(b.y))
+            let delta = b.y / scale - a.y / scale
+            let dx = b.x - a.x
+            let x: Double
+            if a.y.sign != b.y.sign {
+                let zero = a.x - (a.y / scale / delta) * dx
+                x = zero + (y / scale / delta) * dx
+            } else if abs(y - a.y) < abs(y - b.y) {
+                x = a.x + ((y - a.y) / (b.y - a.y)) * dx
+            } else {
+                x = b.x + ((y - b.y) / (b.y - a.y)) * dx
+            }
+            return MathPlotPoint(x: min(b.x, max(a.x, x)), y: y)
         }
         let start = clip(a)
         let end = clip(b)
-        guard start.x < end.x else { return }
+        guard start.x < end.x else {
+            if start.y != end.y {
+                unresolved += 1
+                finishLine()
+            }
+            return
+        }
         if line.last != start {
             finishLine()
             line.append(start)

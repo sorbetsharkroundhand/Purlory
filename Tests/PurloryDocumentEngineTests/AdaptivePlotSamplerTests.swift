@@ -72,6 +72,53 @@ final class AdaptivePlotSamplerTests: XCTestCase {
         XCTAssertFalse(scene.isTruncated)
     }
 
+    func testFlatVisibleProbesCannotHidePeakOrTrough() throws {
+        for sign in [-1.0, 1.0] {
+            let scene = try sample(
+                #"y=a\exp(-100000(x-0.13)^2)"#,
+                y: sign > 0 ? .init(lower: -0.5, upper: 1.5) : .init(lower: -1.5, upper: 0.5),
+                width: 103, parameters: ["a": sign]
+            )
+            let segments = try XCTUnwrap(scene.curves.first).segments
+            XCTAssertEqual(segments.count, 1)
+            XCTAssertGreaterThan(segments.joined().map { sign * $0.y }.max() ?? 0, 0.997)
+            XCTAssertFalse(scene.isTruncated)
+        }
+    }
+
+    func testDependentOperandsDoNotSpendWholeBudgetRefiningAConstant() throws {
+        let scene = try sample("y=1000x-1000x", width: 1024, quality: .moving)
+        XCTAssertFalse(scene.isTruncated)
+        let segments = try XCTUnwrap(scene.curves.first).segments
+        XCTAssertEqual(segments.count, 1)
+        XCTAssertEqual(segments.first?.first?.x, -4)
+        XCTAssertEqual(segments.first?.last?.x, 4)
+    }
+
+    func testClippingNearZeroWhenIntersectionFractionsRoundTogether() throws {
+        let tiny = try sample(
+            "y=1000x", x: .init(lower: -250_000, upper: 750_000),
+            y: .init(lower: -1e-9, upper: 1e-9), width: 17
+        )
+        let steep = try sample("y=10^{20}x", x: .init(lower: -1, upper: 3), width: 4)
+        for (scene, slope) in [(tiny, 1000.0), (steep, 1e20)] {
+            let segments = try XCTUnwrap(scene.curves.first).segments
+            XCTAssertEqual(segments.count, 1)
+            XCTAssertFalse(scene.isTruncated)
+            XCTAssertEqual(segments.first?.first?.y, scene.ySpan.lower)
+            XCTAssertEqual(segments.first?.last?.y, scene.ySpan.upper)
+            for point in segments.joined() {
+                XCTAssertEqual(point.x * slope, point.y, accuracy: scene.ySpan.upper * 1e-10)
+            }
+        }
+    }
+
+    func testUnrepresentableClippedWidthExplicitlyTruncates() throws {
+        let scene = try sample("y=10^{20}(x-1)", x: .init(lower: 0, upper: 4), width: 4)
+        XCTAssertTrue(scene.isTruncated)
+        XCTAssertGreaterThan(scene.unresolvedIntervals, 0)
+    }
+
     func testUnresolvedHoleTruncatesAtDepthLimitWithoutExhaustingRequest() throws {
         let scene = try sample("y=(x-0.13)/(x-0.13)", width: 4)
         XCTAssertTrue(scene.isTruncated)
