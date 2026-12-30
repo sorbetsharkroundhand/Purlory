@@ -159,6 +159,57 @@ final class DirtyMediaRenderTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(work.repairRecords, 3)
     }
 
+    func testSparseRefreshSkipsUntouchedLayoutGroupsBetweenEndpoints() {
+        let view = makeEditor()
+        let equations = String(repeating: "$$\ny=x\n$$\n", count: 512)
+        view.load(markdown: "First\n" + equations + "Last")
+        let original = view.mediaState.previousMathGroups
+        XCTAssertEqual(original.count, 512)
+        let recorder = EditorInputTraceRecorder()
+        view.inputTraceRecorder = recorder
+        view.setSelectedRange(NSRange(location: view.string.utf16.count, length: 0))
+        view.refreshRenderedBlocks()
+        XCTAssertLessThan(recorder.mathWork.cleanupChecks, 100)
+        XCTAssertEqual(view.mediaState.previousMathGroups, original)
+
+        let before = recorder.mathWork
+        view.mediaState.dirtyRanges = [original[0], original[511]]
+        view.refreshRenderedBlocks()
+        XCTAssertLessThan(recorder.mathWork.cleanupChecks - before.cleanupChecks, 150)
+        XCTAssertGreaterThan(recorder.mathWork.examinedRecords, before.examinedRecords)
+        XCTAssertEqual(view.mediaState.previousMathGroups, original)
+        XCTAssertEqual(view.mathRenders.count, 512)
+    }
+
+    func testDistantDissolutionRestoresHeightAndAccountsForGroupListReplacement() throws {
+        let setup = makeScrolledEditor()
+        defer { setup.window.close() }
+        let view = setup.view
+        let equations = String(repeating: "$$\ny=x\n$$\n", count: 256)
+        view.load(markdown: "Start\n" + equations + "End")
+        setup.scrollView.contentView.scroll(to: .zero)
+        setup.scrollView.reflectScrolledClipView(setup.scrollView.contentView)
+        let groups = view.mediaState.previousMathGroups
+        let last = try XCTUnwrap(groups.last)
+        let viewport = try XCTUnwrap(view.visibleTextRange())
+        XCTAssertLessThan(viewport.upperBound, last.location)
+        let storage = try XCTUnwrap(view.textStorage)
+        func height() throws -> CGFloat {
+            try XCTUnwrap(storage.attribute(.paragraphStyle, at: last.location, effectiveRange: nil)
+                as? NSParagraphStyle).minimumLineHeight
+        }
+        XCTAssertGreaterThan(try height(), 0)
+        let recorder = EditorInputTraceRecorder()
+        view.inputTraceRecorder = recorder
+        let opener = NSRange(location: last.location, length: 3)
+        storage.addAttribute(.purloryBlock, value: PurloryBlock.p.rawValue, range: opener)
+        view.refreshRenderedBlocks()
+        XCTAssertEqual(try height(), 0)
+        XCTAssertEqual(view.mediaState.previousMathGroups, Array(groups.dropLast()))
+        XCTAssertLessThan(recorder.mathWork.examinedRecords, 100)
+        XCTAssertGreaterThanOrEqual(recorder.mathWork.cleanupChecks, groups.count)
+    }
+
     func testRepeatedRefreshUsesLinearCleanupAndAccumulatesUntilRecorderDetaches() {
         let view = makeEditor()
         let groups = 100

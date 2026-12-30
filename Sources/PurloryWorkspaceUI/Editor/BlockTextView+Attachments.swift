@@ -1945,6 +1945,38 @@ extension BlockTextView {
         return groups
     }
 
+    /// Both endpoints stay monotone when an edit rebases the old groups.
+    /// Seek independently for disjoint dirty, selection and viewport scopes.
+    private func priorMathGroups(intersecting ranges: [NSRange]) -> [NSRange] {
+        let groups = mediaState.previousMathGroups
+        guard let first = groups.first, let last = groups.last else { return [] }
+        let recorder = inputTraceRecorder
+        var result: [NSRange] = []
+        var cursor = 0
+        for range in ranges {
+            recorder?.mathWork.cleanupChecks += 1
+            if range.location >= last.upperBound { break }
+            if range.upperBound <= first.location { continue }
+            var end = groups.count
+            while cursor < end {
+                let middle = cursor + (end - cursor) / 2
+                recorder?.mathWork.cleanupChecks += 1
+                if groups[middle].upperBound <= range.location {
+                    cursor = middle + 1
+                } else {
+                    end = middle
+                }
+            }
+            while cursor < groups.count {
+                recorder?.mathWork.cleanupChecks += 1
+                guard groups[cursor].location < range.upperBound else { break }
+                result.append(groups[cursor])
+                cursor += 1
+            }
+        }
+        return result
+    }
+
     /// Preserve order across sparse refreshes so old members can be checked in one pass.
     private static func replacingMathGroups(_ old: [NSRange], affected: (NSRange) -> Bool,
                                             with groups: [NSRange]) -> [NSRange] {
@@ -2089,21 +2121,10 @@ extension BlockTextView {
         if let visible = visibleTextRange() { requests.append(visible) }
         if let prior = mediaState.lastSelectionRange { requests.append(prior) }
         if let image = mediaState.selectedImageLocation { requests.append(NSRange(location: image, length: 0)) }
-        var ranges = requests.map { mediaRenderScanRange(for: $0) }.filter { $0.length > 0 }
-        // A removed opening/closing delimiter may leave former members outside the
-        // current run; include the prior group to restore every persistent line height.
-        let requestsToExpand = mergedMediaRanges(ranges)
-        var requestIndex = 0
-        for old in mediaState.previousMathGroups {
-            while requestIndex < requestsToExpand.count, requestsToExpand[requestIndex].upperBound <= old.location {
-                requestIndex += 1
-            }
-            guard requestIndex < requestsToExpand.count else { break }
-            if requestsToExpand[requestIndex].location < old.upperBound {
-                ranges.append(old)
-            }
-        }
-        return mergedMediaRanges(ranges)
+        let ranges = mergedMediaRanges(requests.map { mediaRenderScanRange(for: $0) }.filter { $0.length > 0 })
+        // Restore every former member on dissolution, without filling gaps.
+        let old = priorMathGroups(intersecting: ranges)
+        return old.isEmpty ? ranges : mergedMediaRanges(ranges + old)
     }
 
     func refreshRenderedBlocks(
@@ -2258,15 +2279,16 @@ extension BlockTextView {
         let groups = Self.mathGroupRanges(paras, requireContiguousRanges: true)
         // Restore former members once, before rendering replacement singles/images.
         // Both lists are ordered. No additional paragraph lookups are necessary.
+        let prior = fullRefresh ? previousMathGroupsSnapshot : priorMathGroups(intersecting: scanRanges)
         var oldIndex = 0, newIndex = 0
         for para in paras {
-            while oldIndex < previousMathGroupsSnapshot.count,
-                  previousMathGroupsSnapshot[oldIndex].upperBound <= para.range.location {
+            while oldIndex < prior.count,
+                  prior[oldIndex].upperBound <= para.range.location {
                 recorder?.mathWork.cleanupChecks += 1
                 oldIndex += 1
             }
-            guard oldIndex < previousMathGroupsSnapshot.count else { break }
-            guard previousMathGroupsSnapshot[oldIndex].location < para.range.upperBound else { continue }
+            guard oldIndex < prior.count else { break }
+            guard prior[oldIndex].location < para.range.upperBound else { continue }
             while newIndex < groups.count, groups[newIndex].upperBound <= para.range.location {
                 recorder?.mathWork.cleanupChecks += 1
                 newIndex += 1
@@ -2276,9 +2298,13 @@ extension BlockTextView {
                 updateGroupLineHeight(nil, in: para.range)
             }
         }
-        mediaState.previousMathGroups = Self.replacingMathGroups(
-            previousMathGroupsSnapshot, affected: affected, with: groups
-        )
+        if prior != groups {
+            // A structural change merges the replacement into the ordered list.
+            if !fullRefresh { recorder?.mathWork.cleanupChecks += previousMathGroupsSnapshot.count }
+            mediaState.previousMathGroups = fullRefresh ? groups : Self.replacingMathGroups(
+                previousMathGroupsSnapshot, affected: affected, with: groups
+            )
+        }
 
         // 2단계 — 다중 행 display 그룹 렌더. 커서가 그룹 어느 줄에든 들어오면
         // 그룹 전체가 소스 편집 모드가 되고, 나가면 하나의 이미지로 합쳐 그린다.
