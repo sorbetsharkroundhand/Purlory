@@ -669,3 +669,74 @@ final class MultilineMathUXTests: XCTestCase {
         )
     }
 }
+
+extension MultilineMathUXTests {
+    func testGraphHasOneOwnerAcrossNarrowRestyleAndAdjacentTallFormula() async throws {
+        let view = makeEditor(width: 470)
+        let source = "$$\nf(x)=x^3-3ax\ng(x)=3x^2-3a\n$$\n$$y=\\frac{a}{x}$$\nAfter"
+        view.load(markdown: source)
+        let paras = paragraphRanges(in: view)
+        view.setSelectedRange(NSRange(location: paras[1].location, length: 0))
+        let graph = try await waitForGraph(in: view)
+        let host = try XCTUnwrap(view.mediaState.mathPreviewHost)
+        graph.toggle()
+        graph.setParameter("a", value: -2, quality: .settled)
+        XCTAssertEqual(graph.values, ["a": -2])
+        view.setFrameSize(NSSize(width: 310, height: 900))
+        view.palette = .dark
+        view.restyleAll()
+        ensureFullLayout(view)
+        XCTAssertTrue(graph.isExpanded)
+        XCTAssertTrue(host === view.mediaState.mathPreviewHost)
+        XCTAssertLessThanOrEqual(host.frame.maxX, view.bounds.maxX)
+        XCTAssertLessThanOrEqual(host.frame.maxY, try XCTUnwrap(view.mathSourceRectInView(paras[4])).minY)
+        view.setSelectedRange(NSRange(location: paras[4].location, length: 0))
+        _ = try await waitForGraph(in: view)
+        XCTAssertFalse(graph.isExpanded)
+        XCTAssertEqual(graph.values, ["a": 1])
+        graph.toggle()
+        XCTAssertLessThanOrEqual(host.frame.maxY, try XCTUnwrap(view.mathSourceRectInView(paras[5])).minY)
+        view.window?.makeFirstResponder(nil)
+        view.refreshRenderedBlocks()
+        XCTAssertNil(host.superview)
+        XCTAssertNil(graph.program)
+        XCTAssertEqual(view.serialize(), source)
+    }
+}
+
+extension MultilineMathUXTests {
+    func testGraphResamplesOnceWhenSplitWidthSettlesAndLabelsUnnamedCurves() async throws {
+        let view = makeEditor(width: 510)
+        let body = "$$\ny=ax\ny=x^2\n$$\nAfter"
+        view.load(markdown: body)
+        view.commitDeferredTextContainerWidth()
+        view.setSelectedRange(NSRange(location: 4, length: 0))
+        let graph = try await waitForGraph(in: view)
+        let host = try XCTUnwrap(view.mediaState.mathPreviewHost)
+        graph.toggle()
+        let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+        while graph.scene == nil, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertNotNil(graph.scene)
+        XCTAssertEqual(host.rootView.labels, ["y1", "y2"])
+        let initialWidth = host.frame.width
+        let trace = EditorInputTraceRecorder()
+        view.inputTraceRecorder = trace
+        view.isLiveReflowAnimating = true
+        for width in [470, 430, 390] {
+            view.setFrameSize(NSSize(width: width, height: 900))
+            view.repositionMathPreviewIfNeeded()
+            XCTAssertEqual(host.frame.width, initialWidth, accuracy: 0.5)
+        }
+        view.isLiveReflowAnimating = false
+        ensureFullLayout(view)
+        view.repositionMathPreviewIfNeeded()
+        view.repositionMathPreviewIfNeeded()
+        XCTAssertLessThan(host.frame.width, initialWidth)
+        try await Task.sleep(for: .milliseconds(250))
+        let samples = trace.finish().samples.filter { $0.kind == "phase.begin.graphSample" }
+        XCTAssertEqual(samples.count, 1)
+        XCTAssertEqual(view.serialize(), body)
+    }
+}

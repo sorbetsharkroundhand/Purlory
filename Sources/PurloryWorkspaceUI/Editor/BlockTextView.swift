@@ -76,16 +76,39 @@ final class BlockTextView: NSTextView {
         graphWindowObserver = window.map { window in
             let center = NotificationCenter.default
             return center.publisher(for: NSWindow.willBeginSheetNotification)
-                .merge(with: center.publisher(for: NSWindow.willCloseNotification))
+                .merge(with: center.publisher(for: NSWindow.willCloseNotification),
+                       center.publisher(for: NSWindow.didEndSheetNotification))
                 .sink { [weak self, weak window] notification in
-                    if notification.object as? NSWindow === window { self?.cancelGraphPreview() }
+                    guard let self, notification.object as? NSWindow === window else { return }
+                    if notification.name == NSWindow.didEndSheetNotification {
+                        // AppKit restores the responder after dismissing the sheet.
+                        DispatchQueue.main.async { [weak self] in
+                            guard let self, isEditingMath, !hasMarkedText() else { return }
+                            mediaState.lastRefreshKey = nil
+                            refreshRenderedBlocks()
+                        }
+                    } else {
+                        cancelGraphPreview()
+                    }
                 }
         }
     }
 
+    func restoreGraphFocus() {
+        guard let window, window.firstResponder !== self, ownsMathFocus,
+              (window.firstResponder as? NSTextView)?.hasMarkedText() != true else { return }
+        window.makeFirstResponder(self)
+    }
+
     func cancelGraphPreview() {
         cancelMathPreview()
+        restoreGraphFocus()
         mediaState.graphSession.cancel()
+        // Drop the stale controls immediately without measuring or touching TextKit during IME.
+        if let host = mediaState.mathPreviewHost, host.superview === self,
+           host.rootView.expanded || host.rootView.explanation != nil {
+            host.rootView.refreshGraph()
+        }
     }
 
     /// Block metadata snapshot for an empty trailing paragraph (held only in typingAttributes).
@@ -194,8 +217,17 @@ final class BlockTextView: NSTextView {
     var pendingPostUndoActions: [@MainActor () -> Void] = []
     var writingDecorationLookupCount = 0
 
+    var ownsMathFocus: Bool {
+        guard let responder = window?.firstResponder else { return false }
+        if responder === self { return true }
+        guard let host = mediaState.mathPreviewHost, host.superview === self else { return false }
+        if let field = responder as? NSTextView, field.isFieldEditor,
+           let owner = field.delegate as? NSView { return owner.isDescendant(of: host) }
+        return (responder as? NSView)?.isDescendant(of: host) == true
+    }
+
     var isEditingMath: Bool {
-        guard window?.firstResponder === self else { return false }
+        guard ownsMathFocus else { return false }
         let ns = string as NSString
         let location = min(selectedRange().location, ns.length)
         return blockInfo(in: ns.paragraphRange(for: NSRange(location: location, length: 0))).block == .math

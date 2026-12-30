@@ -40,6 +40,18 @@ private actor MathGraphWorker {
     }
 }
 
+/// SwiftUI can retain a removed host until a later render pass. Observe the
+/// session without extending its lifetime or forwarding old controls to a new owner.
+final class MathGraphObservation: ObservableObject {
+    @MainActor fileprivate(set) weak var session: MathGraphSession?
+    let objectWillChange: ObservableObjectPublisher
+
+    @MainActor init(_ session: MathGraphSession) {
+        self.session = session
+        objectWillChange = session.objectWillChange
+    }
+}
+
 /// One active occurrence per native text view, independent of SwiftUI preview root replacements.
 @MainActor
 final class MathGraphSession: ObservableObject {
@@ -53,7 +65,8 @@ final class MathGraphSession: ObservableObject {
     }
 
     let occurrenceID = UUID()
-    private weak var editor: BlockTextView?
+    private(set) lazy var observation = MathGraphObservation(self)
+    private(set) weak var editor: BlockTextView?
     private var owner: Owner?
     private var transition: AnyCancellable?
     private var worker = MathGraphWorker()
@@ -73,6 +86,7 @@ final class MathGraphSession: ObservableObject {
 
     @Published private(set) var program: MathCompiledProgram?
     @Published private(set) var diagnostic: String?
+    private(set) var explaining = false
     @Published private(set) var isExpanded = false
     @Published private(set) var scene: MathSampledScene?
     @Published private(set) var values: [String: Double] = [:]
@@ -115,7 +129,10 @@ final class MathGraphSession: ObservableObject {
                          range: range, revision: editor.storageEditGeneration)
         let oversized = source.equationSource.utf16.prefix(4097).count > 4096
         if next == owner, status == source.status, !oversized,
-           equation.utf16.elementsEqual(source.equationSource.utf16) { return }
+           equation.utf16.elementsEqual(source.equationSource.utf16) {
+            if work == nil, program == nil, diagnostic == nil { compile() }
+            return
+        }
         cancel()
         self.editor = editor
         owner = next
@@ -142,10 +159,15 @@ final class MathGraphSession: ObservableObject {
         transition = nil
         owner = nil
         editor = nil
+        observation.session = nil
+        observation = MathGraphObservation(self)
         equation = ""
         status = .absent
         settings = .standard
         parameterSettings = []
+        explaining = false
+        xSpan = .standard
+        ySpan = .standard
         isExpanded = false
         scene = nil
         program = nil
@@ -171,11 +193,15 @@ final class MathGraphSession: ObservableObject {
         guard expected == owner, let editor, editor.mediaState.graphSession === self,
               expected.document == editor.writingDocumentIdentity, expected.revision == editor.storageEditGeneration,
               !editor.hasMarkedText(), !editor.isSourceMode, editor.window?.attachedSheet == nil,
-              editor.isEditingMath else { return false }
+              editor.ownsMathFocus, let storage = editor.textStorage, expected.range.length > 0,
+              expected.range.upperBound <= storage.length, editor.blockInfo(in: expected.range).block == .math
+        else { return false }
+        // Check only the live occurrence. Sampling must not materialize the manuscript string.
         let selection = editor.selectedRange()
-        if selection.length > 0 { return NSIntersectionRange(selection, expected.range).length > 0 }
         return NSLocationInRange(selection.location, expected.range)
-            || (selection.location == expected.range.upperBound && selection.location == editor.textStorage?.length)
+            ||
+            (selection.length == 0 && selection.location == expected.range.upperBound && selection
+                .location == storage.length)
     }
 
     func foregroundChanged(_ busy: Bool) {
@@ -201,11 +227,13 @@ final class MathGraphSession: ObservableObject {
         work = Task(priority: deferEligibility ? .background : .utility) { [weak self, worker, equation] in
             if deferEligibility { try? await Task.sleep(for: .milliseconds(600)) }
             guard !Task.isCancelled, let result = await worker.compile(equation, recorder: recorder),
-                  !Task.isCancelled, let self, generation == request, current(owner) else { return }
+                  !Task.isCancelled, let self, generation == request else { return }
             work = nil
+            guard current(owner) else { return }
             switch result {
             case .unsupported(let reason):
-                diagnostic = reason.localizedDescription
+                let token = Range(reason.range, in: equation).map { String(equation[$0].prefix(24)) } ?? ""
+                diagnostic = reason.localizedDescription + (token.isEmpty ? "" : " (\(token))")
             case .compiled(let compiled):
                 switch settings.binding(to: compiled.sharedParameters) {
                 case .failure(let reason):
@@ -216,6 +244,7 @@ final class MathGraphSession: ObservableObject {
                     program = compiled
                 }
             }
+            editor?.layoutGraphPreview()
         }
     }
 
@@ -232,7 +261,6 @@ final class MathGraphSession: ObservableObject {
         stopWork()
         isExpanded = false
         scene = nil
-        restoreDefaults()
     }
 
     func resize(pixelWidth: Int, pixelHeight: Int) {
@@ -262,8 +290,48 @@ final class MathGraphSession: ObservableObject {
         ySpan = settings.ySpan
     }
 
+    func toggle() {
+        guard let owner, current(owner), let editor, let host = editor.mediaState.mathPreviewHost,
+              host.superview === editor else { return }
+        if diagnostic != nil {
+            explaining.toggle()
+        } else if isExpanded {
+            guard (editor.window?.firstResponder as? NSTextView)?.hasMarkedText() != true else { return }
+            editor.restoreGraphFocus()
+            close()
+        } else {
+            let scale = editor.window?.backingScaleFactor ?? 1
+            open(pixelWidth: Int((host.rootView.plotWidth * scale).rounded()),
+                 pixelHeight: Int(MathGraphCanvasView.height * scale))
+        }
+        editor.layoutGraphPreview()
+    }
+
+    func fit() {
+        setViewport(xSpan: settings.xSpan, ySpan: settings.ySpan, quality: .settled)
+    }
+
+    /// Fractions are measured in the flipped plot frame, with (0, 0) at upper left.
+    func pan(dx: Double, dy: Double, quality: SamplingQuality = .settled) {
+        func shifted(_ span: MathAxisSpan, by fraction: Double) -> MathAxisSpan {
+            let offset = (span.upper - span.lower) * fraction
+            return .init(lower: span.lower + offset, upper: span.upper + offset)
+        }
+        setViewport(xSpan: shifted(xSpan, by: -dx), ySpan: shifted(ySpan, by: dy), quality: quality)
+    }
+
+    func zoom(by factor: Double, anchor: CGPoint = CGPoint(x: 0.5, y: 0.5), quality: SamplingQuality = .settled) {
+        guard factor.isFinite, factor > 0 else { return }
+        func scaled(_ span: MathAxisSpan, at fraction: Double) -> MathAxisSpan {
+            let width = span.upper - span.lower
+            let lower = span.lower + (width - width / factor) * fraction
+            return .init(lower: lower, upper: lower + width / factor)
+        }
+        setViewport(xSpan: scaled(xSpan, at: anchor.x), ySpan: scaled(ySpan, at: 1 - anchor.y), quality: quality)
+    }
+
     func reset() {
-        guard isExpanded else { return }
+        guard program != nil else { return }
         restoreDefaults()
         settle()
     }

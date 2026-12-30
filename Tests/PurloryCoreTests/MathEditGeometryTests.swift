@@ -206,3 +206,41 @@ final class MathEditGeometryTests: XCTestCase {
         return try XCTUnwrap(preview(), "Math preview did not appear", file: file, line: line)
     }
 }
+
+extension MathEditGeometryTests {
+    func testGraphFramesDoNotChangeTextGeometryOrReserveAgain() async throws {
+        let h = try await SourceNavigationHarness(short: true)
+        defer { h.close() }
+        let original = "$$y=a\\sin(bx)$$\nAfter"
+        h.fixture.session.updateSelectedDocumentBody(original)
+        let view = try await h.editor()
+        view.window?.makeFirstResponder(view)
+        let selection = NSRange(location: 3, length: 0)
+        view.setSelectedRange(selection)
+        let graph = try await waitForGraph(in: view)
+        let host = try XCTUnwrap(view.mediaState.mathPreviewHost)
+        let collapsed = host.frame.height
+        graph.toggle()
+        XCTAssertGreaterThan(host.frame.height, collapsed)
+        let following = (view.string as NSString).range(of: "After")
+        let baseline = view.firstRect(forCharacterRange: selection, actualRange: nil)
+        let next = try XCTUnwrap(view.paragraphRectInView(following))
+        XCTAssertGreaterThanOrEqual(next.minY, host.frame.maxY)
+        let reserved = view.overlayState.mathPreviewSlotHeight
+        let trace = EditorInputTraceRecorder()
+        view.inputTraceRecorder = trace
+        for tick in 1 ... 100 {
+            graph.setParameter("a", value: Double(tick) / 25, quality: .moving)
+            XCTAssertEqual(view.overlayState.mathPreviewSlotHeight, reserved)
+            XCTAssertEqual(view.selectedRange(), selection)
+        }
+        graph.settle()
+        try await Task.sleep(for: .milliseconds(120))
+        XCTAssertTrue(trace.finish().samples.allSatisfy {
+            !["phase.begin.footerWrite", "phase.begin.forcedTextLayout"].contains($0.kind)
+        })
+        XCTAssertEqual(view.firstRect(forCharacterRange: selection, actualRange: nil), baseline)
+        XCTAssertEqual(view.paragraphRectInView(following), next)
+        XCTAssertEqual(view.serialize(), original)
+    }
+}

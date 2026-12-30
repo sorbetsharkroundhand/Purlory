@@ -2158,6 +2158,13 @@ extension BlockTextView {
         // 비교가 조용히 실패한다 — ⌘F를 눌러도 찾기 바가 안 뜨던 버그. 레이아웃
         // 무관한 물리 keyCode(F=3 · G=5)로 함께 판정한다.
         let code = event.keyCode
+        if flags == [.command, .option], key == "g" || code == 5, isEditingMath,
+           mediaState.graphSession.program != nil || mediaState.graphSession.diagnostic != nil {
+            let graph = mediaState.graphSession
+            graph.toggle()
+            graph.focusControl()
+            return true
+        }
         // 서식·이미지 단축키는 메뉴 막대(PurloryCommands)로 옮겨 단일 소스로 관리한다 —
         // 여기선 문서 내 검색만 처리한다.
         if flags == .command {

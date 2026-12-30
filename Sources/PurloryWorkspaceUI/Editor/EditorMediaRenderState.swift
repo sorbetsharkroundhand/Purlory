@@ -65,6 +65,8 @@ struct EditorMediaRenderState {
     var mathActionLocation: Int?
 
     mutating func cancelAsyncWork() {
+        mathPreviewHost?.removeFromSuperview()
+        mathPreviewHost = nil
         graphSession.documentChanged()
         visibleRefreshTask?.cancel()
         visibleRefreshTask = nil

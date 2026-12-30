@@ -2142,7 +2142,7 @@ extension BlockTextView {
             return
         }
         let initialSelection = selectedRange()
-        let focused = window?.firstResponder === self
+        let focused = ownsMathFocus
         let currentContrast = resolvedIncreaseContrast
         let currentWidth = bounds.width
         let fullRefresh = forceRender || mediaState.paragraphIndex?.utf16Length != storage.length
@@ -2676,7 +2676,7 @@ extension BlockTextView {
             return
         }
         mediaState.graphSession.prepare(source, in: clampedPara, editor: self)
-        let availableWidth = max(120, initialSourceRect.width - 24)
+        let availableWidth = max(1, initialSourceRect.width - 24)
         let trimmedSource = source.equationSource.trimmingCharacters(in: .whitespacesAndNewlines)
         let image = MathRenderer.render(
             equation: source.equationSource, color: palette.ink, fontSize: mathFontSize
@@ -2696,10 +2696,12 @@ extension BlockTextView {
             message = "수식을 해석할 수 없어요 — LaTeX 문법을 확인하세요"
             isError = true
         }
-        let view = MathPreviewView(
+        var view = MathPreviewView(
             theme: palette, image: image, message: message, isError: isError,
-            maxWidth: availableWidth
+            maxWidth: availableWidth, equation: source.equationSource, graph: mediaState.graphSession.observation,
+            increaseContrast: resolvedIncreaseContrast
         )
+        view.refreshGraph()
         let host: NSHostingView<MathPreviewView>
         if let existing = mediaState.mathPreviewHost {
             existing.rootView = view
@@ -2708,8 +2710,22 @@ extension BlockTextView {
             host = NSHostingView(rootView: view)
             mediaState.mathPreviewHost = host
         }
+        layoutMathPreview(host, in: clampedPara, sourceRect: initialSourceRect, layoutManager: layoutManager)
+    }
+
+    /// Only eligibility, disclosure and container changes remeasure the existing formula.
+    func layoutGraphPreview() {
+        guard !hasMarkedText(), let host = mediaState.mathPreviewHost, host.superview === self,
+              let range = overlayState.mathPreviewReservedRange, let layoutManager,
+              let rect = mathSourceRectInView(range) else { return }
+        host.rootView.refreshGraph()
+        layoutMathPreview(host, in: range, sourceRect: rect, layoutManager: layoutManager)
+    }
+
+    private func layoutMathPreview(_ host: NSHostingView<MathPreviewView>, in clampedPara: NSRange,
+                                   sourceRect initialSourceRect: NSRect, layoutManager: NSLayoutManager) {
         let fitting = host.fittingSize
-        let previewWidth = min(max(44, ceil(fitting.width)), availableWidth)
+        let previewWidth = min(max(44, ceil(fitting.width)), host.rootView.maxWidth)
         let previewHeight = max(24, ceil(fitting.height))
         let reservedSlot = ceil(Self.mathBoxVerticalInset + Self.mathPreviewGap + previewHeight)
 
@@ -2734,9 +2750,17 @@ extension BlockTextView {
         let previewY = ceil(sourceRect.maxY + Self.mathBoxVerticalInset + Self.mathPreviewGap)
         host.frame = NSRect(x: previewX, y: previewY, width: previewWidth, height: previewHeight)
         if host.superview !== self { addSubview(host) }
+        if host.rootView.expanded, !isLiveReflowAnimating {
+            let scale = window?.backingScaleFactor ?? 1
+            mediaState.graphSession.resize(
+                pixelWidth: Int((host.rootView.plotWidth * scale).rounded()),
+                pixelHeight: Int(MathGraphCanvasView.height * scale)
+            )
+        }
     }
 
     func hideMathPreview() {
+        restoreGraphFocus()
         mediaState.graphSession.cancel()
         mediaState.mathPreviewHost?.removeFromSuperview()
         clearMathPreviewReservation()
@@ -2750,7 +2774,13 @@ extension BlockTextView {
         else { return }
         let clamped = NSIntersectionRange(reserved, NSRange(location: 0, length: storage.length))
         guard clamped.length > 0, let sourceRect = mathSourceRectInView(clamped) else { return }
-        let previewWidth = min(host.frame.width, max(120, sourceRect.width - 24))
+        let width = max(1, sourceRect.width - 24)
+        if !isLiveReflowAnimating, abs(width - host.rootView.maxWidth) > 0.5, !hasMarkedText(), let layoutManager {
+            host.rootView.maxWidth = width
+            layoutMathPreview(host, in: clamped, sourceRect: sourceRect, layoutManager: layoutManager)
+            return
+        }
+        let previewWidth = min(host.frame.width, width)
         let previewX = max(
             sourceRect.minX + 12,
             min(sourceRect.maxX - previewWidth - 12, sourceRect.midX - previewWidth / 2)
