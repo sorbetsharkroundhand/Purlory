@@ -1406,7 +1406,7 @@ final class SpatialWorkspaceCanvasView: NSView {
               let dismiss = model.dismissObject,
               model.pouchSection == nil,
               model.pouchController?.isDragging != true,
-              (window.firstResponder as? BlockTextView)?.ownsEscapeKey != true else { return false }
+              !BlockTextView.handlesEditorEscape(window.firstResponder) else { return false }
         switch tile {
         case .document, .mirror, .scrivenings, .navigator, .insertionPreview:
             return false

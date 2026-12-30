@@ -193,3 +193,41 @@ import XCTest
         XCTAssertTrue((editor.string as NSString).substring(with: selected).contains("needle"))
     }
 }
+
+extension WorkspaceCommandPaletteTests {
+    func testEscapeFromGraphControlsLeavesSelectedToolOpen() async throws {
+        let h = try await FramedWorkspaceHarness(width: 1440, reduceMotion: true, mode: .fiction)
+        defer { h.close() }
+        h.window.makeKeyAndOrderFront(nil)
+        let model = try XCTUnwrap(h.requests.spatialWorkspace)
+        h.fixture.session.updateSelectedDocumentBody("$$y=ax$$\nAfter")
+        model.toggle(.characters)
+        await h.layout()
+        let editor = try await h.editor()
+        h.window.makeFirstResponder(editor)
+        let selected = NSRange(location: 3, length: 0)
+        editor.setSelectedRange(selected)
+        let graph = try await waitForGraph(in: editor)
+        graph.toggle()
+        await h.layout()
+        let slider = try XCTUnwrap(h.element("purlory.math.graph.slider.a") as? GraphControl.View)
+        for editingNumber in [false, true] {
+            graph.focusControl(after: editingNumber ? slider : nil)
+            XCTAssertTrue(editor.ownsMathFocus)
+            XCTAssertFalse(h.window.firstResponder === editor)
+            if editingNumber {
+                let field = try XCTUnwrap(h.element("purlory.math.graph.value.a") as? NSTextField)
+                try XCTUnwrap(field.currentEditor()).string = "4"
+            }
+            model.selectTile(.characters)
+            XCTAssertTrue(model.layout.contains(.characters))
+            NSApp.sendEvent(try escapeEvent(in: h.window))
+            await h.layout()
+            XCTAssertTrue(model.layout.contains(.characters))
+            XCTAssertTrue(h.window.firstResponder === editor)
+            XCTAssertEqual(editor.selectedRange(), selected)
+            XCTAssertEqual(graph.values["a"], 1)
+            XCTAssertTrue(graph.isExpanded)
+        }
+    }
+}

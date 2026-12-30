@@ -239,6 +239,14 @@ final class BlockTextView: NSTextView {
             || isEditingMath || workspaceInteraction?.ownsEscapeKey == true
     }
 
+    static func handlesEditorEscape(_ responder: NSResponder?) -> Bool {
+        if let editor = responder as? BlockTextView { return editor.ownsEscapeKey }
+        if responder is GraphControl.View || responder is GraphValueField.Field { return true }
+        guard let field = responder as? NSTextView, field.isFieldEditor,
+              let owner = field.delegate as? NSView else { return false }
+        return owner is GraphValueField.Field
+    }
+
     var didInitialFocus = false
     var editorWindowDidChange: ((NSTextView) -> Void)?
 

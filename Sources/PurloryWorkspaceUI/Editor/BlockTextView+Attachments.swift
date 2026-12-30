@@ -2467,16 +2467,14 @@ extension BlockTextView {
                         )
                     }
                 } else if let error = mathError {
-                    // 유효→무효 전환 — 직전 높이·플로팅 미리보기 잔상을 끊고
-                    // 원인 표시 placeholder로 갈아끼운다 (이슈 #22).
-                    hideMathPreview()
+                    // Only the selected equation owns the preview, even when a neighbor fails to render.
                     let placeholder = MathRenderer.failurePlaceholder(
                         message: error, latex: source, color: palette.ink
                     )
                     updateRenderedLineHeight(
                         displayHeight(of: placeholder),
                         block: .math,
-                        extraBottomSpacing: 0,
+                        extraBottomSpacing: reservedBottom,
                         in: para
                     )
                     if !editing {

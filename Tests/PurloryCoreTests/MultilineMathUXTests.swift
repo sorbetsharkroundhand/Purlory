@@ -740,3 +740,30 @@ extension MultilineMathUXTests {
         XCTAssertEqual(view.serialize(), body)
     }
 }
+
+extension MultilineMathUXTests {
+    func testMalformedNeighborCannotDismissTheActiveGraphDuringRestyle() async throws {
+        let view = makeEditor(width: 530)
+        let source = "$$y=ax$$\n$$\\frac{1{$$\nAfter"
+        view.load(markdown: source)
+        view.setSelectedRange(NSRange(location: 2, length: 0))
+        let graph = try await waitForGraph(in: view)
+        let host = try XCTUnwrap(view.mediaState.mathPreviewHost)
+        graph.toggle()
+        graph.setParameter("a", value: 2, quality: .settled)
+        graph.focusControl()
+        let focused = try XCTUnwrap(view.window?.firstResponder)
+        XCTAssertFalse(focused === view)
+        let selection = view.selectedRange()
+        view.invalidateMediaIndex()
+        view.restyleAll()
+        ensureFullLayout(view)
+        XCTAssertEqual(view.mathRenderErrors.count, 1)
+        XCTAssertTrue(graph.isExpanded)
+        XCTAssertEqual(graph.values["a"], 2)
+        XCTAssertTrue(host === view.mediaState.mathPreviewHost)
+        XCTAssertTrue(view.window?.firstResponder === focused)
+        XCTAssertEqual(view.selectedRange(), selection)
+        XCTAssertEqual(view.serialize(), source)
+    }
+}

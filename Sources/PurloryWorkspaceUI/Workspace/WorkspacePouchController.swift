@@ -261,7 +261,7 @@ struct WorkspacePouchAction {
                   event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift]),
                   !isCollapsed, !isDragging, !model.isDragging else { return event }
             if let text = self.window?.firstResponder as? NSTextView, text.hasMarkedText() { return event }
-            if let editor = self.window?.firstResponder as? BlockTextView, editor.ownsEscapeKey { return event }
+            if BlockTextView.handlesEditorEscape(self.window?.firstResponder) { return event }
             guard model.pouchSection != nil else { return event }
             if event.isARepeat { return nil }
             dismissTools()
