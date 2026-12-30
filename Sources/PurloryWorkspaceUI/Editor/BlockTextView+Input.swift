@@ -48,6 +48,7 @@ extension BlockTextView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        observeGraphWindow()
         if window == nil {
             overlayState.teardown()
             mediaState.cancelAsyncWork()
@@ -216,6 +217,7 @@ extension BlockTextView {
     override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
         let recorder = inputTraceRecorder
         guard !peerIsComposing else { return }
+        cancelGraphPreview()
         let traceToken = recorder?.beginOperation(kind: .setMarkedText, composing: hasMarkedText())
         defer { if let traceToken { recorder?.endOperation(traceToken) } }
         nativeTextUpdateDepth += 1
@@ -2659,6 +2661,9 @@ extension BlockTextView: @preconcurrency NSTextStorageDelegate {
                 }
             }
             storageEditGeneration &+= 1
+            // Preserve the preview's existing coalescing deadline while discarding the old snapshot.
+            mediaState.mathPreviewPending = nil
+            mediaState.graphSession.cancel()
             mediaState.lastEditedCharacterRange = editedRange
             cleanTypingCaretLocation = nil
             writingDecorations.rebase(editedRange: editedRange, delta: delta, storageLength: textStorage.length)

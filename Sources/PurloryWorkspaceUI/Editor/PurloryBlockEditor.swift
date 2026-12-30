@@ -631,6 +631,10 @@ public struct PurloryBlockEditor: NSViewRepresentable {
             guard parent.isActiveEditor else { return }
             let attachedEpoch = callbackEpoch
             let attachedIdentity = parent.documentIdentity
+            let graph = textView.mediaState.graphSession
+            parent.controller?.observeForegroundCompletion(owner: graph) { [weak graph] busy in
+                graph?.foregroundChanged(busy)
+            }
             parent.controller?.suggestionDidChange = { [weak self, weak textView] suggestion in
                 guard self?.ownsCallback(attachedIdentity, epoch: attachedEpoch) == true
                 else { return }

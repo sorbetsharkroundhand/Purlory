@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import PurloryDocumentEngine
 import PurloryFoundation
 import PurloryIntelligence
@@ -30,7 +31,11 @@ final class BlockTextView: NSTextView {
     /// Native binding ownership is independent of the session's current runtime generation.
     var writingDocumentIdentity: EditorDocumentIdentity? {
         didSet {
-            if oldValue != writingDocumentIdentity { writingProjectionCapture.sourceDidLoad?() }
+            if oldValue != writingDocumentIdentity {
+                cancelMathPreview()
+                mediaState.graphSession.documentChanged()
+                writingProjectionCapture.sourceDidLoad?()
+            }
         }
     }
 
@@ -61,7 +66,27 @@ final class BlockTextView: NSTextView {
     var palette: PurloryTheme = .light
 
     /// Raw Markdown source editing mode toggle (⌘/).
-    var isSourceMode = false
+    var isSourceMode = false {
+        didSet { if isSourceMode { cancelGraphPreview() } }
+    }
+
+    private var graphWindowObserver: AnyCancellable?
+
+    func observeGraphWindow() {
+        graphWindowObserver = window.map { window in
+            let center = NotificationCenter.default
+            return center.publisher(for: NSWindow.willBeginSheetNotification)
+                .merge(with: center.publisher(for: NSWindow.willCloseNotification))
+                .sink { [weak self, weak window] notification in
+                    if notification.object as? NSWindow === window { self?.cancelGraphPreview() }
+                }
+        }
+    }
+
+    func cancelGraphPreview() {
+        cancelMathPreview()
+        mediaState.graphSession.cancel()
+    }
 
     /// Block metadata snapshot for an empty trailing paragraph (held only in typingAttributes).
     var tailBlockInfo:

@@ -2622,6 +2622,7 @@ extension BlockTextView {
     /// 미리보기 렌더 예약 — 이미 예약이 있으면 소스만 교체한다 (타이머 리셋 없음,
     /// 연속 타이핑에서 최대 한 번의 조판).
     func scheduleMathPreview(source: MathGraphSource, in para: NSRange) {
+        mediaState.graphSession.selectionMoved(to: para)
         mediaState.mathPreviewPending = (source, para)
         guard mediaState.mathPreviewTask == nil else { return }
         mediaState.mathPreviewTask = Task { [weak self] in
@@ -2657,7 +2658,7 @@ extension BlockTextView {
     /// the edited math block. Reserves matching bottom spacing on the last paragraph of `para`
     /// so the preview never covers source lines or overlaps adjacent prose.
     func presentMathPreview(source: MathGraphSource, in para: NSRange) {
-        guard isEditingMath, let storage = textStorage, storage.length > 0,
+        guard !hasMarkedText(), !isSourceMode, isEditingMath, let storage = textStorage, storage.length > 0,
               let layoutManager, textContainer != nil else {
             hideMathPreview()
             return
@@ -2674,6 +2675,7 @@ extension BlockTextView {
             hideMathPreview()
             return
         }
+        mediaState.graphSession.prepare(source, in: clampedPara, editor: self)
         let availableWidth = max(120, initialSourceRect.width - 24)
         let trimmedSource = source.equationSource.trimmingCharacters(in: .whitespacesAndNewlines)
         let image = MathRenderer.render(
@@ -2735,6 +2737,7 @@ extension BlockTextView {
     }
 
     func hideMathPreview() {
+        mediaState.graphSession.cancel()
         mediaState.mathPreviewHost?.removeFromSuperview()
         clearMathPreviewReservation()
     }

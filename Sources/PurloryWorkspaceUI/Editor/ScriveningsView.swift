@@ -605,6 +605,10 @@ public final class ScriveningsScrollView: NSScrollView {
 
     private func attachCompletionCallbacks(to editor: BlockTextView, sceneID: WritingDocumentID) {
         guard let completion = completionController else { return }
+        let graph = editor.mediaState.graphSession
+        completion.observeForegroundCompletion(owner: graph) { [weak graph] busy in
+            graph?.foregroundChanged(busy)
+        }
         completion.suggestionDidChange = { [weak self, weak editor] suggestion in
             guard let self, controller.focusedSceneID == sceneID else { return }
             editor?.ghostText = suggestion

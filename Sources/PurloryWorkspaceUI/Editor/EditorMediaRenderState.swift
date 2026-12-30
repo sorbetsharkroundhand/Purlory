@@ -53,12 +53,19 @@ struct EditorMediaRenderState {
     /// Conservative flag indicating raw inline `$...$` spans may exist.
     var mayHaveInlineMath = true
 
+    let graphSession: MathGraphSession
+
+    init(graphSession: MathGraphSession = .init()) {
+        self.graphSession = graphSession
+    }
+
     var mathPreviewHost: NSHostingView<MathPreviewView>?
     var mathPreviewTask: Task<Void, Never>?
     var mathPreviewPending: (source: MathGraphSource, para: NSRange)?
     var mathActionLocation: Int?
 
     mutating func cancelAsyncWork() {
+        graphSession.documentChanged()
         visibleRefreshTask?.cancel()
         visibleRefreshTask = nil
         mathPreviewTask?.cancel()
