@@ -1,0 +1,362 @@
+import Foundation
+
+package enum SamplingQuality: Equatable {
+    case moving, settled
+
+    fileprivate var evaluationLimit: Int {
+        self == .moving ? 8192 : 32768
+    }
+
+    fileprivate var errorInPixels: Double {
+        self == .moving ? 1 : 0.5
+    }
+}
+
+package struct MathPlotPoint: Equatable {
+    package let x: Double
+    package let y: Double
+
+    package init(x: Double, y: Double) {
+        self.x = x
+        self.y = y
+    }
+}
+
+/// Pixels are measured from the upper left. Callers supply physical pixel counts.
+package struct MathPlotTransform {
+    let xSpan: MathAxisSpan
+    let ySpan: MathAxisSpan
+    let pixelWidth: Int
+    let yScale: Double
+    private let xScale: Double
+
+    package init?(xSpan: MathAxisSpan, ySpan: MathAxisSpan, pixelWidth: Int, pixelHeight: Int) {
+        guard xSpan.isValid, ySpan.isValid, pixelWidth > 0, pixelHeight > 0 else { return nil }
+        self.xSpan = xSpan
+        self.ySpan = ySpan
+        self.pixelWidth = pixelWidth
+        xScale = Double(pixelWidth) / (xSpan.upper - xSpan.lower)
+        yScale = Double(pixelHeight) / (ySpan.upper - ySpan.lower)
+    }
+
+    package func project(_ point: MathPlotPoint) -> MathPlotPoint {
+        .init(x: (point.x - xSpan.lower) * xScale, y: (ySpan.upper - point.y) * yScale)
+    }
+
+    package func unproject(_ pixel: MathPlotPoint) -> MathPlotPoint {
+        .init(x: xSpan.lower + pixel.x / xScale, y: ySpan.upper - pixel.y / yScale)
+    }
+}
+
+package struct MathSampledCurve: Equatable {
+    package let id: Int
+    package let label: String
+    package let segments: [[MathPlotPoint]]
+}
+
+package struct MathSampledScene: Equatable {
+    package let xSpan: MathAxisSpan
+    package let ySpan: MathAxisSpan
+    package let quality: SamplingQuality
+    package let curves: [MathSampledCurve]
+    package let evaluationsUsed: Int
+    package let instructionsUsed: Int
+    package let invalidEvaluations: Int
+    package let unresolvedIntervals: Int
+    package let budgetExhausted: Bool
+
+    package var isTruncated: Bool {
+        budgetExhausted || unresolvedIntervals > 0
+    }
+}
+
+package enum AdaptivePlotSampler {
+    package static func sample(program: MathCompiledProgram, xSpan: MathAxisSpan, ySpan: MathAxisSpan,
+                               parameters: [String: Double], pixelWidth: Int, pixelHeight: Int,
+                               quality: SamplingQuality) throws -> MathSampledScene {
+        try Task.checkCancellation()
+        var curves: [MathSampledCurve] = []
+        var evaluations = 0
+        var instructions = 0
+        var invalid = 0
+        var unresolved = 0
+        var exhausted = false
+        if let transform = MathPlotTransform(
+            xSpan: xSpan, ySpan: ySpan, pixelWidth: pixelWidth, pixelHeight: pixelHeight
+        ) {
+            for (id, row) in program.rows.enumerated() {
+                try Task.checkCancellation()
+                // Reserve equal shares, including the instruction allowance for long rows.
+                let evaluationLimit = quality.evaluationLimit / program.rows.count
+                let cost = row.instructions.count
+                let limit = min(evaluationLimit, evaluationLimit * 32 / cost)
+                var sampler = CurveSampler(
+                    row: row, parameters: parameters, transform: transform, quality: quality, limit: limit
+                )
+                let segments = try sampler.sample()
+                curves.append(.init(id: id, label: row.label, segments: segments))
+                evaluations += sampler.used
+                instructions += sampler.used * cost
+                invalid += sampler.invalid
+                unresolved += sampler.unresolved
+                exhausted = exhausted || sampler.exhausted
+            }
+        }
+        try Task.checkCancellation()
+        return MathSampledScene(
+            xSpan: xSpan, ySpan: ySpan, quality: quality, curves: curves,
+            evaluationsUsed: evaluations, instructionsUsed: instructions, invalidEvaluations: invalid,
+            unresolvedIntervals: unresolved, budgetExhausted: exhausted
+        )
+    }
+}
+
+private struct CurveSampler {
+    let row: MathCompiledRow
+    let parameters: [String: Double]
+    let transform: MathPlotTransform
+    let quality: SamplingQuality
+    let limit: Int
+
+    var used = 0
+    var invalid = 0
+    var unresolved = 0
+    var exhausted = false
+    var segments: [[MathPlotPoint]] = []
+    var line: [MathPlotPoint] = []
+
+    /// Both interval and scalar passes reserve the full VM cost, even on early exit.
+    private struct OutOfBudget: Error {}
+
+    private mutating func charge() throws {
+        guard used < limit else { throw OutOfBudget() }
+        used += 1
+    }
+
+    private mutating func point(_ x: Double) throws -> MathPlotPoint {
+        try charge()
+        let y = row.evaluate(x: x, parameters: parameters)
+        if !y.isFinite { invalid += 1 }
+        return MathPlotPoint(x: x, y: y)
+    }
+
+    mutating func sample() throws -> [[MathPlotPoint]] {
+        // One cell per four pixels, leaving room for adaptive probes on long programs.
+        let cells = max(1, min(limit / 8, (transform.pixelWidth - 1) / 4 + 1))
+        let width = Double(transform.pixelWidth)
+        do {
+            var left = try point(transform.xSpan.lower)
+            for index in 1 ... cells {
+                let pixel = MathPlotPoint(x: width * Double(index) / Double(cells), y: 0)
+                let x = index == cells ? transform.xSpan.upper : transform.unproject(pixel).x
+                let right = try point(x)
+                try visit(left, right, depth: 0)
+                left = right
+            }
+        } catch is OutOfBudget {
+            exhausted = true
+            unresolved += 1
+        }
+        finishLine()
+        return segments
+    }
+
+    /// Depth-first traversal bounds the call stack to 13 levels and emits points in x order.
+    private mutating func visit(_ left: MathPlotPoint, _ right: MathPlotPoint, depth: Int) throws {
+        try Task.checkCancellation()
+        let midX = left.x + (right.x - left.x) * 0.5
+        guard left.x < midX, midX < right.x else {
+            unresolved += 1
+            finishLine()
+            return
+        }
+        try charge()
+        var safe = false
+        do {
+            let bounds = try row.bounds(from: left.x, through: right.x, parameters: parameters)
+            if bounds.hi < transform.ySpan.lower || bounds.lo > transform.ySpan.upper {
+                finishLine()
+                return
+            }
+            safe = left.y.isFinite && right.y.isFinite
+        } catch DomainIssue.invalid {
+            finishLine()
+            return
+        } catch DomainIssue.uncertain {
+            // A possible domain boundary or aliased period requires subdivision.
+        }
+        let middle = try point(midX)
+        if safe, middle.y.isFinite, try agreesWithChord(left, middle, right) {
+            appendClipped(left, middle)
+            appendClipped(middle, right)
+        } else if depth < 12 {
+            try visit(left, middle, depth: depth + 1)
+            try visit(middle, right, depth: depth + 1)
+        } else {
+            unresolved += 1
+            finishLine()
+        }
+    }
+
+    private mutating func agreesWithChord(_ a: MathPlotPoint, _ mid: MathPlotPoint,
+                                          _ b: MathPlotPoint) throws -> Bool {
+        // The operator bounds still intersect the viewport. If both proposed
+        // chords miss it, subdivide to look for a narrow visible peak.
+        guard max(a.y, mid.y, b.y) >= transform.ySpan.lower,
+              min(a.y, mid.y, b.y) <= transform.ySpan.upper else { return false }
+        // Quarter probes catch inflections that happen to coincide with the midpoint.
+        let tolerance = 0.8 * quality.errorInPixels / transform.yScale
+        for t in [0.5, 0.25, 0.75] {
+            let probe = t == 0.5 ? mid : try point(a.x + t * (b.x - a.x))
+            let expected = (1 - t) * a.y + t * b.y
+            guard abs(probe.y - expected) <= tolerance else { return false }
+        }
+        return true
+    }
+
+    private mutating func finishLine() {
+        if line.count >= 2 { segments.append(line) }
+        line = []
+    }
+
+    /// All x coordinates are inside the viewport. Clip the accepted chord in world y.
+    private mutating func appendClipped(_ a: MathPlotPoint, _ b: MathPlotPoint) {
+        let span = transform.ySpan
+        guard max(a.y, b.y) >= span.lower, min(a.y, b.y) <= span.upper else {
+            finishLine()
+            return
+        }
+        func clip(_ point: MathPlotPoint) -> MathPlotPoint {
+            let y = min(span.upper, max(span.lower, point.y))
+            guard point.y != y else { return point }
+            let t = (y - a.y) / (b.y - a.y)
+            return MathPlotPoint(x: a.x + t * (b.x - a.x), y: y)
+        }
+        let start = clip(a)
+        let end = clip(b)
+        guard start.x < end.x else { return }
+        if line.last != start {
+            finishLine()
+            line.append(start)
+        }
+        line.append(end)
+    }
+}
+
+private enum DomainIssue: Error {
+    case invalid, uncertain
+}
+
+/// Enclose each intermediate operand over a cell. Dependency between operands is
+/// intentionally lost, so an enclosure containing a hole is a reason to refine,
+/// not a proof of discontinuity.
+private struct Bounds {
+    let lo: Double
+    let hi: Double
+
+    init(_ a: Double, _ b: Double) {
+        lo = min(a, b)
+        hi = max(a, b)
+    }
+
+    var includesZero: Bool {
+        lo <= 0 && hi >= 0
+    }
+
+    func applying(_ operation: MathInstruction, _ rhs: Self) throws -> Self {
+        switch operation {
+        case .add: return Self(lo + rhs.lo, hi + rhs.hi)
+        case .subtract: return Self(lo - rhs.hi, hi - rhs.lo)
+        case .divide where rhs.includesZero:
+            throw rhs.lo == rhs.hi ? DomainIssue.invalid : DomainIssue.uncertain
+        case .power:
+            if includesZero, rhs.lo <= 0 {
+                throw lo == hi && rhs.hi <= 0 ? DomainIssue.invalid : DomainIssue.uncertain
+            }
+            if lo < 0, rhs.lo != rhs.hi || rhs.lo.rounded() != rhs.lo {
+                throw hi < 0 && rhs.lo == rhs.hi ? DomainIssue.invalid : DomainIssue.uncertain
+            }
+        default: break
+        }
+        // Products, quotients and real powers attain extrema at corners,
+        // plus the interior zero for an even positive power.
+        let a = operation.apply(lo, rhs.lo)
+        let b = operation.apply(lo, rhs.hi)
+        let c = operation.apply(hi, rhs.lo)
+        let d = operation.apply(hi, rhs.hi)
+        var minimum = min(a, b, c, d)
+        if operation == .power, includesZero { minimum = min(minimum, 0) }
+        return Self(minimum, max(a, b, c, d))
+    }
+
+    func applying(_ op: MathUnaryOperation) throws -> Self {
+        switch op {
+        case .sqrt:
+            if hi < 0 { throw DomainIssue.invalid }
+            if lo < 0 { throw DomainIssue.uncertain }
+        case .ln, .log:
+            if hi <= 0 { throw DomainIssue.invalid }
+            if lo <= 0 { throw DomainIssue.uncertain }
+        case .arcsin, .arccos:
+            if hi < -1 || lo > 1 { throw DomainIssue.invalid }
+            if lo < -1 || hi > 1 { throw DomainIssue.uncertain }
+        case .absolute where includesZero: return Self(0, max(-lo, hi))
+        case .sin, .cos, .tan:
+            return try periodic(op)
+        default: break
+        }
+        return Self(op.apply(lo), op.apply(hi))
+    }
+
+    private func periodic(_ op: MathUnaryOperation) throws -> Self {
+        // Restrict the phase excursion even if every probe hits the same value.
+        guard hi - lo <= .pi / 2 else { throw DomainIssue.uncertain }
+        let start = op.apply(lo)
+        let end = op.apply(hi)
+        if op == .tan {
+            // A continuous tangent is increasing over this ordered argument interval.
+            guard start.isFinite, end.isFinite, start <= end else { throw DomainIssue.uncertain }
+            return Self(start, end)
+        }
+        let derivative: MathUnaryOperation = op == .sin ? .cos : .sin
+        if derivative.apply(lo).sign != derivative.apply(hi).sign {
+            return start < 0 ? Self(-1, max(start, end)) : Self(min(start, end), 1)
+        }
+        return Self(start, end)
+    }
+}
+
+private extension MathCompiledRow {
+    func bounds(from left: Double, through right: Double, parameters: [String: Double]) throws -> Bounds {
+        // Same bounded operand stack as evaluate(x:parameters:).
+        try withUnsafeTemporaryAllocation(of: Bounds.self, capacity: 128) { stack in
+            var top = -1
+            for instruction in instructions {
+                switch instruction {
+                case .constant(let value):
+                    top += 1
+                    stack[top] = Bounds(value, value)
+                case .x:
+                    top += 1
+                    stack[top] = Bounds(left, right)
+                case .parameter(let index):
+                    guard let value = parameters[parameterNames[index]], value.isFinite else {
+                        throw DomainIssue.invalid
+                    }
+                    top += 1
+                    stack[top] = Bounds(value, value)
+                case .negate: stack[top] = Bounds(-stack[top].hi, -stack[top].lo)
+                case .unary(let op): stack[top] = try stack[top].applying(op)
+                case .add, .subtract, .multiply, .divide, .power:
+                    top -= 1
+                    stack[top] = try stack[top].applying(instruction, stack[top + 1])
+                }
+                let range = stack[top]
+                guard range.lo.isFinite, range.hi.isFinite else {
+                    throw range.lo == range.hi ? DomainIssue.invalid : DomainIssue.uncertain
+                }
+            }
+            return stack[0]
+        }
+    }
+}
