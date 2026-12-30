@@ -108,12 +108,21 @@ enum MathInstruction: Equatable {
 enum MathUnaryOperation: String {
     case sin, cos, tan, arcsin, arccos, arctan, exp, ln, log, sqrt, absolute
 
+    /// Reconstruct the nearest odd half-turn of the tangent period. Reducing
+    /// modulo π loses low bits for higher multiples. An epsilon would also
+    /// erase representable finite values immediately beside the pole.
+    private static func isTangentPole(_ value: Double) -> Bool {
+        let halfPeriod = Double.pi / 2
+        let multiple = (value / halfPeriod).rounded()
+        return abs(multiple.remainder(dividingBy: 2)) == 1 && value == multiple * halfPeriod
+    }
+
     func apply(_ value: Double) -> Double {
         switch self {
         case .sin: Foundation.sin(value)
         case .cos: Foundation.cos(value)
         case .tan:
-            abs(value.remainder(dividingBy: .pi)) == .pi / 2 ? .nan : Foundation.tan(value)
+            Self.isTangentPole(value) ? .nan : Foundation.tan(value)
         case .arcsin: asin(value)
         case .arccos: acos(value)
         case .arctan: atan(value)
@@ -147,7 +156,7 @@ package struct MathExpressionCache {
     }
 
     package mutating func compileCartesian(_ source: String) -> MathCompileResult {
-        guard let key = EquationKey(source) else { return .tooLong }
+        guard let key = EquationKey(source) else { return .tooLong(source) }
         if let index = entries.firstIndex(where: { $0.key == key }) {
             let entry = entries.remove(at: index)
             entries.append(entry)
@@ -177,16 +186,21 @@ private struct EquationKey: Equatable {
 }
 
 private extension MathCompileResult {
-    static var tooLong: Self {
-        .unsupported(reason: .init(code: .sourceLength, range: NSRange(location: EquationKey.limit, length: 1)))
+    static func tooLong(_ source: String) -> Self {
+        let units = source.utf16
+        let limit = EquationKey.limit
+        let unit = units[units.index(units.startIndex, offsetBy: limit)]
+        let first = UTF16.isTrailSurrogate(unit) ? limit - 1 : limit
+        let length = UTF16.isLeadSurrogate(unit) || UTF16.isTrailSurrogate(unit) ? 2 : 1
+        return .unsupported(reason: .init(code: .sourceLength, range: NSRange(location: first, length: length)))
     }
 }
 
 package enum MathExpressionCompiler {
-    static let grammarVersion = 1
+    static let grammarVersion = 2
 
     package static func compileCartesian(_ equationSource: String) -> MathCompileResult {
-        guard let key = EquationKey(equationSource) else { return .tooLong }
+        guard let key = EquationKey(equationSource) else { return .tooLong(equationSource) }
         return compile(key)
     }
 
@@ -218,7 +232,7 @@ private typealias Diagnostic = MathCompileDiagnostic
 private struct Token {
     enum Kind: Equatable {
         case letter(String), number(Double), pi, function(MathUnaryOperation), fraction
-        case equals, plus, minus, times, slash, caret
+        case equals, plus, minus, times, slash, caret, thinSpace
         case open, close, brace, endBrace, bar, left, right, end
 
         var startsFactor: Bool {
@@ -308,9 +322,10 @@ private struct Lexer {
             }
             tokenCount += 1
             guard tokenCount <= 512 else {
-                throw Diagnostic(code: .tokenCount, range: NSRange(location: start, length: 1))
+                let length = UTF16.isLeadSurrogate(current) ? 2 : 1
+                throw Diagnostic(code: .tokenCount, range: NSRange(location: start, length: length))
             }
-            guard let kind = try nextKind() else { continue }
+            let kind = try nextKind()
             if kind == .brace { braces += 1 }
             if kind == .endBrace { braces -= 1 }
             line.append(Token(kind: kind, range: span))
@@ -333,7 +348,7 @@ private struct Lexer {
         line.removeAll(keepingCapacity: true)
     }
 
-    private mutating func nextKind() throws(Diagnostic) -> Token.Kind? {
+    private mutating func nextKind() throws(Diagnostic) -> Token.Kind {
         if isDigit || Unicode.Scalar(current) == "." {
             while isDigit {
                 cursor += 1
@@ -368,7 +383,7 @@ private struct Lexer {
         case "\\":
             if Unicode.Scalar(current) == "," {
                 cursor += 1
-                return nil
+                return .thinSpace
             }
             while isLetter {
                 cursor += 1
@@ -438,6 +453,9 @@ private struct Parser {
         var bareFunction = try factor(depth)
         var hasDivision = false
         while true {
+            let implicit = kind.startsFactor && !(inBars && kind == .bar)
+            guard implicit || kind == .times || kind == .slash || kind == .thinSpace else { return }
+            guard !bareFunction else { throw current.error(.functionArgument) }
             let op: MathInstruction
             if take(.times) {
                 op = .multiply
@@ -447,9 +465,11 @@ private struct Parser {
                 hasDivision = true
                 op = .divide
             } else {
-                guard kind.startsFactor, !(inBars && kind == .bar) else { return }
                 guard !hasDivision else { throw current.error(.ambiguousDivision) }
-                guard !bareFunction else { throw current.error(.functionArgument) }
+                if kind == .thinSpace {
+                    let spacing = tokens.removeFirst()
+                    guard kind.startsFactor, !(inBars && kind == .bar) else { throw spacing.error(.unsupportedToken) }
+                }
                 if case .number = kind { throw current.error(.unsupportedToken) }
                 op = .multiply
             }
@@ -458,7 +478,7 @@ private struct Parser {
         }
     }
 
-    /// Returns whether an implicit factor hereafter could belong to a bare argument.
+    /// Returns whether the next factor could belong to a bare argument.
     private mutating func factor(_ depth: Int) throws(Diagnostic) -> Bool {
         var level = depth
         var negative = false
@@ -542,6 +562,9 @@ private struct Parser {
             if grouped, !take(.endBrace) { throw current.error(.missingDelimiter) }
             exponent = value
         }
+        // A thin space may separate a function from its argument, but cannot
+        // replace a TeX argument (e.g. an unbraced superscript).
+        _ = take(.thinSpace)
         let bare = kind != .open && kind != .left
         if bare {
             try atom()

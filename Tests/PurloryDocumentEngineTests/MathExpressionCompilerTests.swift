@@ -108,6 +108,66 @@ final class MathExpressionCompilerTests: XCTestCase {
                 String(repeating: "}", count: 33)).code, .depth)
     }
 
+    func testBareFunctionArgumentsStopBeforeAmbiguousExplicitProductsAndDivision() throws {
+        for source in [#"y=\sin x/2"#, #"y=\sin 2\cdot x"#, #"y=\sin^2 x*2"#, #"y=\cos x\times a"#] {
+            guard case .unsupported(let diagnostic) = MathExpressionCompiler.compileCartesian(source) else {
+                XCTFail("Ambiguous argument compiled \(source)")
+                continue
+            }
+            XCTAssertEqual(diagnostic.code, .functionArgument)
+        }
+        for (source, expected) in [
+            (#"y=\sin(x/2)"#, 1.0), (#"y=\sin(x)/2"#, 0), (#"y=\sin(2\cdot x)"#, 0),
+            (#"y=\sin(2)\cdot x"#, 2.856642116043664)
+        ] {
+            let row = try XCTUnwrap(program(source).rows.first)
+            XCTAssertEqual(row.evaluate(x: .pi, parameters: [:]), expected, accuracy: 1e-12, source)
+        }
+    }
+
+    func testThinSpaceCannotConsumeARequiredTeXArgument() throws {
+        for source in [
+            #"y=x^\,2"#,
+            #"y=\sin^\,2 x"#,
+            #"y=\frac\,{1}{x}"#,
+            #"y=\frac{1}\,{x}"#,
+            #"y=\sqrt\,{x}"#,
+            #"y=\left\,(x\right)"#,
+            #"y=x\,^2"#
+        ] {
+            guard case .unsupported(let diagnostic) = MathExpressionCompiler.compileCartesian(source) else {
+                XCTFail("Unexpectedly dropped spacing in \(source)")
+                continue
+            }
+            XCTAssertEqual((source as NSString).substring(with: diagnostic.range), #"\,"#)
+        }
+        let row = try XCTUnwrap(program(#"y=2\,x+\sin\,x"#).rows.first)
+        XCTAssertEqual(row.evaluate(x: .pi / 2, parameters: [:]), .pi + 1, accuracy: 1e-12)
+    }
+
+    func testHigherTangentPolesAndTheirNearestFiniteNeighbors() throws {
+        let row = try XCTUnwrap(program(#"y=\tan(x)"#).rows.first)
+        for n in [-101.0, -17, -11, -1, 1, 11, 17, 101] {
+            let pole = n * .pi / 2
+            XCTAssertTrue(row.evaluate(x: pole, parameters: [:]).isNaN, "\(n)")
+            XCTAssertTrue(row.evaluate(x: pole.nextDown, parameters: [:]).isFinite)
+            XCTAssertTrue(row.evaluate(x: pole.nextUp, parameters: [:]).isFinite)
+        }
+        let constant = try XCTUnwrap(program(#"y=\tan(11\pi/2)"#).rows.first)
+        XCTAssertTrue(constant.evaluate(x: 0, parameters: [:]).isNaN)
+    }
+
+    func testLimitDiagnosticsContainWholeSurrogatePairs() throws {
+        for count in [4095, 4096, 512] {
+            let source = "y=" + String(repeating: "x", count: count - 2) + "🧶"
+            let diagnostic = try reject(source)
+            XCTAssertEqual(diagnostic.code, count == 512 ? .tokenCount : .sourceLength)
+            XCTAssertEqual(diagnostic.range, NSRange(location: count, length: 2))
+            let range = try XCTUnwrap(Range(diagnostic.range, in: source))
+            XCTAssertEqual(source[range], "🧶")
+        }
+    }
+
     func testDiagnosticsReferenceOriginalUTF16() throws {
         let bad = try reject("y=x\r\ny=2🧶")
         XCTAssertEqual(bad.range, NSRange(location: 8, length: 2))
