@@ -310,7 +310,9 @@ private struct Bounds {
                 throw lo == hi && rhs.hi <= 0 ? DomainIssue.invalid : DomainIssue.uncertain
             }
             if lo < 0, rhs.lo != rhs.hi || rhs.lo.rounded() != rhs.lo {
-                throw hi < 0 && rhs.lo == rhs.hi ? DomainIssue.invalid : DomainIssue.uncertain
+                // Negative bases require an integer exponent. Skip only cells that cannot contain one.
+                if hi < 0, ceil(rhs.lo) > floor(rhs.hi) { throw DomainIssue.invalid }
+                throw DomainIssue.uncertain
             }
         default: break
         }

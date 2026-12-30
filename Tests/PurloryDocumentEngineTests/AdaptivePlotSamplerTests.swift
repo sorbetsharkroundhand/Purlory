@@ -62,6 +62,22 @@ final class AdaptivePlotSamplerTests: XCTestCase {
         XCTAssertEqual(narrow.curves.first?.segments.count, 2)
     }
 
+    func testVariablePowerReachesPositiveBranchAfterInvalidNegativeBases() throws {
+        for quality in [SamplingQuality.moving, .settled] {
+            let scene = try sample("y=x^x", x: .init(lower: -5, upper: 5), width: 545, quality: quality)
+            XCTAssertFalse(scene.budgetExhausted)
+            let segments = try XCTUnwrap(scene.curves.first).segments
+            XCTAssertTrue(segments.joined().allSatisfy { $0.x > 0 })
+            let branch = try XCTUnwrap(segments.first { line in
+                line.contains { $0.x < 1 } && line.contains { $0.x > 1 }
+            })
+            let index = try XCTUnwrap(branch.firstIndex { $0.x >= 1 })
+            let a = branch[index - 1]
+            let b = branch[index]
+            XCTAssertEqual(a.y + (1 - a.x) * (b.y - a.y) / (b.x - a.x), 1, accuracy: 0.01)
+        }
+    }
+
     func testOffscreenProbesCannotHideNarrowVisiblePeak() throws {
         let scene = try sample(
             #"y=\exp(-100000(x-0.13)^2)"#, y: .init(lower: 0.5, upper: 1.5), width: 103
