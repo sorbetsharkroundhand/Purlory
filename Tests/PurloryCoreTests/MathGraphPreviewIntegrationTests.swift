@@ -334,3 +334,28 @@ extension MathGraphPreviewIntegrationTests {
         XCTAssertTrue(graphIDs().isEmpty)
     }
 }
+
+extension MathGraphPreviewIntegrationTests {
+    func testGraphNavigationOrderSurvivesParameterScrolling() async throws {
+        let h = try await SourceNavigationHarness(short: true)
+        defer { h.close() }
+        h.fixture.session.updateSelectedDocumentBody("$$y=z+a+b+c+d+g$$\nAfter")
+        let view = try await h.editor()
+        h.window.makeFirstResponder(view)
+        view.setSelectedRange(NSRange(location: 2, length: 0))
+        let graph = try await waitForGraph(in: view)
+        graph.toggle()
+        await h.layout()
+        let host = try XCTUnwrap(view.mediaState.mathPreviewHost)
+        func elements() -> [NSView] {
+            (host.accessibilityChildrenInNavigationOrder() ?? []).compactMap { $0 as? NSView }
+        }
+        let first = elements()
+        let last = try XCTUnwrap(first.first { $0.accessibilityIdentifier() == "purlory.math.graph.value.g" })
+        let start = last.convert(last.bounds, to: host).midY
+        last.scrollToVisible(last.bounds)
+        await h.layout()
+        XCTAssertLessThan(last.convert(last.bounds, to: host).midY, start)
+        XCTAssertEqual(elements().map { $0.accessibilityIdentifier() }, first.map { $0.accessibilityIdentifier() })
+    }
+}

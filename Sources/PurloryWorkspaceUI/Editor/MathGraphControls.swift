@@ -27,12 +27,16 @@ private extension NSHostingView where Content == MathPreviewView {
             if view.accessibilityIdentifier().hasPrefix("purlory.math.graph.") { return [view] }
             return view.subviews.flatMap(elements)
         }
-        return subviews.flatMap(elements).sorted { left, right in
-            let a = left.convert(left.bounds, to: self)
-            let b = right.convert(right.bounds, to: self)
-            if abs(a.midY - b.midY) < 2 { return a.midX < b.midX }
-            return a.midY < b.midY
+        // Scrolling the parameter rows can move their projected frames above the axes.
+        // Keep the same order as the preview, including first-occurrence parameter order.
+        var order = ["toggle", "reset", "equation", "reason"]
+        order += rootView.labels.indices.map { "legend.\($0)" }
+        order += ["axes", "zoomOut", "zoomIn", "fit"]
+        for parameter in rootView.graph.session?.parameterSettings ?? [] {
+            order += ["slider.\(parameter.name)", "value.\(parameter.name)"]
         }
+        let views = Dictionary(grouping: subviews.flatMap(elements)) { $0.accessibilityIdentifier() }
+        return order.compactMap { views["purlory.math.graph." + $0]?.first }
     }
 }
 
