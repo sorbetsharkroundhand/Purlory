@@ -329,6 +329,40 @@ extension MathGraphPreviewIntegrationTests {
         for name in ["toggle", "equation", "legend.0", "axes", "slider.a", "slider.b", "value.a", "value.b"] {
             XCTAssertEqual(ids.filter { $0 == "purlory.math.graph." + name }.count, 1, name)
         }
+        let host = try XCTUnwrap(view.mediaState.mathPreviewHost)
+        let roles = [
+            "equation": NSAccessibility.Role.image,
+            "legend.0": .staticText,
+            "slider.a": .slider,
+            "value.a": .textField,
+            "toggle": .button
+        ]
+        let controls = (host.accessibilityChildren() ?? []).compactMap { $0 as? NSView }
+        for (name, expected) in roles {
+            let control = try XCTUnwrap(controls.first { $0.accessibilityIdentifier() == "purlory.math.graph." + name })
+            XCTAssertEqual(control.accessibilityRole(), expected, name)
+        }
+
+        // Querying a SwiftUI descendant's identifier while AppKit is already responding
+        // to AXChildren can make the entire request fail for an external client.
+        final class Probe: NSView {
+            var reads = 0
+            override func accessibilityIdentifier() -> String {
+                reads += 1
+                return super.accessibilityIdentifier()
+            }
+        }
+        let probe = Probe()
+        host.addSubview(probe)
+        probe.reads = 0
+        _ = host.accessibilityChildren()
+        _ = host.accessibilityChildrenInNavigationOrder()
+        XCTAssertEqual(probe.reads, 0)
+        probe.removeFromSuperview()
+        graph.toggle()
+        await h.layout()
+        XCTAssertFalse(graphIDs().contains("purlory.math.graph.slider.a"))
+        XCTAssertTrue(graphIDs().contains("purlory.math.graph.toggle"))
         view.setSelectedRange(end)
         await h.layout()
         XCTAssertTrue(graphIDs().isEmpty)

@@ -5,14 +5,21 @@ import SwiftUI
 /// SwiftUI can omit its native representables from the hosting view's AX children.
 /// Keep one group with the same reading order as keyboard navigation.
 final class MathPreviewHost: NSHostingView<MathPreviewView> {
+    /// Resolve identifiers after SwiftUI lays out the controls. Nested AX queries
+    /// during AXChildren can make AppKit report the entire attribute as unsupported.
+    private var orderedElements: [NSView] = []
+
+    override func layout() {
+        super.layout()
+        orderedElements = graphElements
+    }
+
     override func accessibilityChildren() -> [Any]? {
-        let elements = graphElements
-        return elements.isEmpty ? super.accessibilityChildren() : elements
+        orderedElements.isEmpty ? super.accessibilityChildren() : orderedElements
     }
 
     override func accessibilityChildrenInNavigationOrder() -> [NSAccessibilityElementProtocol]? {
-        let elements = graphElements
-        return elements.isEmpty ? super.accessibilityChildrenInNavigationOrder() : elements
+        orderedElements.isEmpty ? super.accessibilityChildrenInNavigationOrder() : orderedElements
     }
 
     override func accessibilityHelp() -> String? {
@@ -418,6 +425,7 @@ struct GraphValueField: NSViewRepresentable {
     func makeNSView(context: Context) -> Field {
         let field = Field(frame: .zero)
         field.setAccessibilityElement(true)
+        field.setAccessibilityRole(.textField)
         field.isBordered = false
         field.drawsBackground = false
         field.refusesFirstResponder = true

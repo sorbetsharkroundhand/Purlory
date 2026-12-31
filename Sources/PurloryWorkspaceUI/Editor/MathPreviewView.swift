@@ -251,6 +251,7 @@ private struct EquationImage: NSViewRepresentable {
         view.imageScaling = .scaleProportionallyDown
         view.refusesFirstResponder = true
         view.setAccessibilityElement(true)
+        view.setAccessibilityRole(.image)
         view.setAccessibilityIdentifier("purlory.math.graph.equation")
         return view
     }
@@ -270,6 +271,7 @@ private struct CurveLabel: NSViewRepresentable {
     func makeNSView(context: Context) -> NSTextField {
         let label = NSTextField(labelWithString: title)
         label.setAccessibilityElement(true)
+        label.setAccessibilityRole(.staticText)
         label.font = PurloryFonts.mono(10.5)
         label.refusesFirstResponder = true
         return label
