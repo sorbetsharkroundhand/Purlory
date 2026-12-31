@@ -33,9 +33,10 @@ final class DocumentOutlineController: ObservableObject {
                 Notification.Name.NSProcessInfoPowerStateDidChange,
                 ProcessInfo.thermalStateDidChangeNotification
             ] {
-                NotificationCenter.default.publisher(for: name).sink { [weak self] _ in
-                    Task { @MainActor in self?.refreshEnergyPolicy() }
-                }.store(in: &observations)
+                NotificationCenter.default.publisher(for: name)
+                    .receive(on: RunLoop.main)
+                    .sink { [weak self] _ in self?.refreshEnergyPolicy() }
+                    .store(in: &observations)
             }
             refreshEnergyPolicy()
         }
