@@ -2,6 +2,40 @@ import AppKit
 import PurloryDocumentEngine
 import SwiftUI
 
+/// SwiftUI can omit its native representables from the hosting view's AX children.
+/// Keep one group with the same reading order as keyboard navigation.
+final class MathPreviewHost: NSHostingView<MathPreviewView> {
+    override func accessibilityChildren() -> [Any]? {
+        let elements = graphElements
+        return elements.isEmpty ? super.accessibilityChildren() : elements
+    }
+
+    override func accessibilityChildrenInNavigationOrder() -> [NSAccessibilityElementProtocol]? {
+        let elements = graphElements
+        return elements.isEmpty ? super.accessibilityChildrenInNavigationOrder() : elements
+    }
+
+    override func accessibilityHelp() -> String? {
+        rootView.explanation ?? rootView.message ?? super.accessibilityHelp()
+    }
+}
+
+private extension NSHostingView where Content == MathPreviewView {
+    var graphElements: [NSView] {
+        func elements(in view: NSView) -> [NSView] {
+            guard !view.isHidden else { return [] }
+            if view.accessibilityIdentifier().hasPrefix("purlory.math.graph.") { return [view] }
+            return view.subviews.flatMap(elements)
+        }
+        return subviews.flatMap(elements).sorted { left, right in
+            let a = left.convert(left.bounds, to: self)
+            let b = right.convert(right.bounds, to: self)
+            if abs(a.midY - b.midY) < 2 { return a.midX < b.midX }
+            return a.midY < b.midY
+        }
+    }
+}
+
 /// The graph is a keyboard island only after explicit entry. Tab never edits
 /// the equation, and its field editor belongs to this same preview host.
 extension MathGraphSession {
@@ -9,17 +43,8 @@ extension MathGraphSession {
         guard let editor, !editor.hasMarkedText(), let window = editor.window,
               let host = editor.mediaState.mathPreviewHost, host.superview === editor else { return }
         host.layoutSubtreeIfNeeded()
-        func controls(_ view: NSView) -> [NSControl] {
-            if let control = view as? NSControl, control is GraphControl.View || control is GraphValueField.Field {
-                return [control]
-            }
-            return view.subviews.flatMap { controls($0) }
-        }
-        let visible = controls(host).sorted { left, right in
-            let a = left.convert(left.bounds, to: host)
-            let b = right.convert(right.bounds, to: host)
-            if abs(a.midY - b.midY) < 2 { return a.midX < b.midX }
-            return a.midY < b.midY
+        let visible = host.graphElements.compactMap { $0 as? NSControl }.filter {
+            $0 is GraphControl.View || $0 is GraphValueField.Field
         }
         let index = previous.flatMap { visible.firstIndex(of: $0) }.map { $0 + (backwards ? -1 : 1) } ?? 0
         guard visible.indices.contains(index) else {
@@ -388,6 +413,7 @@ struct GraphValueField: NSViewRepresentable {
 
     func makeNSView(context: Context) -> Field {
         let field = Field(frame: .zero)
+        field.setAccessibilityElement(true)
         field.isBordered = false
         field.drawsBackground = false
         field.refusesFirstResponder = true

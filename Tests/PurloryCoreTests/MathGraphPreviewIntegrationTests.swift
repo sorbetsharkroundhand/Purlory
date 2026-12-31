@@ -293,3 +293,44 @@ extension MathGraphPreviewIntegrationTests {
         XCTAssertEqual(view.serialize(), body)
     }
 }
+
+extension MathGraphPreviewIntegrationTests {
+    func testEditorExposesGraphToAccessibilityOnlyWhilePreviewIsAttached() async throws {
+        let h = try await SourceNavigationHarness(short: true)
+        defer { h.close() }
+        h.fixture.session.updateSelectedDocumentBody("$$y=a\\sin(bx)$$\nAfter")
+        let view = try await h.editor()
+        h.window.makeFirstResponder(view)
+        let end = NSRange(location: view.string.utf16.count, length: 0)
+        view.setSelectedRange(end)
+        view.setSelectedRange(NSRange(location: 2, length: 0))
+        let graph = view.mediaState.graphSession
+        let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+        while graph.program == nil, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        await h.layout()
+        XCTAssertNotNil(graph.program)
+        func graphIDs() -> [String] {
+            func visit(_ node: Any) -> [String] {
+                guard let element = node as? NSAccessibilityProtocol else { return [] }
+                let children = (element.accessibilityChildren() ?? []).flatMap(visit)
+                guard let id = element.accessibilityIdentifier(), id.hasPrefix("purlory.math.graph.") else {
+                    return children
+                }
+                return [id] + children
+            }
+            return (view.accessibilityChildren() ?? []).flatMap(visit)
+        }
+        XCTAssertTrue(graphIDs().contains("purlory.math.graph.toggle"))
+        graph.toggle()
+        await h.layout()
+        let ids = graphIDs()
+        for name in ["toggle", "equation", "legend.0", "axes", "slider.a", "slider.b", "value.a", "value.b"] {
+            XCTAssertEqual(ids.filter { $0 == "purlory.math.graph." + name }.count, 1, name)
+        }
+        view.setSelectedRange(end)
+        await h.layout()
+        XCTAssertTrue(graphIDs().isEmpty)
+    }
+}

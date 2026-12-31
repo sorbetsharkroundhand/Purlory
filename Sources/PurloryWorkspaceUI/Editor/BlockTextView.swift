@@ -217,6 +217,13 @@ final class BlockTextView: NSTextView {
     var pendingPostUndoActions: [@MainActor () -> Void] = []
     var writingDecorationLookupCount = 0
 
+    /// NSTextView exposes its text but omits the hosted preview from the accessibility tree.
+    override func accessibilityChildren() -> [Any]? {
+        let children = super.accessibilityChildren()
+        guard let host = mediaState.mathPreviewHost, host.superview === self else { return children }
+        return (children ?? []) + NSAccessibility.unignoredChildren(from: [host])
+    }
+
     var ownsMathFocus: Bool {
         guard let responder = window?.firstResponder else { return false }
         if responder === self { return true }

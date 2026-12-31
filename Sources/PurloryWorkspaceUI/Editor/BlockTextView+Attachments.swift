@@ -2705,7 +2705,10 @@ extension BlockTextView {
             existing.rootView = view
             host = existing
         } else {
-            host = NSHostingView(rootView: view)
+            host = MathPreviewHost(rootView: view)
+            host.setAccessibilityElement(true)
+            host.setAccessibilityRole(.group)
+            host.setAccessibilityLabel("수식 미리보기")
             mediaState.mathPreviewHost = host
         }
         layoutMathPreview(host, in: clampedPara, sourceRect: initialSourceRect, layoutManager: layoutManager)

@@ -269,6 +269,7 @@ private struct CurveLabel: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSTextField {
         let label = NSTextField(labelWithString: title)
+        label.setAccessibilityElement(true)
         label.font = PurloryFonts.mono(10.5)
         label.refusesFirstResponder = true
         return label
