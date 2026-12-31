@@ -16,7 +16,7 @@ final class ClipboardImagePasteTests: XCTestCase {
         let item = NSMenuItem(title: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         for (type, format) in bitmapFormats {
             let data = try bitmap(format)
-            await withClipboard({ $0.setData(data, forType: type) }) {
+            try await withClipboard({ $0.setData(data, forType: type) }) {
                 XCTAssertTrue(view.validateUserInterfaceItem(item), type.rawValue)
                 view.isEditable = false
                 XCTAssertFalse(view.validateUserInterfaceItem(item))
@@ -54,7 +54,7 @@ final class ClipboardImagePasteTests: XCTestCase {
         manager.groupsByEvent = true
         view.setSelectedRange(NSRange(location: 6, length: 0))
         let catalog = h.fixture.session.assetCatalog
-        await withClipboard({ $0.setString("copied text", forType: .string) }) {
+        try await withClipboard({ $0.setString("copied text", forType: .string) }) {
             view.paste(nil)
             drainEvent(manager)
             XCTAssertEqual(view.serialize(), "Beforecopied textAfter")
@@ -145,7 +145,20 @@ final class ClipboardImagePasteTests: XCTestCase {
 
     private func withClipboard(
         _ populate: (NSPasteboard) -> Void, body: () async throws -> Void
-    ) async rethrows {
+    ) async throws {
+        // Parallel XCTest workers have separate main actors but share the system pasteboard.
+        // Hold the same lock through restoration, including while the paste awaits persistence.
+        let lock = FileManager.default.temporaryDirectory.appendingPathComponent("purlory-xctest-pasteboard.lock")
+        let descriptor = open(lock.path, O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, S_IRUSR | S_IWUSR)
+        guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        defer { close(descriptor) }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(15))
+        while flock(descriptor, LOCK_EX | LOCK_NB) != 0 {
+            guard errno == EWOULDBLOCK else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+            guard ContinuousClock.now < deadline else { throw POSIXError(.ETIMEDOUT) }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+
         let pb = NSPasteboard.general
         let saved = (pb.pasteboardItems ?? []).map { original in
             let copy = NSPasteboardItem()
