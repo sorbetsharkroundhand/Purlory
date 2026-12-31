@@ -248,6 +248,19 @@ extension MathGraphPreviewIntegrationTests {
         }
         let slider = try control("slider.a")
         let axes = try control("axes")
+        func assertAxes(_ expected: String) async throws {
+            let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+            while graph.scene?.xSpan != graph.xSpan || graph.scene?.ySpan != graph.ySpan {
+                guard ContinuousClock.now < deadline else { return XCTFail("Viewport did not settle") }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            await h.layout()
+            XCTAssertEqual(try control("axes").accessibilityValue() as? String, expected)
+        }
+        XCTAssertTrue(try control("zoomIn").accessibilityPerformPress())
+        try await assertAxes("x -4 … 4, y -4 … 4")
+        XCTAssertTrue(try control("fit").accessibilityPerformPress())
+        try await assertAxes("x -5 … 5, y -5 … 5")
         XCTAssertEqual(slider.accessibilityRole(), .slider)
         XCTAssertEqual(h.elements().filter { $0.accessibilityIdentifier() == "purlory.math.graph.slider.a" }.count, 1)
         for index in 0 ... 1 {

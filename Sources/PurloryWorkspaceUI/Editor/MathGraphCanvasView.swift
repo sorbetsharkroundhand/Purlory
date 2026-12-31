@@ -63,7 +63,8 @@ struct MathGraphCanvasView: View {
                 }
             }
             .accessibilityHidden(true)
-            GraphControl(graph: graph, theme: theme, kind: .axes)
+            // Give SwiftUI the rendered spans so AXValue changes with the displayed scene.
+            GraphControl(graph: graph, theme: theme, kind: .axes(x: x, y: y))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             HStack(spacing: 2) {
                 GraphControl(graph: graph, theme: theme, kind: .zoomOut).frame(width: 20, height: 20)

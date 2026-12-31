@@ -92,7 +92,13 @@ extension MathGraphSession {
 
 struct GraphControl: NSViewRepresentable {
     enum Kind: Equatable {
-        case toggle, reset, axes, zoomOut, zoomIn, fit, slider(MathParameterSetting)
+        case toggle, reset, zoomOut, zoomIn, fit, slider(MathParameterSetting)
+        case axes(x: MathAxisSpan, y: MathAxisSpan)
+
+        var isAxes: Bool {
+            if case .axes = self { return true }
+            return false
+        }
 
         var info: (id: String, label: String, title: String) {
             switch self {
@@ -132,10 +138,8 @@ struct GraphControl: NSViewRepresentable {
             view.setAccessibilityValue(value)
             view.setAccessibilityMinValue(setting.range.lower)
             view.setAccessibilityMaxValue(setting.range.upper)
-        case .axes:
+        case .axes(let x, let y):
             view.setAccessibilityRole(.group)
-            guard let session = graph.session else { return }
-            let x = session.xSpan, y = session.ySpan
             view.setAccessibilityValue(String(format: "x %g … %g, y %g … %g", x.lower, x.upper, y.lower, y.upper))
             view.setAccessibilityHelp("화살표로 이동, + 또는 − 키로 확대 및 축소")
         case .toggle:
@@ -179,7 +183,7 @@ struct GraphControl: NSViewRepresentable {
         }
 
         override func resetCursorRects() {
-            addCursorRect(bounds, cursor: model?.kind == .axes ? .openHand : .pointingHand)
+            addCursorRect(bounds, cursor: model?.kind.isAxes == true ? .openHand : .pointingHand)
         }
 
         override func mouseEntered(with event: NSEvent) {
@@ -334,7 +338,7 @@ struct GraphControl: NSViewRepresentable {
         }
 
         override func magnify(with event: NSEvent) {
-            guard let model, model.kind == .axes, bounds.width > 0, bounds.height > 0 else {
+            guard let model, model.kind.isAxes, bounds.width > 0, bounds.height > 0 else {
                 super.magnify(with: event)
                 return
             }
@@ -386,7 +390,7 @@ struct GraphControl: NSViewRepresentable {
             case 48: graph.focusControl(after: self, backwards: event.modifierFlags.contains(.shift))
             case 36, 49, 76: _ = accessibilityPerformPress()
             case 123 ... 126:
-                if model.kind == .axes {
+                if model.kind.isAxes {
                     let dx = event.keyCode == 123 ? 0.1 : event.keyCode == 124 ? -0.1 : 0
                     let dy = event.keyCode == 125 ? -0.1 : event.keyCode == 126 ? 0.1 : 0
                     graph.pan(dx: dx, dy: dy)
