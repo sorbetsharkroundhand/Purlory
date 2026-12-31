@@ -210,15 +210,24 @@ extension WorkspaceCommandPaletteTests {
         let graph = try await waitForGraph(in: editor)
         graph.toggle()
         await h.layout()
+        let toggle = try XCTUnwrap(h.element("purlory.math.graph.toggle") as? GraphControl.View)
         let slider = try XCTUnwrap(h.element("purlory.math.graph.slider.a") as? GraphControl.View)
-        for editingNumber in [false, true] {
-            graph.focusControl(after: editingNumber ? slider : nil)
-            XCTAssertTrue(editor.ownsMathFocus)
-            XCTAssertFalse(h.window.firstResponder === editor)
-            if editingNumber {
-                let field = try XCTUnwrap(h.element("purlory.math.graph.value.a") as? NSTextField)
-                try XCTUnwrap(field.currentEditor()).string = "4"
+        let field = try XCTUnwrap(h.element("purlory.math.graph.value.a") as? NSTextField)
+        for target: NSControl in [toggle, slider, field] {
+            if target === field {
+                graph.focusControl(after: slider)
+                let numberEditor = try XCTUnwrap(field.currentEditor())
+                XCTAssertTrue(h.window.firstResponder === numberEditor)
+                numberEditor.string = "4"
+            } else {
+                if target === slider {
+                    graph.focusControl(after: field, backwards: true)
+                } else {
+                    graph.focusControl()
+                }
+                XCTAssertTrue(h.window.firstResponder === target)
             }
+            XCTAssertTrue(editor.ownsMathFocus)
             model.selectTile(.characters)
             XCTAssertTrue(model.layout.contains(.characters))
             NSApp.sendEvent(try escapeEvent(in: h.window))
