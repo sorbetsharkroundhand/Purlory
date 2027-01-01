@@ -49,8 +49,14 @@ struct GraphStroke {
     let dash: [CGFloat]
     let description: String
 
-    init(index: Int, theme: PurloryTheme, contrast: Bool, styles: [Int: MathCurveStyle] = [:]) {
-        let style = styles[index] ?? .standard(for: index)
+    init(
+        index: Int,
+        theme: PurloryTheme,
+        contrast: Bool,
+        styles: [Int: MathCurveStyle] = [:],
+        kind: MathGraphKind? = nil
+    ) {
+        let style = styles[index] ?? .standard(for: index, kind: kind)
         color = Color(nsColor: style.hue.ink(theme: theme, contrast: contrast))
         dash = style.pattern.dash
         description = "\(style.hue.title) \(style.pattern.title)"
@@ -71,13 +77,36 @@ struct MathGraphCanvasView: View {
         let y = scene?.ySpan ?? graph.session?.ySpan ?? .standard
         let styles = graph.session?.curveStyles ?? [:]
         let grid = graph.session?.gridEnabled ?? false
+        let options = graph.session?.options ?? .init()
+        let surface = graph.session?.program?.kind == .surface
+        let ink = (styles[0]?.hue ?? .accent).ink(theme: theme, contrast: contrast).cgColor
         ZStack(alignment: .bottomTrailing) {
             Canvas { context, size in
                 guard let transform = MathPlotTransform(xSpan: x, ySpan: y, width: size.width, height: size.height)
                 else { return }
-                drawAxes(in: &context, size: size, x: x, y: y, grid: grid, transform: transform)
+                if !surface {
+                    drawAxes(in: &context, size: size, x: x, y: y, grid: grid, transform: transform, options: options)
+                }
+                let detail = scene.map {
+                    PlotDetails(scene: $0, transform: transform, size: size, ink: ink,
+                                paper: theme.editorSurface.cgColor, label: theme.ink.cgColor, surface: surface)
+                }
+                if scene?.faces.isEmpty == false {
+                    context.withCGContext { cg in
+                        cg.translateBy(x: 0, y: size.height)
+                        cg.scaleBy(x: 1, y: -1)
+                        detail?.fill(cg)
+                    }
+                }
                 for curve in (scene?.curves ?? []).reversed() {
-                    let stroke = GraphStroke(index: curve.id, theme: theme, contrast: contrast, styles: styles)
+                    let stroke = GraphStroke(
+                        index: curve.id,
+                        theme: theme,
+                        contrast: contrast,
+                        styles: styles,
+                        kind: options.kind
+                    )
+                    let mesh = options.kind == .matrix && curve.id == 2
                     var path = Path()
                     for segment in curve.segments {
                         for (index, point) in segment.enumerated() {
@@ -86,9 +115,16 @@ struct MathGraphCanvasView: View {
                             if index == 0 { path.move(to: p) } else { path.addLine(to: p) }
                         }
                     }
-                    context.stroke(path, with: .color(stroke.color),
-                                   style: .init(lineWidth: curve.id == 0 ? 2.1 : 1.75,
+                    context.stroke(path, with: .color(stroke.color.opacity(mesh ? 0.35 : 1)),
+                                   style: .init(lineWidth: mesh ? 0.65 : surface ? 1 : curve.id == 0 ? 2.1 : 1.75,
                                                 lineCap: .round, lineJoin: .round, dash: stroke.dash))
+                }
+                if scene?.annotations.isEmpty == false {
+                    context.withCGContext { cg in
+                        cg.translateBy(x: 0, y: size.height)
+                        cg.scaleBy(x: 1, y: -1)
+                        detail?.mark(cg, includeSummary: false)
+                    }
                 }
             }
             .accessibilityHidden(true)
@@ -116,7 +152,7 @@ struct MathGraphCanvasView: View {
         x: MathAxisSpan,
         y: MathAxisSpan,
         grid: Bool,
-        transform: MathPlotTransform
+        transform: MathPlotTransform, options: EngineeringOptions
     ) {
         let origin = transform.project(.init(x: 0, y: 0))
         for horizontal in [false, true] {
@@ -141,8 +177,10 @@ struct MathGraphCanvasView: View {
                     let color = value == 0 ? (contrast ? theme.ink3C : theme.sepStrongC) : theme.sepC
                     context.stroke(line, with: .color(color), lineWidth: value == 0 ? 1.2 : 1)
                 }
-                guard value != 0 else { continue }
-                let label = Text(String(format: "%.5g", value)).font(PurloryFonts.monoUI(9.5))
+                let logScale = horizontal ? options.logY : options.logX
+                guard value != 0 || logScale else { continue }
+                let label = Text(String(format: "%.5g", logScale ? pow(10, value) : value))
+                    .font(PurloryFonts.monoUI(9.5))
                     .foregroundColor(contrast ? theme.inkC : theme.mutedInkC)
                 let resolved = context.resolve(label)
                 let width = resolved.measure(in: size).width

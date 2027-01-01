@@ -60,3 +60,6 @@ Local macOS writing app (macOS 14+, Swift 6, `-warnings-as-errors`), Fiction Fir
 - Preserve access to user data before retiring UI. Close issues only after main merge and required CI/E2E evidence.
 - Ad-hoc bundle smoke is not Store distribution proof; follow #150/#119.
 - English for repo docs, issues, PRs and implementation comments; localized UI/Korean-specific fixtures may use Korean.
+
+## Graph rendering reference
+- For graph rendering, scene structure, or an unfamiliar visualization, consult the original [3b1b/manim](https://github.com/3b1b/manim) implementation first. Follow [the native mapping](docs/graph-rendering.md) and record any relevant tradeoffs in the change. Keep the interactive editor, offline snapshots, and publishing pipeline on the same Swift geometry. Do not require Python, network access, or a Manim installation to open a document.

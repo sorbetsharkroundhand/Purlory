@@ -136,7 +136,39 @@ package enum MathRenderer {
     private nonisolated static func adapt(_ equation: String, labelMode: MTMathUILabelMode) -> String {
         let escapedNewlinesAdapted = adaptEscapedPhysicalNewlines(equation)
         guard labelMode == .display else { return escapedNewlinesAdapted }
-        return normalizePlainMultilineDisplaySource(escapedNewlinesAdapted)
+        if equation.drop(while: \.isWhitespace).prefix(3).lowercased() == "csv",
+           equation.utf16.prefix(4097).count <= 4096,
+           case .compiled(let data) = EngineeringData.compile(equation), let first = data.observations.first {
+            return "\\mathrm{CSV}\\cdot \(data.observations.count)\\quad(x,y)\\quad(\(decimal(first.x)),\(decimal(first.y)))"
+        }
+        var display = escapedNewlinesAdapted
+        if display.contains("θ") {
+            // SwiftMath silently drops a literal Greek theta from both image and AST.
+            display = display.replacingOccurrences(of: "θ", with: "\\theta ")
+        }
+        if display.contains("^(") {
+            display = groupExponents(display)
+        }
+        return normalizePlainMultilineDisplaySource(display)
+    }
+
+    /// The engineering grammar allows ^(expression). SwiftMath otherwise
+    /// treats just the opening parenthesis as the entire superscript.
+    private nonisolated static func groupExponents(_ equation: String) -> String {
+        var result = ""
+        var groups: [Bool] = []
+        for character in equation {
+            if character == "(" {
+                let exponent = result.last == "^"
+                groups.append(exponent)
+                result.append(exponent ? "{" : "(")
+            } else if character == ")", let exponent = groups.popLast() {
+                result.append(exponent ? "}" : ")")
+            } else {
+                result.append(character)
+            }
+        }
+        return groups.isEmpty ? result : equation
     }
 
     private nonisolated static func adaptEscapedPhysicalNewlines(_ latex: String) -> String {

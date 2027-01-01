@@ -3,11 +3,11 @@ import Foundation
 package enum SamplingQuality: Equatable {
     case moving, settled
 
-    fileprivate var evaluationLimit: Int {
+    var evaluationLimit: Int {
         self == .moving ? 8192 : 32768
     }
 
-    fileprivate var errorInPixels: Double {
+    var errorInPixels: Double {
         self == .moving ? 1 : 0.5
     }
 }
@@ -57,16 +57,30 @@ package struct MathSampledCurve: Equatable {
     package let segments: [[MathPlotPoint]]
 }
 
+package struct PlotFace: Equatable {
+    package let points: [MathPlotPoint]
+    package let shade: Double
+}
+
+package struct PlotAnnotation: Equatable {
+    package let point: MathPlotPoint
+    package let text: String
+}
+
 package struct MathSampledScene: Equatable {
-    package let xSpan: MathAxisSpan
-    package let ySpan: MathAxisSpan
-    package let quality: SamplingQuality
-    package let curves: [MathSampledCurve]
-    package let evaluationsUsed: Int
-    package let instructionsUsed: Int
-    package let invalidEvaluations: Int
-    package let unresolvedIntervals: Int
-    package let budgetExhausted: Bool
+    package var xSpan: MathAxisSpan
+    package var ySpan: MathAxisSpan
+    package var quality: SamplingQuality
+    package var curves: [MathSampledCurve]
+    package var evaluationsUsed: Int
+    package var instructionsUsed: Int
+    package var invalidEvaluations: Int
+    package var unresolvedIntervals: Int
+    package var budgetExhausted: Bool
+
+    package var faces: [PlotFace] = []
+    package var annotations: [PlotAnnotation] = []
+    package var summary: String = ""
 
     package var isTruncated: Bool {
         budgetExhausted || unresolvedIntervals > 0
@@ -282,14 +296,14 @@ private struct CurveSampler {
     }
 }
 
-private enum DomainIssue: Error {
+enum DomainIssue: Error {
     case invalid, uncertain
 }
 
 /// Enclose each intermediate operand over a cell. Dependency between operands is
 /// intentionally lost, so an enclosure containing a hole is a reason to refine,
 /// not a proof of discontinuity.
-private struct Bounds {
+struct Bounds {
     let lo: Double
     let hi: Double
 
@@ -330,7 +344,7 @@ private struct Bounds {
         return Self(minimum, max(a, b, c, d))
     }
 
-    func applying(_ op: MathUnaryOperation) throws -> Self {
+    func applying(_ op: MathUnaryOperation, surface: Bool = false) throws -> Self {
         switch op {
         case .sqrt:
             if hi < 0 { throw DomainIssue.invalid }
@@ -343,6 +357,8 @@ private struct Bounds {
             if lo < -1 || hi > 1 { throw DomainIssue.uncertain }
         case .absolute where includesZero: return Self(0, max(-lo, hi))
         case .sin, .cos, .tan:
+            // Surface cells have a fixed mesh. Bound a wide continuous phase instead of dropping the face.
+            if surface, op != .tan, hi - lo > .pi / 2 { return Self(-1, 1) }
             return try periodic(op)
         default: break
         }
@@ -367,8 +383,9 @@ private struct Bounds {
     }
 }
 
-private extension MathCompiledRow {
-    func bounds(from left: Double, through right: Double, parameters: [String: Double]) throws -> Bounds {
+extension MathCompiledRow {
+    func bounds(from left: Double, through right: Double, parameters: [String: Double],
+                yBounds: Bounds? = nil) throws -> Bounds {
         // Same bounded operand stack as evaluate(x:parameters:).
         try withUnsafeTemporaryAllocation(of: Bounds.self, capacity: 128) { stack in
             var top = -1
@@ -381,13 +398,18 @@ private extension MathCompiledRow {
                     top += 1
                     stack[top] = Bounds(left, right)
                 case .parameter(let index):
+                    if parameterNames[index] == "y", let yBounds {
+                        top += 1
+                        stack[top] = yBounds
+                        continue
+                    }
                     guard let value = parameters[parameterNames[index]], value.isFinite else {
                         throw DomainIssue.invalid
                     }
                     top += 1
                     stack[top] = Bounds(value, value)
                 case .negate: stack[top] = Bounds(-stack[top].hi, -stack[top].lo)
-                case .unary(let op): stack[top] = try stack[top].applying(op)
+                case .unary(let op): stack[top] = try stack[top].applying(op, surface: yBounds != nil)
                 case .add, .subtract, .multiply, .divide, .power:
                     top -= 1
                     stack[top] = try stack[top].applying(instruction, stack[top + 1])

@@ -11,7 +11,7 @@ package struct MathCompileDiagnostic: LocalizedError, Equatable {
         case sourceLength, tokenCount, rowCount, parameterCount, depth
         case invalidDefinition, duplicateDefinition, reservedName, unsupportedToken
         case missingOperand, missingDelimiter, visibleGrouping, ambiguousDivision, ambiguousPower
-        case functionArgument, inverseFunction(String)
+        case functionArgument, inverseFunction(String), invalidCSV, invalidGraph
     }
 
     package let code: Code
@@ -33,6 +33,8 @@ package struct MathCompileDiagnostic: LocalizedError, Equatable {
         case .visibleGrouping: "식을 묶으려면 소괄호 ( )를 사용하세요"
         case .ambiguousDivision: "나눗셈 순서를 소괄호로 표시하세요"
         case .ambiguousPower: "거듭제곱 범위를 명확하게 표시하세요"
+        case .invalidCSV: "csv 다음 줄부터 x,y 형식으로 유한한 좌표를 2개 이상 입력하세요"
+        case .invalidGraph: "그래프 수식의 좌표, 변수와 성분 개수를 확인하세요"
         case .functionArgument: "함수 인수를 소괄호로 묶으세요"
         case .inverseFunction(let name): "역함수는 \\arc\(name)(x)로 입력하세요"
         }
@@ -42,6 +44,8 @@ package struct MathCompileDiagnostic: LocalizedError, Equatable {
 package struct MathCompiledProgram: Equatable {
     package let rows: [MathCompiledRow]
     package let sharedParameters: [String]
+    package var kind: MathGraphKind = .cartesian
+    package var observations: [MathPlotPoint] = []
 }
 
 package struct MathCompiledRow: Equatable {
@@ -140,6 +144,7 @@ enum MathUnaryOperation: String {
 package struct MathExpressionCache {
     private struct Entry {
         let key: EquationKey
+        let graph: Bool
         let result: MathCompileResult
     }
 
@@ -152,19 +157,27 @@ package struct MathExpressionCache {
 
     package func cachedResult(for source: String) -> MathCompileResult? {
         guard let key = EquationKey(source) else { return nil }
-        return entries.first(where: { $0.key == key })?.result
+        return entries.last(where: { $0.key == key })?.result
     }
 
     package mutating func compileCartesian(_ source: String) -> MathCompileResult {
+        compile(source, graph: false)
+    }
+
+    package mutating func compileGraph(_ source: String) -> MathCompileResult {
+        compile(source, graph: true)
+    }
+
+    private mutating func compile(_ source: String, graph: Bool) -> MathCompileResult {
         guard let key = EquationKey(source) else { return .tooLong(source) }
-        if let index = entries.firstIndex(where: { $0.key == key }) {
+        if let index = entries.firstIndex(where: { $0.key == key && $0.graph == graph }) {
             let entry = entries.remove(at: index)
             entries.append(entry)
             return entry.result
         }
-        let result = MathExpressionCompiler.compile(key)
+        let result = MathExpressionCompiler.compile(key, graph: graph ? source : nil)
         if entries.count == capacity { entries.removeFirst() }
-        entries.append(Entry(key: key, result: result))
+        entries.append(Entry(key: key, graph: graph, result: result))
         return result
     }
 }
@@ -197,14 +210,19 @@ private extension MathCompileResult {
 }
 
 package enum MathExpressionCompiler {
-    package static let grammarVersion = 2
+    package static let grammarVersion = 3
+
+    package static func compileGraph(_ text: String) -> MathCompileResult {
+        guard let key = EquationKey(text) else { return .tooLong(text) }
+        return compile(key, graph: text)
+    }
 
     package static func compileCartesian(_ equationSource: String) -> MathCompileResult {
         guard let key = EquationKey(equationSource) else { return .tooLong(equationSource) }
         return compile(key)
     }
 
-    fileprivate static func compile(_ key: EquationKey) -> MathCompileResult {
+    fileprivate static func compile(_ key: EquationKey, graph: String? = nil) -> MathCompileResult {
         do {
             var lexer = Lexer(source: key)
             let definitions = try lexer.definitions()
@@ -222,8 +240,44 @@ package enum MathExpressionCompiler {
             }
             return .compiled(MathCompiledProgram(rows: rows, sharedParameters: shared))
         } catch {
+            if let graph, let result = EngineeringLanguage.compile(graph) ?? EngineeringData.compile(graph) {
+                return result
+            }
             return .unsupported(reason: error)
         }
+    }
+
+    /// Each component keeps its original UTF-16 positions. The budget and free
+    /// parameter slots belong to the whole equation rather than to each row.
+    static func components(_ parts: [Substring], labels: [String], kind: MathGraphKind,
+                           input: String, reserved: Set<String>) throws(MathCompileDiagnostic) -> MathCompiledProgram {
+        var shared: [String] = []
+        var rows: [MathCompiledRow] = []
+        var remaining = 512
+        for (part, label) in zip(parts, labels) {
+            let offset = part.startIndex.utf16Offset(in: part.base)
+            let range = NSRange(location: offset, length: part.utf16.count)
+            guard let key = EquationKey(String(part)) else { throw Diagnostic(code: .sourceLength, range: range) }
+            do throws(Diagnostic) {
+                var lexer = Lexer(source: key, engineering: true)
+                let body = try lexer.scalar()
+                remaining -= body.count - 1
+                guard remaining >= 0 else { throw Diagnostic(
+                    code: .tokenCount,
+                    range: NSRange(location: 0, length: range.length)
+                ) }
+                var parser = Parser(tokens: body, reserved: reserved, shared: shared, input: input, mode: kind)
+                try parser.parse()
+                shared = parser.shared
+                rows.append(MathCompiledRow(label: label, expressionSource: String(part),
+                                            parameterNames: parser.parameters, instructions: parser.instructions))
+            } catch {
+                var bad = error.range
+                bad.location += offset
+                throw Diagnostic(code: error.code, range: bad)
+            }
+        }
+        return MathCompiledProgram(rows: rows, sharedParameters: shared, kind: kind)
     }
 }
 
@@ -286,8 +340,17 @@ private struct Lexer {
     private var line: [Token] = []
     private var rows: [Definition] = []
 
-    init(source: EquationKey) {
+    let engineering: Bool
+
+    init(source: EquationKey, engineering: Bool = false) {
         self.source = source
+        self.engineering = engineering
+    }
+
+    mutating func scalar() throws(Diagnostic) -> ArraySlice<Token> {
+        try scan()
+        line.append(Token(kind: .end, range: NSRange(location: cursor, length: 0)))
+        return line[...]
     }
 
     private var span: NSRange {
@@ -307,6 +370,15 @@ private struct Lexer {
     }
 
     mutating func definitions() throws(Diagnostic) -> [Definition] {
+        try scan()
+        try finishLine()
+        guard !rows.isEmpty else {
+            throw Diagnostic(code: .invalidDefinition, range: NSRange(location: cursor, length: 0))
+        }
+        return rows
+    }
+
+    private mutating func scan() throws(Diagnostic) {
         var braces = 0
         while cursor < source.units.count {
             start = cursor
@@ -316,7 +388,10 @@ private struct Lexer {
                 continue
             case "\n", "\r":
                 cursor += 1
-                if braces == 0 { try finishLine() }
+                if braces == 0 {
+                    if engineering { throw Diagnostic(code: .invalidGraph, range: span) }
+                    try finishLine()
+                }
                 continue
             default: break
             }
@@ -330,11 +405,6 @@ private struct Lexer {
             if kind == .endBrace { braces -= 1 }
             line.append(Token(kind: kind, range: span))
         }
-        try finishLine()
-        guard !rows.isEmpty else {
-            throw Diagnostic(code: .invalidDefinition, range: NSRange(location: cursor, length: 0))
-        }
-        return rows
     }
 
     private mutating func finishLine() throws(Diagnostic) {
@@ -367,8 +437,21 @@ private struct Lexer {
         let letter = isLetter
         let unit = current
         cursor += 1
-        if letter { return .letter(source.text(in: span)) }
+        if letter {
+            if engineering {
+                while isLetter, cursor - start < 8 {
+                    cursor += 1
+                }
+                let word = source.text(in: span)
+                if let op = MathUnaryOperation(rawValue: word), op != .absolute,
+                   Unicode.Scalar(current) == "(" { return .function(op) }
+                if word == "pi" { return .pi }
+                cursor = start + 1
+            }
+            return .letter(source.text(in: span))
+        }
         switch Unicode.Scalar(unit) {
+        case "θ" where engineering: return .letter("θ")
         case "=": return .equals
         case "+": return .plus
         case "-": return .minus
@@ -390,6 +473,7 @@ private struct Lexer {
             }
             let command = String(source.text(in: span).dropFirst())
             switch command {
+            case "theta" where engineering: return .letter("θ")
             case "left": return .left
             case "right": return .right
             case "cdot", "times": return .times
@@ -413,6 +497,8 @@ private struct Parser {
     var tokens: ArraySlice<Token>
     let reserved: Set<String>
     var shared: [String]
+    var input = "x"
+    var mode: MathGraphKind = .cartesian
     var parameters: [String] = []
     var instructions: [MathInstruction] = []
 
@@ -499,7 +585,11 @@ private struct Parser {
             instructions.append(.divide)
         case .function(.sqrt):
             tokens.removeFirst()
-            try braced(try deeper(level))
+            if mode != .cartesian, kind == .open {
+                try group(try deeper(level))
+            } else {
+                try braced(try deeper(level))
+            }
             instructions.append(.unary(.sqrt))
         case .function(let op):
             tokens.removeFirst()
@@ -537,6 +627,8 @@ private struct Parser {
         tokens.removeFirst()
         if kind == .brace {
             try braced(try deeper(depth))
+        } else if mode != .cartesian, kind == .open {
+            try group(try deeper(depth))
         } else {
             // An unbraced superscript consumes one TeX atom. Never interpret
             // x^12 as x^{12}, or x^-2 as x^{-2}.
@@ -586,12 +678,15 @@ private struct Parser {
         case .number(let value): instructions.append(.constant(value))
         case .pi: instructions.append(.constant(.pi))
         case .letter(let name):
-            guard !reserved.contains(name), name != "y", name != "t" else { throw token.error(.reservedName) }
+            let bound = name == "y" && (mode == .surface || mode == .vector) || name == "i" && mode == .complex
+            if name != input, !bound, reserved.contains(name) || ["x", "y", "t", "θ"].contains(name) {
+                throw token.error(.reservedName)
+            }
             try validateLetter()
-            if name == "x" { instructions.append(.x) }
+            if name == input { instructions.append(.x) }
             else if name == "e" { instructions.append(.constant(exp(1))) }
             else {
-                try parameter(name)
+                try parameter(name, bound: bound)
             }
         case .brace: throw token.error(.visibleGrouping)
         default: throw token.error(.missingOperand)
@@ -605,7 +700,7 @@ private struct Parser {
         var word = ""
         for token in tokens.prefix(6) {
             if token.kind == .open || token.kind == .left {
-                guard word == "x" else { throw token.error(.functionArgument) }
+                guard word == input else { throw token.error(.functionArgument) }
             }
             guard case .letter(let letter) = token.kind else { break }
             word += letter
@@ -615,8 +710,8 @@ private struct Parser {
         }
     }
 
-    private mutating func parameter(_ name: String) throws(Diagnostic) {
-        if !shared.contains(name) {
+    private mutating func parameter(_ name: String, bound: Bool) throws(Diagnostic) {
+        if !bound, !shared.contains(name) {
             guard shared.count < 6 else { throw current.error(.parameterCount) }
             shared.append(name)
         }

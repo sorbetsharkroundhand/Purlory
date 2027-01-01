@@ -55,31 +55,33 @@ enum WorkspaceThemeTransition {
                         reduceMotion: Bool = false, applyTheme: () -> Void) {
         var windows = [window].compactMap { $0 }
         if let workspace, workspace !== window, workspace.isVisible { windows.append(workspace) }
-        let roots = windows.compactMap(\.contentView)
-        for root in roots {
-            root.subviews.compactMap { $0 as? Sweep }.forEach { $0.removeFromSuperview() }
+        for window in windows {
+            window.contentView?.superview?.subviews.compactMap { $0 as? Sweep }.forEach { $0.removeFromSuperview() }
         }
         guard !reduceMotion, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
               let maskImage else {
             applyTheme()
             return
         }
-        let snapshots = roots.compactMap { root -> (Sweep, CGImage)? in
-            guard root.bounds.width > 1, root.bounds.height > 1,
+        let snapshots = windows.compactMap { window -> (NSWindow, CGImage)? in
+            guard let root = window.contentView, root.bounds.width > 1, root.bounds.height > 1,
                   let bitmap = root.bitmapImageRepForCachingDisplay(in: root.bounds) else { return nil }
             root.cacheDisplay(in: root.bounds, to: bitmap)
-            guard let image = bitmap.cgImage else { return nil }
-            let overlay = Sweep(frame: root.bounds)
+            return bitmap.cgImage.map { (window, $0) }
+        }
+        applyTheme()
+        for (window, image) in snapshots {
+            // SwiftUI owns the hosting view's layer tree and may leave an added
+            // subview detached. Place the snapshot above the current content view.
+            guard let root = window.contentView, let frame = root.superview else { continue }
+            let overlay = Sweep(frame: root.frame)
             overlay.identifier = .init("purlory.theme.sweep")
             overlay.autoresizingMask = [.width, .height]
             overlay.wantsLayer = true
             overlay.layer?.masksToBounds = true
             overlay.setAccessibilityElement(false)
-            root.addSubview(overlay, positioned: .above, relativeTo: nil)
-            return (overlay, image)
-        }
-        applyTheme()
-        for (overlay, image) in snapshots {
+            frame.addSubview(overlay, positioned: .above, relativeTo: root)
+            overlay.layer?.zPosition = 1000
             overlay.start(image: image, maskImage: maskImage)
         }
     }
@@ -94,6 +96,8 @@ enum WorkspaceThemeTransition {
         }
 
         func start(image: CGImage, maskImage: CGImage) {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
             let snapshot = CALayer(), mask = CALayer()
             snapshot.frame = bounds
             snapshot.contents = image
@@ -111,12 +115,16 @@ enum WorkspaceThemeTransition {
             move.toValue = mask.position.x
             move.duration = 1.5
             move.timingFunction = CAMediaTimingFunction(controlPoints: 0.36, 0.66, 0.38, 1)
-            CATransaction.begin()
-            CATransaction.setCompletionBlock { [weak self] in
-                Task { @MainActor in self?.removeFromSuperview() }
-            }
+            move.beginTime = mask.convertTime(CACurrentMediaTime(), from: nil)
+            move.fillMode = .backwards
             mask.add(move, forKey: "sweep")
             CATransaction.commit()
+            // A mask animation may not participate in the host's transaction
+            // completion. Keep the overlay for the entire presentation interval.
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(move.duration))
+                self?.removeFromSuperview()
+            }
         }
     }
 }

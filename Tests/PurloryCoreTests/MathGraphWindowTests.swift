@@ -75,20 +75,21 @@ final class MathGraphWindowTests: XCTestCase {
                     guard start != NSNotFound else { return XCTFail("Missing active math source") }
                     let selection = NSRange(location: start, length: 0)
                     view.setSelectedRange(selection)
-                    view.refreshRenderedBlocks()
+                    // A detached hosting tree can still expose its toggle while the next
+                    // selection compiles. Wait for the current editor's program first.
+                    let graph = try await waitForGraph(in: view)
                     let name = (split ? "split" : "single") + (mini ? "-mini" : "-sidebar")
                     let deadline = ContinuousClock.now.advanced(by: .seconds(3))
                     while h.element("purlory.math.graph.toggle") == nil, ContinuousClock.now < deadline {
                         try await Task.sleep(for: .milliseconds(40))
                     }
-                    let toggle = try XCTUnwrap(h.element("purlory.math.graph.toggle"))
                     let host = try XCTUnwrap(view.mediaState.mathPreviewHost)
-                    let graph = view.mediaState.graphSession
                     XCTAssertFalse(graph.isExpanded)
                     XCTAssertNil(graph.scene)
                     XCTAssertEqual(graph.program?.sharedParameters, ["a"])
                     let collapsed = host.frame.height
                     try await capture(name + "-collapsed")
+                    let toggle = try XCTUnwrap(h.element("purlory.math.graph.toggle"))
                     XCTAssertTrue(toggle.accessibilityPerformPress())
                     let expanded = ContinuousClock.now.advanced(by: .seconds(2))
                     while (host.frame.height <= collapsed || graph.scene == nil), ContinuousClock.now < expanded {

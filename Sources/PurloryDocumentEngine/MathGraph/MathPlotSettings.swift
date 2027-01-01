@@ -17,7 +17,7 @@ package struct MathAxisSpan: Equatable {
             && abs(lower) <= 1e6 && abs(upper) <= 1e6
     }
 
-    fileprivate static func parse(_ text: Substring) throws(MathPlotDiagnostic) -> Self {
+    static func parse(_ text: Substring) throws(MathPlotDiagnostic) -> Self {
         guard text.hasPrefix("["), text.hasSuffix("]") else { throw .invalidRange }
         let parts = text.dropFirst().dropLast().split(separator: ",", omittingEmptySubsequences: false)
         guard parts.count == 2 else { throw .invalidRange }
@@ -26,7 +26,7 @@ package struct MathAxisSpan: Equatable {
         return span
     }
 
-    fileprivate var encoded: String {
+    var encoded: String {
         "[\(decimal(lower)),\(decimal(upper))]"
     }
 }
@@ -63,8 +63,9 @@ package struct MathCurveStyle: Equatable {
         self.pattern = pattern
     }
 
-    package static func standard(for index: Int) -> Self {
-        switch index {
+    package static func standard(for index: Int, kind: MathGraphKind? = nil) -> Self {
+        if kind == .matrix { return Self(hue: standard(for: index).hue, pattern: .solid) }
+        return switch index {
         case 0: Self(hue: .accent, pattern: .solid)
         case 1: Self(hue: .orange, pattern: .dashed)
         case 2: Self(hue: .teal, pattern: .dotted)
@@ -98,7 +99,11 @@ package enum MathPlotDiagnostic: Error, Equatable {
 
 /// Reading or binding settings never replaces the author's original directive.
 package struct MathPlotSettings: Equatable {
-    package let version = 1
+    package var options: EngineeringOptions
+    package var version: Int {
+        options.kind == nil ? 1 : 2
+    }
+
     package let xSpan: MathAxisSpan
     package let ySpan: MathAxisSpan
     package let gridEnabled: Bool
@@ -107,7 +112,8 @@ package struct MathPlotSettings: Equatable {
     package let curveStyles: [Int: MathCurveStyle]
 
     package init(xSpan: MathAxisSpan, ySpan: MathAxisSpan, gridEnabled: Bool, parameters: [MathParameterSetting],
-                 curveStyles: [Int: MathCurveStyle] = [:]) {
+                 curveStyles: [Int: MathCurveStyle] = [:], options: EngineeringOptions = .init()) {
+        self.options = options
         self.xSpan = xSpan
         self.ySpan = ySpan
         self.gridEnabled = gridEnabled
@@ -122,6 +128,10 @@ package struct MathPlotSettings: Equatable {
     package static let standard = Self(xSpan: .standard, ySpan: .standard, gridEnabled: true, parameters: [])
 
     package func binding(to program: MathCompiledProgram) -> Result<[MathParameterSetting], MathPlotDiagnostic> {
+        guard options.kind == nil || options.kind == program.kind else { return .failure(.malformed) }
+        var resolved = options
+        resolved.kind = program.kind
+        guard resolved.valid(x: xSpan, y: ySpan) else { return .failure(.invalidRange) }
         guard curveStyles.keys.allSatisfy(program.rows.indices.contains) else { return .failure(.invalidCurve) }
         return binding(to: program.sharedParameters)
     }
@@ -139,10 +149,12 @@ package struct MathPlotSettings: Equatable {
 
     package func encodedDirective() -> String {
         var fields = ["v=\(version)", "x=\(xSpan.encoded)", "y=\(ySpan.encoded)"]
+        fields += options.fields
         if !gridEnabled { fields.append("grid=0") }
         for setting in parameters {
             let range = setting.hasCustomRange ? setting.range.encoded : ""
-            fields.append("\(setting.name)=\(decimal(setting.value))\(range)")
+            let name = setting.name == "v" ? "param.v" : setting.name
+            fields.append("\(name)=\(decimal(setting.value))\(range)")
         }
         for (index, style) in curveStyles.sorted(by: { $0.key < $1.key }) {
             fields.append("curve\(index + 1)=\(style.hue.rawValue).\(style.pattern.rawValue)")
@@ -156,12 +168,15 @@ package struct MathPlotSettings: Equatable {
             if let version = fields["v"] {
                 guard version.utf8.allSatisfy({ (48 ... 57).contains($0) }),
                       let value = Int(version), value > 0 else { return .invalid(MathPlotDiagnostic.malformed.message) }
-                if value != 1 { return .unsupportedVersion(value) }
+                if value != 1, !(value == 2 && fields["kind"] != nil) { return .unsupportedVersion(value) }
             }
+            if fields["kind"] != nil, fields["v"] != "2" { return .invalid(MathPlotDiagnostic.malformed.message) }
             var x = standard.xSpan, y = standard.ySpan, grid = standard.gridEnabled
             var parameters: [MathParameterSetting] = []
+            var options = EngineeringOptions()
             var styles: [Int: MathCurveStyle] = [:]
             for (key, value) in fields.sorted(by: { $0.key < $1.key }) {
+                if try options.read(key, value: value) { continue }
                 switch key {
                 case "v": continue
                 case "x": x = try MathAxisSpan.parse(value[...])
@@ -175,7 +190,8 @@ package struct MathPlotSettings: Equatable {
                     guard value == "0" || value == "1" else { return .invalid(MathPlotDiagnostic.malformed.message) }
                     grid = value == "1"
                 default:
-                    guard key.utf8.count == 1, key.first?.isLetter == true else {
+                    let name = key == "param.v" ? "v" : key
+                    guard name.utf8.count == 1, name.first?.isLetter == true else {
                         return .invalid(MathPlotDiagnostic.unknownParameter(key).message)
                     }
                     let bracket = value.firstIndex(of: "[") ?? value.endIndex
@@ -185,10 +201,18 @@ package struct MathPlotSettings: Equatable {
                     guard (span.lower ... span.upper).contains(scalar) else {
                         return .invalid(MathPlotDiagnostic.invalidRange.message)
                     }
-                    parameters.append(.init(name: key, value: scalar, range: span, hasCustomRange: custom))
+                    parameters.append(.init(name: name, value: scalar, range: span, hasCustomRange: custom))
                 }
             }
-            return .supported(Self(xSpan: x, ySpan: y, gridEnabled: grid, parameters: parameters, curveStyles: styles))
+            if options.kind == nil,
+               fields["camera"] != nil || fields["point"] != nil || fields["progress"] != nil || fields["z"]?
+               .first == "[" {
+                return .invalid(MathPlotDiagnostic.malformed.message)
+            }
+            if options.kind != nil,
+               !options.valid(x: x, y: y) { return .invalid(MathPlotDiagnostic.invalidRange.message) }
+            return .supported(Self(xSpan: x, ySpan: y, gridEnabled: grid, parameters: parameters,
+                                   curveStyles: styles, options: options))
         } catch {
             return .invalid(error.message)
         }
@@ -218,7 +242,7 @@ package struct MathPlotSettings: Equatable {
     }
 }
 
-private func number(_ source: Substring) throws(MathPlotDiagnostic) -> Double {
+func number(_ source: Substring) throws(MathPlotDiagnostic) -> Double {
     let text = source.trimmingCharacters(in: .whitespaces)
     guard text.wholeMatch(of: /[+-]?[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?/) != nil,
           let value = Double(text), value.isFinite else { throw .invalidNumber }
@@ -227,7 +251,7 @@ private func number(_ source: Substring) throws(MathPlotDiagnostic) -> Double {
     return value
 }
 
-private func decimal(_ value: Double) -> String {
+func decimal(_ value: Double) -> String {
     if value == 0 { return "0" }
     let text = String(value)
     return text.hasSuffix(".0") ? String(text.dropLast(2)) : text

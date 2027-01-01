@@ -44,13 +44,15 @@ struct SavedMathPlot {
 
     init?(_ source: MathGraphSource) {
         guard source.isCompleteDisplay, case .supported(let settings) = source.status,
-              case .compiled(let program) = MathExpressionCompiler.compileCartesian(source.equationSource),
+              case .compiled(let program) = MathExpressionCompiler.compileGraph(source.equationSource),
               case .success(let bound) = settings.binding(to: program)
         else { return nil }
         self.program = program
+        var options = settings.options
+        if program.kind != .cartesian { options.kind = program.kind }
         self.settings = MathPlotSettings(xSpan: settings.xSpan, ySpan: settings.ySpan,
                                          gridEnabled: settings.gridEnabled, parameters: bound,
-                                         curveStyles: settings.curveStyles)
+                                         curveStyles: settings.curveStyles, options: options)
         equation = source.equationSource
     }
 }
@@ -69,15 +71,15 @@ enum MathPlotRasterizer {
 
     static func render(_ plot: SavedMathPlot, width: Int, height: Int, palette: MathPlotPalette) throws -> CGImage? {
         let settings = plot.settings
-        guard (1 ... 4096).contains(width), (1 ... 4096).contains(height), width * height <= 8_388_608,
-              let transform = MathPlotTransform(xSpan: settings.xSpan, ySpan: settings.ySpan,
-                                                pixelWidth: width, pixelHeight: height)
-        else { return nil }
-        let scene = try AdaptivePlotSampler.sample(
-            program: plot.program, xSpan: settings.xSpan, ySpan: settings.ySpan,
+        guard (1 ... 4096).contains(width), (1 ... 4096).contains(height),
+              width * height <= 8_388_608 else { return nil }
+        let scene = try settings.options.sample(
+            program: plot.program, x: settings.xSpan, y: settings.ySpan,
             parameters: Dictionary(uniqueKeysWithValues: settings.parameters.map { ($0.name, $0.value) }),
-            pixelWidth: width, pixelHeight: height, quality: .settled
+            width: width, height: height, quality: .settled
         )
+        guard let transform = MathPlotTransform(xSpan: scene.xSpan, ySpan: scene.ySpan,
+                                                pixelWidth: width, pixelHeight: height) else { return nil }
         guard !scene.budgetExhausted, let space = CGColorSpace(name: CGColorSpace.sRGB),
               let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
                                       bytesPerRow: width * 4, space: space,
@@ -87,15 +89,25 @@ enum MathPlotRasterizer {
         let scale = size.height / 176
         context.setFillColor(palette.background)
         context.fill(CGRect(origin: .zero, size: size))
-        drawAxes(context, settings: settings, size: size, scale: scale, palette: palette, transform: transform)
+        if plot.program.kind != .surface {
+            drawAxes(context, settings: settings, size: size, scale: scale, palette: palette,
+                     transform: transform, scene: scene)
+        }
+        let detail = PlotDetails(scene: scene, transform: transform, size: size,
+                                 ink: palette.strokes[settings.curveStyles[0]?.hue ?? .accent] ?? palette.axis,
+                                 paper: palette.background, label: palette.label,
+                                 surface: plot.program.kind == .surface)
+        detail.fill(context)
         context.setLineJoin(.round)
         context.setLineCap(.round)
         for curve in scene.curves.reversed() {
             try Task.checkCancellation()
-            let style = settings.curveStyles[curve.id] ?? .standard(for: curve.id)
+            let style = settings.curveStyles[curve.id] ?? .standard(for: curve.id, kind: plot.program.kind)
             guard let stroke = palette.strokes[style.hue] else { return nil }
-            context.setStrokeColor(stroke)
-            context.setLineWidth((curve.id == 0 ? 2.1 : 1.75) * scale)
+            let mesh = plot.program.kind == .matrix && curve.id == 2
+            context.setStrokeColor(mesh ? (stroke.copy(alpha: 0.35) ?? stroke) : stroke)
+            let weight: CGFloat = mesh ? 0.65 : plot.program.kind == .surface ? 1 : curve.id == 0 ? 2.1 : 1.75
+            context.setLineWidth(weight * scale)
             context.setLineDash(phase: 0, lengths: style.pattern.dash.map { $0 * scale })
             for segment in curve.segments {
                 for (index, point) in segment.enumerated() {
@@ -107,14 +119,15 @@ enum MathPlotRasterizer {
             context.strokePath()
         }
         try Task.checkCancellation()
+        detail.mark(context)
         return context.makeImage()
     }
 
     private static func drawAxes(
         _ context: CGContext, settings: MathPlotSettings, size: CGSize, scale: CGFloat,
-        palette: MathPlotPalette, transform: MathPlotTransform
+        palette: MathPlotPalette, transform: MathPlotTransform, scene: MathSampledScene
     ) {
-        let x = settings.xSpan, y = settings.ySpan
+        let x = scene.xSpan, y = scene.ySpan
         let origin = transform.project(.init(x: 0, y: 0))
         let originY = size.height - origin.y
         let attributes: [NSAttributedString.Key: Any] = [
@@ -140,8 +153,12 @@ enum MathPlotRasterizer {
                         CGPoint(x: position, y: size.height))
                     context.strokePath()
                 }
-                guard value != 0 else { continue }
-                let text = NSAttributedString(string: String(format: "%.5g", value), attributes: attributes)
+                let logScale = horizontal ? settings.options.logY : settings.options.logX
+                guard value != 0 || logScale else { continue }
+                let text = NSAttributedString(
+                    string: String(format: "%.5g", logScale ? pow(10, value) : value),
+                    attributes: attributes
+                )
                 let line = CTLineCreateWithAttributedString(text)
                 let width = CTLineGetTypographicBounds(line, nil, nil, nil)
                 let tx = horizontal ? origin.x + 5 * scale : position + 3 * scale

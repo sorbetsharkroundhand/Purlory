@@ -282,6 +282,10 @@ import XCTest
         XCTAssertNotEqual(field, InkRibbon.indices(width: 1280, height: 1024, time: 5))
     }
 
+    private func sweeps(above root: NSView) -> [NSView] {
+        root.superview?.subviews.filter { $0.identifier?.rawValue == "purlory.theme.sweep" } ?? []
+    }
+
     func testThemeUsesOneRightToLeftMaskAndNeverCapturesInput() throws {
         let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 400, height: 300),
                               styleMask: [.titled], backing: .buffered, defer: false)
@@ -293,7 +297,7 @@ import XCTest
         for _ in 0 ..< 2 {
             WorkspaceThemeTransition.perform(in: window) { changes += 1 }
             if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-                let overlays = root.subviews.filter { $0.identifier?.rawValue == "purlory.theme.sweep" }
+                let overlays = sweeps(above: root)
                 XCTAssertEqual(overlays.count, 1)
                 let overlay = try XCTUnwrap(overlays.first)
                 XCTAssertNil(overlay.hitTest(.zero))
@@ -305,6 +309,7 @@ import XCTest
         WorkspaceThemeTransition.perform(in: window, reduceMotion: true) { changes += 1 }
         XCTAssertEqual(changes, 3)
         XCTAssertTrue(root.subviews.isEmpty)
+        XCTAssertTrue(sweeps(above: root).isEmpty)
         let settings = NSWindow(contentRect: .init(x: 0, y: 0, width: 920, height: 620),
                                 styleMask: [.titled], backing: .buffered, defer: false)
         settings.isReleasedWhenClosed = false
@@ -313,7 +318,7 @@ import XCTest
         XCTAssertEqual(changes, 4)
         if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             for surface in [root, try XCTUnwrap(settings.contentView)] {
-                let overlay = try XCTUnwrap(surface.subviews.first { $0.identifier?.rawValue == "purlory.theme.sweep" })
+                let overlay = try XCTUnwrap(sweeps(above: surface).first)
                 let mask = try XCTUnwrap(overlay.layer?.sublayers?.first?.mask)
                 XCTAssertEqual(mask.bounds.width, surface.bounds.width * 3.6, accuracy: 0.01)
                 XCTAssertEqual(mask.animation(forKey: "sweep")?.duration, 1.5)
@@ -338,7 +343,7 @@ extension StitchOrganicMotionTests {
         XCTAssertTrue(button.rotatesOnDark)
         button.performClick(nil)
         XCTAssertEqual(editor.selectedRange(), selection)
-        let overlay = h.host.subviews.first { $0.identifier?.rawValue == "purlory.theme.sweep" }
+        let overlay = sweeps(above: h.host).first
         if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             XCTAssertNil(overlay)
         } else {
@@ -363,5 +368,30 @@ extension StitchOrganicMotionTests {
         button.highlight(true)
         button.highlight(false)
         XCTAssertNotNil(icon.image)
+    }
+}
+
+extension StitchOrganicMotionTests {
+    func testSweepStaysAboveRebuiltContentDuringAppearanceChange() throws {
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 420, height: 325),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = NSHostingView(rootView: Color.white)
+        window.orderFront(nil)
+        let rebuilt = NSHostingView(rootView: Color.black)
+        WorkspaceThemeTransition.perform(in: window) {
+            window.contentView = rebuilt
+        }
+        window.displayIfNeeded()
+        CATransaction.flush()
+        let overlay = try XCTUnwrap(sweeps(above: rebuilt).first)
+        XCTAssertTrue(overlay.window === window)
+        XCTAssertEqual(overlay.frame, rebuilt.frame)
+        let layer = try XCTUnwrap(overlay.layer)
+        XCTAssertNotNil(layer.superlayer)
+        XCTAssertGreaterThan(layer.zPosition, try XCTUnwrap(rebuilt.layer).zPosition)
+        XCTAssertNotNil(layer.sublayers?.first?.contents)
     }
 }

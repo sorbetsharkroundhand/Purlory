@@ -171,8 +171,18 @@ struct GraphControl: NSViewRepresentable {
             view.setAccessibilityMaxValue(setting.range.upper)
         case .axes(let x, let y):
             view.setAccessibilityRole(.group)
-            view.setAccessibilityValue(String(format: "x %g … %g, y %g … %g", x.lower, x.upper, y.lower, y.upper))
-            view.setAccessibilityHelp("화살표로 이동, + 또는 − 키로 확대 및 축소")
+            let session = graph.session
+            let x = x.linear(session?.scene != nil && session?.options.logX == true)
+            let y = y.linear(session?.scene != nil && session?.options.logY == true)
+            let axes = String(format: "x %g … %g, y %g … %g", x.lower, x.upper, y.lower, y.upper)
+            let summary = session?.scene?.summary ?? ""
+            view.setAccessibilityValue(summary.isEmpty ? axes : axes + " · " + summary)
+            if graph.session?.program?.kind == .surface {
+                view.setAccessibilityHelp("드래그 또는 화살표로 회전, + 또는 − 키로 확대 및 축소")
+                view.setAccessibilityValue(graph.session?.scene?.summary ?? "3차원 곡면")
+            } else {
+                view.setAccessibilityHelp("화살표로 이동, + 또는 − 키로 확대 및 축소")
+            }
         case .toggle:
             let help = "그래프 탐색 (⌥⌘G) · Tab으로 이동, Esc로 원문 복귀"
             view.setAccessibilityHelp(help)

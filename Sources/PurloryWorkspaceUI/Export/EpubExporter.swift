@@ -512,12 +512,20 @@ public enum EpubExporter {
         let projection = MathGraphSource.extract(
             rawSource: source, isCompleteDisplay: isCompleteDisplay, delimiterForm: delimiterForm
         )
-        let math = mathML(equation: projection.equationSource, display: true)
-        let formula = math ?? "<code>\(escape(projection.interiorSource))</code>"
-        let paragraph = "<p class=\"math\">\(formula)</p>\n"
+        let plot = projection.directiveRange == nil ? nil : SavedMathPlot(projection)
+        let paragraph: String
+        if plot?.program.kind == .data {
+            // A CSV series is authored data. Keep every row readable and copyable
+            // beside the figure, independent of the compact editor label.
+            paragraph = "<pre><code>\(escape(projection.equationSource))</code></pre>\n"
+        } else {
+            let math = mathML(equation: projection.equationSource, display: true)
+            let fallback = plot == nil ? projection.interiorSource : projection.equationSource
+            let formula = math ?? "<code>\(escape(fallback))</code>"
+            paragraph = "<p class=\"math\">\(formula)</p>\n"
+        }
         guard projection.directiveRange != nil else { return (paragraph, nil) }
-        guard math != nil, let plot = SavedMathPlot(projection),
-              let path = try plots.write(plot, into: oebps) else {
+        guard let plot, let path = try plots.write(plot, into: oebps) else {
             // Avoid recording manuscript text or parameters in logs.
             Logger(subsystem: "Purlory", category: "Export").warning("Skipped an unavailable saved plot in EPUB")
             return (paragraph, nil)

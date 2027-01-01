@@ -11,21 +11,24 @@ struct MathGraphSampleInput {
     let pixelWidth: Int
     let pixelHeight: Int
     let quality: SamplingQuality
+    var options = EngineeringOptions()
+    var meshCache: SpatialMeshCache?
 
     func sample() throws -> MathSampledScene {
-        try AdaptivePlotSampler.sample(program: program, xSpan: xSpan, ySpan: ySpan, parameters: parameters,
-                                       pixelWidth: pixelWidth, pixelHeight: pixelHeight, quality: quality)
+        try options.sample(program: program, x: xSpan, y: ySpan, parameters: parameters,
+                           width: pixelWidth, height: pixelHeight, quality: quality, cache: meshCache)
     }
 }
 
 private actor MathGraphWorker {
+    private let meshCache = SpatialMeshCache()
     private var cache = MathExpressionCache(capacity: 32)
 
     func compile(_ equation: String, recorder: EditorInputTraceRecorder?) async -> MathCompileResult? {
         guard !Task.isCancelled else { return nil }
         let miss = recorder != nil && cache.cachedResult(for: equation) == nil
         let token = miss ? await recorder?.beginPhase(.graphCompile) : nil
-        let result = Task.isCancelled ? nil : cache.compileCartesian(equation)
+        let result = Task.isCancelled ? nil : cache.compileGraph(equation)
         if let token { await recorder?.endPhase(token) }
         return result
     }
@@ -34,7 +37,9 @@ private actor MathGraphWorker {
                 sample: MathGraphSession.Sampler) async -> MathSampledScene? {
         guard !Task.isCancelled else { return nil }
         let token = await recorder?.beginPhase(.graphSample)
-        let scene = Task.isCancelled ? nil : try? await sample(input)
+        var request = input
+        request.meshCache = meshCache
+        let scene = Task.isCancelled ? nil : try? await sample(request)
         if let token { await recorder?.endPhase(token) }
         return scene
     }
@@ -95,6 +100,7 @@ final class MathGraphSession: ObservableObject {
     @Published private(set) var ySpan = MathAxisSpan.standard
     private(set) var parameterSettings: [MathParameterSetting] = []
     @Published private(set) var curveStyles: [Int: MathCurveStyle] = [:]
+    @Published private(set) var options = EngineeringOptions()
     @Published private(set) var gridEnabled = true
     private(set) var editingSettings = false
     weak var settingsForm: GraphSettingsForm?
@@ -110,14 +116,15 @@ final class MathGraphSession: ObservableObject {
                                  range: $0.range, hasCustomRange: $0.hasCustomRange)
         }
         return .init(xSpan: xSpan, ySpan: ySpan, gridEnabled: gridEnabled, parameters: parameters,
-                     curveStyles: curveStyles)
+                     curveStyles: curveStyles, options: options)
     }
 
     var canSave: Bool {
         guard isExpanded, let program, editor?.isEditable == true else { return false }
         guard pinned else { return true }
         guard case .success(let bound) = settings.binding(to: program) else { return false }
-        return xSpan != settings.xSpan || ySpan != settings.ySpan || gridEnabled != settings.gridEnabled
+        return options != settings.options || xSpan != settings.xSpan || ySpan != settings
+            .ySpan || gridEnabled != settings.gridEnabled
             || curveStyles != settings.curveStyles || snapshot.parameters != bound
     }
 
@@ -137,6 +144,7 @@ final class MathGraphSession: ObservableObject {
 
     func applySettings(_ update: MathPlotSettings) -> Bool {
         guard isExpanded, let owner, current(owner), update.xSpan.isValid, update.ySpan.isValid,
+              update.options.valid(x: update.xSpan, y: update.ySpan),
               let program, update.parameters.map(\.name) == program.sharedParameters,
               update.curveStyles.keys.allSatisfy(program.rows.indices.contains),
               update.parameters
@@ -244,6 +252,7 @@ final class MathGraphSession: ObservableObject {
         equation = ""
         status = .absent
         settings = .standard
+        options = .init()
         gridEnabled = true
         curveStyles = [:]
         editingSettings = false
@@ -324,6 +333,9 @@ final class MathGraphSession: ObservableObject {
                 case .failure(let reason):
                     diagnostic = reason.message
                 case .success(let bound):
+                    if compiled.kind != .cartesian {
+                        settings.options.kind = compiled.kind
+                    }
                     use(settings, parameters: bound)
                     program = compiled
                     if pinned { toggle() }
@@ -365,7 +377,7 @@ final class MathGraphSession: ObservableObject {
     }
 
     func setViewport(xSpan: MathAxisSpan, ySpan: MathAxisSpan, quality: SamplingQuality) {
-        guard isExpanded, xSpan.isValid, ySpan.isValid else { return }
+        guard isExpanded, xSpan.isValid, ySpan.isValid, options.valid(x: xSpan, y: ySpan) else { return }
         self.xSpan = xSpan
         self.ySpan = ySpan
         enqueue(quality)
@@ -377,6 +389,7 @@ final class MathGraphSession: ObservableObject {
     }
 
     private func use(_ settings: MathPlotSettings, parameters: [MathParameterSetting]) {
+        options = settings.options
         parameterSettings = parameters
         gridEnabled = settings.gridEnabled
         curveStyles = settings.curveStyles
@@ -403,26 +416,52 @@ final class MathGraphSession: ObservableObject {
     }
 
     func fit() {
-        setViewport(xSpan: settings.xSpan, ySpan: settings.ySpan, quality: .settled)
+        if program?.kind == .surface {
+            options.yaw = settings.options.yaw
+            options.pitch = settings.options.pitch
+            options.zoom = settings.options.zoom
+        }
+        let positive = MathAxisSpan(lower: 0.1, upper: 10)
+        setViewport(xSpan: options.logX && settings.xSpan.lower <= 0 ? positive : settings.xSpan,
+                    ySpan: options.logY && settings.ySpan.lower <= 0 ? positive : settings.ySpan, quality: .settled)
     }
 
     /// Fractions are measured in the flipped plot frame, with (0, 0) at upper left.
     func pan(dx: Double, dy: Double, quality: SamplingQuality = .settled) {
-        func shifted(_ span: MathAxisSpan, by fraction: Double) -> MathAxisSpan {
-            let offset = (span.upper - span.lower) * fraction
+        guard dx.isFinite, dy.isFinite else { return }
+        if program?.kind == .surface {
+            options.yaw = (options.yaw + dx * 360).truncatingRemainder(dividingBy: 360)
+            options.pitch = min(85, max(-85, options.pitch + dy * 180))
+            enqueue(quality)
+            return
+        }
+        let visible = options.displayed(x: xSpan, y: ySpan, width: width, height: height)
+        func shifted(_ span: MathAxisSpan, _ display: MathAxisSpan, by fraction: Double) -> MathAxisSpan {
+            let offset = (display.upper - display.lower) * fraction
             return .init(lower: span.lower + offset, upper: span.upper + offset)
         }
-        setViewport(xSpan: shifted(xSpan, by: -dx), ySpan: shifted(ySpan, by: dy), quality: quality)
+        setViewport(xSpan: shifted(xSpan.display(options.logX), visible.0, by: -dx).linear(options.logX),
+                    ySpan: shifted(ySpan.display(options.logY), visible.1, by: dy).linear(options.logY),
+                    quality: quality)
     }
 
     func zoom(by factor: Double, anchor: CGPoint = CGPoint(x: 0.5, y: 0.5), quality: SamplingQuality = .settled) {
         guard factor.isFinite, factor > 0 else { return }
-        func scaled(_ span: MathAxisSpan, at fraction: Double) -> MathAxisSpan {
+        if program?.kind == .surface {
+            options.zoom = min(8, max(0.25, options.zoom * factor))
+            enqueue(quality)
+            return
+        }
+        let visible = options.displayed(x: xSpan, y: ySpan, width: width, height: height)
+        func scaled(_ span: MathAxisSpan, _ display: MathAxisSpan, at fraction: Double) -> MathAxisSpan {
             let width = span.upper - span.lower
-            let lower = span.lower + (width - width / factor) * fraction
+            let anchorOffset = (fraction - 0.5) * (display.upper - display.lower)
+            let lower = span.lower + (width / 2 + anchorOffset) * (1 - 1 / factor)
             return .init(lower: lower, upper: lower + width / factor)
         }
-        setViewport(xSpan: scaled(xSpan, at: anchor.x), ySpan: scaled(ySpan, at: 1 - anchor.y), quality: quality)
+        setViewport(xSpan: scaled(xSpan.display(options.logX), visible.0, at: anchor.x).linear(options.logX),
+                    ySpan: scaled(ySpan.display(options.logY), visible.1, at: 1 - anchor.y).linear(options.logY),
+                    quality: quality)
     }
 
     func reset() {
@@ -466,7 +505,7 @@ final class MathGraphSession: ObservableObject {
         let request = generation
         let recorder = editor?.inputTraceRecorder
         let input = MathGraphSampleInput(program: program, xSpan: xSpan, ySpan: ySpan, parameters: values,
-                                         pixelWidth: width, pixelHeight: height, quality: quality)
+                                         pixelWidth: width, pixelHeight: height, quality: quality, options: options)
         work = Task(priority: .utility) { [weak self, worker, sample] in
             let frame = await worker.render(input, recorder: recorder, sample: sample)
             guard let self, generation == request else { return }

@@ -30,6 +30,16 @@ struct MathPreviewView: View {
             yIndex += 1
             return multipleY ? "y\(yIndex)" : "y"
         }
+        switch session?.program?.kind {
+        case .surface: labels = ["z(x,y)"]
+        case .vector: labels = ["F(x,y)"]
+        case .matrix: labels = ["e₁", "e₂", "격자", "단위"]
+        case .complex: labels = ["z(t)"]
+        case .polar: labels = ["r(θ)"]
+        case .parametric: labels = ["x,y"]
+        case .data: labels = ["잔차", "회귀"]
+        default: break
+        }
         curveStyles = session?.curveStyles ?? [:]
         expanded = session?.isExpanded == true
         configuring = session?.editingSettings == true
@@ -64,16 +74,21 @@ struct MathPreviewView: View {
                 }
                 if configuring {
                     let rows = 2 + (graph.session?.parameterSettings.count ?? 0) + labels.count
-                    let height = CGFloat(107 + 29 * rows)
+                    let extra = GraphSettingsForm.extraRows(graph.session?.program?.kind)
+                    let height = CGFloat(107 + 29 * (rows + extra))
                     ScrollView([.horizontal, .vertical]) {
                         GraphSettingsView(graph: graph, theme: theme, contrast: increaseContrast, labels: labels)
                             .frame(width: 314, height: height)
                     }
-                    .frame(maxWidth: 314).frame(height: min(319, height))
+                    .frame(maxWidth: 314).frame(height: min(368, height))
                     .graphSurface(theme, radius: 11, contrast: increaseContrast)
                 } else if expanded {
                     VStack(spacing: 7) {
                         MathGraphCanvasView(graph: graph, theme: theme, contrast: increaseContrast)
+                        if graph.session?.program?.kind != .cartesian || graph.session?.options.analysis != PlotAnalysis
+                            .none {
+                            EngineeringReadout(graph: graph, theme: theme)
+                        }
                         parameters
                     }
                 }
@@ -179,7 +194,13 @@ struct MathPreviewView: View {
     private var legend: some View {
         HStack(spacing: 10) {
             ForEach(labels.indices, id: \.self) { index in
-                let curve = GraphStroke(index: index, theme: theme, contrast: increaseContrast, styles: curveStyles)
+                let curve = GraphStroke(
+                    index: index,
+                    theme: theme,
+                    contrast: increaseContrast,
+                    styles: curveStyles,
+                    kind: graph.session?.program?.kind
+                )
                 HStack(spacing: 5) {
                     Path { path in
                         path.move(to: CGPoint(x: 0, y: 1))
@@ -320,5 +341,23 @@ private struct GraphSaveButton: View {
         let session = graph.session
         let kind: GraphControl.Kind = session?.canSave == true ? (session?.pinned == true ? .update : .save) : .saved
         GraphControl(graph: graph, theme: theme, kind: kind, selected: true)
+    }
+}
+
+private struct EngineeringReadout: View {
+    @ObservedObject var graph: MathGraphObservation
+    let theme: PurloryTheme
+
+    var body: some View {
+        let summary = graph.session?.scene?.summary ?? ""
+        let fallback = graph.session?.program?.kind == .surface ? "드래그하여 회전 · + / − 확대 및 축소" : ""
+        ScrollView(.horizontal, showsIndicators: false) {
+            Text(summary.isEmpty ? fallback : summary)
+                .purloryUIFont(11, .medium)
+                .foregroundStyle(theme.ink2C)
+                .accessibilityIdentifier("purlory.math.graph.readout")
+                .textSelection(.disabled)
+        }
+        .frame(height: 18)
     }
 }

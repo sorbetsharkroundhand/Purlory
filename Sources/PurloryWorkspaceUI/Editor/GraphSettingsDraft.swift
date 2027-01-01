@@ -27,6 +27,7 @@ struct GraphSettingsDraft {
     }
 
     var rows: [Row]
+    var options: EngineeringOptions
     var grid: Bool
     var curveStyles: [Int: MathCurveStyle]
 
@@ -35,6 +36,7 @@ struct GraphSettingsDraft {
         rows += graph.parameterSettings.map {
             Row($0.name, span: $0.range, value: graph.values[$0.name] ?? $0.value, custom: $0.hasCustomRange)
         }
+        options = graph.options
         grid = graph.gridEnabled
         curveStyles = graph.curveStyles
     }
@@ -64,7 +66,15 @@ struct GraphSettingsDraft {
                                         hasCustomRange: row.custom || span != .standard))
             }
         }
+        var options = options
+        if options.kind == nil, options != EngineeringOptions() { options.kind = .cartesian }
+        if (options.logX || options.logY), options.analysis != .none {
+            throw Invalid("함수 분석은 선형 축에서 사용할 수 있습니다.")
+        }
+        guard options.valid(x: spans[0], y: spans[1]) else {
+            throw Invalid("로그 축은 양수 범위로, 카메라와 구간은 표시된 범위 안으로 지정하세요.")
+        }
         return .init(xSpan: spans[0], ySpan: spans[1], gridEnabled: grid, parameters: parameters,
-                     curveStyles: curveStyles)
+                     curveStyles: curveStyles, options: options)
     }
 }
