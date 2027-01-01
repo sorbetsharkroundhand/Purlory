@@ -49,31 +49,39 @@ enum WorkspaceThemeTransition {
                        provider: data, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
     }()
 
-    static func perform(in window: NSWindow?, fromScreenPoint point: CGPoint? = nil, targetDark _: Bool,
-                        reduceMotion: Bool = false, radial: Bool = false, applyTheme: () -> Void) {
-        guard let window, let root = window.contentView else { applyTheme()
-            return
+    /// Settings may be in its own window. Capture each old surface before the
+    /// shared preference changes, then start the same reveal on both windows.
+    static func perform(in window: NSWindow?, workspace: NSWindow? = nil,
+                        reduceMotion: Bool = false, applyTheme: () -> Void) {
+        var windows = [window].compactMap { $0 }
+        if let workspace, workspace !== window, workspace.isVisible { windows.append(workspace) }
+        let roots = windows.compactMap(\.contentView)
+        for root in roots {
+            root.subviews.compactMap { $0 as? Sweep }.forEach { $0.removeFromSuperview() }
         }
-        root.subviews.compactMap { $0 as? Sweep }.forEach { $0.removeFromSuperview() }
         guard !reduceMotion, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
-              root.bounds.width > 1, root.bounds.height > 1, let maskImage,
-              let bitmap = root.bitmapImageRepForCachingDisplay(in: root.bounds) else { applyTheme()
+              let maskImage else {
+            applyTheme()
             return
         }
-        root.cacheDisplay(in: root.bounds, to: bitmap)
-        guard let image = bitmap.cgImage else { applyTheme()
-            return
+        let snapshots = roots.compactMap { root -> (Sweep, CGImage)? in
+            guard root.bounds.width > 1, root.bounds.height > 1,
+                  let bitmap = root.bitmapImageRepForCachingDisplay(in: root.bounds) else { return nil }
+            root.cacheDisplay(in: root.bounds, to: bitmap)
+            guard let image = bitmap.cgImage else { return nil }
+            let overlay = Sweep(frame: root.bounds)
+            overlay.identifier = .init("purlory.theme.sweep")
+            overlay.autoresizingMask = [.width, .height]
+            overlay.wantsLayer = true
+            overlay.layer?.masksToBounds = true
+            overlay.setAccessibilityElement(false)
+            root.addSubview(overlay, positioned: .above, relativeTo: nil)
+            return (overlay, image)
         }
-        let overlay = Sweep(frame: root.bounds)
-        overlay.identifier = .init("purlory.theme.sweep")
-        overlay.autoresizingMask = [.width, .height]
-        overlay.wantsLayer = true
-        overlay.layer?.masksToBounds = true
-        overlay.setAccessibilityElement(false)
-        root.addSubview(overlay, positioned: .above, relativeTo: nil)
         applyTheme()
-        let origin = radial ? point.map { overlay.convert(window.convertPoint(fromScreen: $0), from: nil) } : nil
-        overlay.start(image: image, maskImage: maskImage, origin: origin)
+        for (overlay, image) in snapshots {
+            overlay.start(image: image, maskImage: maskImage)
+        }
     }
 
     private final class Sweep: NSView {
@@ -85,16 +93,12 @@ enum WorkspaceThemeTransition {
             nil
         }
 
-        func start(image: CGImage, maskImage: CGImage, origin: CGPoint?) {
+        func start(image: CGImage, maskImage: CGImage) {
             let snapshot = CALayer(), mask = CALayer()
             snapshot.frame = bounds
             snapshot.contents = image
             snapshot.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
             layer?.addSublayer(snapshot)
-            if let origin {
-                reveal(snapshot, from: origin)
-                return
-            }
             mask.contents = maskImage
             mask.magnificationFilter = .nearest
             mask.minificationFilter = .nearest
@@ -112,37 +116,6 @@ enum WorkspaceThemeTransition {
                 Task { @MainActor in self?.removeFromSuperview() }
             }
             mask.add(move, forKey: "sweep")
-            CATransaction.commit()
-        }
-
-        private func reveal(_ snapshot: CALayer, from origin: CGPoint) {
-            let circle = CAShapeLayer()
-            circle.frame = bounds
-            circle.fillRule = .evenOdd
-            func path(_ radius: CGFloat) -> CGPath {
-                let result = CGMutablePath()
-                result.addRect(bounds)
-                result.addEllipse(in: CGRect(
-                    x: origin.x - radius,
-                    y: origin.y - radius,
-                    width: 2 * radius,
-                    height: 2 * radius
-                ))
-                return result
-            }
-            let radius = hypot(max(origin.x, bounds.width - origin.x), max(origin.y, bounds.height - origin.y))
-            circle.path = path(radius)
-            snapshot.mask = circle
-            let reveal = CABasicAnimation(keyPath: "path")
-            reveal.fromValue = path(0.001)
-            reveal.toValue = circle.path
-            reveal.duration = 0.68
-            reveal.timingFunction = WorkspaceHTMLStyle.calm
-            CATransaction.begin()
-            CATransaction.setCompletionBlock { [weak self] in
-                Task { @MainActor in self?.removeFromSuperview() }
-            }
-            circle.add(reveal, forKey: "reveal")
             CATransaction.commit()
         }
     }

@@ -1,33 +1,59 @@
 import PurloryDocumentEngine
 import SwiftUI
 
+extension MathCurveStyle.Hue {
+    var title: String {
+        switch self {
+        case .accent: "테마색"
+        case .blue: "파랑"
+        case .orange: "주황"
+        case .teal: "청록"
+        case .purple: "보라"
+        }
+    }
+
+    func ink(theme: PurloryTheme, contrast: Bool) -> NSColor {
+        let ink: NSColor = switch self {
+        case .accent: theme.blue
+        case .blue: NSColor(hex: theme.isDark ? 0x649FFF : 0x135FE0)
+        case .orange: NSColor(hex: theme.isDark ? 0xF0A47A : 0xB85C38)
+        case .teal: NSColor(hex: theme.isDark ? 0x8EDEC9 : 0x007765)
+        case .purple: NSColor(hex: theme.isDark ? 0xD2B4FF : 0x75489C)
+        }
+        return ink.adjustedForContrast(against: theme.editorSurface, target: contrast ? 4.5 : 3, darken: !theme.isDark)
+    }
+}
+
+extension MathCurveStyle.Pattern {
+    var title: String {
+        switch self {
+        case .solid: "실선"
+        case .dashed: "파선"
+        case .dotted: "점선"
+        case .dashdot: "일점쇄선"
+        }
+    }
+
+    var dash: [CGFloat] {
+        switch self {
+        case .solid: []
+        case .dashed: [6, 4]
+        case .dotted: [1, 4]
+        case .dashdot: [8, 3, 1, 3]
+        }
+    }
+}
+
 struct GraphStroke {
     let color: Color
     let dash: [CGFloat]
     let description: String
 
-    init(index: Int, theme: PurloryTheme, contrast: Bool) {
-        let ink: NSColor
-        switch index {
-        case 0:
-            ink = theme.blue
-            dash = []
-            description = "실선"
-        case 1:
-            ink = NSColor(hex: theme.isDark ? 0xF0A47A : 0xB85C38)
-            dash = [6, 4]
-            description = "파선"
-        case 2:
-            ink = NSColor(hex: theme.isDark ? 0x8EDEC9 : 0x007765)
-            dash = [1, 4]
-            description = "점선"
-        default:
-            ink = NSColor(hex: theme.isDark ? 0xD2B4FF : 0x75489C)
-            dash = [8, 3, 1, 3]
-            description = "일점쇄선"
-        }
-        let adjusted = ink.adjustedForContrast(against: theme.editorSurface, target: 3, darken: !theme.isDark)
-        color = Color(nsColor: contrast ? adjusted : ink)
+    init(index: Int, theme: PurloryTheme, contrast: Bool, styles: [Int: MathCurveStyle] = [:]) {
+        let style = styles[index] ?? .standard(for: index)
+        color = Color(nsColor: style.hue.ink(theme: theme, contrast: contrast))
+        dash = style.pattern.dash
+        description = "\(style.hue.title) \(style.pattern.title)"
     }
 }
 
@@ -43,17 +69,20 @@ struct MathGraphCanvasView: View {
         let scene = graph.session?.scene
         let x = scene?.xSpan ?? graph.session?.xSpan ?? .standard
         let y = scene?.ySpan ?? graph.session?.ySpan ?? .standard
+        let styles = graph.session?.curveStyles ?? [:]
         let grid = graph.session?.gridEnabled ?? false
         ZStack(alignment: .bottomTrailing) {
             Canvas { context, size in
-                drawAxes(in: &context, size: size, x: x, y: y, grid: grid)
+                guard let transform = MathPlotTransform(xSpan: x, ySpan: y, width: size.width, height: size.height)
+                else { return }
+                drawAxes(in: &context, size: size, x: x, y: y, grid: grid, transform: transform)
                 for curve in (scene?.curves ?? []).reversed() {
-                    let stroke = GraphStroke(index: curve.id, theme: theme, contrast: contrast)
+                    let stroke = GraphStroke(index: curve.id, theme: theme, contrast: contrast, styles: styles)
                     var path = Path()
                     for segment in curve.segments {
                         for (index, point) in segment.enumerated() {
-                            let p = CGPoint(x: (point.x - x.lower) / (x.upper - x.lower) * size.width,
-                                            y: (y.upper - point.y) / (y.upper - y.lower) * size.height)
+                            let position = transform.project(point)
+                            let p = CGPoint(x: position.x, y: position.y)
                             if index == 0 { path.move(to: p) } else { path.addLine(to: p) }
                         }
                     }
@@ -86,10 +115,10 @@ struct MathGraphCanvasView: View {
         size: CGSize,
         x: MathAxisSpan,
         y: MathAxisSpan,
-        grid: Bool
+        grid: Bool,
+        transform: MathPlotTransform
     ) {
-        let originX = -x.lower / (x.upper - x.lower) * size.width
-        let originY = y.upper / (y.upper - y.lower) * size.height
+        let origin = transform.project(.init(x: 0, y: 0))
         for horizontal in [false, true] {
             let span = horizontal ? y : x
             let length = horizontal ? size.height : size.width
@@ -100,8 +129,8 @@ struct MathGraphCanvasView: View {
             let count = max(0, min(32, Int(floor(span.upper / step) - first) + 1))
             for index in 0 ..< count {
                 let value = (first + Double(index)) * step
-                let t = (value - span.lower) / (span.upper - span.lower)
-                let position = (horizontal ? 1 - t : t) * length
+                let tick = transform.project(.init(x: value, y: value))
+                let position = horizontal ? tick.y : tick.x
                 if grid || value == 0 {
                     var line = Path()
                     line.move(to: horizontal ? CGPoint(x: 0, y: position) : CGPoint(x: position, y: 0))
@@ -117,8 +146,8 @@ struct MathGraphCanvasView: View {
                     .foregroundColor(contrast ? theme.inkC : theme.mutedInkC)
                 let resolved = context.resolve(label)
                 let width = resolved.measure(in: size).width
-                let tx = horizontal ? originX + 5 : position + 3
-                let ty = horizontal ? position - 3 : originY + 11
+                let tx = horizontal ? origin.x + 5 : position + 3
+                let ty = horizontal ? position - 3 : origin.y + 11
                 context.draw(resolved, at: CGPoint(x: max(3, min(tx, size.width - width - 3)),
                                                    y: min(size.height - 3, max(12, ty))), anchor: .bottomLeading)
             }

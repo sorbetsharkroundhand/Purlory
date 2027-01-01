@@ -5,9 +5,11 @@ import SwiftUI
 struct GraphSettingsView: NSViewRepresentable {
     let graph: MathGraphObservation
     let theme: PurloryTheme
+    let contrast: Bool
+    let labels: [String]
 
     func makeNSView(context: Context) -> GraphSettingsForm {
-        GraphSettingsForm(graph: graph, theme: theme)
+        GraphSettingsForm(graph: graph, theme: theme, contrast: contrast, labels: labels)
     }
 
     func updateNSView(_ nsView: GraphSettingsForm, context: Context) {}
@@ -18,12 +20,13 @@ final class GraphSettingsForm: NSView, NSTextFieldDelegate {
     private let grid = NSButton(checkboxWithTitle: "격자 표시", target: nil, action: nil)
     private let warning = NSTextField(wrappingLabelWithString: "")
     private var fields = [[NSTextField]]()
+    private var curves: [(color: NSPopUpButton, pattern: NSPopUpButton)] = []
 
     override var isFlipped: Bool {
         true
     }
 
-    init(graph: MathGraphObservation, theme: PurloryTheme) {
+    init(graph: MathGraphObservation, theme: PurloryTheme, contrast: Bool, labels: [String]) {
         self.graph = graph
         super.init(frame: .zero)
         guard let session = graph.session else { return }
@@ -63,7 +66,31 @@ final class GraphSettingsForm: NSView, NSTextFieldDelegate {
             }
             fields.append(controls)
         }
-        let y = 25 + draft.rows.count * 29
+        let top = 25 + draft.rows.count * 29
+        label("곡선", 9, top, 48)
+        label("선 색상", 62, top, 110)
+        label("선 종류", 184, top, 110)
+        for (index, name) in labels.enumerated() {
+            let y = top + 20 + index * 29
+            label(name, 9, y + 4, 48)
+            let style = draft.curveStyles[index] ?? .standard(for: index)
+            let color = menu(x: 58, y: y, label: "\(name) 선 색상", identifier: "plot.curve.\(index).color")
+            for hue in MathCurveStyle.Hue.allCases {
+                color.addItem(withTitle: hue.title)
+                color.lastItem?.image = Self.sample(ink: hue.ink(theme: theme, contrast: contrast), pattern: .solid)
+            }
+            color.selectItem(withTitle: style.hue.title)
+            let pattern = menu(x: 180, y: y, label: "\(name) 선 종류", identifier: "plot.curve.\(index).pattern")
+            for kind in MathCurveStyle.Pattern.allCases {
+                pattern.addItem(withTitle: kind.title)
+                let sample = Self.sample(ink: .black, pattern: kind)
+                sample.isTemplate = true
+                pattern.lastItem?.image = sample
+            }
+            pattern.selectItem(withTitle: style.pattern.title)
+            curves.append((color, pattern))
+        }
+        let y = top + 20 + labels.count * 29
         grid.state = draft.grid ? .on : .off
         grid.frame = NSRect(x: 9, y: y, width: 106, height: 24)
         grid.refusesFirstResponder = true
@@ -83,6 +110,68 @@ final class GraphSettingsForm: NSView, NSTextFieldDelegate {
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("Graph settings require a live preview")
+    }
+
+    private func menu(x: Int, y: Int, label: String, identifier: String) -> NSPopUpButton {
+        let button = CurveMenu(frame: NSRect(x: x, y: y, width: 118, height: 24), pullsDown: false)
+        button.refusesFirstResponder = true
+        button.controlSize = .small
+        button.font = PurloryFonts.ui(11)
+        button.imagePosition = .imageLeading
+        button.setAccessibilityLabel(label)
+        button.setAccessibilityIdentifier(identifier)
+        addSubview(button)
+        return button
+    }
+
+    private static func sample(ink: NSColor, pattern: MathCurveStyle.Pattern) -> NSImage {
+        NSImage(size: NSSize(width: 32, height: 12), flipped: false) { rect in
+            guard let context = NSGraphicsContext.current?.cgContext else { return false }
+            context.setStrokeColor(ink.cgColor)
+            context.setLineWidth(2.5)
+            context.setLineCap(.round)
+            context.setLineDash(phase: 0, lengths: pattern.dash)
+            context.move(to: CGPoint(x: 2, y: rect.midY))
+            context.addLine(to: CGPoint(x: rect.width - 2, y: rect.midY))
+            context.strokePath()
+            return true
+        }
+    }
+
+    func focusFirstField() {
+        guard let first = fields.first?.first else { return }
+        window?.makeFirstResponder(first)
+    }
+
+    private func moveFocus(after control: NSControl, backwards: Bool) {
+        let inputs: [NSControl] = fields.flatMap { $0 } + curves.flatMap { [$0.color, $0.pattern] }
+        guard let index = inputs.firstIndex(where: { $0 === control }) else { return }
+        let next = inputs[(index + (backwards ? -1 : 1) + inputs.count) % inputs.count]
+        next.refusesFirstResponder = false
+        next.scrollToVisible(next.bounds)
+        window?.makeFirstResponder(next)
+    }
+
+    private final class CurveMenu: NSPopUpButton {
+        override var acceptsFirstResponder: Bool {
+            !refusesFirstResponder
+        }
+
+        override func resignFirstResponder() -> Bool {
+            let resigned = super.resignFirstResponder()
+            if resigned { (superview as? GraphSettingsForm)?.graph.session?.controlResigned(self) }
+            return resigned
+        }
+
+        override func keyDown(with event: NSEvent) {
+            guard let form = superview as? GraphSettingsForm else { return }
+            switch event.keyCode {
+            case 48: form.moveFocus(after: self, backwards: event.modifierFlags.contains(.shift))
+            case 53: form.cancel()
+            case 36, 76: form.confirm()
+            default: super.keyDown(with: event)
+            }
+        }
     }
 
     @objc private func cancel() {
@@ -106,6 +195,17 @@ final class GraphSettingsForm: NSView, NSTextFieldDelegate {
             draft.rows[i].upper = input(row[1])
             if row.count == 3 { draft.rows[i].value = input(row[2]) }
         }
+        guard curves.count == session.program?.rows.count else { return false }
+        for (index, pair) in curves.enumerated() {
+            let hues = MathCurveStyle.Hue.allCases
+            let patterns = MathCurveStyle.Pattern.allCases
+            let color = pair.color.indexOfSelectedItem, pattern = pair.pattern.indexOfSelectedItem
+            guard hues.indices.contains(color), patterns.indices.contains(pattern) else { return false }
+            let style = MathCurveStyle(hue: hues[color], pattern: patterns[pattern])
+            if style != (draft.curveStyles[index] ?? .standard(for: index)) {
+                draft.curveStyles[index] = style == .standard(for: index) ? nil : style
+            }
+        }
         draft.grid = grid.state == .on
         do {
             return try session.applySettings(draft.validated())
@@ -126,12 +226,7 @@ final class GraphSettingsForm: NSView, NSTextFieldDelegate {
         case #selector(cancelOperation(_:)): cancel()
         case #selector(insertNewline(_:)): confirm()
         case #selector(insertTab(_:)), #selector(insertBacktab(_:)):
-            let inputs = fields.flatMap { $0 }
-            guard let index = inputs.firstIndex(where: { $0 === control }) else { return false }
-            let delta = selector == #selector(insertTab(_:)) ? 1 : -1
-            let next = inputs[(index + delta + inputs.count) % inputs.count]
-            next.scrollToVisible(next.bounds)
-            window?.makeFirstResponder(next)
+            moveFocus(after: control, backwards: selector == #selector(insertBacktab(_:)))
         default: return false
         }
         return true

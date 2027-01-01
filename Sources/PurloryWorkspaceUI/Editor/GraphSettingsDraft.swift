@@ -28,6 +28,7 @@ struct GraphSettingsDraft {
 
     var rows: [Row]
     var grid: Bool
+    var curveStyles: [Int: MathCurveStyle]
 
     @MainActor init(_ graph: MathGraphSession) {
         rows = [Row("x", span: graph.xSpan), Row("y", span: graph.ySpan)]
@@ -35,6 +36,7 @@ struct GraphSettingsDraft {
             Row($0.name, span: $0.range, value: graph.values[$0.name] ?? $0.value, custom: $0.hasCustomRange)
         }
         grid = graph.gridEnabled
+        curveStyles = graph.curveStyles
     }
 
     func validated() throws -> MathPlotSettings {
@@ -62,6 +64,7 @@ struct GraphSettingsDraft {
                                         hasCustomRange: row.custom || span != .standard))
             }
         }
-        return .init(xSpan: spans[0], ySpan: spans[1], gridEnabled: grid, parameters: parameters)
+        return .init(xSpan: spans[0], ySpan: spans[1], gridEnabled: grid, parameters: parameters,
+                     curveStyles: curveStyles)
     }
 }

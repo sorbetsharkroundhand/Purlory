@@ -22,21 +22,24 @@ package struct MathPlotPoint: Equatable {
     }
 }
 
-/// Pixels are measured from the upper left. Callers supply physical pixel counts.
+/// Use top-left coordinates for both fractional canvas points and physical pixels.
 package struct MathPlotTransform {
     let xSpan: MathAxisSpan
     let ySpan: MathAxisSpan
-    let pixelWidth: Int
     let yScale: Double
     private let xScale: Double
 
     package init?(xSpan: MathAxisSpan, ySpan: MathAxisSpan, pixelWidth: Int, pixelHeight: Int) {
-        guard xSpan.isValid, ySpan.isValid, pixelWidth > 0, pixelHeight > 0 else { return nil }
+        self.init(xSpan: xSpan, ySpan: ySpan, width: Double(pixelWidth), height: Double(pixelHeight))
+    }
+
+    package init?(xSpan: MathAxisSpan, ySpan: MathAxisSpan, width: Double, height: Double) {
+        guard xSpan.isValid, ySpan.isValid, width.isFinite, height.isFinite,
+              width > 0, height > 0 else { return nil }
         self.xSpan = xSpan
         self.ySpan = ySpan
-        self.pixelWidth = pixelWidth
-        xScale = Double(pixelWidth) / (xSpan.upper - xSpan.lower)
-        yScale = Double(pixelHeight) / (ySpan.upper - ySpan.lower)
+        xScale = width / (xSpan.upper - xSpan.lower)
+        yScale = height / (ySpan.upper - ySpan.lower)
     }
 
     package func project(_ point: MathPlotPoint) -> MathPlotPoint {
@@ -94,7 +97,7 @@ package enum AdaptivePlotSampler {
                     row: row, parameters: parameters, transform: transform, quality: quality, limit: limit,
                     repeatedInput: row.instructions.filter { $0 == .x }.count > 1
                 )
-                let segments = try sampler.sample()
+                let segments = try sampler.sample(pixelWidth: pixelWidth)
                 curves.append(.init(id: id, label: row.label, segments: segments))
                 evaluations += sampler.used
                 instructions += sampler.used * cost
@@ -142,10 +145,10 @@ private struct CurveSampler {
         return MathPlotPoint(x: x, y: y)
     }
 
-    mutating func sample() throws -> [[MathPlotPoint]] {
+    mutating func sample(pixelWidth: Int) throws -> [[MathPlotPoint]] {
         // One cell per four pixels, leaving room for adaptive probes on long programs.
-        let cells = max(1, min(limit / (repeatedInput ? 16 : 8), (transform.pixelWidth - 1) / 4 + 1))
-        let width = Double(transform.pixelWidth)
+        let cells = max(1, min(limit / (repeatedInput ? 16 : 8), (pixelWidth - 1) / 4 + 1))
+        let width = Double(pixelWidth)
         do {
             var left = try point(transform.xSpan.lower)
             for index in 1 ... cells {

@@ -1034,7 +1034,7 @@ extension BlockTextView {
             }
         }
         for request in mediaState.savedPlots.visible {
-            if let rect = plotDrawnRect(forParagraphAt: request.range.location) {
+            if let rect = clickablePlotRect(request)?.intersection(visibleRect), !rect.isEmpty {
                 addCursorRect(rect, cursor: .pointingHand)
             }
         }

@@ -88,7 +88,6 @@ struct InkThemeButton: View {
         Button {
             WorkspaceThemeTransition.perform(
                 in: NSApp.keyWindow,
-                targetDark:!theme.isDark,
                 reduceMotion: reduced,
                 applyTheme: change
             )

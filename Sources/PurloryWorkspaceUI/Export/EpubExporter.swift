@@ -234,8 +234,15 @@ public enum EpubExporter {
     // MARK: - 마크다운 → 챕터 XHTML
 
     struct Chapter {
+        struct Heading {
+            let level: Int
+            let title: String
+            let id: String
+        }
+
         var title: String
         var html: String
+        var headings: [Heading] = []
     }
 
     /// 본문을 `# ` 제목마다 챕터로 나누고, 각 챕터를 XHTML 조각으로 변환한다.
@@ -264,6 +271,7 @@ public enum EpubExporter {
         var chapters: [Chapter] = []
         var title = plainTitle(entry.title)
         var html = ""
+        var headings: [Chapter.Heading] = []
         let definitions = ImageReferenceParser.collectDefinitions(in: entry.body)
         // 첫 h1 앞에 본문이 없으면 그 "빈 서문 챕터"는 만들지 않는다.
         var started = false
@@ -390,29 +398,24 @@ public enum EpubExporter {
                 line = (line as NSString).substring(with: match.range(at: 2))
             }
 
-            if line.hasPrefix("# ") {
+            let level = line.prefix(while: { $0 == "#" }).count
+            if (1 ... 6).contains(level), line.dropFirst(level).first == " " {
                 closeList()
-                if started || !html.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    chapters.append(Chapter(title: title, html: html))
+                let text = String(line.dropFirst(level + 1))
+                if level == 1 {
+                    if started || !html.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        chapters.append(Chapter(title: title, html: html, headings: headings))
+                    }
+                    title = plainTitle(text)
+                    html = ""
+                    headings = []
+                    started = true
+                } else {
+                    // Assign fragments while rendering so repeated titles and non-heading blocks stay unambiguous.
+                    let id = "heading-\(headings.count + 1)"
+                    headings.append(.init(level: level, title: plainTitle(text), id: id))
+                    html += "<h\(level) id=\"\(id)\">\(inline(text))</h\(level)>\n"
                 }
-                title = plainTitle(String(line.dropFirst(2)))
-                html = ""
-                started = true
-            } else if line.hasPrefix("###### ") {
-                closeList()
-                html += "<h6>\(inline(String(line.dropFirst(7))))</h6>\n"
-            } else if line.hasPrefix("##### ") {
-                closeList()
-                html += "<h5>\(inline(String(line.dropFirst(6))))</h5>\n"
-            } else if line.hasPrefix("#### ") {
-                closeList()
-                html += "<h4>\(inline(String(line.dropFirst(5))))</h4>\n"
-            } else if line.hasPrefix("### ") {
-                closeList()
-                html += "<h3>\(inline(String(line.dropFirst(4))))</h3>\n"
-            } else if line.hasPrefix("## ") {
-                closeList()
-                html += "<h2>\(inline(String(line.dropFirst(3))))</h2>\n"
             } else if let quoteMatch = BlockTextView.parseQuotePrefix(line) {
                 closeList()
                 html += "<blockquote><p>\(inline(quoteMatch.body))</p></blockquote>\n"
@@ -491,7 +494,7 @@ public enum EpubExporter {
         // 파일 끝에서 닫히지 않은 그룹 — 열려 있는 만큼은 수식으로 남긴다.
         if inMathGroup || !mathLines.isEmpty { try flushMath(isComplete: false) }
         closeList()
-        chapters.append(Chapter(title: title, html: html))
+        chapters.append(Chapter(title: title, html: html, headings: headings))
         return chapters
     }
 
@@ -1010,9 +1013,12 @@ public enum EpubExporter {
 
     /// Plain title for nav/OPF — strips inline wrapper tags and Markdown markers.
     private static func plainTitle(_ text: String) -> String {
-        let stripped = InlineMarkdownText.stripTags(text)
-            .replacingOccurrences(of: #"[*`~=#]+"#, with: "", options: .regularExpression)
-            .trimmingCharacters(in: .whitespaces)
+        var label = InlineMarkdownText.stripTags(stripIllegalXMLCharacters(text))
+        // Only unwrap paired markup. Literal symbols in e.g. C# or x=2 belong in the title.
+        for pattern in [inlineLink, boldItalic, bold, italic, strikethrough, highlight, codeSpan] {
+            label = pattern.stringByReplacingMatches(in: label, range: fullRange(label), withTemplate: "$1")
+        }
+        let stripped = label.trimmingCharacters(in: .whitespacesAndNewlines)
         return stripped.isEmpty ? "제목 없음" : stripped
     }
 
@@ -1099,9 +1105,26 @@ public enum EpubExporter {
     }
 
     private static func navXHTML(bookTitle: String, chapters: [Chapter]) -> String {
-        let items = chapters.enumerated()
-            .map { "      <li><a href=\"\(chapterFile($0.offset))\">\(escape($0.element.title))</a></li>" }
-            .joined(separator: "\n")
+        var items = ""
+        for (index, chapter) in chapters.enumerated() {
+            let file = chapterFile(index)
+            var remaining = chapter.headings[...]
+            /// A skipped level goes directly under the nearest shallower heading. Depth is bounded by h6.
+            func appendChildren(of level: Int) {
+                guard let first = remaining.first, first.level > level else { return }
+                items += "<ol>"
+                while let next = remaining.first, next.level > level {
+                    remaining.removeFirst()
+                    items += "<li><a href=\"\(file)#\(next.id)\">\(escape(next.title))</a>"
+                    appendChildren(of: next.level)
+                    items += "</li>"
+                }
+                items += "</ol>"
+            }
+            items += "<li><a href=\"\(file)\">\(escape(chapter.title))</a>"
+            appendChildren(of: 1)
+            items += "</li>\n"
+        }
         return """
         <?xml version="1.0" encoding="UTF-8"?>
         <!DOCTYPE html>

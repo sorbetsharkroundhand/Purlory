@@ -45,13 +45,49 @@ package struct MathParameterSetting: Equatable {
     }
 }
 
+/// Curve numbers in directives are one-based. Runtime indices follow the compiled row order.
+package struct MathCurveStyle: Equatable {
+    package enum Hue: String, CaseIterable {
+        case accent, blue, orange, teal, purple
+    }
+
+    package enum Pattern: String, CaseIterable {
+        case solid, dashed, dotted, dashdot
+    }
+
+    package let hue: Hue
+    package let pattern: Pattern
+
+    package init(hue: Hue, pattern: Pattern) {
+        self.hue = hue
+        self.pattern = pattern
+    }
+
+    package static func standard(for index: Int) -> Self {
+        switch index {
+        case 0: Self(hue: .accent, pattern: .solid)
+        case 1: Self(hue: .orange, pattern: .dashed)
+        case 2: Self(hue: .teal, pattern: .dotted)
+        default: Self(hue: .purple, pattern: .dashdot)
+        }
+    }
+
+    fileprivate init?(_ value: String) {
+        let parts = value.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 2, let hue = Hue(rawValue: String(parts[0])),
+              let pattern = Pattern(rawValue: String(parts[1])) else { return nil }
+        self.init(hue: hue, pattern: pattern)
+    }
+}
+
 package enum MathPlotDiagnostic: Error, Equatable {
-    case malformed, invalidNumber, invalidRange
+    case malformed, invalidNumber, invalidRange, invalidCurve
     case duplicateKey(String), unknownParameter(String)
 
     package var message: String {
         switch self {
         case .malformed: "그래프 설정 형식을 확인하세요"
+        case .invalidCurve: "곡선 번호와 선 색상, 종류를 확인하세요"
         case .invalidNumber: "그래프 설정의 숫자를 확인하세요"
         case .invalidRange: "그래프 설정의 범위와 값을 확인하세요"
         case .duplicateKey(let name): "중복된 그래프 설정입니다 (\(name))"
@@ -68,11 +104,15 @@ package struct MathPlotSettings: Equatable {
     package let gridEnabled: Bool
     package let parameters: [MathParameterSetting]
 
-    package init(xSpan: MathAxisSpan, ySpan: MathAxisSpan, gridEnabled: Bool, parameters: [MathParameterSetting]) {
+    package let curveStyles: [Int: MathCurveStyle]
+
+    package init(xSpan: MathAxisSpan, ySpan: MathAxisSpan, gridEnabled: Bool, parameters: [MathParameterSetting],
+                 curveStyles: [Int: MathCurveStyle] = [:]) {
         self.xSpan = xSpan
         self.ySpan = ySpan
         self.gridEnabled = gridEnabled
         self.parameters = parameters
+        self.curveStyles = curveStyles
     }
 
     package static func scalar(_ text: String) -> Double? {
@@ -80,6 +120,11 @@ package struct MathPlotSettings: Equatable {
     }
 
     package static let standard = Self(xSpan: .standard, ySpan: .standard, gridEnabled: true, parameters: [])
+
+    package func binding(to program: MathCompiledProgram) -> Result<[MathParameterSetting], MathPlotDiagnostic> {
+        guard curveStyles.keys.allSatisfy(program.rows.indices.contains) else { return .failure(.invalidCurve) }
+        return binding(to: program.sharedParameters)
+    }
 
     package func binding(to parameterNames: [String]) -> Result<[MathParameterSetting], MathPlotDiagnostic> {
         let names = Set(parameterNames)
@@ -99,6 +144,9 @@ package struct MathPlotSettings: Equatable {
             let range = setting.hasCustomRange ? setting.range.encoded : ""
             fields.append("\(setting.name)=\(decimal(setting.value))\(range)")
         }
+        for (index, style) in curveStyles.sorted(by: { $0.key < $1.key }) {
+            fields.append("curve\(index + 1)=\(style.hue.rawValue).\(style.pattern.rawValue)")
+        }
         return "% plot: " + fields.joined(separator: ", ")
     }
 
@@ -112,11 +160,17 @@ package struct MathPlotSettings: Equatable {
             }
             var x = standard.xSpan, y = standard.ySpan, grid = standard.gridEnabled
             var parameters: [MathParameterSetting] = []
+            var styles: [Int: MathCurveStyle] = [:]
             for (key, value) in fields.sorted(by: { $0.key < $1.key }) {
                 switch key {
                 case "v": continue
                 case "x": x = try MathAxisSpan.parse(value[...])
                 case "y": y = try MathAxisSpan.parse(value[...])
+                case "curve1", "curve2", "curve3", "curve4":
+                    guard let index = key.last?.wholeNumberValue, let style = MathCurveStyle(value) else {
+                        return .invalid(MathPlotDiagnostic.invalidCurve.message)
+                    }
+                    styles[index - 1] = style
                 case "grid":
                     guard value == "0" || value == "1" else { return .invalid(MathPlotDiagnostic.malformed.message) }
                     grid = value == "1"
@@ -134,7 +188,7 @@ package struct MathPlotSettings: Equatable {
                     parameters.append(.init(name: key, value: scalar, range: span, hasCustomRange: custom))
                 }
             }
-            return .supported(Self(xSpan: x, ySpan: y, gridEnabled: grid, parameters: parameters))
+            return .supported(Self(xSpan: x, ySpan: y, gridEnabled: grid, parameters: parameters, curveStyles: styles))
         } catch {
             return .invalid(error.message)
         }

@@ -19,6 +19,7 @@ public struct SettingsView: View {
     @State private var metrics = AcceptanceMetrics.Summary()
     @AppStorage(PurloryUserDefaultsKeys.appearance) private var appearance = ""
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reducedMotion
     @ObservedObject private var palette: PaletteSettings
     @State private var modelIDDraft = ""
     @State private var modelIDError: String?
@@ -165,6 +166,7 @@ public struct SettingsView: View {
             .background(theme.workspaceSurfaceC.opacity(0.6))
         }
         .frame(width: 920, height: 620)
+        .preferredColorScheme(appearance == "dark" ? .dark : appearance == "light" ? .light : nil)
         .background(theme.frameSurfaceC)
         .tint(theme.blueC)
         .onAppear { syncModelIDDraft() }
@@ -354,7 +356,13 @@ public struct SettingsView: View {
                 HStack(spacing: 3) {
                     ForEach([("", "시스템"), ("light", "라이트"), ("dark", "다크")], id: \.0) { tag, label in
                         pillOption(label, active: appearance == tag, theme: theme) {
-                            appearance = tag
+                            guard appearance != tag else { return }
+                            WorkspaceThemeTransition.perform(
+                                in: NSApp.keyWindow, workspace: editorRequests?.nativeEditor?.window,
+                                reduceMotion: reducedMotion
+                            ) {
+                                appearance = tag
+                            }
                         }
                     }
                 }

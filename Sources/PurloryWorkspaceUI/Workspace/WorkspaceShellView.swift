@@ -375,15 +375,13 @@ struct WorkspaceSurface: View {
         else { editorRequests.pouch?.showTools(.overview) }
     }
 
-    private func toggleTheme(in window: NSWindow?, from screenPoint: CGPoint?) {
+    private func toggleTheme(in window: NSWindow?) {
         let nextDark = colorScheme != .dark
         let reduceMotion = accessibilityOptions.resolvedReduceMotion(
             system: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         )
         WorkspaceThemeTransition.perform(
             in: window ?? spatial.canvas?.window,
-            fromScreenPoint: screenPoint,
-            targetDark: nextDark,
             reduceMotion: reduceMotion
         ) {
             appearance = nextDark ? "dark" : "light"
@@ -429,8 +427,8 @@ struct WorkspaceSurface: View {
                             sidebarVisible = spatial.layout.contains(.navigator)
                             editorRequests.focusEditor()
                         },
-                        onToggleTheme: { window, origin in
-                            toggleTheme(in: window, from: origin)
+                        onToggleTheme: { window, _ in
+                            toggleTheme(in: window)
                         },
                         onOpenVersions: { versionsVisible = true },
                         onOpenSettings: { openSettings() }
@@ -455,8 +453,8 @@ struct WorkspaceSurface: View {
                                                  sidebarVisible = false
                                                  editorRequests.focusEditor()
                                              },
-                                             onToggleTheme: { window, origin in
-                                                 toggleTheme(in: window, from: origin)
+                                             onToggleTheme: { window, _ in
+                                                 toggleTheme(in: window)
                                              },
                                              onOpenVersions: { versionsVisible = true },
                                              onOpenSettings: { openSettings() },
@@ -580,7 +578,7 @@ struct WorkspaceSurface: View {
                                      label: "테마 전환",
                                      symbol: "circle.lefthalf.filled"
                                  ) {
-                                     toggleTheme(in: nil, from: nil)
+                                     toggleTheme(in: nil)
                                  },
                                  WorkspacePouchAction(
                                      id: "purlory.workspace.more.characters",
@@ -617,7 +615,7 @@ struct WorkspaceSurface: View {
                                          theme: theme,
                                          palette: palette,
                                          toggleTheme: {
-                                             toggleTheme(in: nil, from: nil)
+                                             toggleTheme(in: nil)
                                          }
                                      )
                                  },
@@ -720,7 +718,7 @@ struct WorkspaceSurface: View {
             switch tile {
             case .search:
                 WorkspaceSearchPane(session: projectSession, requests: editorRequests, spatial: spatial, theme: theme) {
-                    toggleTheme(in: nil, from: nil)
+                    toggleTheme(in: nil)
                 }
             case .margin:
                 livingMarginPanel(theme: theme, active: isActiveTool)

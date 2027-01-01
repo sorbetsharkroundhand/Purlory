@@ -14,6 +14,29 @@ final class MathPreviewHost: NSHostingView<MathPreviewView> {
         orderedElements = graphElements
     }
 
+    /// SwiftUI places zoom buttons above the axes and can scroll controls out
+    /// of sight. Follow the actual hit view rather than the AX reading order.
+    func graphCursor(at locationInWindow: NSPoint) -> NSCursor? {
+        guard let superview, !isHiddenOrHasHiddenAncestor,
+              bounds.intersection(visibleRect).contains(convert(locationInWindow, from: nil)) else { return nil }
+        var hit = hitTest(superview.convert(locationInWindow, from: nil))
+        while let view = hit, view !== self {
+            if let control = view as? GraphControl.View { return control.graphCursor }
+            if let button = view as? NSButton { return button.isEnabled ? .pointingHand : .arrow }
+            if let field = view as? NSTextField {
+                return field.isEnabled && field.isEditable && !field.refusesFirstResponder ? .iBeam : .arrow
+            }
+            if view is NSTextView { return .iBeam }
+            hit = view.superview
+        }
+        return .arrow
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        if let cursor = graphCursor(at: event.locationInWindow) { cursor.set() }
+        else { super.cursorUpdate(with: event) }
+    }
+
     override func accessibilityChildren() -> [Any]? {
         orderedElements.isEmpty ? super.accessibilityChildren() : orderedElements
     }
@@ -186,12 +209,20 @@ struct GraphControl: NSViewRepresentable {
         override func updateTrackingAreas() {
             super.updateTrackingAreas()
             trackingAreas.forEach(removeTrackingArea)
-            addTrackingArea(.init(rect: .zero, options: [.inVisibleRect, .mouseEnteredAndExited, .activeInKeyWindow],
-                                  owner: self))
+            addTrackingArea(.init(rect: .zero, options: [
+                .inVisibleRect, .mouseEnteredAndExited, .activeInKeyWindow, .cursorUpdate
+            ], owner: self))
         }
 
-        override func resetCursorRects() {
-            addCursorRect(bounds, cursor: model?.kind.isAxes == true ? .openHand : .pointingHand)
+        var graphCursor: NSCursor {
+            guard isEnabled, let model else { return .arrow }
+            guard model.kind.isAxes else { return .pointingHand }
+            return previous == nil ? .openHand : .closedHand
+        }
+
+        override func cursorUpdate(with event: NSEvent) {
+            if let cursor = model?.graph.session?.editor?.graphCursor(at: event.locationInWindow) { cursor.set() }
+            else { super.cursorUpdate(with: event) }
         }
 
         override func mouseEntered(with event: NSEvent) {
@@ -330,6 +361,7 @@ struct GraphControl: NSViewRepresentable {
             let point = convert(event.locationInWindow, from: nil)
             switch model.kind {
             case .axes:
+                NSCursor.closedHand.set()
                 if previous != point {
                     model.graph.session?.pan(dx: (point.x - previous.x) / bounds.width,
                                              dy: (point.y - previous.y) / bounds.height, quality: .moving)
@@ -358,6 +390,14 @@ struct GraphControl: NSViewRepresentable {
                 if bounds.contains(convert(event.locationInWindow, from: nil)) { _ = accessibilityPerformPress() }
             }
             previous = nil
+            if model.kind.isAxes {
+                let editor = model.graph.session?.editor
+                let location = event.locationInWindow
+                if let cursor = editor?.graphCursor(at: location) { cursor.set() }
+                else if let editor, editor.visibleRect.contains(editor.convert(location, from: nil)) {
+                    NSCursor.iBeam.set()
+                } else { NSCursor.arrow.set() }
+            }
         }
 
         override func magnify(with event: NSEvent) {

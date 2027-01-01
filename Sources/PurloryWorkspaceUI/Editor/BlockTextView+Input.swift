@@ -115,6 +115,12 @@ extension BlockTextView {
     override func mouseMoved(with event: NSEvent) {
         super.mouseMoved(with: event)
         workspaceInteraction?.mouseMoved(event)
+        graphCursor(at: event.locationInWindow)?.set()
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        if let cursor = graphCursor(at: event.locationInWindow) { cursor.set() }
+        else { super.cursorUpdate(with: event) }
     }
 
     override func mouseExited(with event: NSEvent) {

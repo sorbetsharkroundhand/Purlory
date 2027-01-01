@@ -6,6 +6,68 @@ import PurloryStorageTestSupport
 import XCTest
 
 final class EpubArchiveValidationTests: XCTestCase {
+    func testNavigationNestsRealHeadingsAndResolvesEachFragmentInReadingOrder() async throws {
+        let body = """
+        # First & <A>
+        ## **중복**
+        ```md
+        # Code
+        ## Example
+        ```
+        $$
+        ## Formula
+        $$
+        #### [Part & <B>](https://example.test/a?x=1&y=2)
+        ##### Child
+        ###### Detail
+        ### Next
+        ## 중복
+        ####### Literal
+        ##NoSpace
+        # Second
+        <p align="center">### Finale</p>
+        """
+        try await withExport(body: body, kind: .manuscript) { archive in
+            let nav = try XMLDocument(data: epubMember("OEBPS/nav.xhtml", in: archive))
+            let links = try nav.nodes(forXPath: "//*[local-name()='nav']//*[local-name()='a']")
+            XCTAssertEqual(links.compactMap(\.stringValue), [
+                "First & <A>", "중복", "Part & <B>", "Child", "Detail", "Next", "중복", "Second", "Finale"
+            ])
+            XCTAssertEqual(try links.map { try $0.nodes(forXPath: "ancestor::*[local-name()='ol']").count },
+                           [1, 2, 3, 4, 5, 3, 2, 1, 2])
+
+            var targets: [String] = []
+            for (index, levels) in [[2, 4, 5, 6, 3, 2], [3]].enumerated() {
+                let page = "chapter\(index).xhtml"
+                targets.append(page)
+                let chapter = try XMLDocument(data: epubMember("OEBPS/\(page)", in: archive))
+                let headings = try chapter.nodes(forXPath: "//*[@id]")
+                XCTAssertEqual(headings.compactMap(\.localName), levels.map { "h\($0)" })
+                for heading in headings {
+                    let id = try XCTUnwrap((heading as? XMLElement)?.attribute(forName: "id")?.stringValue)
+                    XCTAssertFalse(id.isEmpty)
+                    targets.append("\(page)#\(id)")
+                }
+                if index == 0 {
+                    let link = try chapter.nodes(forXPath: "//*[local-name()='h4']/*[local-name()='a']/@href")
+                    XCTAssertEqual(link.first?.stringValue, "https://example.test/a?x=1&y=2")
+                }
+            }
+            XCTAssertEqual(Set(targets).count, targets.count)
+            XCTAssertEqual(links.compactMap { ($0 as? XMLElement)?.attribute(forName: "href")?.stringValue }, targets)
+        }
+    }
+
+    func testNavigationUsesDocumentTitleForNotesWithoutLevelOneHeadings() async throws {
+        try await withExport(body: "Intro\n### Detail\n## C# & x=2", kind: .note) { archive in
+            let nav = try XMLDocument(data: epubMember("OEBPS/nav.xhtml", in: archive))
+            let links = try nav.nodes(forXPath: "//*[local-name()='a']")
+            XCTAssertEqual(links.compactMap(\.stringValue), ["Export & compatibility", "Detail", "C# & x=2"])
+            XCTAssertEqual(try links.map { try $0.nodes(forXPath: "ancestor::*[local-name()='ol']").count },
+                           [1, 2, 2])
+        }
+    }
+
     func testSavedPlotArchiveContainsAccessibleDeduplicatedPNGAndEquationOnlyMathML() async throws {
         let pin = "$$\n% plot: v=1, x=[-4,4], y=[-4,4], grid=0, a=2\ny=ax\n$$"
         let body = [pin, pin, pin.replacingOccurrences(of: "a=2", with: "a=1")].joined(separator: "\n")

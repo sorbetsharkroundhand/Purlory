@@ -290,8 +290,8 @@ import XCTest
         window.orderFront(nil)
         let root = try XCTUnwrap(window.contentView)
         var changes = 0
-        for dark in [true, false] {
-            WorkspaceThemeTransition.perform(in: window, targetDark: dark) { changes += 1 }
+        for _ in 0 ..< 2 {
+            WorkspaceThemeTransition.perform(in: window) { changes += 1 }
             if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
                 let overlays = root.subviews.filter { $0.identifier?.rawValue == "purlory.theme.sweep" }
                 XCTAssertEqual(overlays.count, 1)
@@ -302,19 +302,66 @@ import XCTest
                 XCTAssertEqual(mask.animation(forKey: "sweep")?.duration, 1.5)
             }
         }
-        WorkspaceThemeTransition.perform(in: window, targetDark: true, reduceMotion: true) { changes += 1 }
+        WorkspaceThemeTransition.perform(in: window, reduceMotion: true) { changes += 1 }
         XCTAssertEqual(changes, 3)
         XCTAssertTrue(root.subviews.isEmpty)
-        WorkspaceThemeTransition.perform(
-            in: window,
-            fromScreenPoint: window.convertPoint(toScreen: .init(x: 340, y: 250)),
-            targetDark: false,
-            radial: true
-        ) {}
+        let settings = NSWindow(contentRect: .init(x: 0, y: 0, width: 920, height: 620),
+                                styleMask: [.titled], backing: .buffered, defer: false)
+        settings.isReleasedWhenClosed = false
+        defer { settings.close() }
+        WorkspaceThemeTransition.perform(in: settings, workspace: window) { changes += 1 }
+        XCTAssertEqual(changes, 4)
         if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            let radial = try XCTUnwrap(root.subviews.last?.layer?.sublayers?.first?.mask as? CAShapeLayer)
-            XCTAssertEqual(radial.animation(forKey: "reveal")?.duration, 0.68)
-            XCTAssertEqual(radial.fillRule, .evenOdd)
+            for surface in [root, try XCTUnwrap(settings.contentView)] {
+                let overlay = try XCTUnwrap(surface.subviews.first { $0.identifier?.rawValue == "purlory.theme.sweep" })
+                let mask = try XCTUnwrap(overlay.layer?.sublayers?.first?.mask)
+                XCTAssertEqual(mask.bounds.width, surface.bounds.width * 3.6, accuracy: 0.01)
+                XCTAssertEqual(mask.animation(forKey: "sweep")?.duration, 1.5)
+            }
         }
+    }
+}
+
+extension StitchOrganicMotionTests {
+    func testFocusThemeUsesTheWorkspaceSweepAndKeepsTheSelection() async throws {
+        let h = try await FramedWorkspaceHarness(width: 1280)
+        defer { h.close() }
+        h.fixture.session.updateSelectedDocumentBody("첫 문장입니다.")
+        let editor = try await h.editor()
+        h.window.makeFirstResponder(editor)
+        let selection = NSRange(location: 1, length: 2)
+        editor.setSelectedRange(selection)
+        let spatial = try XCTUnwrap(h.requests.spatialWorkspace)
+        spatial.toggleWritingFocus()
+        await h.layout()
+        let button = try XCTUnwrap(h.element("purlory.focus.theme") as? WorkspaceSidebarUtilityButton.UtilityIconButton)
+        XCTAssertTrue(button.rotatesOnDark)
+        button.performClick(nil)
+        XCTAssertEqual(editor.selectedRange(), selection)
+        let overlay = h.host.subviews.first { $0.identifier?.rawValue == "purlory.theme.sweep" }
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            XCTAssertNil(overlay)
+        } else {
+            let mask = try XCTUnwrap(overlay?.layer?.sublayers?.first?.mask)
+            let move = try XCTUnwrap(mask.animation(forKey: "sweep") as? CABasicAnimation)
+            XCTAssertEqual(move.duration, 1.5)
+            XCTAssertEqual(move.fromValue as? Double, 0)
+            XCTAssertEqual(try XCTUnwrap(move.toValue as? Double), -2.6 * h.host.bounds.width, accuracy: 0.001)
+            XCTAssertNil(overlay?.hitTest(.zero))
+        }
+    }
+}
+
+extension StitchOrganicMotionTests {
+    func testThemeIconRemainsVisibleWhenHighlightChanges() throws {
+        let button = WorkspaceSidebarUtilityButton.UtilityIconButton(frame: NSRect(x: 0, y: 0, width: 28, height: 28))
+        button.rotatesOnDark = true
+        button.image = NSImage(systemSymbolName: "circle.lefthalf.filled", accessibilityDescription: nil)
+        button.refresh()
+        let icon = try XCTUnwrap(button.subviews.compactMap { $0 as? NSImageView }.first)
+        XCTAssertNotNil(icon.image)
+        button.highlight(true)
+        button.highlight(false)
+        XCTAssertNotNil(icon.image)
     }
 }

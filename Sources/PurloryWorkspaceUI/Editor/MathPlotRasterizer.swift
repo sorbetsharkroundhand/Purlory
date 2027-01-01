@@ -8,16 +8,16 @@ struct MathPlotPalette: Hashable {
     fileprivate let grid: CGColor
     fileprivate let axis: CGColor
     fileprivate let label: CGColor
-    fileprivate let strokes: [CGColor]
+    fileprivate let strokes: [MathCurveStyle.Hue: CGColor]
 
     @MainActor init(theme: PurloryTheme, contrast: Bool) {
         background = theme.editorSurface.cgColor
         grid = theme.sep.cgColor
         axis = (contrast ? theme.ink3 : theme.sepStrong).cgColor
         label = (contrast ? theme.ink : theme.mutedInk).cgColor
-        strokes = (0 ..< 4).map {
-            NSColor(GraphStroke(index: $0, theme: theme, contrast: contrast).color).cgColor
-        }
+        strokes = Dictionary(uniqueKeysWithValues: MathCurveStyle.Hue.allCases.map {
+            ($0, $0.ink(theme: theme, contrast: contrast).cgColor)
+        })
     }
 
     private init() {
@@ -26,10 +26,11 @@ struct MathPlotPalette: Hashable {
         axis = CGColor(gray: 0.32, alpha: 1)
         label = CGColor(gray: 0.1, alpha: 1)
         strokes = [
-            CGColor(srgbRed: 0.04, green: 0.26, blue: 0.56, alpha: 1),
-            CGColor(srgbRed: 0.62, green: 0.23, blue: 0.09, alpha: 1),
-            CGColor(srgbRed: 0, green: 0.37, blue: 0.32, alpha: 1),
-            CGColor(srgbRed: 0.39, green: 0.21, blue: 0.56, alpha: 1)
+            .accent: CGColor(srgbRed: 0.04, green: 0.26, blue: 0.56, alpha: 1),
+            .blue: CGColor(srgbRed: 0.07, green: 0.34, blue: 0.81, alpha: 1),
+            .orange: CGColor(srgbRed: 0.62, green: 0.23, blue: 0.09, alpha: 1),
+            .teal: CGColor(srgbRed: 0, green: 0.37, blue: 0.32, alpha: 1),
+            .purple: CGColor(srgbRed: 0.39, green: 0.21, blue: 0.56, alpha: 1)
         ]
     }
 
@@ -44,11 +45,12 @@ struct SavedMathPlot {
     init?(_ source: MathGraphSource) {
         guard source.isCompleteDisplay, case .supported(let settings) = source.status,
               case .compiled(let program) = MathExpressionCompiler.compileCartesian(source.equationSource),
-              case .success(let bound) = settings.binding(to: program.sharedParameters)
+              case .success(let bound) = settings.binding(to: program)
         else { return nil }
         self.program = program
         self.settings = MathPlotSettings(xSpan: settings.xSpan, ySpan: settings.ySpan,
-                                         gridEnabled: settings.gridEnabled, parameters: bound)
+                                         gridEnabled: settings.gridEnabled, parameters: bound,
+                                         curveStyles: settings.curveStyles)
         equation = source.equationSource
     }
 }
@@ -85,16 +87,16 @@ enum MathPlotRasterizer {
         let scale = size.height / 176
         context.setFillColor(palette.background)
         context.fill(CGRect(origin: .zero, size: size))
-        drawAxes(context, settings: settings, size: size, scale: scale, palette: palette)
+        drawAxes(context, settings: settings, size: size, scale: scale, palette: palette, transform: transform)
         context.setLineJoin(.round)
         context.setLineCap(.round)
-        let dashes: [[CGFloat]] = [[], [6, 4], [1, 4], [8, 3, 1, 3]]
         for curve in scene.curves.reversed() {
             try Task.checkCancellation()
-            let style = min(3, curve.id)
-            context.setStrokeColor(palette.strokes[style])
+            let style = settings.curveStyles[curve.id] ?? .standard(for: curve.id)
+            guard let stroke = palette.strokes[style.hue] else { return nil }
+            context.setStrokeColor(stroke)
             context.setLineWidth((curve.id == 0 ? 2.1 : 1.75) * scale)
-            context.setLineDash(phase: 0, lengths: dashes[style].map { $0 * scale })
+            context.setLineDash(phase: 0, lengths: style.pattern.dash.map { $0 * scale })
             for segment in curve.segments {
                 for (index, point) in segment.enumerated() {
                     let pixel = transform.project(point)
@@ -109,11 +111,12 @@ enum MathPlotRasterizer {
     }
 
     private static func drawAxes(
-        _ context: CGContext, settings: MathPlotSettings, size: CGSize, scale: CGFloat, palette: MathPlotPalette
+        _ context: CGContext, settings: MathPlotSettings, size: CGSize, scale: CGFloat,
+        palette: MathPlotPalette, transform: MathPlotTransform
     ) {
         let x = settings.xSpan, y = settings.ySpan
-        let originX = -x.lower / (x.upper - x.lower) * size.width
-        let originY = -y.lower / (y.upper - y.lower) * size.height
+        let origin = transform.project(.init(x: 0, y: 0))
+        let originY = size.height - origin.y
         let attributes: [NSAttributedString.Key: Any] = [
             .font: PurloryFonts.mono(9.5 * scale), .foregroundColor: NSColor(cgColor: palette.label) ?? .black
         ]
@@ -127,7 +130,8 @@ enum MathPlotRasterizer {
             let count = max(0, min(32, Int(floor(span.upper / step) - first) + 1))
             for index in 0 ..< count {
                 let value = (first + Double(index)) * step
-                let position = (value - span.lower) / (span.upper - span.lower) * length
+                let tick = transform.project(.init(x: value, y: value))
+                let position = horizontal ? size.height - tick.y : tick.x
                 if settings.gridEnabled || value == 0 {
                     context.setStrokeColor(value == 0 ? palette.axis : palette.grid)
                     context.setLineWidth((value == 0 ? 1.2 : 1) * scale)
@@ -140,7 +144,7 @@ enum MathPlotRasterizer {
                 let text = NSAttributedString(string: String(format: "%.5g", value), attributes: attributes)
                 let line = CTLineCreateWithAttributedString(text)
                 let width = CTLineGetTypographicBounds(line, nil, nil, nil)
-                let tx = horizontal ? originX + 5 * scale : position + 3 * scale
+                let tx = horizontal ? origin.x + 5 * scale : position + 3 * scale
                 let ty = horizontal ? position + 3 * scale : originY - 11 * scale
                 context.textPosition = CGPoint(x: max(3 * scale, min(tx, size.width - width - 3 * scale)),
                                                y: max(3 * scale, min(ty, size.height - 12 * scale)))

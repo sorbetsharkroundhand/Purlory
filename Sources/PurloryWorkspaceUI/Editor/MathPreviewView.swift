@@ -15,6 +15,7 @@ struct MathPreviewView: View {
     var expanded = false
     var explanation: String?
     var labels: [String] = []
+    var curveStyles: [Int: MathCurveStyle] = [:]
     var hasDiagnostic = false
     var pinned = false
     var configuring = false
@@ -29,6 +30,7 @@ struct MathPreviewView: View {
             yIndex += 1
             return multipleY ? "y\(yIndex)" : "y"
         }
+        curveStyles = session?.curveStyles ?? [:]
         expanded = session?.isExpanded == true
         configuring = session?.editingSettings == true
         pinned = session?.pinned == true
@@ -61,12 +63,13 @@ struct MathPreviewView: View {
                         .accessibilityIdentifier("purlory.math.graph.reason")
                 }
                 if configuring {
-                    let height = CGFloat(87 + 29 * (2 + (graph.session?.parameterSettings.count ?? 0)))
-                    ScrollView(.horizontal) {
-                        GraphSettingsView(graph: graph, theme: theme)
+                    let rows = 2 + (graph.session?.parameterSettings.count ?? 0) + labels.count
+                    let height = CGFloat(107 + 29 * rows)
+                    ScrollView([.horizontal, .vertical]) {
+                        GraphSettingsView(graph: graph, theme: theme, contrast: increaseContrast, labels: labels)
                             .frame(width: 314, height: height)
                     }
-                    .frame(maxWidth: 314).frame(height: height)
+                    .frame(maxWidth: 314).frame(height: min(319, height))
                     .graphSurface(theme, radius: 11, contrast: increaseContrast)
                 } else if expanded {
                     VStack(spacing: 7) {
@@ -176,7 +179,7 @@ struct MathPreviewView: View {
     private var legend: some View {
         HStack(spacing: 10) {
             ForEach(labels.indices, id: \.self) { index in
-                let curve = GraphStroke(index: index, theme: theme, contrast: increaseContrast)
+                let curve = GraphStroke(index: index, theme: theme, contrast: increaseContrast, styles: curveStyles)
                 HStack(spacing: 5) {
                     Path { path in
                         path.move(to: CGPoint(x: 0, y: 1))

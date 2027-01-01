@@ -73,21 +73,36 @@ extension BlockTextView {
         return layoutManager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
     }
 
+    /// NSTextView also tracks mouse movement inside the embedded preview.
+    /// Keep its I-beam outside the graph while preserving the normal text path.
+    func graphCursor(at locationInWindow: NSPoint) -> NSCursor? {
+        if let host = mediaState.mathPreviewHost as? MathPreviewHost, host.superview === self,
+           let cursor = host.graphCursor(at: locationInWindow) { return cursor }
+        guard !mediaState.savedPlots.visible.isEmpty else { return nil }
+        let point = convert(locationInWindow, from: nil)
+        guard visibleRect.contains(point), savedPlot(at: point) != nil else { return nil }
+        return .pointingHand
+    }
+
+    func clickablePlotRect(_ request: SavedPlotSnapshots.Request) -> NSRect? {
+        guard isEditable, !isSourceMode, !hasMarkedText(),
+              mathRender(at: request.range.location)?.range == request.range else { return nil }
+        return plotDrawnRect(forParagraphAt: request.range.location)
+    }
+
+    private func savedPlot(at point: NSPoint) -> SavedPlotSnapshots.Request? {
+        mediaState.savedPlots.visible.first { clickablePlotRect($0)?.contains(point) == true }
+    }
+
     func activateSavedPlot(at point: NSPoint) -> Bool {
-        guard !hasMarkedText(), !isSourceMode, let window, isEditable else { return false }
-        for request in mediaState.savedPlots.visible {
-            guard let rect = plotDrawnRect(forParagraphAt: request.range.location), rect.contains(point),
-                  mathRender(at: request.range.location)?.range == request.range else { continue }
-            guard window.makeFirstResponder(self) else { return false }
-            clearImageSelection()
-            let local = request.source.directiveRange?.upperBound ?? 0
-            let location = min(request.range.upperBound - 1, request.range.location + local + 1)
-            setSelectedRange(NSRange(location: location, length: 0))
-            mediaState.lastRefreshKey = nil
-            refreshRenderedBlocks()
-            return true
-        }
-        return false
+        guard let window, let request = savedPlot(at: point), window.makeFirstResponder(self) else { return false }
+        clearImageSelection()
+        let local = request.source.directiveRange?.upperBound ?? 0
+        let location = min(request.range.upperBound - 1, request.range.location + local + 1)
+        setSelectedRange(NSRange(location: location, length: 0))
+        mediaState.lastRefreshKey = nil
+        refreshRenderedBlocks()
+        return true
     }
 
     func drawSavedPlot(_ plot: SavedPlot, in rect: NSRect) {

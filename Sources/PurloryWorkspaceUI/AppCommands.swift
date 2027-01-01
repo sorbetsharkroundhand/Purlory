@@ -357,7 +357,7 @@ public struct PurloryCommands: Commands {
             Button(effectiveDark ? "라이트 모드" : "다크 모드") {
                 toggleAppearance()
             }
-            Button("시스템 외형 따르기") { appearance = "" }
+            Button("시스템 외형 따르기") { setAppearance("") }
         }
     }
 
@@ -508,9 +508,13 @@ public struct PurloryCommands: Commands {
     }
 
     private func toggleAppearance() {
-        let dark = !effectiveDark
-        WorkspaceThemeTransition.perform(in: editorRequests.nativeEditor?.window, targetDark: dark) {
-            appearance = dark ? "dark" : "light"
+        setAppearance(effectiveDark ? "light" : "dark")
+    }
+
+    private func setAppearance(_ mode: String) {
+        guard mode != appearance else { return }
+        WorkspaceThemeTransition.perform(in: NSApp.keyWindow, workspace: editorRequests.nativeEditor?.window) {
+            appearance = mode
         }
     }
 

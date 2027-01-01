@@ -1664,17 +1664,15 @@ struct SpatialDocumentTile: View {
                             .foregroundStyle(theme.selectedRowInkC).background(theme.activeBgC, in: Capsule())
                         WorkspaceSidebarUtilityButton(identifier: "purlory.focus.theme", label: "테마 전환",
                                                       symbol: "circle.lefthalf.filled", theme: theme, symbolSize: 15,
-                                                      actionWithOrigin: { window, origin in
+                                                      rotatesOnDark: true,
+                                                      actionWithOrigin: { window, _ in
                                                           let dark = !theme.isDark
                                                           let reduced = accessibilityOptions
                                                               .resolvedReduceMotion(system: NSWorkspace.shared
                                                                   .accessibilityDisplayShouldReduceMotion)
                                                           WorkspaceThemeTransition.perform(
                                                               in: window,
-                                                              fromScreenPoint: origin,
-                                                              targetDark: dark,
-                                                              reduceMotion: reduced,
-                                                              radial: true
+                                                              reduceMotion: reduced
                                                           ) {
                                                               appearance = dark ? "dark" : "light"
                                                           }

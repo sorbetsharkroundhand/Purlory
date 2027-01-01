@@ -417,9 +417,11 @@ struct WorkspaceSidebarUtilityButton: NSViewRepresentable {
                     addSubview(iconOverlay)
                 }
                 iconOverlay.frame = bounds
-                iconOverlay.image = image
+                if let image {
+                    iconOverlay.image = image
+                    self.image = nil
+                }
                 iconOverlay.contentTintColor = resolvedTint
-                image = nil
                 let isDark = theme.isDark
                 let targetTransform = WorkspaceHTMLStyle.centeredRotationTransform(
                     radians: isDark ? .pi : 0,

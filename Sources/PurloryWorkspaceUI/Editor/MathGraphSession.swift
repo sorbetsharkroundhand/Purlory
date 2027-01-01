@@ -94,6 +94,7 @@ final class MathGraphSession: ObservableObject {
     @Published private(set) var xSpan = MathAxisSpan.standard
     @Published private(set) var ySpan = MathAxisSpan.standard
     private(set) var parameterSettings: [MathParameterSetting] = []
+    @Published private(set) var curveStyles: [Int: MathCurveStyle] = [:]
     @Published private(set) var gridEnabled = true
     private(set) var editingSettings = false
     weak var settingsForm: GraphSettingsForm?
@@ -108,28 +109,36 @@ final class MathGraphSession: ObservableObject {
             MathParameterSetting(name: $0.name, value: values[$0.name] ?? $0.value,
                                  range: $0.range, hasCustomRange: $0.hasCustomRange)
         }
-        return .init(xSpan: xSpan, ySpan: ySpan, gridEnabled: gridEnabled, parameters: parameters)
+        return .init(xSpan: xSpan, ySpan: ySpan, gridEnabled: gridEnabled, parameters: parameters,
+                     curveStyles: curveStyles)
     }
 
     var canSave: Bool {
         guard isExpanded, let program, editor?.isEditable == true else { return false }
         guard pinned else { return true }
-        guard case .success(let bound) = settings.binding(to: program.sharedParameters) else { return false }
+        guard case .success(let bound) = settings.binding(to: program) else { return false }
         return xSpan != settings.xSpan || ySpan != settings.ySpan || gridEnabled != settings.gridEnabled
-            || snapshot.parameters != bound
+            || curveStyles != settings.curveStyles || snapshot.parameters != bound
     }
 
     func showSettings(_ visible: Bool) {
         guard isExpanded, let owner, current(owner), let editor,
               (editor.window?.firstResponder as? NSTextView)?.hasMarkedText() != true else { return }
+        let keyboardEntry = visible && editor.window?.firstResponder is GraphControl.View
         editor.restoreGraphFocus()
         editingSettings = visible
         editor.layoutGraphPreview()
+        if keyboardEntry {
+            // The representable must join the window before AppKit can install its field editor.
+            editor.mediaState.mathPreviewHost?.layoutSubtreeIfNeeded()
+            settingsForm?.focusFirstField()
+        }
     }
 
     func applySettings(_ update: MathPlotSettings) -> Bool {
         guard isExpanded, let owner, current(owner), update.xSpan.isValid, update.ySpan.isValid,
-              update.parameters.map(\.name) == program?.sharedParameters,
+              let program, update.parameters.map(\.name) == program.sharedParameters,
+              update.curveStyles.keys.allSatisfy(program.rows.indices.contains),
               update.parameters
               .allSatisfy({ $0.range.isValid && ($0.range.lower ... $0.range.upper).contains($0.value) })
         else { return false }
@@ -236,6 +245,7 @@ final class MathGraphSession: ObservableObject {
         status = .absent
         settings = .standard
         gridEnabled = true
+        curveStyles = [:]
         editingSettings = false
         settingsForm = nil
         parameterSettings = []
@@ -310,7 +320,7 @@ final class MathGraphSession: ObservableObject {
                 let token = Range(reason.range, in: equation).map { String(equation[$0].prefix(24)) } ?? ""
                 diagnostic = reason.localizedDescription + (token.isEmpty ? "" : " (\(token))")
             case .compiled(let compiled):
-                switch settings.binding(to: compiled.sharedParameters) {
+                switch settings.binding(to: compiled) {
                 case .failure(let reason):
                     diagnostic = reason.message
                 case .success(let bound):
@@ -362,13 +372,14 @@ final class MathGraphSession: ObservableObject {
     }
 
     private func restoreDefaults() {
-        guard let program, case .success(let bound) = settings.binding(to: program.sharedParameters) else { return }
+        guard let program, case .success(let bound) = settings.binding(to: program) else { return }
         use(settings, parameters: bound)
     }
 
     private func use(_ settings: MathPlotSettings, parameters: [MathParameterSetting]) {
         parameterSettings = parameters
         gridEnabled = settings.gridEnabled
+        curveStyles = settings.curveStyles
         values = Dictionary(uniqueKeysWithValues: parameterSettings.map { ($0.name, $0.value) })
         xSpan = settings.xSpan
         ySpan = settings.ySpan

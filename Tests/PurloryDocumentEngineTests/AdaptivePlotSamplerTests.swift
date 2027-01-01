@@ -228,6 +228,20 @@ final class AdaptivePlotSamplerTests: XCTestCase {
         XCTAssertLessThan(scene.evaluationsUsed, 8192)
     }
 
+    func testFractionalCanvasAndPublicationAgreeOnCurveAndAxisPositions() throws {
+        let x = MathAxisSpan(lower: -3, upper: 5)
+        let y = MathAxisSpan(lower: -6, upper: 2)
+        let canvas = try XCTUnwrap(MathPlotTransform(xSpan: x, ySpan: y, width: 400.5, height: 160.25))
+        let export = try XCTUnwrap(MathPlotTransform(xSpan: x, ySpan: y, pixelWidth: 1602, pixelHeight: 641))
+        for point in [MathPlotPoint(x: 0, y: 0), .init(x: -3, y: 2), .init(x: 2, y: -4)] {
+            let position = canvas.project(point)
+            XCTAssertEqual(export.project(point), .init(x: position.x * 4, y: position.y * 4))
+            XCTAssertEqual(canvas.unproject(position).x, point.x, accuracy: 1e-12)
+            XCTAssertEqual(canvas.unproject(position).y, point.y, accuracy: 1e-12)
+        }
+        XCTAssertNil(MathPlotTransform(xSpan: x, ySpan: y, width: .infinity, height: 160))
+    }
+
     func testZeroViewportAndInvertibleTopLeftOrigin() throws {
         for (width, height) in [(0, 100), (100, 0)] {
             let scene = try sample("y=x", width: width, height: height)

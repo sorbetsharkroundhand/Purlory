@@ -44,6 +44,7 @@ struct WorkspacePouchTools: View {
     var onMarkedTextSync: ((Bool) -> Void)?
     @AppStorage(PurloryUserDefaultsKeys.appearance) private var appearance = ""
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reducedMotion
     @State private var markedText = false
     @State private var quickNote = ""
     @State private var savingVersion = false
@@ -396,7 +397,13 @@ struct WorkspacePouchTools: View {
 
     private func themeOption(_ title: String, _ symbol: String, mode: String, id: String) -> some View {
         let active = appearance == mode
-        return Button { appearance = mode } label: {
+        return Button {
+            guard !active else { return }
+            WorkspaceThemeTransition.perform(in: model.canvas?.window ?? editor?.window,
+                                             reduceMotion: reducedMotion) {
+                appearance = mode
+            }
+        } label: {
             Label(title, systemImage: symbol).purloryUIFont(10.5, .medium)
                 .frame(maxWidth: .infinity).frame(height: 30)
                 .foregroundStyle(active ? theme.novelC : theme.ink2C)
