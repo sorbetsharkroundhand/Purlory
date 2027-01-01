@@ -58,6 +58,28 @@ final class EpubArchiveValidationTests: XCTestCase {
         }
     }
 
+    func testNavigationKeepsLiteralMarkdownInsideHeadingCode() async throws {
+        let body = """
+        # Code and examples
+        ## **Literal** `**bold**` and `[x](url)`
+        ### [Link with `x==1`](https://example.test) and `<font color="#333333">a</font>`
+        """
+        try await withExport(body: body, kind: .manuscript) { archive in
+            let nav = try XMLDocument(data: epubMember("OEBPS/nav.xhtml", in: archive))
+            let data = try epubMember("OEBPS/chapter0.xhtml", in: archive)
+            // XMLDocument drops whitespace-only text between inline elements.
+            let chapter = try XCTUnwrap(String(data: data, encoding: .utf8))
+            XCTAssertTrue(chapter.contains("<strong>Literal</strong> <code>**bold**</code> and <code>[x](url)</code>"))
+            XCTAssertTrue(chapter.contains(##"<code>&lt;font color="#333333"&gt;a&lt;/font&gt;</code>"##))
+            let labels = try nav.nodes(forXPath: "//*[local-name()='a']").compactMap(\.stringValue)
+            XCTAssertEqual(labels, [
+                "Code and examples",
+                "Literal **bold** and [x](url)",
+                ##"Link with x==1 and <font color="#333333">a</font>"##
+            ])
+        }
+    }
+
     func testNavigationUsesDocumentTitleForNotesWithoutLevelOneHeadings() async throws {
         try await withExport(body: "Intro\n### Detail\n## C# & x=2", kind: .note) { archive in
             let nav = try XMLDocument(data: epubMember("OEBPS/nav.xhtml", in: archive))

@@ -917,7 +917,7 @@ public enum EpubExporter {
     }
 
     /// 인라인 마크다운(굵게·기울임·코드·인라인 수식·`<font>` 색/크기)을 XHTML로 바꾼다.
-    private static func inline(_ text: String) -> String {
+    private static func inline(_ text: String, plain: Bool = false) -> String {
         var working = text
         var fragments: [String] = []
         let tokenPrefix = "\u{E000}" + UUID().uuidString + ":"
@@ -926,12 +926,27 @@ public enum EpubExporter {
             fragments.append(html)
             return token
         }
+        func restore(_ text: String) -> String {
+            var s = text
+            for (index, fragment) in fragments.enumerated().reversed() {
+                s = s.replacingOccurrences(of: tokenPrefix + String(index) + "\u{E001}", with: fragment)
+            }
+            return s
+        }
         // Protect literal code and URL attributes before applying prose markers.
         // Replacements run backwards so source coordinates stay valid.
         var source = working as NSString
         for match in codeSpan.matches(in: working, range: fullRange(working)).reversed() {
-            let html = "<code>" + escape(source.substring(with: match.range(at: 1))) + "</code>"
-            working = (working as NSString).replacingCharacters(in: match.range, with: reserve(html))
+            let literal = source.substring(with: match.range(at: 1))
+            let content = plain ? literal : "<code>" + escape(literal) + "</code>"
+            working = (working as NSString).replacingCharacters(in: match.range, with: reserve(content))
+        }
+        if plain {
+            var label = InlineMarkdownText.stripTags(working)
+            for pattern in [inlineLink, boldItalic, bold, italic, strikethrough, highlight] {
+                label = pattern.stringByReplacingMatches(in: label, range: fullRange(label), withTemplate: "$1")
+            }
+            return restore(label)
         }
         source = working as NSString
         for match in inlineLink.matches(in: working, range: fullRange(working)).reversed() {
@@ -1004,20 +1019,13 @@ public enum EpubExporter {
         s = highlight.stringByReplacingMatches(
             in: s, range: fullRange(s), withTemplate: "<mark>$1</mark>"
         )
-        for (index, fragment) in fragments.enumerated().reversed() {
-            s = s.replacingOccurrences(of: tokenPrefix + String(index) + "\u{E001}", with: fragment)
-        }
         // Preserve native soft breaks without creating another XHTML paragraph.
-        return s.replacingOccurrences(of: "\u{2028}", with: "<br />")
+        return restore(s).replacingOccurrences(of: "\u{2028}", with: "<br />")
     }
 
     /// Plain title for nav/OPF — strips inline wrapper tags and Markdown markers.
     private static func plainTitle(_ text: String) -> String {
-        var label = InlineMarkdownText.stripTags(stripIllegalXMLCharacters(text))
-        // Only unwrap paired markup. Literal symbols in e.g. C# or x=2 belong in the title.
-        for pattern in [inlineLink, boldItalic, bold, italic, strikethrough, highlight, codeSpan] {
-            label = pattern.stringByReplacingMatches(in: label, range: fullRange(label), withTemplate: "$1")
-        }
+        let label = inline(stripIllegalXMLCharacters(text), plain: true)
         let stripped = label.trimmingCharacters(in: .whitespacesAndNewlines)
         return stripped.isEmpty ? "제목 없음" : stripped
     }
