@@ -36,6 +36,13 @@ package struct MathParameterSetting: Equatable {
     package let value: Double
     package let range: MathAxisSpan
     package let hasCustomRange: Bool
+
+    package init(name: String, value: Double, range: MathAxisSpan, hasCustomRange: Bool) {
+        self.name = name
+        self.value = value
+        self.range = range
+        self.hasCustomRange = hasCustomRange
+    }
 }
 
 package enum MathPlotDiagnostic: Error, Equatable {
@@ -60,6 +67,17 @@ package struct MathPlotSettings: Equatable {
     package let ySpan: MathAxisSpan
     package let gridEnabled: Bool
     package let parameters: [MathParameterSetting]
+
+    package init(xSpan: MathAxisSpan, ySpan: MathAxisSpan, gridEnabled: Bool, parameters: [MathParameterSetting]) {
+        self.xSpan = xSpan
+        self.ySpan = ySpan
+        self.gridEnabled = gridEnabled
+        self.parameters = parameters
+    }
+
+    package static func scalar(_ text: String) -> Double? {
+        try? number(text[...])
+    }
 
     package static let standard = Self(xSpan: .standard, ySpan: .standard, gridEnabled: true, parameters: [])
 

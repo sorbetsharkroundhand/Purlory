@@ -35,6 +35,96 @@ final class MathRoundTripTests: XCTestCase {
         )
     }
 
+    @MainActor func testPinnedPlotSnapshotCountsOnlyClosedDisplaysAndMarkdownStaysVerbatim() async throws {
+        let root = try temporaryProjectRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let session = ProjectSession(store: ProjectStore(root: root),
+                                     defaults: try XCTUnwrap(UserDefaults(suiteName: UUID().uuidString)))
+        var project = projectFixture()
+        let body = "$$\r\n% plot: v=1, a=2\r\ny=ax\r\n$$\r\n\r\n$x$\r\n```\r\n$$x$$\r\n```"
+        project.documents[0].body = body
+        try await session.saveAndActivate(project)
+        let input = try ManuscriptExportSnapshot(session: session, documentID: project.documents[0].id,
+                                                 whole: false, author: "")
+        let output = try input.render()
+        XCTAssertEqual(output.mathCount, 2)
+        XCTAssertEqual(output.mediaCount, 0)
+        guard case .formula(_, "y=ax") = output.preview.first,
+              case .plot(let png, let label) = output.preview.dropFirst().first
+        else { return XCTFail("Expected an equation followed by its saved plot") }
+        XCTAssertTrue(label.contains("a=2"))
+        session.updateSelectedDocumentBody("Changed")
+        let pieces = try output.publication.pieces()
+        guard case .plot(let printPNG, _) = pieces.dropFirst().first else { return XCTFail("Missing print plot") }
+        XCTAssertEqual(png, printPNG)
+        let printText = PublicationBody.printText(pieces, width: 600)
+        XCTAssertFalse(printText.string.contains("% plot:"))
+        let size = printText.boundingRect(with: NSSize(width: 620, height: CGFloat.greatestFiniteMagnitude),
+                                          options: [.usesLineFragmentOrigin])
+        XCTAssertGreaterThanOrEqual(size.height, 240)
+        XCTAssertGreaterThanOrEqual(size.width, 600)
+        XCTAssertEqual(printText.string.filter { $0 == "\u{FFFC}" }.count, 2)
+        let destination = root.appendingPathComponent("pins.md")
+        try MarkdownExporter.export(output.document, assets: input.assets, to: destination)
+        XCTAssertEqual(try Data(contentsOf: destination), Data(body.utf8))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("images").path))
+    }
+
+    func testPlotPublicationSkipsBadGraphsAndPropagatesWriteFailures() throws {
+        let root = try temporaryProjectRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var plots = PublishedPlotAssets()
+        for source in [
+            "% plot: v=2\ny=x",
+            "% plot: a=2\ny=x",
+            "% plot: grid=3\ny=x",
+            "% plot: v=1\ny=\\sin(999999x)",
+            "% plot: v=1\n\\frac{<&"
+        ] {
+            let result = try EpubExporter.mathHTML(source, into: root, plots: &plots)
+            XCTAssertNil(result.asset)
+            XCTAssertFalse(result.html.contains("<img"))
+            if source.contains("<&") {
+                XCTAssertTrue(result.html.contains("&lt;&amp;"))
+            } else { XCTAssertTrue(result.html.contains("<math")) }
+        }
+        let source = "% plot: a=2\ny=ax"
+        let plot = try XCTUnwrap(SavedMathPlot(.extract(rawSource: source, isCompleteDisplay: true)))
+        let directory = root.appendingPathComponent("images")
+        try Data([1]).write(to: directory)
+        XCTAssertThrowsError(try EpubExporter.mathHTML(source, into: root, plots: &plots))
+        try FileManager.default.removeItem(at: directory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        let collision = directory.appendingPathComponent("plot-\(plot.publicationKey).png")
+        try Data([2]).write(to: collision)
+        let result = try EpubExporter.mathHTML(source, into: root, plots: &plots)
+        XCTAssertEqual(result.asset, "images/plot-\(plot.publicationKey)-1.png")
+        XCTAssertEqual(try Data(contentsOf: collision), Data([2]))
+        XCTAssertTrue(result.html.contains("</math></p>\n<p class=\"image\"><img"))
+    }
+
+    func testPublicationRejectsOversizedBitmapsAndHonorsCancellation() async throws {
+        let raw = "% plot: v=1\ny=x"
+        let source = MathGraphSource.extract(rawSource: raw, isCompleteDisplay: true)
+        XCTAssertNil(try MathPlotRasterizer.render(source: source, width: .max, height: .max, palette: .publication))
+        let root = try temporaryProjectRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let book = root.appendingPathComponent("book.epub")
+        let body = "$$\n\(raw)\n$$"
+        let document = WritingDocument(id: .init(), title: "Plot", body: body, kind: .manuscript)
+        let catalog = ProjectAssetCatalog(projectID: .init(), verifiedAssets: [:])
+        try await EpubExporter.exportAsync(document, assets: catalog, to: book)
+        let previous = try Data(contentsOf: book)
+        do {
+            try await EpubExporter.exportAsync(document, assets: catalog, to: book) { progress in
+                if progress == 0.1 { withUnsafeCurrentTask { $0?.cancel() } }
+            }
+            XCTFail("Expected cancellation before the archive was replaced")
+        } catch is CancellationError {}
+        XCTAssertEqual(try Data(contentsOf: book), previous)
+        XCTAssertEqual(document.body, body)
+    }
+
     private var windows: [NSWindow] = []
 
     override func tearDown() {

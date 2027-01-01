@@ -32,7 +32,16 @@ struct EditorMediaRenderState {
     var lastRefreshKey: LastRefreshKey?
 
     /// Rendered display-math paragraphs (single or multi-line groups) drawn by `PurloryLayoutManager`.
-    var mathRenders: [(range: NSRange, image: NSImage)] = []
+    var mathRenders: [MathRender] = []
+    var mayHaveSavedPlots = false
+    /// Keep only the tail metric after viewport eviction. Reflow never needs to
+    /// parse the offscreen equation or retain its image to resize a saved slot.
+    var plotTails: [NSRange: (range: NSRange, share: CGFloat)] = [:]
+    var plotColumn: CGFloat = 0
+    var savedPlots: SavedPlotSnapshots {
+        graphSession.savedPlots
+    }
+
     /// Invalid math paragraph start UTF-16 offset → parse error description.
     var mathRenderErrors: [Int: String] = [:]
     var previousMathGroups: [NSRange] = []
@@ -68,6 +77,7 @@ struct EditorMediaRenderState {
         mathPreviewHost?.removeFromSuperview()
         mathPreviewHost = nil
         graphSession.documentChanged()
+        savedPlots.cancel()
         visibleRefreshTask?.cancel()
         visibleRefreshTask = nil
         mathPreviewTask?.cancel()

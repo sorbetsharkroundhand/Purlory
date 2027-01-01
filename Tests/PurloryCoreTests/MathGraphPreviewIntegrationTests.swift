@@ -290,6 +290,11 @@ extension MathGraphPreviewIntegrationTests {
         NSApp.postEvent(try click(.leftMouseUp), atStart: true)
         field.mouseDown(with: try click(.leftMouseDown))
         _ = NSApp.nextEvent(matching: .leftMouseUp, until: .distantPast, inMode: .default, dequeue: true)
+        // A click in a numeric control must not trim a subsequent programmatic
+        // selection of a complete line, including the math opening delimiter.
+        view.setSelectedRange(NSRange(location: 0, length: 3))
+        XCTAssertEqual(view.selectedRange(), NSRange(location: 0, length: 3))
+        view.setSelectedRange(selection)
         XCTAssertTrue(field.refusesFirstResponder)
         XCTAssertNil(field.currentEditor())
         XCTAssertTrue(h.window.firstResponder === view)

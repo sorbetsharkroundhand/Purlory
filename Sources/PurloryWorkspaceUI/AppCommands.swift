@@ -33,6 +33,29 @@ public struct ProjectCommandActions {
     public let restoreDocument: (WritingDocumentID) -> Void
     public let save: () async throws -> Void
 
+    /// Only the explicit Save command commits an exploration. Background flushes
+    /// and unrelated windows must never overwrite the last saved plot.
+    static func saveFocused(in window: NSWindow?, session: ProjectSession) async throws {
+        let editor = MathGraphSession.focusedEditor(in: window)
+        guard let editor, editor.peerRegistry?.registeredSession === session,
+              editor.mediaState.graphSession.isExpanded else {
+            try await session.saveNow()
+            return
+        }
+        let graph = editor.mediaState.graphSession
+        let committed = graph.savePlot()
+        if graph.editingSettings || (!committed && graph.canSave) {
+            try await session.flush()
+            return
+        }
+        let document = editor.writingDocumentIdentity
+        try await session.saveNow()
+        if editor.writingDocumentIdentity == document, editor.ownsMathFocus, !editor.hasMarkedText() {
+            editor.mediaState.lastRefreshKey = nil
+            editor.refreshRenderedBlocks()
+        }
+    }
+
     public init(session: ProjectSession) {
         newDocument = { kind in
             session.createDocument(kind: kind)
@@ -151,7 +174,11 @@ public struct PurloryCommands: Commands {
 
         CommandGroup(replacing: .saveItem) {
             Button("저장") {
-                Task { try? await ProjectCommandActions(session: session).save() }
+                let window = NSApp.keyWindow
+                Task {
+                    do { try await ProjectCommandActions.saveFocused(in: window, session: session) }
+                    catch { session.reportError(error) }
+                }
             }
             .keyboardShortcut(CommandCatalog.Shortcut.save.binding)
             .disabled(!hasWorkspace || session.isTransitioning)

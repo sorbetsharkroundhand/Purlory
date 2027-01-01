@@ -545,3 +545,137 @@ final class DirtyMediaRenderTests: XCTestCase {
         }
     }
 }
+
+extension DirtyMediaRenderTests {
+    func testSavedPlotsOnlyRenderBufferedPinsAndReuseWarmSnapshots() async throws {
+        let (view, scroll, window) = makeScrolledEditor()
+        defer { window.close() }
+        let snapshots = view.mediaState.savedPlots
+        view.load(markdown: "Intro\n" + (0 ..< 1000).map {
+            "$$\n% plot: a=1.5\ny=ax+\($0 < 3 ? 0 : $0)\n$$"
+        }.joined(separator: "\n"))
+        let visible = try XCTUnwrap(view.visibleTextRange())
+        let buffered = view.mathRenders.filter { NSIntersectionRange($0.range, visible).length > 0 }
+        XCTAssertEqual(view.mathRenders.count, 1000)
+        XCTAssertGreaterThan(buffered.count, 1)
+        XCTAssertLessThan(buffered.count, 10)
+        XCTAssertNil(view.mediaState.mathPreviewHost)
+        let first = try XCTUnwrap(buffered.first)
+        let initial = try XCTUnwrap(view.plotDrawnRect(forParagraphAt: first.range.location))
+        try await waitForSnapshots(snapshots)
+        let starts = snapshots.started
+        XCTAssertGreaterThan(starts, 0)
+        XCTAssertLessThan(starts, buffered.count)
+        XCTAssertGreaterThan(snapshots.cache.bytes, 0)
+        XCTAssertLessThanOrEqual(snapshots.cache.bytes, 32 * 1024 * 1024)
+        XCTAssertEqual(initial, view.plotDrawnRect(forParagraphAt: first.range.location))
+        view.refreshVisibleBlocks()
+        try await waitForSnapshots(snapshots)
+        XCTAssertEqual(starts, snapshots.started)
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: initial.maxY - 30))
+        view.refreshVisibleBlocks()
+        XCTAssertEqual(initial, view.plotDrawnRect(forParagraphAt: first.range.location))
+        XCTAssertLessThan(view.lastMediaRenderParagraphCount, 40)
+        scroll.contentView.scroll(to: .zero)
+        view.refreshVisibleBlocks()
+        try await waitForSnapshots(snapshots)
+        XCTAssertEqual(initial, view.plotDrawnRect(forParagraphAt: first.range.location))
+        let original = snapshots.started
+        view.palette = .dark
+        view.refreshVisibleBlocks()
+        try await waitForSnapshots(snapshots)
+        XCTAssertGreaterThan(snapshots.started, original)
+        XCTAssertEqual(initial, view.plotDrawnRect(forParagraphAt: first.range.location))
+        snapshots.cache.removeAll()
+        XCTAssertEqual(snapshots.cache.bytes, 0)
+    }
+
+    private func waitForSnapshots(_ snapshots: SavedPlotSnapshots) async throws {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while snapshots.isBusy, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertFalse(snapshots.isBusy)
+    }
+}
+
+extension DirtyMediaRenderTests {
+    func testSavedPlotLRUEvictsAndRejectsOversizedBitmaps() throws {
+        let source = MathGraphSource.extract(rawSource: "% plot: v=1\ny=x", isCompleteDisplay: true)
+        let plot = try XCTUnwrap(SavedPlot(source: source, width: 192))
+        let first = try XCTUnwrap(SavedPlotKey(plot, palette: .publication, scale: 1))
+        XCTAssertEqual(first.grammar, MathExpressionCompiler.grammarVersion)
+        XCTAssertEqual(first.renderer, 1)
+        let doubled = try XCTUnwrap(SavedPlotKey(plot, palette: .publication, scale: 2))
+        let third = try XCTUnwrap(SavedPlotKey(plot, palette: .publication, scale: 3))
+        let image = try XCTUnwrap(MathPlotRasterizer.render(source: source, width: first.width, height: first.height,
+                                                            palette: .publication))
+        let bytes = image.bytesPerRow * image.height
+        let cache = SavedPlotCache(budget: bytes * 2)
+        cache.insert(image, for: first)
+        cache.insert(image, for: doubled)
+        XCTAssertNotNil(cache.lookup(first))
+        cache.insert(image, for: third)
+        XCTAssertNil(cache.lookup(doubled))
+        XCTAssertEqual(cache.bytes, bytes * 2)
+        let oversized = try XCTUnwrap(MathPlotRasterizer.render(source: source, width: doubled.width,
+                                                                height: doubled.height, palette: .publication))
+        cache.insert(oversized, for: doubled)
+        XCTAssertEqual(cache.bytes, bytes * 2)
+        guard case .unavailable = cache.lookup(doubled) else { return XCTFail("Oversize bitmap retained") }
+    }
+
+    func testSavedPlotSourceChangeAndDeletionRejectOldAccessibilityTargetAndRestoreOnUndo() throws {
+        let (view, _, window) = makeScrolledEditor()
+        defer { window.close() }
+        view.allowsUndo = true
+        let body = "Intro\n$$\n% plot: a=2\ny=ax\n$$\nTail"
+        view.load(markdown: body)
+        let first = try XCTUnwrap(view.mathRenders.first)
+        let before = try XCTUnwrap(view.plotDrawnRect(forParagraphAt: first.range.location))
+        let old = try XCTUnwrap(view.savedPlotAccessibilityChildren().first)
+        XCTAssertEqual(old.accessibilityFrame(), window.convertToScreen(view.convert(before, to: nil)))
+        let edit = (view.string as NSString).range(of: "2")
+        view.textStorage?.replaceCharacters(in: edit, with: "3")
+        view.refreshRenderedBlocks()
+        XCTAssertFalse(old.accessibilityPerformPress())
+        let target = try XCTUnwrap(view.savedPlotAccessibilityChildren().first)
+        XCTAssertTrue(target.accessibilityPerformPress())
+        view.setSelectedRange(.init(location: 0, length: 0))
+        view.refreshRenderedBlocks()
+        let manager = try XCTUnwrap(view.undoManager)
+        manager.removeAllActions()
+        view.deleteMathParagraph(first.range)
+        XCTAssertNil(view.plotDrawnRect(forParagraphAt: first.range.location))
+        drainUndoEvent(manager)
+        manager.undo()
+        view.setSelectedRange(.init(location: 0, length: 0))
+        view.refreshRenderedBlocks()
+        XCTAssertEqual(view.plotDrawnRect(forParagraphAt: first.range.location), before)
+        XCTAssertEqual(view.serialize(), body.replacingOccurrences(of: "2", with: "3"))
+    }
+}
+
+extension DirtyMediaRenderTests {
+    func testSavedPlotOffscreenFootprintMovesOnlyAtReflowSettle() throws {
+        let (view, _, window) = makeScrolledEditor()
+        defer { window.close() }
+        view.load(markdown: "Intro\n" + Array(repeating: "$$\n% plot: v=1\ny=x\n$$", count: 20).joined(separator: "\n"))
+        let last = try XCTUnwrap(view.mathRenders.last)
+        let storage = try XCTUnwrap(view.textStorage)
+        func height() throws -> CGFloat {
+            try XCTUnwrap(storage.attribute(.paragraphStyle, at: last.range.upperBound - 1,
+                                            effectiveRange: nil) as? NSParagraphStyle).minimumLineHeight
+        }
+        let initial = try height()
+        view.refreshVisibleBlocks()
+        view.isLiveReflowAnimating = true
+        view.setFrameSize(NSSize(width: 420, height: 800))
+        view.refreshVisibleBlocks()
+        XCTAssertEqual(try height(), initial)
+        view.isLiveReflowAnimating = false
+        view.refreshVisibleBlocks()
+        XCTAssertLessThan(try height(), initial)
+        XCTAssertLessThan(view.lastMediaRenderParagraphCount, 40)
+    }
+}

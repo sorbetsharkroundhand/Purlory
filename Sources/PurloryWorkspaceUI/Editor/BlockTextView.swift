@@ -15,6 +15,7 @@ final class BlockTextView: NSTextView {
     var headingField: ManuscriptTitleField?
     var inputTraceRecorder: EditorInputTraceRecorder?
     var workspaceInteraction: (any EditorWorkspaceInteraction)?
+    var trackingTextSelection = false
     var workspaceTrackingArea: NSTrackingArea?
     var documentUndoManager: UndoManager?
     weak var peerRegistry: ProjectEditorRequests?
@@ -34,6 +35,7 @@ final class BlockTextView: NSTextView {
             if oldValue != writingDocumentIdentity {
                 cancelMathPreview()
                 mediaState.graphSession.documentChanged()
+                mediaState.savedPlots.cancel()
                 writingProjectionCapture.sourceDidLoad?()
             }
         }
@@ -67,12 +69,21 @@ final class BlockTextView: NSTextView {
 
     /// Raw Markdown source editing mode toggle (⌘/).
     var isSourceMode = false {
-        didSet { if isSourceMode { cancelGraphPreview() } }
+        didSet {
+            if isSourceMode {
+                cancelGraphPreview()
+                mediaState.savedPlots.cancel()
+                mediaState.mathRenders.removeAll()
+            }
+        }
     }
 
     private var graphWindowObserver: AnyCancellable?
 
     func observeGraphWindow() {
+        if window != nil, mediaState.mayHaveSavedPlots {
+            DispatchQueue.main.async { [weak self] in self?.refreshPlotSnapshots() }
+        }
         graphWindowObserver = window.map { window in
             let center = NotificationCenter.default
             return center.publisher(for: NSWindow.willBeginSheetNotification)
@@ -179,6 +190,7 @@ final class BlockTextView: NSTextView {
     var isLiveReflowAnimating = false {
         didSet {
             guard oldValue, !isLiveReflowAnimating else { return }
+            if mediaState.mayHaveSavedPlots { mediaState.lastRefreshKey = nil }
             commitDeferredTextContainerWidth()
         }
     }
@@ -219,7 +231,10 @@ final class BlockTextView: NSTextView {
 
     /// NSTextView exposes its text but omits the hosted preview from the accessibility tree.
     override func accessibilityChildren() -> [Any]? {
-        let children = super.accessibilityChildren()
+        var children = super.accessibilityChildren()
+        if !mediaState.savedPlots.visible.isEmpty {
+            children = (children ?? []) + savedPlotAccessibilityChildren()
+        }
         guard let host = mediaState.mathPreviewHost, host.superview === self else { return children }
         return (children ?? []) + NSAccessibility.unignoredChildren(from: [host])
     }
@@ -347,7 +362,7 @@ final class BlockTextView: NSTextView {
         mediaState.lastRenderParagraphCount
     }
 
-    var mathRenders: [(range: NSRange, image: NSImage)] {
+    var mathRenders: [MathRender] {
         mediaState.mathRenders
     }
 

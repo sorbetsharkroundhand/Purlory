@@ -626,20 +626,27 @@ final class PurloryLayoutManager: NSLayoutManager {
             max(startAnchor, scanRange.length > 0 ? scanRange.upperBound - 1 : startAnchor),
             ns.length - 1
         )
-        var start = ns.paragraphRange(for: NSRange(location: startAnchor, length: 0)).location
-        while start > 0 {
-            let prev = ns.paragraphRange(for: NSRange(location: start - 1, length: 0))
-            guard prev.location < start,
-                  blockInfo(storage, in: prev, view: view).block == .math else { break }
-            start = prev.location
+        // Stop at the owning delimiters, even for thousands of adjacent displays.
+        var first = ns.paragraphRange(for: NSRange(location: startAnchor, length: 0))
+        while first.location > 0 {
+            let current = blockInfo(storage, in: first, view: view)
+            guard current.mathDelim == "mid" || current.mathDelim == "close" else { break }
+            let previous = ns.paragraphRange(for: NSRange(location: first.location - 1, length: 0))
+            let delimiter = blockInfo(storage, in: previous, view: view).mathDelim
+            guard delimiter == "mid" || delimiter == "open" else { break }
+            first = previous
         }
-        var end = ns.paragraphRange(for: NSRange(location: endAnchor, length: 0)).upperBound
-        while end < ns.length {
-            let next = ns.paragraphRange(for: NSRange(location: end, length: 0))
-            guard next.location >= end, next.location < ns.length,
-                  blockInfo(storage, in: next, view: view).block == .math else { break }
-            end = next.upperBound
+        let start = first.location
+        var last = ns.paragraphRange(for: NSRange(location: endAnchor, length: 0))
+        while last.upperBound < ns.length {
+            let current = blockInfo(storage, in: last, view: view)
+            guard current.mathDelim == "mid" || current.mathDelim == "open" else { break }
+            let next = ns.paragraphRange(for: NSRange(location: last.upperBound, length: 0))
+            let delimiter = blockInfo(storage, in: next, view: view).mathDelim
+            guard delimiter == "mid" || delimiter == "close" else { break }
+            last = next
         }
+        let end = last.upperBound
 
         var groups: [MathVisualGroup] = []
         var location = start
@@ -703,7 +710,7 @@ final class PurloryLayoutManager: NSLayoutManager {
 
         var start = firstPara.location
         let firstBlock = blockInfo(storage, in: firstPara, view: view).block
-        if firstBlock == .code || firstBlock == .math {
+        if firstBlock == .code {
             while start > 0 {
                 let prev = ns.paragraphRange(for: NSRange(location: start - 1, length: 0))
                 guard blockInfo(storage, in: prev, view: view).block == firstBlock else { break }
@@ -712,7 +719,7 @@ final class PurloryLayoutManager: NSLayoutManager {
         }
         var end = lastPara.upperBound
         let lastBlock = blockInfo(storage, in: lastPara, view: view).block
-        if lastBlock == .code || lastBlock == .math {
+        if lastBlock == .code {
             while end < ns.length {
                 let next = ns.paragraphRange(for: NSRange(location: end, length: 0))
                 guard blockInfo(storage, in: next, view: view).block == lastBlock else { break }
@@ -756,7 +763,7 @@ final class PurloryLayoutManager: NSLayoutManager {
             )
             for group in groups {
                 let rendered = MainActor.assumeIsolated {
-                    view.mediaState.mathRenders.contains { NSIntersectionRange(group.range, $0.range).length > 0 }
+                    view.mathRender(at: group.range.location) != nil
                 }
                 if !rendered {
                     drawMathGroupBackground(
@@ -842,16 +849,19 @@ final class PurloryLayoutManager: NSLayoutManager {
             case .math:
                 let paraLocation = para.location
                 let mathRange = MainActor.assumeIsolated {
-                    view.mediaState.mathRenders.first(where: { NSLocationInRange(paraLocation, $0.range) })?.range
+                    view.mathRender(at: paraLocation)?.range
                 }
                 if let mathRange {
-                    if paraLocation == mathRange.location {
+                    if paraLocation == mathRange.location || NSLocationInRange(shownChars.location, para) {
                         let unionRect = mathContentRect(charRange: mathRange, origin: origin)
                             ?? paragraphRect(charRange: mathRange, origin: origin)
                             ?? rect
                         MainActor.assumeIsolated {
-                            if let render = view.mediaState.mathRenders.first(where: { $0.range == mathRange }) {
-                                Self.drawMath(render.image, in: unionRect, theme: theme)
+                            if let render = view.mathRender(at: paraLocation) {
+                                Self.drawMath(render.image, in: render.equationRect(in: unionRect), theme: theme)
+                                if let plot = render.plot {
+                                    view.drawSavedPlot(plot, in: plot.rect(in: unionRect))
+                                }
                             }
                         }
                     }
@@ -986,18 +996,7 @@ final class PurloryLayoutManager: NSLayoutManager {
     /// 렌더된 LaTeX 이미지를 수식 문단 중앙에 그린다 (폭 초과 시 축소).
     /// 배경 박스는 문단 폭이 아니라 **수식 크기 + 사방 mathBoxMargin(10pt)** —
     /// 분수처럼 큰 수식이면 박스도 함께 커진다 (요구 5).
-    private static func drawMath(_ image: NSImage, in rect: NSRect, theme: PurloryTheme) {
-        var size = image.size
-        guard size.width > 0, size.height > 0 else { return }
-        let maxWidth = max(40, rect.width - 32)
-        if size.width > maxWidth {
-            let scale = maxWidth / size.width
-            size = NSSize(width: size.width * scale, height: size.height * scale)
-        }
-        let target = NSRect(
-            x: rect.midX - size.width / 2, y: rect.midY - size.height / 2,
-            width: size.width, height: size.height
-        )
+    private static func drawMath(_ image: NSImage, in target: NSRect, theme: PurloryTheme) {
         let box = target.insetBy(
             dx: -BlockTextView.mathBoxMargin, dy: -BlockTextView.mathBoxMargin
         )

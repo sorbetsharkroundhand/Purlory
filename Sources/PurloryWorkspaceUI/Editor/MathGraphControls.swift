@@ -36,7 +36,7 @@ private extension NSHostingView where Content == MathPreviewView {
         }
         // Scrolling the parameter rows can move their projected frames above the axes.
         // Keep the same order as the preview, including first-occurrence parameter order.
-        var order = ["toggle", "reset", "equation", "reason"]
+        var order = ["toggle", "reset", "settings", "save", "unpin", "equation", "reason", "form"]
         order += rootView.labels.indices.map { "legend.\($0)" }
         order += ["axes", "zoomOut", "zoomIn", "fit"]
         for parameter in rootView.graph.session?.parameterSettings ?? [] {
@@ -55,7 +55,7 @@ extension MathGraphSession {
               let host = editor.mediaState.mathPreviewHost, host.superview === editor else { return }
         host.layoutSubtreeIfNeeded()
         let visible = host.graphElements.compactMap { $0 as? NSControl }.filter {
-            $0 is GraphControl.View || $0 is GraphValueField.Field
+            $0.isEnabled && ($0 is GraphControl.View || $0 is GraphValueField.Field)
         }
         let index = previous.flatMap { visible.firstIndex(of: $0) }.map { $0 + (backwards ? -1 : 1) } ?? 0
         guard visible.indices.contains(index) else {
@@ -92,6 +92,7 @@ extension MathGraphSession {
 
 struct GraphControl: NSViewRepresentable {
     enum Kind: Equatable {
+        case settings, save, update, saved, unpin
         case toggle, reset, zoomOut, zoomIn, fit, slider(MathParameterSetting)
         case axes(x: MathAxisSpan, y: MathAxisSpan)
 
@@ -103,6 +104,11 @@ struct GraphControl: NSViewRepresentable {
         var info: (id: String, label: String, title: String) {
             switch self {
             case .toggle: ("toggle", "그래프", "그래프")
+            case .settings: ("settings", "그래프 설정", "설정")
+            case .save: ("save", "그래프 저장", "저장")
+            case .update: ("save", "그래프 갱신", "갱신")
+            case .saved: ("save", "저장됨", "저장됨")
+            case .unpin: ("unpin", "그래프 고정 해제", "고정 해제")
             case .reset: ("reset", "초기화", "초기화")
             case .axes: ("axes", "좌표축", "")
             case .zoomOut: ("zoomOut", "축소", "−")
@@ -130,6 +136,8 @@ struct GraphControl: NSViewRepresentable {
 
     func updateNSView(_ view: View, context: Context) {
         view.model = self
+        view.isEnabled = kind != .saved
+        view.setAccessibilityEnabled(view.isEnabled)
         view.setAccessibilityIdentifier("purlory.math.graph." + kind.info.id)
         view.setAccessibilityLabel(kind.info.label)
         switch kind {
@@ -258,9 +266,11 @@ struct GraphControl: NSViewRepresentable {
 
         private func drawButton(_ model: GraphControl) {
             let theme = model.theme
-            let header = model.kind == .toggle || model.kind == .reset
-            let foreground = model.selected ? theme.selectedRowInk : hover ? theme.ink : theme.ink2
-            let background = model.selected ? theme
+            let save = model.kind == .save || model.kind == .update || model.kind == .saved
+            let header = save || [.toggle, .reset, .settings, .unpin].contains(model.kind)
+            let foreground = save ? theme.blue.accessibleForeground() : model.selected ? theme
+                .selectedRowInk : hover ? theme.ink : theme.ink2
+            let background = save ? theme.blue : model.selected ? theme
                 .activeBg : hover ? (header ? theme.hover : theme.pressSurface) : .clear
             background.setFill()
             let radius: CGFloat = header ? 10 : 7
@@ -273,7 +283,19 @@ struct GraphControl: NSViewRepresentable {
             )
             let size = text.size()
             var x = (bounds.width - size.width) / 2
-            if model.kind == .toggle {
+            if save {
+                x += 8
+                let icon = NSBezierPath()
+                let l = x - 16
+                icon.move(to: CGPoint(x: l + 3, y: 4))
+                for point in [(9, 4), (8, 5), (8, 9), (10, 11), (2, 11), (4, 9), (4, 5), (3, 4)] {
+                    icon.line(to: CGPoint(x: l + CGFloat(point.0), y: CGFloat(point.1)))
+                }
+                icon.move(to: CGPoint(x: l + 6, y: 11))
+                icon.line(to: CGPoint(x: l + 6, y: 16))
+                foreground.setStroke()
+                icon.stroke()
+            } else if model.kind == .toggle {
                 x += 8.5
                 let icon = NSBezierPath()
                 let origin = x - 17
@@ -293,6 +315,7 @@ struct GraphControl: NSViewRepresentable {
         }
 
         override func mouseDown(with event: NSEvent) {
+            guard isEnabled else { return }
             previous = convert(event.locationInWindow, from: nil)
             updateAppearance(pressed: true)
             drag(event)
@@ -358,6 +381,9 @@ struct GraphControl: NSViewRepresentable {
         override func accessibilityPerformPress() -> Bool {
             guard let model, let session = model.graph.session else { return false }
             switch model.kind {
+            case .settings: session.showSettings(!session.editingSettings)
+            case .save, .update: return session.savePlot()
+            case .unpin: return session.unpin()
             case .toggle: session.toggle()
             case .reset: session.reset()
             case .fit: session.fit()

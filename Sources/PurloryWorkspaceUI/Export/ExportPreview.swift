@@ -27,6 +27,7 @@ struct ExportPreview: View {
     @State private var output: ManuscriptExportSnapshot.Rendered?
     @State private var error: String?
     @State private var destination: URL?
+    @State private var printing: Task<Void, Never>?
     @State private var approval: ExportDestination.Identity?
     private var snapshot: ManuscriptExportSnapshot {
         whole ? manuscript ?? selected : selected
@@ -94,7 +95,7 @@ struct ExportPreview: View {
                                 "\(format == .epub ? "EPUB" : "Markdown") 파일로 내보내기…")
                                 .frame(maxWidth: .infinity)
                         }.keyboardShortcut(.defaultAction).buttonStyle(ExportPill(theme: theme, primary: true))
-                    }.disabled(output == nil)
+                    }.disabled(output == nil || printing != nil)
                 }.padding(.vertical, 20).padding(.horizontal, 22).frame(maxWidth: 419)
                 Divider()
                 preview.padding(22).background(theme.activeToolSurfaceC)
@@ -108,7 +109,9 @@ struct ExportPreview: View {
         .onChange(of: format) { _, _ in destination = nil
             approval = nil
         }
+        .onDisappear { printing?.cancel() }
         .onChange(of: whole) { _, _ in output = nil
+            printing?.cancel()
             destination = nil
             approval = nil
         }
@@ -170,8 +173,23 @@ struct ExportPreview: View {
             ScrollView {
                 if let output {
                     Text(output.document.title).font(PurloryFonts.serifUI(20, .semibold)).padding(.bottom)
-                    Text(String(output.document.body.prefix(4000))).font(PurloryFonts.serifUI(14, .regular))
-                        .lineSpacing(8).frame(maxWidth: .infinity, alignment: .leading)
+                    ForEach(output.preview.indices, id: \.self) { index in
+                        switch output.preview[index] {
+                        case .text(let text):
+                            Text(text).font(PurloryFonts.serifUI(14, .regular))
+                                .lineSpacing(8).frame(maxWidth: .infinity, alignment: .leading)
+                        case .formula(let data, let label):
+                            if let image = NSImage(data: data) {
+                                Image(nsImage: image).renderingMode(.template)
+                                    .resizable().scaledToFit().frame(maxHeight: image.size.height)
+                                    .accessibilityLabel(label)
+                            } else { Text(label) }
+                        case .plot(let data, let label):
+                            if let image = NSImage(data: data) {
+                                Image(nsImage: image).resizable().scaledToFit().accessibilityLabel(label)
+                            } else { Text(label) }
+                        }
+                    }
                 } else if error == nil { ProgressView() }
             }
             if let output {
@@ -235,15 +253,21 @@ struct ExportPreview: View {
         do {
             try input.validate(session)
             if kind == .print {
-                let page = NSTextView(frame: NSRect(x: 0, y: 0, width: 620, height: 792))
-                let body = output.document.body
-                let style = NSMutableParagraphStyle()
-                style.lineSpacing = 6
-                page.textStorage?.setAttributedString(NSAttributedString(
-                    string: body.isEmpty ? "(빈 원고)" : body,
-                    attributes: [.font: PurloryFonts.serif(12), .foregroundColor: NSColor.black, .paragraphStyle: style]
-                ))
-                page.printView(nil)
+                printing = Task {
+                    defer { printing = nil }
+                    let worker = Task.detached(priority: .userInitiated) { try output.publication.pieces() }
+                    do {
+                        let pieces = try await withTaskCancellationHandler { try await worker.value }
+                            onCancel: { worker.cancel() }
+                        try Task.checkCancellation()
+                        try input.validate(session)
+                        let page = NSTextView(frame: NSRect(x: 0, y: 0, width: 620, height: 792))
+                        page.isVerticallyResizable = true
+                        page.textStorage?.setAttributedString(PublicationBody.printText(pieces, width: 600))
+                        page.sizeToFit()
+                        page.printView(nil)
+                    } catch is CancellationError {} catch { self.error = error.localizedDescription }
+                }
                 return
             }
             if destination == nil { chooseDestination() }

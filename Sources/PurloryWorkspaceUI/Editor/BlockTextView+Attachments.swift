@@ -118,6 +118,7 @@ extension BlockTextView {
     /// 스크롤이 멈춘 뒤 120ms에 1번만 가시 범위 재수집.
     func scheduleVisibleRefresh() {
         mediaState.visibleRefreshTask?.cancel()
+        if mediaState.savedPlots.isBusy { mediaState.savedPlots.cancel() }
         mediaState.visibleRefreshTask = Task { [weak self] in
             try? await Task.sleep(for: EditorTiming.mediaRefreshDelay)
             guard !Task.isCancelled, let self else { return }
@@ -1032,6 +1033,11 @@ extension BlockTextView {
                 addCursorRect(rect, cursor: .pointingHand)
             }
         }
+        for request in mediaState.savedPlots.visible {
+            if let rect = plotDrawnRect(forParagraphAt: request.range.location) {
+                addCursorRect(rect, cursor: .pointingHand)
+            }
+        }
         for render in mediaState.mathRenders {
             if let rect = mathDrawnRect(forParagraphAt: render.range.location) {
                 addCursorRect(
@@ -1533,20 +1539,8 @@ extension BlockTextView {
     /// 렌더된 수식이 실제 그려지는 뷰 좌표 rect — `drawMath`와 같은 축소 규칙.
     /// 히트 판정·커서 rect의 기준. 다중 행 그룹은 그룹 전체 rect 기준 (이슈 #20).
     func mathDrawnRect(forParagraphAt loc: Int) -> NSRect? {
-        guard let render = mediaState.mathRenders.first(where: { NSLocationInRange(loc, $0.range) }),
-              let row = mathSourceRectInView(render.range)
-        else { return nil }
-        var size = render.image.size
-        guard size.width > 0, size.height > 0 else { return nil }
-        let maxWidth = max(40, row.width - 32)
-        if size.width > maxWidth {
-            let scale = maxWidth / size.width
-            size = NSSize(width: size.width * scale, height: size.height * scale)
-        }
-        return NSRect(
-            x: row.midX - size.width / 2, y: row.midY - size.height / 2,
-            width: size.width, height: size.height
-        )
+        guard let render = mathRender(at: loc), let row = mathSourceRectInView(render.range) else { return nil }
+        return render.equationRect(in: row)
     }
 
     /// 수식 클릭/드래그 판별 루프 — 3pt 이상 끌면 이동 모드(드롭 표시선 + 손 커서),
@@ -2005,12 +1999,12 @@ extension BlockTextView {
         guard let layoutManager, let textContainer,
               let scrollView = enclosingScrollView
         else { return nil }
-        let visibleRect = scrollView.contentView.bounds
-        guard visibleRect.height > 0 else { return nil }
+        let viewport = scrollView.documentView === self ? scrollView.contentView.bounds : visibleRect
+        guard viewport.height > 0 else { return nil }
         let origin = textContainerOrigin
         // 위아래로 버퍼 문단 높이만큼 넓힌다 — 스크롤 직후 가장자리 공백 방지.
         let lineHeight = max(12, layoutManager.defaultLineHeight(for: bodyFont))
-        let inflated = visibleRect.insetBy(
+        let inflated = viewport.insetBy(
             dx: 0, dy: -CGFloat(bufferParagraphs) * lineHeight
         )
         let glyphRange = layoutManager.glyphRange(
@@ -2073,10 +2067,10 @@ extension BlockTextView {
                 || (edit.length == 0 && edit.location >= range.location && edit.location <= range.upperBound)
         }
         if !mediaState.mathRenders.isEmpty {
-            mediaState.mathRenders = mediaState.mathRenders.compactMap { edited($0.range) ? nil : (
-                moved($0.range),
-                $0.image
-            ) }
+            mediaState.mathRenders = mediaState.mathRenders.compactMap { render in
+                guard !edited(render.range) else { return nil }
+                return MathRender(range: moved(render.range), image: render.image, plot: render.plot)
+            }
         }
         if !mediaState.imageRenders.isEmpty {
             mediaState.imageRenders = mediaState.imageRenders.compactMap { item in
@@ -2095,7 +2089,17 @@ extension BlockTextView {
             mediaState.previousClearRanges = mediaState.previousClearRanges.map(moved).filter { $0.length > 0 }
         }
         if !mediaState.previousMathGroups.isEmpty {
-            mediaState.previousMathGroups = mediaState.previousMathGroups.map(moved).filter { $0.length > 0 }
+            let tails = mediaState.plotTails
+            var rebased: [NSRange: (range: NSRange, share: CGFloat)] = [:]
+            mediaState.previousMathGroups = mediaState.previousMathGroups.compactMap { group in
+                let updated = moved(group)
+                guard updated.length > 0 else { return nil }
+                if !tails.isEmpty, let tail = tails[group], !edited(group) {
+                    rebased[updated] = (moved(tail.range), tail.share)
+                }
+                return updated
+            }
+            mediaState.plotTails = rebased
         }
         mediaState.lastSelectionRange = mediaState.lastSelectionRange.map(moved)
         if let reserved = overlayState.mathPreviewReservedRange {
@@ -2146,6 +2150,11 @@ extension BlockTextView {
         let currentContrast = resolvedIncreaseContrast
         let currentWidth = bounds.width
         let fullRefresh = forceRender || mediaState.paragraphIndex?.utf16Length != storage.length
+            || (isRestylingPresentation && mediaState.mayHaveSavedPlots)
+        if fullRefresh {
+            mediaState.mayHaveSavedPlots = false
+            mediaState.plotTails.removeAll()
+        }
         if !fullRefresh, !limitToVisible, !isRestylingPresentation, mediaState.dirtyRanges.isEmpty,
            let lastKey = mediaState.lastRefreshKey,
            lastKey.storageEditGeneration == storageEditGeneration,
@@ -2280,6 +2289,24 @@ extension BlockTextView {
         // Restore former members once, before rendering replacement singles/images.
         // Both lists are ordered. No additional paragraph lookups are necessary.
         let prior = fullRefresh ? previousMathGroupsSnapshot : priorMathGroups(intersecting: scanRanges)
+        let column = textContainer.map { $0.size.width - $0.lineFragmentPadding * 2 } ?? bounds.width
+        if !mediaState.plotTails.isEmpty {
+            for group in prior {
+                mediaState.plotTails.removeValue(forKey: group)
+            }
+        }
+        if !isLiveReflowAnimating, mediaState.plotColumn != column {
+            mediaState.plotColumn = column
+            let height = SavedPlot.size(for: column).height + Self.mathPreviewGap
+            for tail in mediaState.plotTails.values {
+                updateGroupLineHeight(tail.share + height, isFirst: false, in: tail.range)
+            }
+            for index in maths.indices {
+                if let plot = maths[index].plot {
+                    maths[index].plot = SavedPlot(source: plot.source, width: column)
+                }
+            }
+        }
         var oldIndex = 0, newIndex = 0
         for para in paras {
             while oldIndex < prior.count,
@@ -2366,7 +2393,9 @@ extension BlockTextView {
                 }
                 continue
             }
-            maths.append((group, image))
+            let plot = SavedPlot(source: projection, width: column)
+            if plot != nil { mediaState.mayHaveSavedPlots = true }
+            maths.append(MathRender(range: group, image: image, plot: plot))
             mediaState.previousClearRanges.append(group)
             layoutManager.addTemporaryAttribute(
                 .foregroundColor, value: NSColor.clear, forCharacterRange: group
@@ -2375,9 +2404,10 @@ extension BlockTextView {
             // evenly across member paragraphs without forcing a 28pt per-member minimum.
             let total = displayHeight(of: image) + Self.mathBoxMargin * 2 + 4
             let share = max(1, ceil(total / CGFloat(max(members.count, 1))))
+            if plot != nil { mediaState.plotTails[group] = (lastMember.range, share) }
             for (idx, member) in members.enumerated() {
                 updateGroupLineHeight(
-                    share,
+                    share + (idx == members.count - 1 ? (plot?.reservedHeight ?? 0) : 0),
                     isFirst: idx == 0,
                     isLast: idx == members.count - 1,
                     in: member.range
@@ -2460,7 +2490,7 @@ extension BlockTextView {
                         in: para
                     )
                     if !editing {
-                        maths.append((para, image))
+                        maths.append(MathRender(range: para, image: image))
                         mediaState.previousClearRanges.append(para)
                         layoutManager.addTemporaryAttribute(
                             .foregroundColor, value: NSColor.clear, forCharacterRange: para
@@ -2478,7 +2508,7 @@ extension BlockTextView {
                         in: para
                     )
                     if !editing {
-                        maths.append((para, placeholder))
+                        maths.append(MathRender(range: para, image: placeholder))
                         collectedMathErrors[para.location] = error
                         mediaState.previousClearRanges.append(para)
                         layoutManager.addTemporaryAttribute(
@@ -2582,6 +2612,9 @@ extension BlockTextView {
             hideMathPreview()
         }
 
+        if mediaState.mayHaveSavedPlots || !mediaState.savedPlots.visible.isEmpty {
+            refreshPlotSnapshots()
+        }
         let mathRendersChanged = mediaState.mathRenders.count != previousMathSnapshot.count
             || zip(mediaState.mathRenders, previousMathSnapshot).contains {
                 $0.0.range != $0.1.0 || ObjectIdentifier($0.0.image) != $0.1.1

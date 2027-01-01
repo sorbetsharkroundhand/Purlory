@@ -16,6 +16,8 @@ struct MathPreviewView: View {
     var explanation: String?
     var labels: [String] = []
     var hasDiagnostic = false
+    var pinned = false
+    var configuring = false
 
     mutating func refreshGraph() {
         let session = graph.session
@@ -28,6 +30,8 @@ struct MathPreviewView: View {
             return multipleY ? "y\(yIndex)" : "y"
         }
         expanded = session?.isExpanded == true
+        configuring = session?.editingSettings == true
+        pinned = session?.pinned == true
         hasDiagnostic = session?.diagnostic != nil
         explanation = session?.explaining == true ? session?.diagnostic : nil
     }
@@ -56,7 +60,15 @@ struct MathPreviewView: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("purlory.math.graph.reason")
                 }
-                if expanded {
+                if configuring {
+                    let height = CGFloat(87 + 29 * (2 + (graph.session?.parameterSettings.count ?? 0)))
+                    ScrollView(.horizontal) {
+                        GraphSettingsView(graph: graph, theme: theme)
+                            .frame(width: 314, height: height)
+                    }
+                    .frame(maxWidth: 314).frame(height: height)
+                    .graphSurface(theme, radius: 11, contrast: increaseContrast)
+                } else if expanded {
                     VStack(spacing: 7) {
                         MathGraphCanvasView(graph: graph, theme: theme, contrast: increaseContrast)
                         parameters
@@ -90,7 +102,7 @@ struct MathPreviewView: View {
             Text("그래프 탐색")
                 .font(PurloryFonts.monoUI(10, .semibold))
                 .foregroundStyle(theme.selectedRowInkC)
-            Text("미고정 · 원문 유지")
+            Text(pinned ? "고정됨" : "미고정 · 원문 유지")
                 .purloryUIFont(10.5, .medium)
                 .foregroundStyle(theme.ink2C)
                 .padding(.horizontal, 8)
@@ -100,9 +112,20 @@ struct MathPreviewView: View {
         let actions = HStack(spacing: 2) {
             GraphControl(graph: graph, theme: theme, kind: .toggle, selected: expanded || explanation != nil)
                 .frame(width: 64, height: 20)
-            if !hasDiagnostic {
+            if !hasDiagnostic, !configuring {
                 GraphControl(graph: graph, theme: theme, kind: .reset)
                     .frame(width: 47, height: 20)
+            }
+            if expanded {
+                GraphControl(graph: graph, theme: theme, kind: .settings, selected: configuring)
+                    .frame(width: 40, height: 20)
+                if !configuring {
+                    GraphSaveButton(graph: graph, theme: theme).frame(width: 69, height: 20)
+                }
+            }
+            if pinned, !configuring {
+                GraphControl(graph: graph, theme: theme, kind: .unpin)
+                    .frame(width: 61, height: 20)
             }
         }
         .padding(3)
@@ -113,11 +136,12 @@ struct MathPreviewView: View {
                 actions
             }
             VStack(spacing: 5) { title
-                actions
+                actions.fixedSize()
+            }.fixedSize()
+            VStack(spacing: 5) {
+                title
+                ScrollView(.horizontal) { actions }.frame(height: 32)
             }
-            ScrollView(.horizontal) { HStack { title
-                actions
-            } }.frame(height: 38)
         }
     }
 
@@ -282,5 +306,16 @@ private struct CurveLabel: NSViewRepresentable {
         label.textColor = color
         label.setAccessibilityIdentifier("purlory.math.graph.legend.\(index)")
         label.setAccessibilityLabel("\(title) \(pattern)")
+    }
+}
+
+private struct GraphSaveButton: View {
+    @ObservedObject var graph: MathGraphObservation
+    let theme: PurloryTheme
+
+    var body: some View {
+        let session = graph.session
+        let kind: GraphControl.Kind = session?.canSave == true ? (session?.pinned == true ? .update : .save) : .saved
+        GraphControl(graph: graph, theme: theme, kind: kind, selected: true)
     }
 }

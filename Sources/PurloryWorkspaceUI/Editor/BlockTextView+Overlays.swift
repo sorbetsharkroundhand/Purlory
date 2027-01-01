@@ -668,11 +668,9 @@ extension BlockTextView {
         affinity: NSSelectionAffinity,
         stillSelecting flag: Bool
     ) {
-        let eventType = NSApp?.currentEvent?.type
-        let isMouseSelection = flag
-            || eventType == .leftMouseDragged
-            || eventType == .leftMouseUp
-            || eventType == .leftMouseDown
+        // The application-wide current event may still be a click on a
+        // graph field or another window when undo restores an exact selection.
+        let isMouseSelection = flag || trackingTextSelection
         if isMouseSelection, ranges.count == 1, let storage = textStorage {
             var r = ranges[0].rangeValue
             let ns = storage.string as NSString

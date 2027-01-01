@@ -767,3 +767,56 @@ extension MultilineMathUXTests {
         XCTAssertEqual(view.serialize(), source)
     }
 }
+
+extension MultilineMathUXTests {
+    func testSavedPlotsReserveSpaceOnColdLoadIncludingAdjacentGroupsAndEOF() throws {
+        let view = makeEditor()
+        let block = "$$\n% plot: v=1, a=2\ny=ax\n$$"
+        let source = "Intro\n" + block + "\n" + block
+        view.load(markdown: source)
+        view.setSelectedRange(NSRange(location: 0, length: 0))
+        view.refreshRenderedBlocks()
+        ensureFullLayout(view)
+        XCTAssertEqual(view.mathRenders.count, 2)
+        XCTAssertNil(view.overlayState.mathPreviewReservedRange)
+        XCTAssertNil(view.mediaState.mathPreviewHost)
+        for render in view.mathRenders {
+            let row = try XCTUnwrap(view.mathSourceRectInView(render.range))
+            let equation = try XCTUnwrap(view.mathDrawnRect(forParagraphAt: render.range.location))
+            XCTAssertGreaterThanOrEqual(row.maxY - equation.maxY, (row.width - 32) / 2.5)
+        }
+        XCTAssertEqual(view.serialize(), source)
+    }
+}
+
+extension MultilineMathUXTests {
+    func testSavedPlotsSwitchToOneEditingFooterThenRestoreSavedGeometry() throws {
+        let view = makeEditor()
+        let block = "$$\n% plot: a=2\ny=ax\n$$"
+        let source = "Intro\n" + block + "\n" + block + "\nTail"
+        view.load(markdown: source)
+        let first = try XCTUnwrap(view.mathRenders.first)
+        let second = try XCTUnwrap(view.mathRenders.last)
+        let plot = try XCTUnwrap(view.plotDrawnRect(forParagraphAt: first.range.location))
+        let next = try XCTUnwrap(view.mathDrawnRect(forParagraphAt: second.range.location))
+        let formula = try XCTUnwrap(view.mathDrawnRect(forParagraphAt: first.range.location))
+        XCTAssertLessThan(formula.maxY + BlockTextView.mathBoxMargin, plot.minY)
+        XCTAssertLessThan(plot.maxY, next.minY - BlockTextView.mathBoxMargin)
+        XCTAssertTrue(view.activateSavedPlot(at: .init(x: plot.midX, y: plot.maxY - 5)))
+        let pending = try XCTUnwrap(view.mediaState.mathPreviewPending)
+        XCTAssertEqual(pending.para, first.range)
+        XCTAssertNil(view.plotDrawnRect(forParagraphAt: first.range.location))
+        view.presentMathPreview(source: pending.source, in: pending.para)
+        XCTAssertEqual(view.overlayState.mathPreviewReservedRange, first.range)
+        view.setSelectedRange(.init(location: 0, length: 0))
+        view.refreshRenderedBlocks()
+        XCTAssertNil(view.overlayState.mathPreviewReservedRange)
+        XCTAssertEqual(view.plotDrawnRect(forParagraphAt: first.range.location), plot)
+        XCTAssertEqual(view.serialize(), source)
+        view.load(markdown: source, sourceMode: true)
+        XCTAssertNil(view.plotDrawnRect(forParagraphAt: first.range.location))
+        view.load(markdown: "Intro\n$$\n% plot: a=nan\ny=ax\n$$")
+        XCTAssertNotNil(view.mathDrawnRect(forParagraphAt: first.range.location))
+        XCTAssertNil(view.plotDrawnRect(forParagraphAt: first.range.location))
+    }
+}

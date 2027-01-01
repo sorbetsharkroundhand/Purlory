@@ -197,7 +197,7 @@ private extension MathCompileResult {
 }
 
 package enum MathExpressionCompiler {
-    static let grammarVersion = 2
+    package static let grammarVersion = 2
 
     package static func compileCartesian(_ equationSource: String) -> MathCompileResult {
         guard let key = EquationKey(equationSource) else { return .tooLong(equationSource) }

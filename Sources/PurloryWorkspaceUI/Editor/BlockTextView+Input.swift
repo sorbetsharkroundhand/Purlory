@@ -124,11 +124,17 @@ extension BlockTextView {
 
     override func mouseDragged(with event: NSEvent) {
         if workspaceInteraction?.mouseDragged(event) == true { return }
+        let previous = trackingTextSelection
+        trackingTextSelection = true
+        defer { trackingTextSelection = previous }
         super.mouseDragged(with: event)
     }
 
     override func mouseUp(with event: NSEvent) {
         if workspaceInteraction?.mouseUp(event) == true { return }
+        let previous = trackingTextSelection
+        trackingTextSelection = true
+        defer { trackingTextSelection = previous }
         super.mouseUp(with: event)
     }
 
@@ -827,7 +833,7 @@ extension BlockTextView {
 
     // MARK: Multiline display math lifecycle (#321)
 
-    private func mathLineAttributes(delim: String?) -> [NSAttributedString.Key: Any] {
+    func mathLineAttributes(delim: String?) -> [NSAttributedString.Key: Any] {
         var attrs = styleAttributes(for: .math, checked: false, indent: 0)
         attrs[.purloryBlock] = PurloryBlock.math.rawValue
         if let delim, !delim.isEmpty {
@@ -845,7 +851,7 @@ extension BlockTextView {
     /// Replaces `range` with `replacement` as a single undoable edit, restoring selection and
     /// empty-trailing-paragraph `.p` typing attributes symmetrically across Undo/Redo.
     @discardableResult
-    private func replaceMathRangeAtomically(
+    func replaceMathRangeAtomically(
         _ range: NSRange,
         with replacement: NSAttributedString,
         caretAfter newCaret: NSRange,
@@ -867,6 +873,9 @@ extension BlockTextView {
             } else {
                 syncTypingAttributes()
             }
+            // Shared documents register their text undo in the coordinator. On redo that
+            // replacement must run before the selection is restored in the new coordinates.
+            didChangeText()
             registerSelectionStateUndo(
                 restoring: [prevSelection],
                 cleanCaret: nil,
@@ -874,7 +883,6 @@ extension BlockTextView {
                 inverseCleanCaret: nil,
                 inverseForceProseAtEmptyTail: forceProseAtEmptyTail
             )
-            didChangeText()
         }
         isTransforming = false
         guard changed else { return false }
@@ -1567,6 +1575,7 @@ extension BlockTextView {
             return
         }
         let point = convert(event.locationInWindow, from: nil)
+        if activateSavedPlot(at: point) { return }
         // 인라인 수식 원자 더블클릭 — 소스(`$latex$`)로 펼쳐 편집한다 (이슈 #20).
         if event.clickCount == 2, revealInlineMathSource(at: point) { return }
         if let layoutManager, let textContainer {
@@ -1615,6 +1624,9 @@ extension BlockTextView {
         }
         // 이미지가 아닌 곳을 누르면 객체 선택을 해제한다.
         clearImageSelection()
+        let previous = trackingTextSelection
+        trackingTextSelection = true
+        defer { trackingTextSelection = previous }
         super.mouseDown(with: event)
     }
 

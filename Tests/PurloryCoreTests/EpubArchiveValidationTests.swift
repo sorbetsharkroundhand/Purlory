@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 @testable import PurloryCore
 import PurloryStorageTestSupport
@@ -5,6 +6,66 @@ import PurloryStorageTestSupport
 import XCTest
 
 final class EpubArchiveValidationTests: XCTestCase {
+    func testSavedPlotArchiveContainsAccessibleDeduplicatedPNGAndEquationOnlyMathML() async throws {
+        let pin = "$$\n% plot: v=1, x=[-4,4], y=[-4,4], grid=0, a=2\ny=ax\n$$"
+        let body = [pin, pin, pin.replacingOccurrences(of: "a=2", with: "a=1")].joined(separator: "\n")
+        try await withExport(body: body, kind: .manuscript) { archive in
+            let page = "OEBPS/chapter0.xhtml"
+            try assertValidXML(page, in: archive)
+            try assertValidXML("OEBPS/content.opf", in: archive)
+            let chapter = try XCTUnwrap(String(bytes: epubMember(page, in: archive), encoding: .utf8))
+            let opf = try XCTUnwrap(String(bytes: epubMember("OEBPS/content.opf", in: archive), encoding: .utf8))
+            XCTAssertTrue(opf.contains(#"properties="mathml""#))
+            XCTAssertFalse(chapter.contains("plot:"))
+            XCTAssertEqual(chapter.components(separatedBy: #"alttext="LaTeX: y=ax""#).count, 4)
+            let paths = chapter.matches(of: /<img src="(images\/plot-[a-f0-9]+\.png)"/).map { String($0.1) }
+            XCTAssertEqual(paths.count, 3, chapter)
+            XCTAssertEqual(Set(paths).count, 2)
+            XCTAssertEqual(paths.first, paths.dropFirst().first)
+            XCTAssertNotEqual(paths.first, paths.last)
+            XCTAssertEqual(opf.components(separatedBy: #"media-type="image/png""#).count, 3)
+            XCTAssertTrue(chapter.contains("a=2"))
+            XCTAssertTrue(chapter.contains("x=[-4,4]"))
+            for path in Set(paths) {
+                XCTAssertEqual(opf.components(separatedBy: "href=\"\(path)\"").count, 2)
+                let data = try epubMember("OEBPS/" + path, in: archive)
+                let bitmap = try XCTUnwrap(NSBitmapImageRep(data: data))
+                XCTAssertEqual(bitmap.pixelsWide * 2, bitmap.pixelsHigh * 5)
+                XCTAssertGreaterThanOrEqual(bitmap.pixelsWide, 1200)
+                // x = 1 projects to 5/8 across this viewport, and y = a to 1/4 or 3/8 down.
+                let y = path == paths.first ? bitmap.pixelsHigh / 4 : bitmap.pixelsHigh * 3 / 8
+                let color = try XCTUnwrap(bitmap.colorAt(x: bitmap.pixelsWide * 5 / 8, y: y)?.usingColorSpace(.sRGB))
+                XCTAssertGreaterThan(color.blueComponent, color.redComponent + 0.2)
+                XCTAssertGreaterThan(
+                    try XCTUnwrap(bitmap.colorAt(x: 0, y: 0)?.usingColorSpace(.sRGB)).redComponent,
+                    0.95
+                )
+            }
+        }
+    }
+
+    func testOnlyCompleteSupportedPinsPublishFigures() async throws {
+        let pin = "$$\n% plot: v=1\ny=x\n$$"
+        let body = [
+            "$x$",
+            "$$y=x$$",
+            "```latex\n\(pin)\n```",
+            "$$\n% plot: v=8\ny=x\n$$",
+            "$$\n% plot: a=3\ny=x\n$$",
+            "$$\n% plot: v=1\ny=x"
+        ].joined(separator: "\n")
+        try await withExport(body: body, kind: .manuscript) { archive in
+            try assertValidXML("OEBPS/chapter0.xhtml", in: archive)
+            let bytes = try epubMember("OEBPS/chapter0.xhtml", in: archive)
+            let chapter = try XCTUnwrap(String(bytes: bytes, encoding: .utf8))
+            XCTAssertFalse(chapter.contains("<img"))
+            XCTAssertTrue(chapter.contains("<math"))
+            XCTAssertTrue(chapter.contains("plot: v=1"))
+            let opf = try XCTUnwrap(String(bytes: epubMember("OEBPS/content.opf", in: archive), encoding: .utf8))
+            XCTAssertFalse(opf.contains("image/png"))
+        }
+    }
+
     func testManuscriptAndNoteArchivesPreserveContentWithWellFormedXML() async throws {
         let body = """
         # First chapter

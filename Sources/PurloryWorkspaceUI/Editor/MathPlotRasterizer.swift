@@ -1,0 +1,151 @@
+import AppKit
+import CoreText
+import PurloryDocumentEngine
+
+/// Resolve appearance-dependent colors on the main actor before starting a bitmap job.
+struct MathPlotPalette: Hashable {
+    fileprivate let background: CGColor
+    fileprivate let grid: CGColor
+    fileprivate let axis: CGColor
+    fileprivate let label: CGColor
+    fileprivate let strokes: [CGColor]
+
+    @MainActor init(theme: PurloryTheme, contrast: Bool) {
+        background = theme.editorSurface.cgColor
+        grid = theme.sep.cgColor
+        axis = (contrast ? theme.ink3 : theme.sepStrong).cgColor
+        label = (contrast ? theme.ink : theme.mutedInk).cgColor
+        strokes = (0 ..< 4).map {
+            NSColor(GraphStroke(index: $0, theme: theme, contrast: contrast).color).cgColor
+        }
+    }
+
+    private init() {
+        background = CGColor(gray: 1, alpha: 1)
+        grid = CGColor(gray: 0.85, alpha: 1)
+        axis = CGColor(gray: 0.32, alpha: 1)
+        label = CGColor(gray: 0.1, alpha: 1)
+        strokes = [
+            CGColor(srgbRed: 0.04, green: 0.26, blue: 0.56, alpha: 1),
+            CGColor(srgbRed: 0.62, green: 0.23, blue: 0.09, alpha: 1),
+            CGColor(srgbRed: 0, green: 0.37, blue: 0.32, alpha: 1),
+            CGColor(srgbRed: 0.39, green: 0.21, blue: 0.56, alpha: 1)
+        ]
+    }
+
+    static let publication = Self()
+}
+
+struct SavedMathPlot {
+    let program: MathCompiledProgram
+    let settings: MathPlotSettings
+    let equation: String
+
+    init?(_ source: MathGraphSource) {
+        guard source.isCompleteDisplay, case .supported(let settings) = source.status,
+              case .compiled(let program) = MathExpressionCompiler.compileCartesian(source.equationSource),
+              case .success(let bound) = settings.binding(to: program.sharedParameters)
+        else { return nil }
+        self.program = program
+        self.settings = MathPlotSettings(xSpan: settings.xSpan, ySpan: settings.ySpan,
+                                         gridEnabled: settings.gridEnabled, parameters: bound)
+        equation = source.equationSource
+    }
+}
+
+enum MathPlotRasterizer {
+    static let publicationWidth = 1600
+    static let publicationHeight = 640
+
+    nonisolated static func render(
+        source: MathGraphSource, width: Int, height: Int, palette: MathPlotPalette
+    ) throws -> CGImage? {
+        try Task.checkCancellation()
+        guard let plot = SavedMathPlot(source) else { return nil }
+        return try render(plot, width: width, height: height, palette: palette)
+    }
+
+    static func render(_ plot: SavedMathPlot, width: Int, height: Int, palette: MathPlotPalette) throws -> CGImage? {
+        let settings = plot.settings
+        guard (1 ... 4096).contains(width), (1 ... 4096).contains(height), width * height <= 8_388_608,
+              let transform = MathPlotTransform(xSpan: settings.xSpan, ySpan: settings.ySpan,
+                                                pixelWidth: width, pixelHeight: height)
+        else { return nil }
+        let scene = try AdaptivePlotSampler.sample(
+            program: plot.program, xSpan: settings.xSpan, ySpan: settings.ySpan,
+            parameters: Dictionary(uniqueKeysWithValues: settings.parameters.map { ($0.name, $0.value) }),
+            pixelWidth: width, pixelHeight: height, quality: .settled
+        )
+        guard !scene.budgetExhausted, let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                      bytesPerRow: width * 4, space: space,
+                                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+        else { return nil }
+        let size = CGSize(width: width, height: height)
+        let scale = size.height / 176
+        context.setFillColor(palette.background)
+        context.fill(CGRect(origin: .zero, size: size))
+        drawAxes(context, settings: settings, size: size, scale: scale, palette: palette)
+        context.setLineJoin(.round)
+        context.setLineCap(.round)
+        let dashes: [[CGFloat]] = [[], [6, 4], [1, 4], [8, 3, 1, 3]]
+        for curve in scene.curves.reversed() {
+            try Task.checkCancellation()
+            let style = min(3, curve.id)
+            context.setStrokeColor(palette.strokes[style])
+            context.setLineWidth((curve.id == 0 ? 2.1 : 1.75) * scale)
+            context.setLineDash(phase: 0, lengths: dashes[style].map { $0 * scale })
+            for segment in curve.segments {
+                for (index, point) in segment.enumerated() {
+                    let pixel = transform.project(point)
+                    let position = CGPoint(x: pixel.x, y: size.height - pixel.y)
+                    if index == 0 { context.move(to: position) } else { context.addLine(to: position) }
+                }
+            }
+            context.strokePath()
+        }
+        try Task.checkCancellation()
+        return context.makeImage()
+    }
+
+    private static func drawAxes(
+        _ context: CGContext, settings: MathPlotSettings, size: CGSize, scale: CGFloat, palette: MathPlotPalette
+    ) {
+        let x = settings.xSpan, y = settings.ySpan
+        let originX = -x.lower / (x.upper - x.lower) * size.width
+        let originY = -y.lower / (y.upper - y.lower) * size.height
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: PurloryFonts.mono(9.5 * scale), .foregroundColor: NSColor(cgColor: palette.label) ?? .black
+        ]
+        for horizontal in [false, true] {
+            let span = horizontal ? y : x
+            let length = horizontal ? size.height : size.width
+            let rawStep = (span.upper - span.lower) * (horizontal ? 40 : 60) * scale / length
+            let unit = pow(10, floor(log10(rawStep)))
+            let step = ([1.0, 2, 5, 10].first { $0 * unit >= rawStep } ?? 10) * unit
+            let first = ceil(span.lower / step)
+            let count = max(0, min(32, Int(floor(span.upper / step) - first) + 1))
+            for index in 0 ..< count {
+                let value = (first + Double(index)) * step
+                let position = (value - span.lower) / (span.upper - span.lower) * length
+                if settings.gridEnabled || value == 0 {
+                    context.setStrokeColor(value == 0 ? palette.axis : palette.grid)
+                    context.setLineWidth((value == 0 ? 1.2 : 1) * scale)
+                    context.move(to: horizontal ? CGPoint(x: 0, y: position) : CGPoint(x: position, y: 0))
+                    context.addLine(to: horizontal ? CGPoint(x: size.width, y: position) :
+                        CGPoint(x: position, y: size.height))
+                    context.strokePath()
+                }
+                guard value != 0 else { continue }
+                let text = NSAttributedString(string: String(format: "%.5g", value), attributes: attributes)
+                let line = CTLineCreateWithAttributedString(text)
+                let width = CTLineGetTypographicBounds(line, nil, nil, nil)
+                let tx = horizontal ? originX + 5 * scale : position + 3 * scale
+                let ty = horizontal ? position + 3 * scale : originY - 11 * scale
+                context.textPosition = CGPoint(x: max(3 * scale, min(tx, size.width - width - 3 * scale)),
+                                               y: max(3 * scale, min(ty, size.height - 12 * scale)))
+                CTLineDraw(line, context)
+            }
+        }
+    }
+}

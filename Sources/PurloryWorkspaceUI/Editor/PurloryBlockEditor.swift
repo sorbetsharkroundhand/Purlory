@@ -533,6 +533,16 @@ public struct PurloryBlockEditor: NSViewRepresentable {
             }
         }
 
+        /// A command must reject a stale occurrence before AppKit registers any undo action.
+        func canCommitMathPlot(in editor: BlockTextView) -> Bool {
+            guard !isDocumentTransitioning, parent.isEditable,
+                  loadedDocumentIdentity == parent.documentIdentity,
+                  editor.writingDocumentIdentity == parent.documentIdentity else { return false }
+            guard parent.sourceBinding != nil else { return true }
+            guard let base = lastSyncedSource, let current = parent.readCurrentSource() else { return false }
+            return current.isSameVersion(as: base)
+        }
+
         func applyWorkspaceSource(_ body: String, to editor: BlockTextView) {
             isDocumentTransitioning = true
             lastRecordedPositionState = nil

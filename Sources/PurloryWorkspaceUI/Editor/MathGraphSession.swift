@@ -64,6 +64,7 @@ final class MathGraphSession: ObservableObject {
         let revision: UInt64
     }
 
+    let savedPlots = SavedPlotSnapshots()
     let occurrenceID = UUID()
     private(set) lazy var observation = MathGraphObservation(self)
     private(set) weak var editor: BlockTextView?
@@ -93,8 +94,78 @@ final class MathGraphSession: ObservableObject {
     @Published private(set) var xSpan = MathAxisSpan.standard
     @Published private(set) var ySpan = MathAxisSpan.standard
     private(set) var parameterSettings: [MathParameterSetting] = []
-    var gridEnabled: Bool {
-        settings.gridEnabled
+    @Published private(set) var gridEnabled = true
+    private(set) var editingSettings = false
+    weak var settingsForm: GraphSettingsForm?
+
+    var pinned: Bool {
+        if case .supported = status { return true }
+        return false
+    }
+
+    private var snapshot: MathPlotSettings {
+        let parameters = parameterSettings.map {
+            MathParameterSetting(name: $0.name, value: values[$0.name] ?? $0.value,
+                                 range: $0.range, hasCustomRange: $0.hasCustomRange)
+        }
+        return .init(xSpan: xSpan, ySpan: ySpan, gridEnabled: gridEnabled, parameters: parameters)
+    }
+
+    var canSave: Bool {
+        guard isExpanded, let program, editor?.isEditable == true else { return false }
+        guard pinned else { return true }
+        guard case .success(let bound) = settings.binding(to: program.sharedParameters) else { return false }
+        return xSpan != settings.xSpan || ySpan != settings.ySpan || gridEnabled != settings.gridEnabled
+            || snapshot.parameters != bound
+    }
+
+    func showSettings(_ visible: Bool) {
+        guard isExpanded, let owner, current(owner), let editor,
+              (editor.window?.firstResponder as? NSTextView)?.hasMarkedText() != true else { return }
+        editor.restoreGraphFocus()
+        editingSettings = visible
+        editor.layoutGraphPreview()
+    }
+
+    func applySettings(_ update: MathPlotSettings) -> Bool {
+        guard isExpanded, let owner, current(owner), update.xSpan.isValid, update.ySpan.isValid,
+              update.parameters.map(\.name) == program?.sharedParameters,
+              update.parameters
+              .allSatisfy({ $0.range.isValid && ($0.range.lower ... $0.range.upper).contains($0.value) })
+        else { return false }
+        if editingSettings { showSettings(false) }
+        guard !editingSettings else { return false }
+        use(update, parameters: update.parameters)
+        editor?.layoutGraphPreview()
+        settle()
+        return true
+    }
+
+    @discardableResult
+    func savePlot() -> Bool {
+        guard let owner, current(owner), let editor, isExpanded,
+              (editor.window?.firstResponder as? NSTextView)?.hasMarkedText() != true else { return false }
+        if editingSettings, settingsForm?.apply() != true { return false }
+        editor.restoreGraphFocus()
+        guard current(owner), canSave else { return false }
+        return commit(snapshot.encodedDirective(), in: editor)
+    }
+
+    func unpin() -> Bool {
+        guard let owner, current(owner), let editor, pinned,
+              (editor.window?.firstResponder as? NSTextView)?.hasMarkedText() != true else { return false }
+        editor.restoreGraphFocus()
+        guard current(owner) else { return false }
+        return commit(nil, in: editor)
+    }
+
+    private func commit(_ directive: String?, in editor: BlockTextView) -> Bool {
+        guard editor.commitMathPlot(directive) else { return false }
+        if let pending = editor.mediaState.mathPreviewPending {
+            editor.cancelMathPreview()
+            editor.presentMathPreview(source: pending.source, in: pending.para)
+        }
+        return true
     }
 
     init(waitForFrame: @escaping @MainActor (Duration) async -> Void = { try? await Task.sleep(for: $0) },
@@ -164,6 +235,9 @@ final class MathGraphSession: ObservableObject {
         equation = ""
         status = .absent
         settings = .standard
+        gridEnabled = true
+        editingSettings = false
+        settingsForm = nil
         parameterSettings = []
         explaining = false
         xSpan = .standard
@@ -207,6 +281,7 @@ final class MathGraphSession: ObservableObject {
     func foregroundChanged(_ busy: Bool) {
         guard foregroundBusy != busy else { return }
         foregroundBusy = busy
+        savedPlots.foregroundChanged(busy)
         guard let owner, current(owner) else { return }
         if busy {
             stopWork()
@@ -239,9 +314,9 @@ final class MathGraphSession: ObservableObject {
                 case .failure(let reason):
                     diagnostic = reason.message
                 case .success(let bound):
-                    parameterSettings = bound
-                    restoreDefaults()
+                    use(settings, parameters: bound)
                     program = compiled
+                    if pinned { toggle() }
                 }
             }
             editor?.layoutGraphPreview()
@@ -260,6 +335,8 @@ final class MathGraphSession: ObservableObject {
         guard isExpanded else { return }
         stopWork()
         isExpanded = false
+        editingSettings = false
+        if pinned { restoreDefaults() }
         scene = nil
     }
 
@@ -285,6 +362,13 @@ final class MathGraphSession: ObservableObject {
     }
 
     private func restoreDefaults() {
+        guard let program, case .success(let bound) = settings.binding(to: program.sharedParameters) else { return }
+        use(settings, parameters: bound)
+    }
+
+    private func use(_ settings: MathPlotSettings, parameters: [MathParameterSetting]) {
+        parameterSettings = parameters
+        gridEnabled = settings.gridEnabled
         values = Dictionary(uniqueKeysWithValues: parameterSettings.map { ($0.name, $0.value) })
         xSpan = settings.xSpan
         ySpan = settings.ySpan
@@ -333,6 +417,7 @@ final class MathGraphSession: ObservableObject {
     func reset() {
         guard program != nil else { return }
         restoreDefaults()
+        editor?.layoutGraphPreview()
         settle()
     }
 
@@ -379,5 +464,19 @@ final class MathGraphSession: ObservableObject {
             if !Task.isCancelled, let frame { scene = frame }
             drain()
         }
+    }
+}
+
+extension MathGraphSession {
+    static func focusedEditor(in window: NSWindow?) -> BlockTextView? {
+        var view = window?.firstResponder as? NSView
+        if let field = view as? NSTextView, field.isFieldEditor {
+            view = field.delegate as? NSView
+        }
+        while let candidate = view {
+            if let editor = candidate as? BlockTextView { return editor }
+            view = candidate.superview
+        }
+        return nil
     }
 }

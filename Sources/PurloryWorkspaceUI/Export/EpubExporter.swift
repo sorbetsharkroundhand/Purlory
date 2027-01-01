@@ -1,5 +1,6 @@
 import AppKit
 import ImageIO
+import OSLog
 import PurloryDocumentEngine
 import PurloryFoundation
 import PurloryIntelligence
@@ -188,7 +189,7 @@ public enum EpubExporter {
         // 누락 asset은 exportWithPanel에서 미리 검증됐지만, API 직접 호출 경로에서도
         // 조용히 사라지지 않게 목록을 유지한다 (이슈 #15).
         var missingAssets: [String] = []
-        let chapters = makeChapters(
+        let chapters = try makeChapters(
             from: entry, copyingImagesInto: oebps, collected: &images,
             missing: &missingAssets, assetURLs: assetURLs, assets: assets,
             progress: progress
@@ -248,8 +249,9 @@ public enum EpubExporter {
         assetURLs: [String: URL] = [:],
         progress: (@Sendable (Double) -> Void)? = nil
     ) -> [Chapter] {
-        makeChapters(from: document(from: entry), copyingImagesInto: oebps,
-                     collected: &images, missing: &missing, assetURLs: assetURLs, progress: progress)
+        // Convenience for legacy chapter inspection. Real publications use the throwing overload.
+        (try? makeChapters(from: document(from: entry), copyingImagesInto: oebps,
+                           collected: &images, missing: &missing, assetURLs: assetURLs, progress: progress)) ?? []
     }
 
     private static func makeChapters(
@@ -257,7 +259,8 @@ public enum EpubExporter {
         collected images: inout [String], missing: inout [String],
         assetURLs: [String: URL], assets: ProjectAssetCatalog? = nil,
         progress: (@Sendable (Double) -> Void)? = nil
-    ) -> [Chapter] {
+    ) throws -> [Chapter] {
+        var plots = PublishedPlotAssets()
         var chapters: [Chapter] = []
         var title = plainTitle(entry.title)
         var html = ""
@@ -286,11 +289,11 @@ public enum EpubExporter {
         var inMathGroup = false
         var mathLines: [String] = []
 
-        func flushMath(isComplete: Bool = true) {
+        func flushMath(isComplete: Bool = true) throws {
             closeList()
             let source = mathLines.joined(separator: "\n")
-            let result = Self.mathHTML(
-                source, into: oebps, isCompleteDisplay: isComplete, delimiterForm: .multiline
+            let result = try Self.mathHTML(
+                source, into: oebps, plots: &plots, isCompleteDisplay: isComplete, delimiterForm: .multiline
             )
             html += result.html
             if let asset = result.asset, !images.contains(asset) {
@@ -346,12 +349,13 @@ public enum EpubExporter {
         }
 
         for rawLine in entry.body.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n") {
+            try Task.checkCancellation()
             var line = rawLine
             if inMathGroup {
                 mathLines.append(line)
                 if BlockTextView.isMultilineMathCloserLine(line) {
                     inMathGroup = false
-                    flushMath()
+                    try flushMath()
                 }
                 continue
             }
@@ -436,7 +440,7 @@ public enum EpubExporter {
             } else if BlockTextView.isSingleLineDisplayMathLine(line) {
                 closeList()
                 let source = String(line.dropFirst(2).dropLast(2))
-                let result = Self.mathHTML(source, into: oebps)
+                let result = try Self.mathHTML(source, into: oebps, plots: &plots)
                 html += result.html
                 if let asset = result.asset, !images.contains(asset) {
                     images.append(asset)
@@ -485,7 +489,7 @@ public enum EpubExporter {
         // An unfinished Markdown fence extends to EOF, but XHTML elements must close.
         if inCode { html += "</code></pre>\n" }
         // 파일 끝에서 닫히지 않은 그룹 — 열려 있는 만큼은 수식으로 남긴다.
-        if inMathGroup || !mathLines.isEmpty { flushMath(isComplete: false) }
+        if inMathGroup || !mathLines.isEmpty { try flushMath(isComplete: false) }
         closeList()
         chapters.append(Chapter(title: title, html: html))
         return chapters
@@ -498,18 +502,25 @@ public enum EpubExporter {
     /// 메인 격리가 없다 — 내보내기 경로는 공유 캐시를 거치지 않는 순수 AST 변환으로
     /// 백그라운드에서 돈다 (#33).
     static func mathHTML(
-        _ source: String, into oebps: URL, isCompleteDisplay: Bool = true,
-        delimiterForm: MathGraphSource.DelimiterForm = .consumed
-    ) -> (html: String, asset: String?) {
-        _ = oebps
+        _ source: String, into oebps: URL, plots: inout PublishedPlotAssets,
+        isCompleteDisplay: Bool = true, delimiterForm: MathGraphSource.DelimiterForm = .consumed
+    ) throws -> (html: String, asset: String?) {
+        try Task.checkCancellation()
         let projection = MathGraphSource.extract(
             rawSource: source, isCompleteDisplay: isCompleteDisplay, delimiterForm: delimiterForm
         )
-        guard let math = mathML(equation: projection.equationSource, display: true) else {
-            // 렌더 실패 — 소스를 남겨 의미가 완전히 사라지지 않게 한다 (#15 승계).
-            return ("<p class=\"math\"><code>\(escape(projection.interiorSource))</code></p>\n", nil)
+        let math = mathML(equation: projection.equationSource, display: true)
+        let formula = math ?? "<code>\(escape(projection.interiorSource))</code>"
+        let paragraph = "<p class=\"math\">\(formula)</p>\n"
+        guard projection.directiveRange != nil else { return (paragraph, nil) }
+        guard math != nil, let plot = SavedMathPlot(projection),
+              let path = try plots.write(plot, into: oebps) else {
+            // Avoid recording manuscript text or parameters in logs.
+            Logger(subsystem: "Purlory", category: "Export").warning("Skipped an unavailable saved plot in EPUB")
+            return (paragraph, nil)
         }
-        return ("<p class=\"math\">\(math)</p>\n", nil)
+        let figure = "<p class=\"image\"><img src=\"\(attrEscape(path))\" alt=\"\(attrEscape(plot.altText))\"/></p>\n"
+        return (paragraph + figure, path)
     }
 
     /// LaTeX → EPUB 3 MathML 문자열 (`<math xmlns="http://www.w3.org/1998/Math/MathML">`).

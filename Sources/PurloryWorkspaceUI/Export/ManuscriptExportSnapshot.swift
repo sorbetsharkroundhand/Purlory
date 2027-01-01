@@ -8,8 +8,16 @@ import PurloryStorage
 struct ManuscriptExportSnapshot {
     struct Rendered {
         let document: WritingDocument
-        let mediaCount: Int
-        let mathCount: Int
+        let publication: PublicationBody
+        let preview: [PublicationBody.Piece]
+        var mediaCount: Int {
+            publication.media.count
+        }
+
+        var mathCount: Int {
+            publication.mathCount
+        }
+
         let byteCount: Int
     }
 
@@ -92,17 +100,10 @@ struct ManuscriptExportSnapshot {
         if whole { document.body = chapters.joined(separator: "\n\n") }
         let body = document.body
         try Self.validateMedia(in: body, assets: assets)
-        var mathCount = 0, media: Set<String> = [], fence = MarkdownFenceTracker()
-        let definitions = ImageReferenceParser.collectDefinitions(in: body)
-        for line in body.split(separator: "\n", omittingEmptySubsequences: false) {
-            try Task.checkCancellation()
-            if fence.consumeLine(line) { continue }
-            if let image = ImageReferenceParser.parse(String(line), definitions: definitions) {
-                media.insert(image.destinationRaw)
-            } else { mathCount += MathScanner.regions(in: String(line)).count }
-        }
-        return Rendered(document: document, mediaCount: media.count, mathCount: mathCount,
-                        byteCount: body.utf8.count + media.reduce(0) { $0 + (assets.data(for: $1)?.count ?? 0) })
+        let publication = try PublicationBody(body)
+        let mediaBytes = publication.media.reduce(0) { $0 + (assets.data(for: $1)?.count ?? 0) }
+        return Rendered(document: document, publication: publication, preview: try publication.pieces(limit: 4000),
+                        byteCount: body.utf8.count + mediaBytes)
     }
 
     static func validateMedia(in body: String, assets: ProjectAssetCatalog) throws {
