@@ -706,7 +706,70 @@ extension BlockTextView {
         }
     }
 
+    override func moveLeft(_ sender: Any?) {
+        moveAcrossMathSyntax { super.moveLeft(sender) }
+    }
+
+    override func moveRight(_ sender: Any?) {
+        moveAcrossMathSyntax { super.moveRight(sender) }
+    }
+
+    override func moveUp(_ sender: Any?) {
+        moveAcrossMathSyntax { super.moveUp(sender) }
+    }
+
+    override func moveDown(_ sender: Any?) {
+        moveAcrossMathSyntax { super.moveDown(sender) }
+    }
+
+    /// Leave programmatic selections (including undo) untouched. Only adjust
+    /// a native arrow movement that would land inside invisible syntax.
+    private func moveAcrossMathSyntax(_ move: () -> Void) {
+        let previous = selectedRange()
+        let composing = hasMarkedText()
+        move()
+        let next = selectedRange()
+        guard !isSourceMode, !composing, !hasMarkedText(), next.length == 0,
+              storageMathDelim(in: next) != nil, let storage = textStorage else { return }
+        let group: NSRange
+        let body: NSRange
+        if let region = mediaState.mathEditingRegion, let activeEquation,
+           NSLocationInRange(next.location, region.group) {
+            group = region.group
+            body = activeEquation
+        } else {
+            guard let owner = mathGroup(containing: next.location),
+                  let local = MathGraphSource.extract(rawSource: paragraphContent(owner),
+                                                      isCompleteDisplay: true, delimiterForm: .multiline).equationRange
+            else { return }
+            group = owner
+            body = NSRange(location: group.location + local.location, length: local.length)
+        }
+        guard next.location < body.location || next.location > body.upperBound else { return }
+        let exiting = NSLocationInRange(previous.location, group)
+        let target: Int = if next.location < body.location {
+            exiting && group.location > 0 ? group.location - 1 : body.location
+        } else {
+            exiting && group.upperBound < storage.length ? group.upperBound : body.upperBound
+        }
+        setSelectedRange(NSRange(location: target, length: 0))
+    }
+
+    /// Fence lines belong to the manuscript, but a deletion at the edge of
+    /// the visible expression must not splice it into an invisible directive.
+    var activeEquation: NSRange? {
+        guard !isSourceMode, !hasMarkedText(), let region = mediaState.mathEditingRegion,
+              region.revision == storageEditGeneration, selectedRange().length == 0 else { return nil }
+        return region.equation
+    }
+
+    override func deleteForward(_ sender: Any?) {
+        if let activeEquation, selectedRange().location == activeEquation.upperBound { return }
+        super.deleteForward(sender)
+    }
+
     override func deleteBackward(_ sender: Any?) {
+        if let activeEquation, selectedRange().location == activeEquation.location { return }
         if isSourceMode {
             super.deleteBackward(sender)
             return

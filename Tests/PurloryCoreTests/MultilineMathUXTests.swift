@@ -237,8 +237,8 @@ final class MultilineMathUXTests: XCTestCase {
             )
             XCTAssertEqual(
                 editStyle.maximumLineHeight,
-                0,
-                "Entering edit mode must clear temporary rendered maximumLineHeight on member \(idx)"
+                idx == 0 || idx == 3 ? 1 : 0,
+                "Only hidden fence paragraphs may retain a compact height on member \(idx)"
             )
             XCTAssertLessThanOrEqual(editStyle.lineSpacing, 5, "Edit-mode math lines should use compact line spacing")
         }

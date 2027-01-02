@@ -1572,7 +1572,12 @@ extension BlockTextView {
                 NSCursor.arrow.set()
             } else {
                 let p = convert(event.locationInWindow, from: nil)
-                let idx = min(characterIndexForInsertion(at: p), (string as NSString).length)
+                var idx = min(characterIndexForInsertion(at: p), (string as NSString).length)
+                if let render = mathRender(at: para.location),
+                   let body = mathProjection(at: para.location)?.equationRange {
+                    let start = render.range.location + body.location
+                    idx = min(max(idx, start), start + body.length)
+                }
                 window.makeFirstResponder(self)
                 setSelectedRange(NSRange(location: idx, length: 0))
                 refreshRenderedBlocks()
@@ -2131,6 +2136,31 @@ extension BlockTextView {
         return old.isEmpty ? ranges : mergedMediaRanges(ranges + old)
     }
 
+    private func displayEquationSource(
+        _ projection: MathGraphSource, in group: NSRange, paragraphs: [NSRange], editingCaret: Bool
+    ) {
+        let equation = isSourceMode ? nil : projection.equationRange.map {
+            NSRange(location: group.location + $0.location, length: $0.length)
+        }
+        if let equation {
+            if editingCaret { mediaState.mathEditingRegion = (group, equation, storageEditGeneration) }
+            let prefix = NSRange(location: group.location, length: equation.location - group.location)
+            let suffix = NSRange(location: equation.upperBound, length: group.upperBound - equation.upperBound)
+            for range in [prefix, suffix] where range.length > 0 {
+                mediaState.previousClearRanges.append(range)
+                layoutManager?.addTemporaryAttribute(.foregroundColor, value: NSColor.clear, forCharacterRange: range)
+            }
+        }
+        let reservedBottom = overlayState.mathPreviewReservedRange == group ? overlayState.mathPreviewSlotHeight : 0
+        for (index, range) in paragraphs.enumerated() {
+            let last = index == paragraphs.count - 1
+            let syntaxOnly = equation.map { range.upperBound <= $0.location || range.location > $0.upperBound }
+            updateGroupLineHeight(nil, isFirst: index == 0, isLast: last,
+                                  extraBottomSpacing: last ? reservedBottom : 0,
+                                  syntaxOnly: syntaxOnly ?? false, in: range)
+        }
+    }
+
     func refreshRenderedBlocks(
         forceRender: Bool = false,
         limitToVisible: Bool = false,
@@ -2273,6 +2303,7 @@ extension BlockTextView {
             .filter { !affected($0.range) }
         // 편집 모드인 수식 그룹 — 루프 뒤 라이브 미리보기 패널을 붙인다.
         var editingMath: (para: NSRange, source: MathGraphSource)?
+        mediaState.mathEditingRegion = nil
         let sel = selectedRange()
 
         // Merged scan ranges are sorted and disjoint. A rebased prior span may
@@ -2360,17 +2391,8 @@ extension BlockTextView {
                             && sel.location <= contentEnd)
                         || (sel.length > 0 && NSIntersectionRange(sel, group).length > 0))
             if editing {
-                let reservedBottom = (overlayState.mathPreviewReservedRange == group)
-                    ? overlayState.mathPreviewSlotHeight : 0
-                for (idx, member) in members.enumerated() {
-                    updateGroupLineHeight(
-                        nil,
-                        isFirst: idx == 0,
-                        isLast: idx == members.count - 1,
-                        extraBottomSpacing: idx == members.count - 1 ? reservedBottom : 0,
-                        in: member.range
-                    )
-                }
+                displayEquationSource(projection, in: group, paragraphs: members.map(\.range),
+                                      editingCaret: sel.length == 0)
                 editingMath = (group, projection)
                 continue
             }
@@ -2382,15 +2404,8 @@ extension BlockTextView {
                 equation: projection.equationSource, color: palette.ink, fontSize: mathFontSize
             ).image
             else {
-                // Empty or invalid LaTeX: restore natural edit-mode heights so visible source is never clipped.
-                for (idx, member) in members.enumerated() {
-                    updateGroupLineHeight(
-                        nil,
-                        isFirst: idx == 0,
-                        isLast: idx == members.count - 1,
-                        in: member.range
-                    )
-                }
+                // Keep unrenderable equations editable without leaking the plot prefix.
+                displayEquationSource(projection, in: group, paragraphs: members.map(\.range), editingCaret: false)
                 continue
             }
             let plot = SavedPlot(source: projection, width: column)
@@ -2756,12 +2771,19 @@ extension BlockTextView {
         layoutMathPreview(host, in: range, sourceRect: rect, layoutManager: layoutManager)
     }
 
+    /// TextKit still reports full-size glyph bounds for the compact closing
+    /// fence. Reserve the same clearance during layout and repositioning.
+    private func previewClearance(for group: NSRange) -> CGFloat {
+        let gap = Self.mathBoxVerticalInset + Self.mathPreviewGap
+        return storageMathDelim(in: group) == nil ? gap : max(gap, ceil(mathFontSize))
+    }
+
     private func layoutMathPreview(_ host: NSHostingView<MathPreviewView>, in clampedPara: NSRange,
                                    sourceRect initialSourceRect: NSRect, layoutManager: NSLayoutManager) {
         let fitting = host.fittingSize
         let previewWidth = min(max(44, ceil(fitting.width)), host.rootView.maxWidth)
         let previewHeight = max(24, ceil(fitting.height))
-        let reservedSlot = ceil(Self.mathBoxVerticalInset + Self.mathPreviewGap + previewHeight)
+        let reservedSlot = ceil(previewClearance(for: clampedPara) + previewHeight)
 
         if overlayState.mathPreviewReservedRange != clampedPara
             || abs(overlayState.mathPreviewSlotHeight - reservedSlot) > 0.5 {
@@ -2781,7 +2803,7 @@ extension BlockTextView {
             sourceRect.minX + 12,
             min(sourceRect.maxX - previewWidth - 12, sourceRect.midX - previewWidth / 2)
         )
-        let previewY = ceil(sourceRect.maxY + Self.mathBoxVerticalInset + Self.mathPreviewGap)
+        let previewY = ceil(sourceRect.maxY + previewClearance(for: clampedPara))
         host.frame = NSRect(x: previewX, y: previewY, width: previewWidth, height: previewHeight)
         if host.superview !== self { addSubview(host) }
         if host.rootView.expanded, !isLiveReflowAnimating {
@@ -2819,7 +2841,7 @@ extension BlockTextView {
             sourceRect.minX + 12,
             min(sourceRect.maxX - previewWidth - 12, sourceRect.midX - previewWidth / 2)
         )
-        let previewY = ceil(sourceRect.maxY + Self.mathBoxVerticalInset + Self.mathPreviewGap)
+        let previewY = ceil(sourceRect.maxY + previewClearance(for: clamped))
         let nextFrame = NSRect(x: previewX, y: previewY, width: previewWidth, height: host.frame.height)
         if host.frame != nextFrame {
             host.frame = nextFrame
@@ -3043,6 +3065,7 @@ extension BlockTextView {
         isFirst: Bool = true,
         isLast: Bool = true,
         extraBottomSpacing: CGFloat = 0,
+        syntaxOnly: Bool = false,
         in paragraph: NSRange
     ) {
         guard let storage = textStorage, paragraph.length > 0,
@@ -3079,8 +3102,9 @@ extension BlockTextView {
             ps.maximumLineHeight = raw
         } else if targetBlock == .math {
             ps.minimumLineHeight = 0
-            ps.maximumLineHeight = 0
-            ps.lineSpacing = Self.mathEditLineSpacing
+            ps.maximumLineHeight = syntaxOnly ? 1 : 0
+            ps.lineSpacing = syntaxOnly ? 0 : Self.mathEditLineSpacing
+            if syntaxOnly { ps.lineBreakMode = .byClipping }
             ps.paragraphSpacingBefore = isFirst ? Self.mathOuterParagraphSpacing : 0
             ps.paragraphSpacing = (isLast ? Self.mathOuterParagraphSpacing : 0) + max(0, extraBottomSpacing)
         } else {

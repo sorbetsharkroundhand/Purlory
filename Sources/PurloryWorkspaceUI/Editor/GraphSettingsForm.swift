@@ -17,7 +17,7 @@ struct GraphSettingsView: NSViewRepresentable {
 
 final class GraphSettingsForm: NSView, NSTextFieldDelegate {
     private let graph: MathGraphObservation
-    private let grid = NSButton(checkboxWithTitle: "격자 표시", target: nil, action: nil)
+    private let grid = SettingsButton(checkboxWithTitle: "격자 표시", target: nil, action: nil)
     private let warning = NSTextField(wrappingLabelWithString: "")
     private var fields = [[NSTextField]]()
     private var tools: [NSControl] = []
@@ -100,7 +100,11 @@ final class GraphSettingsForm: NSView, NSTextFieldDelegate {
         grid.refusesFirstResponder = true
         addSubview(grid)
         for (i, title) in ["취소", "적용"].enumerated() {
-            let button = NSButton(title: title, target: self, action: i == 0 ? #selector(cancel) : #selector(confirm))
+            let button = SettingsButton(
+                title: title,
+                target: self,
+                action: i == 0 ? #selector(cancel) : #selector(confirm)
+            )
             button.frame = NSRect(x: 154 + i * 74, y: y - 2, width: 74, height: 28)
             button.refusesFirstResponder = true
             addSubview(button)
@@ -339,5 +343,15 @@ extension GraphSettingsForm {
             input("변환 비율", "progress", 0, 0, options.progress) { $0.progress = $1 }
         default: break
         }
+    }
+}
+
+/// Explicitly opt in to native mouse tracking inside the SwiftUI scroll host.
+/// A plain NSButton passes hit testing here but misses window-dispatched clicks.
+/// Let AppKit handle release outside, tracking and checkbox state exactly once.
+private final class SettingsButton: NSButton {
+    override func mouseDown(with event: NSEvent) {
+        guard isEnabled, (window?.firstResponder as? NSTextView)?.hasMarkedText() != true else { return }
+        super.mouseDown(with: event)
     }
 }

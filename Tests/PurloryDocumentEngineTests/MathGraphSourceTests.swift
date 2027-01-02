@@ -134,3 +134,21 @@ final class MathGraphSourceTests: XCTestCase {
         else { return XCTFail("The 1 KiB limit includes indentation and trailing whitespace") }
     }
 }
+
+extension MathGraphSourceTests {
+    func testEditableInteriorUsesUTF16AndExcludesSyntaxOnlyWhenComplete() throws {
+        for (raw, expected) in [
+            ("$$\n% plot: a=2\ny=ax\n$$", "y=ax"),
+            ("$$  % plot: a=2\ny=ax  $$", "y=ax  "),
+            ("$$\r\n% plot: a=1\r\n한글 🧵\r\n$$", "한글 🧵"),
+            ("$$\nf(x)=1\ng(x)=2\n$$", "f(x)=1\ng(x)=2"),
+            ("$$\n\n$$", "")
+        ] {
+            let projection = MathGraphSource.extract(rawSource: raw, isCompleteDisplay: true, delimiterForm: .multiline)
+            let range = try XCTUnwrap(projection.equationRange)
+            XCTAssertEqual((raw as NSString).substring(with: range), expected)
+            XCTAssertNil(MathGraphSource.extract(rawSource: raw, isCompleteDisplay: false, delimiterForm: .multiline)
+                .equationRange)
+        }
+    }
+}

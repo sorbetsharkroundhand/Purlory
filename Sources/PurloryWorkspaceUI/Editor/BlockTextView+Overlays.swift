@@ -673,6 +673,10 @@ extension BlockTextView {
         let isMouseSelection = flag || trackingTextSelection
         if isMouseSelection, ranges.count == 1, let storage = textStorage {
             var r = ranges[0].rangeValue
+            if r.length == 0, let region = mediaState.mathEditingRegion, let activeEquation,
+               NSLocationInRange(r.location, region.group) {
+                r.location = min(max(r.location, activeEquation.location), activeEquation.upperBound)
+            }
             let ns = storage.string as NSString
             if r.length > 0, r.upperBound <= ns.length {
                 let firstPara = ns.paragraphRange(for: NSRange(location: r.location, length: 0))

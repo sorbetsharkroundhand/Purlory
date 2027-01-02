@@ -73,6 +73,21 @@ package struct MathGraphSource: Equatable {
         return projection(equation, range, status)
     }
 
+    /// Native editor storage retains the fences and the plot directive. Only
+    /// the editable interior needs glyphs. Never search for the equation text
+    /// itself, which can also occur in a header or repeat on adjacent lines.
+    package var equationRange: NSRange? {
+        guard isCompleteDisplay, delimiterForm == .multiline else { return nil }
+        let interior = Self.body(rawSource, closed: true)
+        let bounds = NSRange(interior.startIndex ..< interior.endIndex, in: rawSource)
+        guard bounds.location > 0, bounds.upperBound < rawSource.utf16.count else { return nil }
+        guard let directiveRange else { return bounds }
+        guard let header = Range(directiveRange, in: rawSource), header.upperBound < interior.endIndex,
+              rawSource[header.upperBound].isNewline else { return bounds }
+        let start = rawSource.index(after: header.upperBound)
+        return NSRange(start ..< interior.endIndex, in: rawSource)
+    }
+
     /// Match the Markdown codec's handling of delimiter-only lines. Do not
     /// trim any authored interior line or derive offsets from a preview.
     private static func body(_ raw: String, closed: Bool) -> Substring {

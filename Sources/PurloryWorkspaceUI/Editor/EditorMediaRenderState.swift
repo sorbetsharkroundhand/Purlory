@@ -33,6 +33,7 @@ struct EditorMediaRenderState {
 
     /// Rendered display-math paragraphs (single or multi-line groups) drawn by `PurloryLayoutManager`.
     var mathRenders: [MathRender] = []
+    var mathEditingRegion: (group: NSRange, equation: NSRange, revision: UInt64)?
     var mayHaveSavedPlots = false
     /// Keep only the tail metric after viewport eviction. Reflow never needs to
     /// parse the offscreen equation or retain its image to resize a saved slot.

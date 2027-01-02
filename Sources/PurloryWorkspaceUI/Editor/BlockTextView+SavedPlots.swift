@@ -97,8 +97,8 @@ extension BlockTextView {
     func activateSavedPlot(at point: NSPoint) -> Bool {
         guard let window, let request = savedPlot(at: point), window.makeFirstResponder(self) else { return false }
         clearImageSelection()
-        let local = request.source.directiveRange?.upperBound ?? 0
-        let location = min(request.range.upperBound - 1, request.range.location + local + 1)
+        let local = request.source.equationRange?.location ?? 0
+        let location = min(request.range.upperBound - 1, request.range.location + local)
         setSelectedRange(NSRange(location: location, length: 0))
         mediaState.lastRefreshKey = nil
         refreshRenderedBlocks()
